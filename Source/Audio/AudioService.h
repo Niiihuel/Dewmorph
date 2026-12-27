@@ -1,0 +1,63 @@
+//
+//  Created by niihuel on 2026/12/27.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#pragma once
+
+#include <cstdint>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace dewmorph {
+
+// The output, or an application that sounds.
+struct AudioStream {
+    // Its nodes in PipeWire. An application has one for each sound it plays.
+    std::vector<uint32_t> nodes;
+    std::string name;
+    // What its icon may be called, the likeliest first.
+    std::vector<std::string> iconNames;
+    // As it is heard, from 0 to 1. Other mixers may go over it.
+    double volume = 0;
+    bool muted = false;
+
+    bool operator==(const AudioStream &) const = default;
+};
+
+struct AudioState {
+    // None while PipeWire is away.
+    std::optional<AudioStream> output;
+    std::vector<AudioStream> applications;
+
+    bool operator==(const AudioState &) const = default;
+};
+
+// The volume of the default output and of each application, through WirePlumber's mixer as `wpctl` does it.
+// It works on a thread of its own, and comes back when PipeWire does.
+class AudioService final {
+    public:
+    // Called on the main thread, whoever makes the change.
+    using Handler = std::function<void(const AudioState &)>;
+
+    explicit AudioService(Handler changed);
+
+    ~AudioService();
+
+    AudioService(const AudioService &) = delete;
+
+    AudioService &operator=(const AudioService &) = delete;
+
+    // It also stops being muted.
+    void setVolume(std::vector<uint32_t> nodes, double volume);
+
+    private:
+    class Connection;
+
+    std::unique_ptr<Connection> connection_;
+};
+
+} // namespace dewmorph

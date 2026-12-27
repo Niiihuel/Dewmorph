@@ -6,6 +6,8 @@
 #include "Windows/LayerWindow.h"
 #include <wayland-client.h>
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 // The protocol has an argument of this name, which C++ keeps for itself.
@@ -21,32 +23,42 @@ bool fail(const char *what) {
     return false;
 }
 
-void bindLayerShell(
-    void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t version
-) {
+struct Globals {
+    zwlr_layer_shell_v1 *layerShell = nullptr;
+    wl_compositor *compositor = nullptr;
+};
+
+void bindGlobal(void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
+    auto &globals = *static_cast<Globals *>(data);
     if (std::strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
-        *static_cast<zwlr_layer_shell_v1 **>(data) = static_cast<zwlr_layer_shell_v1 *>(
+        globals.layerShell = static_cast<zwlr_layer_shell_v1 *>(
             wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, std::min(version, 4u))
         );
+    } else if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
+        globals.compositor =
+            static_cast<wl_compositor *>(wl_registry_bind(registry, name, &wl_compositor_interface, 1));
     }
 }
 
 constexpr wl_registry_listener registryListener{
-    .global = bindLayerShell,
+    .global = bindGlobal,
     .global_remove = [](void *, wl_registry *, uint32_t) {},
 };
 
 } // namespace
 
-std::unique_ptr<LayerWindow> LayerWindow::create(const char *name, int height) {
+std::unique_ptr<LayerWindow> LayerWindow::create(const char *name, int height, int reserved) {
     std::unique_ptr<LayerWindow> window(new LayerWindow());
-    return window->open(name, height) ? std::move(window) : nullptr;
+    return window->open(name, height, reserved) ? std::move(window) : nullptr;
 }
 
 LayerWindow::~LayerWindow() {
     // A surface outlives its role.
     if (surface_) {
         zwlr_layer_surface_v1_destroy(surface_);
+    }
+    if (compositor_) {
+        wl_compositor_destroy(compositor_);
     }
     if (window_) {
         SDL_DestroyWindow(window_);
@@ -56,7 +68,8 @@ LayerWindow::~LayerWindow() {
     }
 }
 
-bool LayerWindow::open(const char *name, int height) {
+bool LayerWindow::open(const char *name, int height, int reserved) {
+    reserved_ = reserved;
     // SDL would choose X11 in some sessions, where there are no layers.
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
@@ -91,12 +104,15 @@ bool LayerWindow::open(const char *name, int height) {
     if (!display || !surface) {
         return fail("SDL gives no Wayland surface");
     }
-    zwlr_layer_shell_v1 *shell = nullptr;
+    content_ = surface;
+    Globals globals;
     wl_registry *registry = wl_display_get_registry(display);
-    wl_registry_add_listener(registry, &registryListener, &shell);
+    wl_registry_add_listener(registry, &registryListener, &globals);
     wl_display_roundtrip(display);
     wl_registry_destroy(registry);
-    if (!shell) {
+    compositor_ = globals.compositor;
+    zwlr_layer_shell_v1 *shell = globals.layerShell;
+    if (!shell || !compositor_) {
         return fail("The compositor has no layer shell (wlr-layer-shell), which panels need");
     }
 
@@ -111,7 +127,7 @@ bool LayerWindow::open(const char *name, int height) {
             ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
     );
     zwlr_layer_surface_v1_set_size(surface_, 0, static_cast<uint32_t>(height));
-    zwlr_layer_surface_v1_set_exclusive_zone(surface_, height);
+    zwlr_layer_surface_v1_set_exclusive_zone(surface_, reserved);
     // Nothing may be drawn before the compositor answers this with the size.
     wl_surface_commit(surface);
     while (!configured_ && !closed_) {
@@ -120,6 +136,23 @@ bool LayerWindow::open(const char *name, int height) {
         }
     }
     return configured_ || fail("The compositor has no screen for the panel");
+}
+
+void LayerWindow::setInputRect(SDL_FRect rect) {
+    wl_region *region = wl_compositor_create_region(compositor_);
+    // Wider than any screen.
+    wl_region_add(region, 0, 0, 1 << 16, reserved_);
+    const int left = static_cast<int>(std::floor(rect.x));
+    const int top = static_cast<int>(std::floor(rect.y));
+    wl_region_add(
+        region,
+        left,
+        top,
+        static_cast<int>(std::ceil(rect.x + rect.w)) - left,
+        static_cast<int>(std::ceil(rect.y + rect.h)) - top
+    );
+    wl_surface_set_input_region(content_, region);
+    wl_region_destroy(region);
 }
 
 void LayerWindow::configure(

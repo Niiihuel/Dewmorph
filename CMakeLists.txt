@@ -13,6 +13,7 @@ add_subdirectory("${DEWMORPH_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/mor
 find_package(SDL3 3.4 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(WIREPLUMBER REQUIRED IMPORTED_TARGET wireplumber-0.5)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
 
@@ -30,13 +31,17 @@ add_custom_command(
     VERBATIM)
 
 add_library(DewmorphShell STATIC
+    Source/Applications/ApplicationIcon.cpp
+    Source/Audio/AudioService.cpp
     Source/Bar/BarController.cpp
+    Source/Island/IslandView.cpp
+    Source/Island/VolumeRow.cpp
     Source/Windows/LayerWindow.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
     "${protocols}/XDGShell.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
-target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PRIVATE PkgConfig::WAYLAND)
+target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PRIVATE PkgConfig::WAYLAND PkgConfig::WIREPLUMBER)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 
 add_executable(Dewmorph Source/main.cpp)
@@ -47,5 +52,7 @@ morphglass_add_system_resources(Dewmorph)
 enable_testing()
 add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)
 target_link_libraries(DewmorphTests PRIVATE DewmorphShell)
+# The kit's scene for tests, which goes through time and takes a pointer as its hosts do.
+target_include_directories(DewmorphTests PRIVATE "${DEWMORPH_MORPHGLASS}")
 set_target_properties(DewmorphTests PROPERTIES CXX_EXTENSIONS OFF)
 add_test(NAME DewmorphTests COMMAND DewmorphTests)

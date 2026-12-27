@@ -6,27 +6,28 @@
 #include "Bar/BarController.h"
 
 namespace dewmorph {
-namespace {
-constexpr lightmorph::Size restingIsland{124, 30};
-} // namespace
 
 void BarController::viewDidLoad() {
     ViewController::viewDidLoad();
-    island_ = std::make_shared<morphglass::View>();
-    island_->setBackgroundColor(morphglass::Color::black());
-    island_->setCornerConfiguration(morphglass::CornerConfiguration::capsule());
+    island_ = IslandView::create([this] { layoutIsland(); }, setVolume_);
     view()->addSubview(island_);
 }
 
 void BarController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
-    const lightmorph::Size bar = view()->bounds().size;
-    island_->setFrame(
-        {(bar.width - restingIsland.width) / 2,
-         (bar.height - restingIsland.height) / 2,
-         restingIsland.width,
-         restingIsland.height}
-    );
+    layoutIsland();
+}
+
+void BarController::layoutIsland() {
+    // It opens downward, from where it rests in the middle of the bar.
+    static constexpr double top = 4;
+    static_assert(top + IslandView::largestSize.height <= panelHeight);
+    const lightmorph::Size size = island_->size();
+    const lightmorph::Rect frame{
+        (view()->bounds().size.width - size.width) / 2, top, size.width, size.height
+    };
+    island_->setFrame(frame);
+    islandMoved_(frame);
 }
 
 } // namespace dewmorph

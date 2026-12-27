@@ -1,7 +1,10 @@
 #!/bin/bash
 # headless.sh <picture.png> [width height scale], in pixels: shows the bar in a sway of its own, without a screen, over a colored
-# window that fills it and one that is tiled, and takes a picture. Nothing of the user's session is read or reached.
-# Needs sway, grim and kitty; DEWMORPH_TOOLS is a root folder to take them from when they are not installed.
+# window that fills it and one that is tiled, and takes a picture, and others over the tiled one and while the volume
+# changes. The volume is of a PipeWire of its own with an output that is not real: neither the user's session nor the
+# computer's sound is reached.
+# Needs sway, grim, kitty, bubblewrap, PipeWire and WirePlumber; DEWMORPH_TOOLS is a root folder to take the first two
+# from when they are not installed.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 picture=$(realpath -m "$1") width=${2:-1512} height=${3:-400} scale=${4:-1}
@@ -20,8 +23,28 @@ if [ -n "${DEWMORPH_TOOLS:-}" ]; then
     export PATH="$DEWMORPH_TOOLS/usr/bin:$PATH"
     tools=(env LD_LIBRARY_PATH="$DEWMORPH_TOOLS/usr/lib")
 fi
-unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK DBUS_SESSION_BUS_ADDRESS
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
 export XDG_RUNTIME_DIR=$run
+
+mkdir -p "$run/config/pipewire/pipewire.conf.d" "$run/config/wireplumber/wireplumber.conf.d"
+cat > "$run/config/pipewire/pipewire.conf.d/output.conf" <<CONF
+context.objects = [ { factory = adapter args = {
+    factory.name = support.null-audio-sink node.name = output media.class = Audio/Sink audio.position = [ FL FR ]
+} } ]
+CONF
+cat > "$run/config/wireplumber/wireplumber.conf.d/no-devices.conf" <<CONF
+wireplumber.profiles = { main = {
+    monitor.alsa = disabled monitor.alsa-midi = disabled monitor.bluez = disabled monitor.bluez-midi = disabled
+    monitor.v4l2 = disabled monitor.libcamera = disabled
+} }
+CONF
+sound=(bwrap --dev-bind / / --tmpfs /dev/snd --tmpfs /run/dbus --die-with-parent
+    env XDG_CONFIG_HOME="$run/config" XDG_STATE_HOME="$run/state" XDG_CACHE_HOME="$run/cache")
+"${sound[@]}" pipewire > "$log-pipewire.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do [ -S "$run/pipewire-0" ] && break; sleep 0.1; done
+"${sound[@]}" wireplumber > "$log-wireplumber.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do wpctl get-volume @DEFAULT_AUDIO_SINK@ > /dev/null 2>&1 && break; sleep 0.1; done
+
 cat > "$run/sway.conf" <<CONF
 output HEADLESS-1 resolution ${width}x$height scale $scale
 default_border none
@@ -39,4 +62,7 @@ ${tools[@]+"${tools[@]}"} grim "${picture%.png}-tiled.png"
 kitty --config NONE --class backdrop -o background='#3060a0' sleep 60 > /dev/null 2>&1 & pids+=($!)
 sleep 1
 ${tools[@]+"${tools[@]}"} grim "$picture"
+wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6
+sleep 0.8
+${tools[@]+"${tools[@]}"} grim "${picture%.png}-volume.png"
 kill -0 $bar || { cat "$log.log"; exit 1; }

@@ -9,17 +9,20 @@
 #include <cstdint>
 #include <memory>
 
+struct wl_compositor;
+struct wl_surface;
 struct zwlr_layer_surface_v1;
 
 namespace dewmorph {
 
-// A panel of the desktop: a transparent window that lies along the top edge of a screen, over the windows,
-// which keep out of its height. Everything runs on the main thread.
+// A panel of the desktop: a transparent window that lies along the top edge of a screen, over the windows.
+// Everything runs on the main thread.
 class LayerWindow final {
     public:
     // Null when the session's compositor has no layer shell, as GNOME's, which is reported. `name` tells the
-    // panel from others in the compositor's own settings.
-    static std::unique_ptr<LayerWindow> create(const char *name, int height);
+    // panel from others in the compositor's own settings. The windows keep out of its first `reserved`
+    // points, and lie under the rest of its height.
+    static std::unique_ptr<LayerWindow> create(const char *name, int height, int reserved);
 
     ~LayerWindow();
 
@@ -31,10 +34,14 @@ class LayerWindow final {
         return window_;
     }
 
+    // Where it takes the pointer, from its next frame on: the height it reserves, and this. What is elsewhere
+    // under it gets it.
+    void setInputRect(SDL_FRect rect);
+
     private:
     LayerWindow() = default;
 
-    bool open(const char *name, int height);
+    bool open(const char *name, int height, int reserved);
 
     static void
     configure(void *data, zwlr_layer_surface_v1 *surface, uint32_t serial, uint32_t width, uint32_t height);
@@ -43,6 +50,9 @@ class LayerWindow final {
 
     bool initialized_ = false;
     SDL_Window *window_ = nullptr;
+    int reserved_ = 0;
+    wl_compositor *compositor_ = nullptr;
+    wl_surface *content_ = nullptr;
     zwlr_layer_surface_v1 *surface_ = nullptr;
     bool configured_ = false;
     bool closed_ = false;
