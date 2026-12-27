@@ -576,6 +576,7 @@ void networks() {
     const auto scroll = morphglass::testing::all<morphglass::ScrollView>(status.menu()->view()).front();
     const auto content = scroll->subviews().front();
     const double beyond = scroll->contentSize().height - scroll->bounds().size.height;
+    require(near(scroll->bounds().size.height, 520, 1), "A long menu does not stop growing");
     require(beyond > 100 && content->mask(), "What is cut does not fade");
 
     // The password that is asked for is seen, also in the last line.

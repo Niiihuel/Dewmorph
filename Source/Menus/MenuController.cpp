@@ -23,6 +23,8 @@ using namespace morphglass;
 
 // The kit's list of outputs on a Mac.
 constexpr double width = 280;
+// A context menu's, in the kit. Beyond it the lines are scrolled.
+constexpr double maximumHeight = 520;
 constexpr double margin = 8;
 constexpr double rowRadius = 10;
 constexpr double textInset = 10;
@@ -525,7 +527,7 @@ void MenuController::setItems(std::vector<MenuItem> items) {
         }
     }
     fadeEdges();
-    setPreferredContentSize({width, end + margin});
+    setPreferredContentSize({width, std::min(end + margin, maximumHeight)});
 }
 
 } // namespace dewmorph
