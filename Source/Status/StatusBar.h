@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
+#include "Morphglass/Images/Image.h"
 #include "Status/StatusMenus.h"
 
 namespace dewmorph {
@@ -25,6 +26,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         std::function<void(bool)> capture;
         // Be as tall as the screen.
         std::function<void(bool)> grow;
+        // Say what the screen shows in a part of it, or null when it cannot be known.
+        std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
     };
 
     // The menus are presented by the controller.
@@ -80,6 +83,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     std::vector<MenuItem> itemsOf(Menu menu);
 
+    // Puts what the screen shows now behind the glass of the menus.
+    void takeDesktop();
+
     StatusActions actions_;
     Room room_;
     std::weak_ptr<morphglass::ViewController> presenter_;
@@ -94,6 +100,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::optional<Menu> wanted_;
     std::optional<Menu> shown_;
     std::shared_ptr<MenuController> menu_;
+    // While there is a menu, where the screen can be seen.
+    std::shared_ptr<morphglass::View> desktop_;
     std::string askingFor_;
 };
 

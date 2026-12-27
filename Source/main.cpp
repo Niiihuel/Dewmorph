@@ -12,6 +12,7 @@
 #include "Network/NetworkService.h"
 #include "Services/SystemBus.h"
 #include "Windows/LayerWindow.h"
+#include "Windows/ScreenPicture.h"
 
 int main() {
     using dewmorph::BarController;
@@ -55,7 +56,17 @@ int main() {
         },
         dewmorph::StatusBar::Room{
             .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
-            .grow = [&panel](bool tall) { panel->setTall(tall); }
+            .grow = [&panel](bool tall) { panel->setTall(tall); },
+            .picture =
+                [&panel](lightmorph::Rect part) {
+                    return dewmorph::pictureOfScreen(
+                        panel->window(),
+                        {static_cast<int>(part.origin.x),
+                         static_cast<int>(part.origin.y),
+                         static_cast<int>(part.size.width),
+                         static_cast<int>(part.size.height)}
+                    );
+                }
         }
     );
     morphglass::SDLHost::Options options;

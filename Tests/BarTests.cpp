@@ -5,10 +5,12 @@
 
 #include "Bar/BarController.h"
 #include "Menus/MenuController.h"
+#include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Status/StatusIcons.h"
 #include "Morphglass/Views/Slider/Slider.h"
+#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/Views/WaveformView/WaveformView.h"
 #include "Tests/Support/ComponentScene.h"
 #include "Tests/Support/ScrollInput.h"
@@ -29,6 +31,8 @@ struct Desktop {
     lightmorph::Rect input;
     bool captures = false;
     bool isTall = false;
+    std::shared_ptr<const morphglass::Image> picture;
+    std::vector<lightmorph::Rect> pictured;
     std::shared_ptr<BarController> bar;
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
 
@@ -66,7 +70,13 @@ struct Desktop {
             },
             [this](lightmorph::Rect island) { input = island; },
             StatusBar::Room{
-                .capture = [this](bool on) { captures = on; }, .grow = [this](bool on) { isTall = on; }
+                .capture = [this](bool on) { captures = on; },
+                .grow = [this](bool on) { isTall = on; },
+                .picture =
+                    [this](lightmorph::Rect part) {
+                        pictured.push_back(part);
+                        return picture;
+                    }
             }
         );
         scene.window->setRootViewController(bar);
@@ -511,6 +521,53 @@ void icons() {
     require(!status.hitTest({1300, 100}), "What is under the bar cannot be pressed after a menu");
 }
 
+// The menus are of glass while the screen can be seen, and of a material while it cannot.
+void glass() {
+    using Menu = StatusBar::Menu;
+    for (const bool isSeen : {true, false}) {
+        Desktop desktop;
+        StatusBar &status = desktop.status();
+        status.setBattery({.isPresent = true, .level = 0.5});
+        status.setNetwork(wifi());
+        desktop.scene.advance();
+        if (isSeen) {
+            desktop.picture = morphglass::Image::systemNamed("wifi");
+            require(desktop.picture != nullptr, "The kit's symbols are not beside the test");
+        }
+        const auto source = [&] {
+            return std::dynamic_pointer_cast<morphglass::BackdropSourceView>(
+                desktop.bar->view()->subviews().front()
+            );
+        };
+        const auto requireSurface = [&](const std::string &when) {
+            const auto popover = status.menu()->popoverPresentationController();
+            require(
+                (popover->backgroundEffect() == nullptr) == isSeen &&
+                    popover->backdropGroupName().has_value() == isSeen && (source() != nullptr) == isSeen,
+                "The menu is not of what it should be " + when
+            );
+        };
+        desktop.tap(status.icon(Menu::WiFi));
+        requireSurface("when it opens");
+        const auto part = desktop.pictured.at(0);
+        const auto menu = status.menu()->view();
+        const auto origin = *menu->convertPointToView({}, desktop.bar->view());
+        require(
+            part.origin.x + 60 <= origin.x && part.origin.x + part.size.width == 1512 &&
+                part.origin.y + part.size.height >= origin.y + menu->bounds().size.height + 60,
+            "The glass reaches out of the picture"
+        );
+        desktop.hover(desktop.scene.centerOf(status.icon(Menu::Battery)));
+        desktop.requireMenu(Menu::Battery, "after the pointer goes to it");
+        requireSurface("after another one");
+        // One of now would have the menu that was there.
+        require(!isSeen || desktop.pictured.size() == 1, "Another picture is taken while there is a menu");
+        desktop.key(morphglass::Key::Escape);
+        desktop.requireMenu({}, "after Escape");
+        require(!source(), "The picture of the screen is kept");
+    }
+}
+
 void networks() {
     // As tall as the panel is for a menu.
     Desktop desktop(1512, 900);
@@ -614,6 +671,7 @@ int main() {
         media();
         turns();
         icons();
+        glass();
         networks();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';

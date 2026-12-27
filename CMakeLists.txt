@@ -21,15 +21,19 @@ pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
 
 # The layer shell names a type of the other.
 set(layerShell "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-layer-shell-unstable-v1.xml")
+set(screenCopy "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-screencopy-unstable-v1.xml")
 set(xdgShell "${waylandProtocols}/stable/xdg-shell/xdg-shell.xml")
 set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
 file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
     OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.c"
+        "${protocols}/ScreenCopy.h" "${protocols}/ScreenCopy.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
     COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
-    DEPENDS "${layerShell}" "${xdgShell}"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${screenCopy}" "${protocols}/ScreenCopy.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${screenCopy}" "${protocols}/ScreenCopy.c"
+    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}"
     VERBATIM)
 
 add_library(DewmorphShell STATIC
@@ -53,9 +57,12 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Windows/LayerWindow.cpp
+    Source/Windows/ScreenPicture.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
-    "${protocols}/XDGShell.c")
+    "${protocols}/XDGShell.c"
+    "${protocols}/ScreenCopy.h"
+    "${protocols}/ScreenCopy.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
     PRIVATE PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)

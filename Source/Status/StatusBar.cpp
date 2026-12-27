@@ -7,6 +7,7 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/Control/Control.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Status/StatusIcons.h"
 #include <algorithm>
@@ -22,6 +23,10 @@ constexpr double bluetoothSize = 14;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
 constexpr double trailing = 8;
+
+constexpr const char *desktopGroup = "Desktop";
+// Around the menus, for the glass to bend what is beside it.
+constexpr double desktopMargin = 64;
 
 } // namespace
 
@@ -210,19 +215,32 @@ void StatusBar::follow() {
         return;
     }
     if (!wanted_) {
+        if (desktop_) {
+            desktop_->removeFromSuperview();
+            desktop_.reset();
+        }
         room_.grow(false);
         return;
     }
+    // A menu that takes another's place has that one's: the screen shows the menus too.
+    if (!desktop_) {
+        takeDesktop();
+    }
     shown_ = wanted_;
     askingFor_.clear();
-    menu_ = std::make_shared<MenuController>();
+    menu_ = std::make_shared<MenuController>(desktop_ != nullptr);
     update();
     menu_->setModalPresentationStyle(PresentationStyle::Popover);
     const auto popover = menu_->popoverPresentationController();
     popover->setSourceView(icon(*shown_));
     popover->setPermittedArrowDirections(PopoverArrowDirection::Up);
     popover->setAdaptsToSheet(false);
-    popover->setBackgroundEffect(MenuController::material());
+    if (desktop_) {
+        popover->setBackdropGroupName(desktopGroup);
+    } else {
+        // Glass is nothing without what is behind it.
+        popover->setBackgroundEffect(MenuController::material());
+    }
     // Nearer to the edge of the screen, for the arrow of the last icon to be clear of the corner.
     popover->setPopoverLayoutMargins({10, 10, 10, 6});
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
@@ -234,6 +252,34 @@ void StatusBar::follow() {
     if (shown_ == Menu::WiFi && network_.isOn) {
         actions_.scan();
     }
+}
+
+// shortcut: it stays as it was when the menu opened, since a picture of the screen has the menus in it too;
+// give `BackdropSourceView` something live when the compositor can say what is behind a window.
+void StatusBar::takeDesktop() {
+    const auto first = std::ranges::find(icons_, false, [](const auto &each) { return each->isHidden(); });
+    const double left =
+        std::max(0.0, std::floor((*first)->frame().origin.x - MenuController::width - desktopMargin));
+    const lightmorph::Rect part{
+        left,
+        0,
+        std::floor(bounds().size.width - left),
+        bounds().size.height + MenuController::maximumHeight + desktopMargin
+    };
+    const auto picture = room_.picture(part);
+    const auto presenter = presenter_.lock();
+    if (!picture) {
+        return;
+    }
+    const auto image = std::make_shared<ImageView>();
+    image->setImage(picture);
+    const auto source = BackdropSourceView::create(desktopGroup);
+    const auto size = picture->size();
+    source->setFrame({part.origin.x, part.origin.y, size.width, size.height});
+    image->setFrame({0, 0, size.width, size.height});
+    source->contentView()->addSubview(image);
+    presenter->view()->insertSubview(source, 0);
+    desktop_ = source;
 }
 
 std::shared_ptr<View> StatusBar::icon(Menu menu) const {

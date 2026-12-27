@@ -54,7 +54,15 @@ struct MenuItem {
 // What an icon of the header opens, in a popover: its measures are those of the kit's list of outputs.
 class MenuController final : public morphglass::ViewController, public morphglass::ScrollViewDelegate {
     public:
-    // Of its popover, which its text and its symbols are made for.
+    // The kit's list of outputs on a Mac.
+    static constexpr double width = 280;
+    // A context menu's, in the kit. Beyond it the lines are scrolled.
+    static constexpr double maximumHeight = 520;
+
+    // Its text and its symbols are made for a popover of glass, or for one of the material.
+    explicit MenuController(bool isOnGlass) : isOnGlass_(isOnGlass) {}
+
+    // For where there is no glass.
     static const std::shared_ptr<const morphglass::BlurEffect> &material();
 
     // The lines that were there and still are stay as they are, but for what changed in them.
@@ -80,7 +88,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     class RowLine;
     class PasswordLine;
 
-    static std::shared_ptr<Line> make(MenuItem::Kind kind);
+    std::shared_ptr<Line> make(MenuItem::Kind kind) const;
 
     void scrollViewDidScroll(morphglass::ScrollView &) override {
         fadeEdges();
@@ -89,6 +97,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     // The lines go out softly at the edge that has more of them beyond.
     void fadeEdges();
 
+    bool isOnGlass_;
     std::vector<MenuItem> items_;
     std::vector<std::shared_ptr<Line>> lines_;
     std::shared_ptr<morphglass::ScrollView> scroll_;

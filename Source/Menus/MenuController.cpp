@@ -21,10 +21,6 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-// The kit's list of outputs on a Mac.
-constexpr double width = 280;
-// A context menu's, in the kit. Beyond it the lines are scrolled.
-constexpr double maximumHeight = 520;
 constexpr double margin = 8;
 constexpr double rowRadius = 10;
 constexpr double textInset = 10;
@@ -71,14 +67,29 @@ class MenuController::Line : public Control {
         return item_;
     }
 
+    // Before it is installed.
+    void setOnGlass(bool isOnGlass) {
+        isOnGlass_ = isOnGlass;
+    }
+
     protected:
     virtual void update() {}
 
-    // Where text and symbols go to take their color from what is behind the menu's material.
+    // Where text and symbols go to have a color: over the material, one that comes from what is behind it.
     const std::shared_ptr<View> &vibrant(VibrancyEffectStyle style) {
         auto &view = vibrant_[style];
         if (!view) {
-            view = std::make_shared<VisualEffectView>(VibrancyEffect::effectForBlurEffect(material(), style));
+            view = std::make_shared<VisualEffectView>(
+                isOnGlass_ ? nullptr : VibrancyEffect::effectForBlurEffect(material(), style)
+            );
+            if (isOnGlass_) {
+                view->contentView()->setTextShouldRenderWithTintColor(true);
+                view->contentView()->setTintColor(
+                    style == VibrancyEffectStyle::SecondaryLabel  ? Color::secondaryLabel()
+                    : style == VibrancyEffectStyle::TertiaryLabel ? Color::tertiaryLabel()
+                                                                  : Color::label()
+                );
+            }
             view->setUserInteractionEnabled(false);
             view->setFrame(bounds());
             addSubview(view);
@@ -94,6 +105,7 @@ class MenuController::Line : public Control {
     }
 
     MenuItem item_;
+    bool isOnGlass_ = false;
 
     private:
     std::map<VibrancyEffectStyle, std::shared_ptr<VisualEffectView>> vibrant_;
@@ -120,7 +132,7 @@ class MenuController::TextLine final : public Line {
     void install() override {
         if (item_.kind == MenuItem::Kind::Line) {
             line_ = std::make_shared<View>();
-            line_->setBackgroundColor(Color::white());
+            line_->setBackgroundColor(isOnGlass_ ? Color::separator() : Color::white());
             vibrant(VibrancyEffectStyle::Separator)->addSubview(line_);
             return;
         }
@@ -450,7 +462,7 @@ void MenuController::fadeEdges() {
     content_->setMask(fade_);
 }
 
-std::shared_ptr<MenuController::Line> MenuController::make(MenuItem::Kind kind) {
+std::shared_ptr<MenuController::Line> MenuController::make(MenuItem::Kind kind) const {
     std::shared_ptr<Line> line;
     switch (kind) {
         case MenuItem::Kind::Row:
@@ -463,6 +475,7 @@ std::shared_ptr<MenuController::Line> MenuController::make(MenuItem::Kind kind) 
             line = std::make_shared<TextLine>(kind);
             break;
     }
+    line->setOnGlass(isOnGlass_);
     line->install();
     return line;
 }

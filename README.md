@@ -6,11 +6,13 @@ For now it is the header, with its island and the icons at its right. At rest th
 
 While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
 
-At the right are Bluetooth, the battery and Wi-Fi, each while the computer has it. A press opens its menu in a popover of the system's thick material, in its light or dark appearance; the pointer over another icon goes to that one, and a press elsewhere or Escape closes it:
+At the right are Bluetooth, the battery and Wi-Fi, each while the computer has it. A press opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another icon goes to that one, and a press elsewhere or Escape closes it:
 
 - Wi-Fi turns on and off, joins and leaves networks, and asks for the password of a new one, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
 - Bluetooth turns on and off, and connects the devices that are already paired.
 - The battery tells its level, the time left and where the power comes from, and chooses the energy mode.
+
+A program cannot see what is behind its own window, so as a menu opens the shell takes a picture of that part of the screen for the glass to bend (`Source/Windows/ScreenPicture.cpp`). It stays in memory while there is a menu and goes nowhere else. It needs a compositor with `wlr-screencopy`, as Sway, Hyprland and niri; with others the menus are of the system's thick material. What moves behind an open menu does not move in its glass.
 
 ## Build and run
 
