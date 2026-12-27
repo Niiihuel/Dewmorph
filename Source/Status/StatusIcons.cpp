@@ -31,7 +31,6 @@ constexpr double lowLevel = 0.2;
 std::shared_ptr<ImageView> makeSymbol(const char *name, double pointSize, ImageSymbolWeight weight) {
     const auto view = std::make_shared<ImageView>();
     view->setImage(Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(pointSize, weight)));
-    view->setTintColor(Color::white());
     return view;
 }
 

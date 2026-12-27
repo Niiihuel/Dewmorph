@@ -41,11 +41,10 @@ add_library(DewmorphShell STATIC
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
     Source/Island/RevealView.cpp
-    Source/Island/Rim.cpp
     Source/Island/VolumeRow.cpp
     Source/Media/Artwork.cpp
     Source/Media/MediaService.cpp
-    Source/Menus/MenuPanel.cpp
+    Source/Menus/MenuController.cpp
     Source/Network/NetworkService.cpp
     Source/Services/DBus.cpp
     Source/Services/ServiceLoop.cpp

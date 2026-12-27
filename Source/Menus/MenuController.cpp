@@ -3,11 +3,9 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
-#include "Menus/MenuPanel.h"
-#include "Island/Rim.h"
+#include "Menus/MenuController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
-#include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
@@ -21,36 +19,36 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-// After the menus of a Mac's menu bar.
-constexpr double cornerRadius = 16;
-constexpr double margin = 6;
+// The kit's list of outputs on a Mac.
+constexpr double width = 280;
+constexpr double margin = 8;
+constexpr double rowRadius = 10;
 constexpr double textInset = 10;
-constexpr double textSize = 13;
-constexpr double smallTextSize = 11;
-constexpr double rowRadius = cornerRadius - margin;
-constexpr double circleSide = 26;
-constexpr double circleSymbol = 13;
-constexpr double textAfterCircle = 44;
+constexpr double textSize = 15;
+constexpr double smallTextSize = 12;
+constexpr double circleSide = 28;
+constexpr double circleSymbol = 14;
+constexpr double textAfterCircle = 48;
 constexpr double markSide = 16;
-constexpr double markSymbol = 11;
-constexpr double switchScale = 0.72;
-constexpr double fieldHeight = 28;
+constexpr double markSymbol = 12;
+constexpr double switchScale = 0.76;
+constexpr double fieldHeight = 30;
+constexpr float disabledAlpha = 0.4F;
+// A popover's, when its size changes.
+constexpr double resizeDuration = 0.4;
+constexpr double resizeBounce = 0.15;
 
-Color white(double alpha) {
-    return Color::white().withAlphaComponent(alpha);
-}
-
-std::shared_ptr<Label> makeLabel(double size, FontWeight weight, double alpha) {
+std::shared_ptr<Label> makeLabel(double size, FontWeight weight, Color color) {
     const auto label = std::make_shared<Label>();
     label->setFont(Font::systemFont(size, weight));
-    label->setTextColor(white(alpha));
+    label->setTextColor(color);
     label->setUserInteractionEnabled(false);
     return label;
 }
 
 } // namespace
 
-class MenuPanel::Line : public Control {
+class MenuController::Line : public Control {
     public:
     virtual double height() const = 0;
 
@@ -74,25 +72,25 @@ class MenuPanel::Line : public Control {
 };
 
 // The ones that are not pressed: a title, a header, or the line between two groups.
-class MenuPanel::TextLine final : public Line {
+class MenuController::TextLine final : public Line {
     public:
     double height() const override {
         switch (item_.kind) {
             case MenuItem::Kind::Title:
-                return 32;
+                return 36;
             case MenuItem::Kind::Header:
-                return 22;
+                return 24;
             default:
                 return 11;
         }
     }
 
     void install() override {
-        title_ = makeLabel(textSize, FontWeight::Semibold, 1);
-        detail_ = makeLabel(textSize, FontWeight::Regular, 0.6);
+        title_ = makeLabel(textSize, FontWeight::Semibold, Color::label());
+        detail_ = makeLabel(textSize, FontWeight::Regular, Color::secondaryLabel());
         detail_->setTextAlignment(TextAlignment::Right);
         line_ = std::make_shared<View>();
-        line_->setBackgroundColor(white(0.14));
+        line_->setBackgroundColor(Color::separator());
         addSubview(title_);
         addSubview(detail_);
         addSubview(line_);
@@ -105,7 +103,7 @@ class MenuPanel::TextLine final : public Line {
             isHeader ? Font::systemFont(smallTextSize, FontWeight::Medium)
                      : Font::systemFont(textSize, FontWeight::Semibold)
         );
-        title_->setTextColor(white(isHeader ? 0.6 : 1));
+        title_->setTextColor(isHeader ? Color::secondaryLabel() : Color::label());
         title_->setText(item_.title);
         detail_->setText(item_.detail);
         line_->setHidden(item_.kind != MenuItem::Kind::Line);
@@ -153,10 +151,10 @@ class MenuPanel::TextLine final : public Line {
     std::shared_ptr<Switch> switch_;
 };
 
-class MenuPanel::RowLine final : public Line {
+class MenuController::RowLine final : public Line {
     public:
     double height() const override {
-        return hasCircle() ? 36 : 28;
+        return hasCircle() ? 40 : 32;
     }
 
     void install() override {
@@ -165,8 +163,8 @@ class MenuPanel::RowLine final : public Line {
         circle_ = std::make_shared<View>();
         circle_->layer()->setCornerRadius(circleSide / 2);
         circle_->setUserInteractionEnabled(false);
-        title_ = makeLabel(textSize, FontWeight::Regular, 1);
-        detail_ = makeLabel(smallTextSize, FontWeight::Regular, 0.6);
+        title_ = makeLabel(textSize, FontWeight::Regular, Color::label());
+        detail_ = makeLabel(smallTextSize, FontWeight::Regular, Color::secondaryLabel());
         mark_ = std::make_shared<ImageView>();
         mark_->setContentGravity(lightmorph::ContentGravity::Center);
         mark_->setUserInteractionEnabled(false);
@@ -196,7 +194,8 @@ class MenuPanel::RowLine final : public Line {
         setAccessibilityLabel(item_.title);
         setAccessibilityValue(item_.detail);
         circle_->setHidden(!hasCircle());
-        circle_->setBackgroundColor(item_.isOn ? Color::systemBlue() : white(0.16));
+        circle_->setBackgroundColor(item_.isOn ? Color::systemBlue() : Color::secondarySystemFill());
+        circle_->setTintColor(item_.isOn ? Color::white() : Color::label());
         if (item_.strength) {
             if (!wifi_) {
                 wifi_ = WiFiIcon::create(circleSymbol);
@@ -207,7 +206,7 @@ class MenuPanel::RowLine final : public Line {
             if (!symbol_) {
                 symbol_ = std::make_shared<ImageView>();
                 symbol_->setContentGravity(lightmorph::ContentGravity::Center);
-                symbol_->setTintColor(Color::white());
+
                 circle_->addSubview(symbol_);
             }
             symbolName_ = item_.symbol;
@@ -218,7 +217,7 @@ class MenuPanel::RowLine final : public Line {
         const bool waits = item_.mark == MenuItem::Mark::Progress;
         if (waits && !progress_) {
             progress_ = std::make_shared<ActivityIndicatorView>();
-            progress_->setColor(white(0.8));
+            progress_->setColor(Color::secondaryLabel());
             progress_->setUserInteractionEnabled(false);
             addSubview(progress_);
         }
@@ -227,7 +226,7 @@ class MenuPanel::RowLine final : public Line {
         }
         const bool checks = item_.mark == MenuItem::Mark::Check;
         mark_->setHidden(!checks && item_.mark != MenuItem::Mark::Lock);
-        mark_->setTintColor(white(checks ? 1 : 0.5));
+        mark_->setTintColor(checks ? Color::label() : Color::tertiaryLabel());
         mark_->setImage(
             Image::systemNamed(
                 checks ? "checkmark" : "lock.fill",
@@ -241,10 +240,10 @@ class MenuPanel::RowLine final : public Line {
 
     void stateDidChange() override {
         Line::stateDidChange();
-        setAlpha(isEnabled() ? 1 : 0.4);
+        setAlpha(isEnabled() ? 1 : disabledAlpha);
         setBackgroundColor(
-            isHighlighted()           ? white(0.2)
-            : hovered_ && isEnabled() ? white(0.1)
+            isHighlighted()           ? Color::secondarySystemFill()
+            : hovered_ && isEnabled() ? Color::tertiarySystemFill()
                                       : Color::clear()
         );
     }
@@ -277,8 +276,8 @@ class MenuPanel::RowLine final : public Line {
         }
         const double width = end - 4 - left;
         const bool isAlone = item_.detail.empty();
-        title_->setFrame({left, isAlone ? 0.0 : 3.0, width, isAlone ? size.height : 17.0});
-        detail_->setFrame({left, 19, width, 14});
+        title_->setFrame({left, isAlone ? 0.0 : 3.0, width, isAlone ? size.height : 19.0});
+        detail_->setFrame({left, 21, width, 15});
     }
 
     private:
@@ -302,7 +301,7 @@ class MenuPanel::RowLine final : public Line {
     bool hovered_ = false;
 };
 
-class MenuPanel::PasswordLine final : public Line {
+class MenuController::PasswordLine final : public Line {
     public:
     double height() const override {
         return fieldHeight + 8;
@@ -312,7 +311,7 @@ class MenuPanel::PasswordLine final : public Line {
         field_ = std::make_shared<TextField>();
         field_->setSecureTextEntry(true);
         field_->setFont(Font::systemFont(textSize));
-        field_->setBackgroundColor(white(0.12));
+        field_->setBackgroundColor(Color::tertiarySystemFill());
         field_->layer()->setCornerRadius(8);
         field_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
         const auto space = std::make_shared<View>();
@@ -352,32 +351,31 @@ class MenuPanel::PasswordLine final : public Line {
     std::shared_ptr<TextField> field_;
 };
 
-std::shared_ptr<MenuPanel> MenuPanel::create() {
-    const auto panel = std::make_shared<MenuPanel>();
-    panel->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
-    panel->surface_ = std::make_shared<View>();
-    panel->surface_->setClipsToBounds(true);
-    panel->surface_->layer()->setCornerRadius(cornerRadius);
-    panel->surface_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    // Darker than the island all the way, since there is text down to its bottom.
-    panel->background_ = GradientView::create(
-        Gradient::linear(
-            {{Color::black().withAlphaComponent(0.92), 0}, {Color::black().withAlphaComponent(0.66), 1}}
-        )
-    );
-    panel->scroll_ = std::make_shared<ScrollView>();
-    panel->scroll_->setShowsHorizontalScrollIndicator(false);
-    panel->scroll_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
-    panel->rim_ = makeRim(cornerRadius);
-    panel->surface_->addSubview(panel->background_);
-    panel->surface_->addSubview(panel->scroll_);
-    panel->surface_->addSubview(panel->rim_);
-    panel->addSubview(panel->surface_);
-    panel->install();
-    return panel;
+void MenuController::viewDidLoad() {
+    ViewController::viewDidLoad();
+    scroll_ = std::make_shared<ScrollView>();
+    scroll_->setShowsHorizontalScrollIndicator(false);
+    scroll_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
+    view()->addSubview(scroll_);
+    // shortcut: the glass of a transparent window cannot see the desktop, so this covers it; take it away
+    // once the compositor tells what is behind.
+    view()->setBackgroundColor(Color::secondarySystemBackground());
 }
 
-std::shared_ptr<MenuPanel::Line> MenuPanel::make(MenuItem::Kind kind) {
+void MenuController::viewDidLayoutSubviews() {
+    ViewController::viewDidLayoutSubviews();
+    // The arrow is in the safe area.
+    const auto safe = view()->safeAreaInsets();
+    const auto size = view()->bounds().size;
+    scroll_->setFrame(
+        {safe.left,
+         safe.top,
+         std::max(0.0, size.width - safe.left - safe.right),
+         std::max(0.0, size.height - safe.top - safe.bottom)}
+    );
+}
+
+std::shared_ptr<MenuController::Line> MenuController::make(MenuItem::Kind kind) {
     std::shared_ptr<Line> line;
     switch (kind) {
         case MenuItem::Kind::Row:
@@ -394,27 +392,19 @@ std::shared_ptr<MenuPanel::Line> MenuPanel::make(MenuItem::Kind kind) {
     return line;
 }
 
-std::shared_ptr<View> MenuPanel::line(const std::string &id) const {
+std::shared_ptr<View> MenuController::line(const std::string &id) const {
     const auto found = std::ranges::find(lines_, id, [](const auto &line) { return line->item().id; });
     return found != lines_.end() ? *found : nullptr;
 }
 
-void MenuPanel::setPlace(lightmorph::Point corner, double room) {
-    corner_ = corner;
-    room_ = room;
-    place();
-}
-
-void MenuPanel::setItems(std::vector<MenuItem> items) {
+void MenuController::setItems(std::vector<MenuItem> items) {
+    const auto root = view();
     const auto before = std::exchange(lines_, {});
-    const auto position = [](const std::vector<std::shared_ptr<Line>> &lines) {
-        double y = margin;
-        for (const auto &line : lines) {
-            y += line->height();
-        }
-        return y;
+    const auto place = [](View &line, double y, double height) {
+        line.setFrame({margin, y, width - 2 * margin, height});
     };
     std::vector<std::shared_ptr<Line>> added;
+    double end = margin;
     for (const MenuItem &item : items) {
         const auto known = std::ranges::find_if(before, [&](const auto &line) {
             return line->item().id == item.id && line->item().kind == item.kind;
@@ -422,11 +412,13 @@ void MenuPanel::setItems(std::vector<MenuItem> items) {
         const auto line = known != before.end() ? *known : make(item.kind);
         line->setItem(item);
         if (known == before.end()) {
-            line->setFrame({margin, position(lines_), width - 2 * margin, line->height()});
+            place(*line, end, line->height());
             line->setAlpha(0);
+            scroll_->addSubview(line);
             added.push_back(line);
         }
         lines_.push_back(line);
+        end += line->height();
     }
     items_ = std::move(items);
     for (const auto &line : before) {
@@ -434,42 +426,23 @@ void MenuPanel::setItems(std::vector<MenuItem> items) {
             line->removeFromSuperview();
         }
     }
-    for (const auto &line : added) {
-        scroll_->addSubview(line);
-    }
     const auto change = [&] {
         double y = margin;
         for (const auto &line : lines_) {
-            line->setFrame({margin, y, width - 2 * margin, line->height()});
+            place(*line, y, line->height());
             y += line->height();
         }
-        contentHeight_ = y + margin;
         for (const auto &line : added) {
-            line->setAlpha(line->isEnabled() ? 1 : 0.4);
+            line->setAlpha(line->isEnabled() ? 1 : disabledAlpha);
         }
-        place();
     };
-    if (isRevealed() && !traitCollection().accessibilityReduceMotion) {
-        View::animate(
-            0.25, 0, AnimationOptions(AnimationCurve::EaseInOut, 1, false, false, false, true), change
-        );
+    if (root->window() && !root->traitCollection().accessibilityReduceMotion) {
+        View::animateSpring(resizeDuration, resizeBounce, 0, 0, {}, change);
     } else {
         change();
     }
-}
-
-void MenuPanel::place() {
-    scroll_->setContentSize({width, contentHeight_});
-    const double height = std::min(contentHeight_, room_);
-    setFrame({corner_.x - width, corner_.y, width, height});
-}
-
-void MenuPanel::layoutSubviews() {
-    RevealView::layoutSubviews();
-    surface_->setFrame(bounds());
-    background_->setFrame(bounds());
-    scroll_->setFrame(bounds());
-    rim_->setFrame(bounds());
+    scroll_->setContentSize({width, end + margin});
+    setPreferredContentSize({width, end + margin});
 }
 
 } // namespace dewmorph

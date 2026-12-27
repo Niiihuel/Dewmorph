@@ -5,17 +5,15 @@
 
 #pragma once
 
-#include "Island/RevealView.h"
+#include "Morphglass/Controllers/ViewController.h"
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace morphglass {
-class GradientView;
 class ScrollView;
-class ShapeView;
-} // namespace morphglass
+}
 
 namespace dewmorph {
 
@@ -51,16 +49,9 @@ struct MenuItem {
     std::function<void(const std::string &)> enter{};
 };
 
-// What an icon of the header opens: a menu of the island's material, with rows of its own size.
-class MenuPanel final : public RevealView {
+// What an icon of the header opens, in a popover: its measures are those of the kit's list of outputs.
+class MenuController final : public morphglass::ViewController {
     public:
-    static constexpr double width = 280;
-
-    static std::shared_ptr<MenuPanel> create();
-
-    // From its top right corner, and not taller than `room`.
-    void setPlace(lightmorph::Point corner, double room);
-
     // The lines that were there and still are stay as they are, but for what changed in them.
     void setItems(std::vector<MenuItem> items);
 
@@ -72,7 +63,9 @@ class MenuPanel final : public RevealView {
     std::shared_ptr<morphglass::View> line(const std::string &id) const;
 
     protected:
-    void layoutSubviews() override;
+    void viewDidLoad() override;
+
+    void viewDidLayoutSubviews() override;
 
     private:
     class Line;
@@ -82,17 +75,9 @@ class MenuPanel final : public RevealView {
 
     static std::shared_ptr<Line> make(MenuItem::Kind kind);
 
-    void place();
-
     std::vector<MenuItem> items_;
     std::vector<std::shared_ptr<Line>> lines_;
-    lightmorph::Point corner_;
-    double room_ = 0;
-    double contentHeight_ = 0;
-    std::shared_ptr<morphglass::View> surface_;
-    std::shared_ptr<morphglass::GradientView> background_;
     std::shared_ptr<morphglass::ScrollView> scroll_;
-    std::shared_ptr<morphglass::ShapeView> rim_;
 };
 
 } // namespace dewmorph

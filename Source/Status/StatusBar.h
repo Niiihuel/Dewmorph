@@ -5,22 +5,17 @@
 
 #pragma once
 
+#include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Status/StatusMenus.h"
-
-namespace morphglass {
-class HoverGestureRecognizer;
-class LongPressGestureRecognizer;
-} // namespace morphglass
 
 namespace dewmorph {
 
 class BatteryIcon;
 class WiFiIcon;
 
-// The icons at the right of the header, and the menu that one of them has open. It lies over all of the
-// panel, and what is not of it goes through while no menu is open; then a press elsewhere closes it, as on a
-// Mac.
-class StatusBar final : public morphglass::View {
+// The icons at the right of the header, each of which opens its menu in a popover. What is not an icon goes
+// through.
+class StatusBar final : public morphglass::View, public morphglass::PopoverPresentationController::Delegate {
     public:
     enum class Menu : uint8_t { Bluetooth, Battery, WiFi };
 
@@ -32,7 +27,9 @@ class StatusBar final : public morphglass::View {
         std::function<void(bool)> grow;
     };
 
-    static std::shared_ptr<StatusBar> create(double barHeight, StatusActions actions, Room room);
+    // The menus are presented by the controller.
+    static std::shared_ptr<StatusBar>
+    create(StatusActions actions, Room room, const std::shared_ptr<morphglass::ViewController> &presenter);
 
     void setBattery(BatteryState state);
 
@@ -40,18 +37,17 @@ class StatusBar final : public morphglass::View {
 
     void setBluetooth(BluetoothState state);
 
-    // The menu that is open, or null.
-    const std::shared_ptr<MenuPanel> &menu() const {
+    // What there is on the screen, which may be on its way out, or null.
+    const std::shared_ptr<MenuController> &menu() const {
         return menu_;
     }
 
+    // The one that is asked for.
     std::optional<Menu> openMenu() const {
-        return open_;
+        return wanted_;
     }
 
-    void open(Menu menu);
-
-    void close();
+    void open(std::optional<Menu> menu);
 
     std::shared_ptr<morphglass::View> icon(Menu menu) const;
 
@@ -69,20 +65,24 @@ class StatusBar final : public morphglass::View {
 
     void setItem(Menu menu, bool isPresent, std::string value);
 
-    void press(morphglass::LongPressGestureRecognizer &recognizer);
-
-    // After a change of what they show.
+    // After a change of what it shows.
     void update();
 
-    void hideMenu();
+    // Shows what is asked for. A popover cannot be stopped while it opens or closes, so this is called again
+    // when it has.
+    void follow();
 
-    void placeMenu();
+    // A press elsewhere, or Escape.
+    bool popoverPresentationControllerShouldDismiss(morphglass::PopoverPresentationController &) override {
+        open({});
+        return false;
+    }
 
     std::vector<MenuItem> itemsOf(Menu menu);
 
-    double barHeight_ = 0;
     StatusActions actions_;
     Room room_;
+    std::weak_ptr<morphglass::ViewController> presenter_;
     BatteryState battery_;
     NetworkState network_;
     BluetoothState bluetooth_;
@@ -91,8 +91,9 @@ class StatusBar final : public morphglass::View {
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
     std::shared_ptr<morphglass::View> bluetoothIcon_;
-    std::optional<Menu> open_;
-    std::shared_ptr<MenuPanel> menu_;
+    std::optional<Menu> wanted_;
+    std::optional<Menu> shown_;
+    std::shared_ptr<MenuController> menu_;
     std::string askingFor_;
 };
 

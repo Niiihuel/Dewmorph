@@ -11,22 +11,16 @@ void BarController::viewDidLoad() {
     ViewController::viewDidLoad();
     island_ = IslandView::create([this] { layoutIsland(); }, setVolume_, media_);
     view()->addSubview(island_);
-    status_ = StatusBar::create(height, statusActions_, room_);
+    status_ = StatusBar::create(
+        statusActions_, room_, std::static_pointer_cast<ViewController>(shared_from_this())
+    );
     view()->addSubview(status_);
 }
 
 void BarController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     layoutIsland();
-    status_->setFrame(view()->bounds());
-}
-
-bool BarController::handleKeyEvent(const morphglass::KeyEvent &event) {
-    if (event.pressed && event.key == morphglass::Key::Escape && status_->menu()) {
-        status_->close();
-        return true;
-    }
-    return ViewController::handleKeyEvent(event);
+    status_->setFrame({0, 0, view()->bounds().size.width, height});
 }
 
 void BarController::layoutIsland() {

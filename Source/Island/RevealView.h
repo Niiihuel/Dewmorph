@@ -23,8 +23,7 @@ class RevealView : public morphglass::View {
         return revealed_;
     }
 
-    // `completion` is for when nothing of it is seen any more.
-    void setRevealed(bool revealed, double delay = 0, std::function<void()> completion = {});
+    void setRevealed(bool revealed, double delay = 0);
 
     protected:
     // For the ones made of it, once they have an owner.

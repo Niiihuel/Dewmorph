@@ -13,7 +13,7 @@ class ImageView;
 
 namespace dewmorph {
 
-// The arcs of Wi-Fi, of which the ones that the signal does not reach are dim.
+// The arcs of Wi-Fi in the tint of where it is, of which the ones that the signal does not reach are dim.
 class WiFiIcon final : public morphglass::View {
     public:
     static std::shared_ptr<WiFiIcon> create(double pointSize);

@@ -5,7 +5,6 @@
 
 #include "Status/StatusBar.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
-#include "Morphglass/Gestures/LongPressGestureRecognizer/LongPressGestureRecognizer.h"
 #include "Morphglass/Views/Control/Control.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Status/StatusIcons.h"
@@ -22,8 +21,6 @@ constexpr double bluetoothSize = 14;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
 constexpr double trailing = 8;
-constexpr double menuGap = 4;
-constexpr double menuMargin = 8;
 
 } // namespace
 
@@ -75,11 +72,12 @@ class StatusBar::Item final : public Control {
     }
 };
 
-std::shared_ptr<StatusBar> StatusBar::create(double barHeight, StatusActions actions, Room room) {
+std::shared_ptr<StatusBar>
+StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewController> &presenter) {
     std::shared_ptr<StatusBar> bar(new StatusBar());
-    bar->barHeight_ = barHeight;
     bar->actions_ = std::move(actions);
     bar->room_ = std::move(room);
+    bar->presenter_ = presenter;
     // shortcut: white over any wallpaper, as the island; choose by what is behind when the shell draws the
     // wallpaper too.
     const auto bluetooth = std::make_shared<ImageView>();
@@ -88,19 +86,13 @@ std::shared_ptr<StatusBar> StatusBar::create(double barHeight, StatusActions act
             "bluetooth", ImageSymbolConfiguration::withPointSize(bluetoothSize, ImageSymbolWeight::Semibold)
         )
     );
-    bluetooth->setTintColor(Color::white());
+    bar->setTintColor(Color::white());
     bar->bluetoothIcon_ = bluetooth;
     bar->batteryIcon_ = BatteryIcon::create();
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
     bar->addItem(Menu::Bluetooth, "Bluetooth", bar->bluetoothIcon_);
     bar->addItem(Menu::Battery, "Battery", bar->batteryIcon_);
     bar->addItem(Menu::WiFi, "Wi-Fi", bar->wifiIcon_);
-
-    const auto press = std::make_shared<LongPressGestureRecognizer>(0.0);
-    press->setCancelsTouchesInView(false);
-    press->setSimultaneousRecognition([](const auto &) { return true; });
-    press->addTarget(bar, &StatusBar::press);
-    bar->addGestureRecognizer(press);
     return bar;
 }
 
@@ -110,13 +102,14 @@ void StatusBar::addItem(Menu menu, const char *name, std::shared_ptr<View> icon)
     item->setHidden(true);
     item->setAccessibilityLabel(name);
     item->hovered = [this, menu] {
-        if (open_ && *open_ != menu) {
+        if (wanted_ && *wanted_ != menu) {
             open(menu);
         }
     };
     // With the press, as a Mac does.
     item->addAction(
-        [this, menu](const auto &) { open_ == menu ? close() : open(menu); }, ControlEvent::TouchDown
+        [this, menu](const auto &) { open(wanted_ == menu ? std::nullopt : std::optional(menu)); },
+        ControlEvent::TouchDown
     );
     addSubview(item);
     icons_.push_back(item);
@@ -129,9 +122,10 @@ void StatusBar::setItem(Menu menu, bool isPresent, std::string value) {
         item->setHidden(!isPresent);
         setNeedsLayout();
     }
-    if (!isPresent && open_ == menu) {
-        close();
-    } else if (open_ == menu) {
+    if (!isPresent && wanted_ == menu) {
+        open({});
+    }
+    if (shown_ == menu) {
         update();
     }
 }
@@ -173,69 +167,68 @@ std::vector<MenuItem> StatusBar::itemsOf(Menu menu) {
 }
 
 void StatusBar::update() {
-    if (open_) {
-        menu_->setItems(itemsOf(*open_));
+    if (menu_) {
+        menu_->setItems(itemsOf(*shown_));
     }
 }
 
-void StatusBar::open(Menu menu) {
-    if (open_ == menu) {
+void StatusBar::open(std::optional<Menu> menu) {
+    if (wanted_ == menu) {
         return;
     }
-    if (menu_) {
-        hideMenu();
-    } else {
-        room_.capture(true);
+    if (wanted_.has_value() != menu.has_value()) {
+        room_.capture(menu.has_value());
+    }
+    if (menu) {
         room_.grow(true);
     }
-    open_ = menu;
-    askingFor_.clear();
+    wanted_ = menu;
     for (const auto &item : icons_) {
         item->setSelected(item->menu == menu);
     }
-    menu_ = MenuPanel::create();
-    placeMenu();
-    update();
-    addSubview(menu_);
-    menu_->setRevealed(true);
-    if (menu == Menu::WiFi && network_.isOn) {
-        actions_.scan();
-    }
+    follow();
 }
 
-void StatusBar::close() {
-    if (!menu_) {
+void StatusBar::follow() {
+    const auto presenter = presenter_.lock();
+    if (!presenter) {
         return;
     }
-    hideMenu();
-    open_.reset();
-    for (const auto &item : icons_) {
-        item->setSelected(false);
-    }
-    room_.capture(false);
-}
-
-void StatusBar::hideMenu() {
-    const auto menu = std::exchange(menu_, nullptr);
-    menu->setUserInteractionEnabled(false);
-    menu->setRevealed(false, 0, [weak = weak_from_this(), menu = std::weak_ptr(menu)] {
-        if (const auto hidden = menu.lock()) {
-            hidden->removeFromSuperview();
+    const auto self = [weak = weak_from_this()] { return std::static_pointer_cast<StatusBar>(weak.lock()); };
+    if (menu_) {
+        if (shown_ != wanted_) {
+            // Another one takes its place at once.
+            menu_->dismiss(!wanted_, [self](bool completed) {
+                if (const auto bar = self(); bar && completed) {
+                    bar->menu_.reset();
+                    bar->shown_.reset();
+                    bar->follow();
+                }
+            });
         }
-        const auto self = std::static_pointer_cast<StatusBar>(weak.lock());
-        if (self && !self->menu_) {
-            self->room_.grow(false);
+        return;
+    }
+    if (!wanted_) {
+        room_.grow(false);
+        return;
+    }
+    shown_ = wanted_;
+    askingFor_.clear();
+    menu_ = std::make_shared<MenuController>();
+    update();
+    menu_->setModalPresentationStyle(PresentationStyle::Popover);
+    const auto popover = menu_->popoverPresentationController();
+    popover->setSourceView(icon(*shown_));
+    popover->setPermittedArrowDirections(PopoverArrowDirection::Up);
+    popover->setAdaptsToSheet(false);
+    popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
+    presenter->present(menu_, true, [self](bool) {
+        if (const auto bar = self()) {
+            bar->follow();
         }
     });
-}
-
-void StatusBar::press(LongPressGestureRecognizer &recognizer) {
-    if (recognizer.state() != GestureState::Began || !menu_) {
-        return;
-    }
-    const auto point = recognizer.locationInView(shared_from_this()).value_or(lightmorph::Point{});
-    if (hitTest(point).get() == this) {
-        close();
+    if (shown_ == Menu::WiFi && network_.isOn) {
+        actions_.scan();
     }
 }
 
@@ -245,20 +238,7 @@ std::shared_ptr<View> StatusBar::icon(Menu menu) const {
 
 std::shared_ptr<View> StatusBar::hitTest(lightmorph::Point point) {
     const auto hit = View::hitTest(point);
-    return hit.get() == this && !menu_ ? nullptr : hit;
-}
-
-void StatusBar::placeMenu() {
-    if (!menu_) {
-        return;
-    }
-    const auto size = bounds().size;
-    // Under its icon, and within the screen.
-    const auto frame = icon(*open_)->frame();
-    const double middle = frame.origin.x + frame.size.width / 2;
-    const double right = std::min(size.width - menuMargin, middle + MenuPanel::width / 2);
-    const double top = barHeight_ + menuGap;
-    menu_->setPlace({right, top}, std::max(0.0, size.height - top - menuMargin));
+    return hit.get() == this ? nullptr : hit;
 }
 
 void StatusBar::layoutSubviews() {
@@ -268,10 +248,9 @@ void StatusBar::layoutSubviews() {
         if (!(*item)->isHidden()) {
             const double width = (*item)->width();
             x -= width;
-            (*item)->setFrame({x, (barHeight_ - itemHeight) / 2, width, itemHeight});
+            (*item)->setFrame({x, (bounds().size.height - itemHeight) / 2, width, itemHeight});
         }
     }
-    placeMenu();
 }
 
 } // namespace dewmorph

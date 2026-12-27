@@ -7,7 +7,7 @@
 
 #include "Battery/BatteryService.h"
 #include "Bluetooth/BluetoothService.h"
-#include "Menus/MenuPanel.h"
+#include "Menus/MenuController.h"
 #include "Network/NetworkService.h"
 
 namespace dewmorph {

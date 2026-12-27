@@ -4,7 +4,7 @@
 //
 
 #include "Bar/BarController.h"
-#include "Menus/MenuPanel.h"
+#include "Menus/MenuController.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Status/StatusIcons.h"
@@ -32,7 +32,8 @@ struct Desktop {
     std::shared_ptr<BarController> bar;
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
 
-    explicit Desktop(double width = 1512) : scene({width, BarController::panelHeight}) {
+    explicit Desktop(double width = 1512, double height = BarController::panelHeight)
+        : scene({width, height}) {
         bar = std::make_shared<BarController>(
             [this](const auto &nodes, double volume) {
                 changedNodes = nodes;
@@ -111,16 +112,19 @@ struct Desktop {
         require(
             captures == menu.has_value() && isTall == menu.has_value(), "The panel is left behind " + when
         );
-        const auto panels = morphglass::testing::all<MenuPanel>(bar->view());
-        require(panels.size() == (menu ? 1 : 0), "A menu stays " + when);
+        require((status().menu() != nullptr) == menu.has_value(), "A menu stays " + when);
         if (menu) {
-            const auto frame = status().menu()->frame();
+            const auto shown = status().menu()->view();
+            const auto origin = *shown->convertPointToView({}, bar->view());
+            const auto frame = shown->bounds().size;
             const auto size = bar->view()->bounds().size;
             require(
-                frame.origin.x >= 0 && frame.origin.x + frame.size.width <= size.width - 8 + 0.01 &&
-                    frame.origin.y >= BarController::height &&
-                    frame.origin.y + frame.size.height <= size.height,
-                "The menu is out of the screen " + when
+                origin.x >= 8 && origin.x + frame.width <= size.width - 8 &&
+                    origin.y >= BarController::height && origin.y + frame.height <= size.height &&
+                    frame.width == 280,
+                "The menu is out of its place " + when + ": " + std::to_string(origin.x) + ", " +
+                    std::to_string(origin.y) + ", " + std::to_string(frame.width) + " x " +
+                    std::to_string(frame.height)
             );
         }
     }
@@ -463,7 +467,7 @@ void icons() {
     require(desktop.asked == "disconnect /1", "The device stays: " + desktop.asked);
     desktop.tap(status.menu()->line("device /2"));
     require(desktop.asked == "connect /2", "The device does not come: " + desktop.asked);
-    desktop.tap(morphglass::testing::all<morphglass::Switch>(status.menu()).front());
+    desktop.tap(morphglass::testing::all<morphglass::Switch>(status.menu()->view()).front());
     require(desktop.asked == "bluetooth off", "It does not turn off: " + desktop.asked);
     bluetooth.isOn = false;
     bluetooth.devices.clear();
@@ -473,6 +477,23 @@ void icons() {
     desktop.requireMenu({}, "after its icon is pressed again");
     desktop.hover(desktop.scene.centerOf(status.icon(Menu::Battery)));
     desktop.requireMenu({}, "with the pointer over an icon");
+
+    // A popover opens to its end, and then the last one that was asked for is there.
+    desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::Battery)));
+    desktop.scene.advance(0.1);
+    for (const auto menu : {Menu::Bluetooth, Menu::WiFi}) {
+        desktop.scene.scene->dispatchHover(
+            {desktop.scene.centerOf(status.icon(menu)), false, 0, desktop.scene.time}
+        );
+        desktop.scene.advance(0.05);
+    }
+    desktop.scene.advance(1.2);
+    desktop.requireMenu(Menu::WiFi, "after the pointer crosses the icons");
+    require(status.menu()->items().front().title == "Wi-Fi", "It has another menu");
+    desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::WiFi)));
+    desktop.scene.advance(0.1);
+    desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::WiFi)));
+    desktop.scene.advance(1.2);
 
     // What is pressed elsewhere only closes it.
     desktop.tap(status.icon(Menu::Battery));
@@ -491,7 +512,8 @@ void icons() {
 }
 
 void networks() {
-    Desktop desktop;
+    // As tall as the panel is for a menu.
+    Desktop desktop(1512, 900);
     StatusBar &status = desktop.status();
     NetworkState state = wifi();
     status.setNetwork(state);
@@ -515,7 +537,7 @@ void networks() {
     desktop.asked.clear();
     desktop.tap(line("network secret"));
     require(desktop.asked.empty() && line("password secret"), "It does not ask for the password");
-    const auto field = morphglass::testing::all<morphglass::TextField>(status.menu()).front();
+    const auto field = morphglass::testing::all<morphglass::TextField>(status.menu()->view()).front();
     require(field->isSecureTextEntry() && field->isFirstResponder(), "The password cannot be written");
     desktop.key(morphglass::Key::Return);
     require(desktop.asked.empty() && line("password secret"), "It joins without a password");
@@ -524,7 +546,7 @@ void networks() {
     status.setNetwork(state);
     desktop.scene.advance(0.5);
     require(
-        morphglass::testing::all<morphglass::TextField>(status.menu()).front() == field &&
+        morphglass::testing::all<morphglass::TextField>(status.menu()->view()).front() == field &&
             field->text() == "12345678" && field->isFirstResponder(),
         "The password is lost when the networks change"
     );

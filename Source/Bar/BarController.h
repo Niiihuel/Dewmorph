@@ -35,9 +35,6 @@ class BarController final : public morphglass::ViewController {
 
     void viewDidLayoutSubviews() override;
 
-    // Escape closes the menu that is open.
-    bool handleKeyEvent(const morphglass::KeyEvent &event) override;
-
     const std::shared_ptr<IslandView> &island() const {
         return island_;
     }
