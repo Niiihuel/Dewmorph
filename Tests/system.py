@@ -182,7 +182,9 @@ add("/org/freedesktop/UPower/PowerProfiles", **{PROFILES: {
 points = []
 for index, (network, strength, flags) in enumerate([
         ("Casa", 82, 0x100), ("Casa", 40, 0x100), ("Oficina", 58, 0x400), ("Café de la esquina", 71, 0),
-        ("Vecino 5G", 44, 0x500), ("Empresa", 60, 0x200), ("Lejos", 12, 0x100), ("", 90, 0x100)]):
+        ("Vecino 5G", 44, 0x500), ("Empresa", 60, 0x200), ("Lejos", 12, 0x100), ("", 90, 0x100),
+        # As in a building.
+        *((f"Vecino {number}", 30, 0x100) for number in range(int(os.environ.get("NEIGHBORS", 0))))]):
     points.append(f"{NM_PATH}/AccessPoint/{index}")
     add(points[-1], **{f"{NM}.AccessPoint": {
         "Ssid": V("ay", network.encode()), "Strength": V("y", strength), "Flags": V("u", 1 if flags else 0),

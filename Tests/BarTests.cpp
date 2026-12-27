@@ -573,10 +573,33 @@ void networks() {
     status.setNetwork(state);
     desktop.scene.advance(0.5);
     desktop.requireMenu(StatusBar::Menu::WiFi, "with many networks");
+    const auto scroll = morphglass::testing::all<morphglass::ScrollView>(status.menu()->view()).front();
+    const auto content = scroll->subviews().front();
+    const double beyond = scroll->contentSize().height - scroll->bounds().size.height;
+    require(beyond > 100 && content->mask(), "What is cut does not fade");
+
+    // The password that is asked for is seen, also in the last line.
+    const std::string last = status.menu()->items().back().title;
+    scroll->setContentOffset({0, beyond});
+    state.networks.back().isSecured = true;
+    const std::string secured = state.networks.back().name;
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    const auto isSeen = [&](const std::string &id) {
+        const auto view = line(id);
+        const double y = view->convertPointToView({}, scroll)->y - scroll->contentOffset().y;
+        return y >= 0 && y + view->bounds().size.height <= scroll->bounds().size.height;
+    };
+    require(last == secured && isSeen("network " + secured), "The last network is not at the end");
+    desktop.tap(line("network " + secured));
+    desktop.scene.advance(0.8);
+    require(isSeen("password " + secured), "The password is out of sight");
+    desktop.tap(line("network " + secured));
     state.isOn = false;
     status.setNetwork(state);
     desktop.scene.advance(0.5);
     require(status.menu()->items().size() == 1, "There are networks while it is off");
+    require(!content->mask(), "It fades what is whole");
 }
 
 } // namespace

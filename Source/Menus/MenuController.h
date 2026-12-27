@@ -6,13 +6,14 @@
 #pragma once
 
 #include "Morphglass/Controllers/ViewController.h"
+#include "Morphglass/Views/ScrollView/ScrollView.h"
 #include <functional>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace morphglass {
-class ScrollView;
+class GradientView;
 }
 
 namespace dewmorph {
@@ -50,7 +51,7 @@ struct MenuItem {
 };
 
 // What an icon of the header opens, in a popover: its measures are those of the kit's list of outputs.
-class MenuController final : public morphglass::ViewController {
+class MenuController final : public morphglass::ViewController, public morphglass::ScrollViewDelegate {
     public:
     // The lines that were there and still are stay as they are, but for what changed in them.
     void setItems(std::vector<MenuItem> items);
@@ -67,6 +68,8 @@ class MenuController final : public morphglass::ViewController {
 
     void viewDidLayoutSubviews() override;
 
+    void viewDidAppear(bool animated) override;
+
     private:
     class Line;
     class TextLine;
@@ -75,9 +78,19 @@ class MenuController final : public morphglass::ViewController {
 
     static std::shared_ptr<Line> make(MenuItem::Kind kind);
 
+    void scrollViewDidScroll(morphglass::ScrollView &) override {
+        fadeEdges();
+    }
+
+    // The lines go out softly at the edge that has more of them beyond.
+    void fadeEdges();
+
     std::vector<MenuItem> items_;
     std::vector<std::shared_ptr<Line>> lines_;
     std::shared_ptr<morphglass::ScrollView> scroll_;
+    // Has the lines, and not the scroll indicator, for the mask.
+    std::shared_ptr<morphglass::View> content_;
+    std::shared_ptr<morphglass::GradientView> fade_;
 };
 
 } // namespace dewmorph

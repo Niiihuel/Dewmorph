@@ -6,9 +6,9 @@
 #include "Menus/MenuController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
+#include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
-#include "Morphglass/Views/ScrollView/ScrollView.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Status/StatusIcons.h"
@@ -34,6 +34,9 @@ constexpr double markSymbol = 12;
 constexpr double switchScale = 0.76;
 constexpr double fieldHeight = 30;
 constexpr float disabledAlpha = 0.4F;
+// What the kit gives the edges of its lists: how far they fade, and a context menu's room for the corners.
+constexpr double edgeFade = 44;
+constexpr double indicatorInset = 24;
 // A popover's, when its size changes.
 constexpr double resizeDuration = 0.4;
 constexpr double resizeBounce = 0.15;
@@ -356,6 +359,10 @@ void MenuController::viewDidLoad() {
     scroll_ = std::make_shared<ScrollView>();
     scroll_->setShowsHorizontalScrollIndicator(false);
     scroll_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
+    scroll_->setScrollIndicatorInsets({indicatorInset, 0, indicatorInset, 0});
+    scroll_->setDelegate(std::static_pointer_cast<MenuController>(shared_from_this()));
+    content_ = std::make_shared<View>();
+    scroll_->addSubview(content_);
     view()->addSubview(scroll_);
     // shortcut: the glass of a transparent window cannot see the desktop, so this covers it; take it away
     // once the compositor tells what is behind.
@@ -373,6 +380,35 @@ void MenuController::viewDidLayoutSubviews() {
          std::max(0.0, size.width - safe.left - safe.right),
          std::max(0.0, size.height - safe.top - safe.bottom)}
     );
+    fadeEdges();
+}
+
+void MenuController::viewDidAppear(bool animated) {
+    ViewController::viewDidAppear(animated);
+    scroll_->flashScrollIndicators();
+}
+
+void MenuController::fadeEdges() {
+    const double height = scroll_->bounds().size.height;
+    const double above = scroll_->contentOffset().y;
+    const double below = scroll_->contentSize().height - height - above;
+    if (height < 2 * edgeFade || std::max(above, below) < 0.5) {
+        content_->setMask(nullptr);
+        return;
+    }
+    // At an end only the margin beside the line fades.
+    const double top = std::clamp(margin + above, margin, edgeFade) / height;
+    const double bottom = std::clamp(margin + below, margin, edgeFade) / height;
+    auto gradient = Gradient::linear(
+        {{Color::clear(), 0}, {Color::black(), top}, {Color::black(), 1 - bottom}, {Color::clear(), 1}}
+    );
+    if (fade_) {
+        fade_->setGradient(std::move(gradient));
+    } else {
+        fade_ = GradientView::create(std::move(gradient));
+    }
+    fade_->setFrame({0, above, width, height});
+    content_->setMask(fade_);
 }
 
 std::shared_ptr<MenuController::Line> MenuController::make(MenuItem::Kind kind) {
@@ -414,7 +450,7 @@ void MenuController::setItems(std::vector<MenuItem> items) {
         if (known == before.end()) {
             place(*line, end, line->height());
             line->setAlpha(0);
-            scroll_->addSubview(line);
+            content_->addSubview(line);
             added.push_back(line);
         }
         lines_.push_back(line);
@@ -441,7 +477,17 @@ void MenuController::setItems(std::vector<MenuItem> items) {
     } else {
         change();
     }
+    content_->setFrame({0, 0, width, end + margin});
     scroll_->setContentSize({width, end + margin});
+    // The field took the keyboard before there was room to scroll to it.
+    for (const auto &line : added) {
+        if (line->item().kind == MenuItem::Kind::Password) {
+            auto shown = line->frame();
+            shown.size.height += margin;
+            scroll_->scrollRectToVisible(shown, true);
+        }
+    }
+    fadeEdges();
     setPreferredContentSize({width, end + margin});
 }
 
