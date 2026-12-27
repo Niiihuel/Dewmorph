@@ -221,6 +221,8 @@ void StatusBar::follow() {
     popover->setSourceView(icon(*shown_));
     popover->setPermittedArrowDirections(PopoverArrowDirection::Up);
     popover->setAdaptsToSheet(false);
+    // Nearer to the edge of the screen, for the arrow of the last icon to be clear of the corner.
+    popover->setPopoverLayoutMargins({10, 10, 10, 6});
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
     presenter->present(menu_, true, [self](bool) {
         if (const auto bar = self()) {

@@ -119,7 +119,7 @@ struct Desktop {
             const auto frame = shown->bounds().size;
             const auto size = bar->view()->bounds().size;
             require(
-                origin.x >= 8 && origin.x + frame.width <= size.width - 8 &&
+                origin.x >= 8 && origin.x + frame.width <= size.width - 6 &&
                     origin.y >= BarController::height && origin.y + frame.height <= size.height &&
                     frame.width == 280,
                 "The menu is out of its place " + when + ": " + std::to_string(origin.x) + ", " +
