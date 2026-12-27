@@ -13,8 +13,9 @@
 #include <vector>
 
 namespace morphglass {
+class BlurEffect;
 class GradientView;
-}
+} // namespace morphglass
 
 namespace dewmorph {
 
@@ -53,6 +54,9 @@ struct MenuItem {
 // What an icon of the header opens, in a popover: its measures are those of the kit's list of outputs.
 class MenuController final : public morphglass::ViewController, public morphglass::ScrollViewDelegate {
     public:
+    // Of its popover, which its text and its symbols are made for.
+    static const std::shared_ptr<const morphglass::BlurEffect> &material();
+
     // The lines that were there and still are stay as they are, but for what changed in them.
     void setItems(std::vector<MenuItem> items);
 

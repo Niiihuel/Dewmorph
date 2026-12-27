@@ -7,6 +7,7 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/Control/Control.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Status/StatusIcons.h"
 #include <algorithm>
 #include <cmath>
@@ -221,6 +222,7 @@ void StatusBar::follow() {
     popover->setSourceView(icon(*shown_));
     popover->setPermittedArrowDirections(PopoverArrowDirection::Up);
     popover->setAdaptsToSheet(false);
+    popover->setBackgroundEffect(MenuController::material());
     // Nearer to the edge of the screen, for the arrow of the last icon to be clear of the corner.
     popover->setPopoverLayoutMargins({10, 10, 10, 6});
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));

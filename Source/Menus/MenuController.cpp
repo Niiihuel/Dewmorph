@@ -11,9 +11,11 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Status/StatusIcons.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 
 namespace dewmorph {
 namespace {
@@ -41,10 +43,9 @@ constexpr double indicatorInset = 24;
 constexpr double resizeDuration = 0.4;
 constexpr double resizeBounce = 0.15;
 
-std::shared_ptr<Label> makeLabel(double size, FontWeight weight, Color color) {
+std::shared_ptr<Label> makeLabel(double size, FontWeight weight) {
     const auto label = std::make_shared<Label>();
     label->setFont(Font::systemFont(size, weight));
-    label->setTextColor(color);
     label->setUserInteractionEnabled(false);
     return label;
 }
@@ -71,12 +72,38 @@ class MenuController::Line : public Control {
     protected:
     virtual void update() {}
 
+    // Where text and symbols go to take their color from what is behind the menu's material.
+    const std::shared_ptr<View> &vibrant(VibrancyEffectStyle style) {
+        auto &view = vibrant_[style];
+        if (!view) {
+            view = std::make_shared<VisualEffectView>(VibrancyEffect::effectForBlurEffect(material(), style));
+            view->setUserInteractionEnabled(false);
+            view->setFrame(bounds());
+            addSubview(view);
+        }
+        return view->contentView();
+    }
+
+    void layoutSubviews() override {
+        Control::layoutSubviews();
+        for (const auto &[style, view] : vibrant_) {
+            view->setFrame(bounds());
+        }
+    }
+
     MenuItem item_;
+
+    private:
+    std::map<VibrancyEffectStyle, std::shared_ptr<VisualEffectView>> vibrant_;
 };
 
 // The ones that are not pressed: a title, a header, or the line between two groups.
 class MenuController::TextLine final : public Line {
     public:
+    explicit TextLine(MenuItem::Kind kind) {
+        item_.kind = kind;
+    }
+
     double height() const override {
         switch (item_.kind) {
             case MenuItem::Kind::Title:
@@ -89,27 +116,29 @@ class MenuController::TextLine final : public Line {
     }
 
     void install() override {
-        title_ = makeLabel(textSize, FontWeight::Semibold, Color::label());
-        detail_ = makeLabel(textSize, FontWeight::Regular, Color::secondaryLabel());
+        if (item_.kind == MenuItem::Kind::Line) {
+            line_ = std::make_shared<View>();
+            line_->setBackgroundColor(Color::white());
+            vibrant(VibrancyEffectStyle::Separator)->addSubview(line_);
+            return;
+        }
+        const bool isHeader = item_.kind == MenuItem::Kind::Header;
+        title_ = isHeader ? makeLabel(smallTextSize, FontWeight::Medium)
+                          : makeLabel(textSize, FontWeight::Semibold);
+        vibrant(isHeader ? VibrancyEffectStyle::SecondaryLabel : VibrancyEffectStyle::Label)
+            ->addSubview(title_);
+        detail_ = makeLabel(textSize, FontWeight::Regular);
         detail_->setTextAlignment(TextAlignment::Right);
-        line_ = std::make_shared<View>();
-        line_->setBackgroundColor(Color::separator());
-        addSubview(title_);
-        addSubview(detail_);
-        addSubview(line_);
+        vibrant(VibrancyEffectStyle::SecondaryLabel)->addSubview(detail_);
     }
 
     protected:
     void update() override {
-        const bool isHeader = item_.kind == MenuItem::Kind::Header;
-        title_->setFont(
-            isHeader ? Font::systemFont(smallTextSize, FontWeight::Medium)
-                     : Font::systemFont(textSize, FontWeight::Semibold)
-        );
-        title_->setTextColor(isHeader ? Color::secondaryLabel() : Color::label());
+        if (line_) {
+            return;
+        }
         title_->setText(item_.title);
         detail_->setText(item_.detail);
-        line_->setHidden(item_.kind != MenuItem::Kind::Line);
         if (item_.action && !switch_) {
             switch_ = std::make_shared<Switch>();
             // As a Mac has them.
@@ -136,9 +165,12 @@ class MenuController::TextLine final : public Line {
         Line::layoutSubviews();
         const auto size = bounds().size;
         const double width = size.width - 2 * textInset;
+        if (line_) {
+            line_->setFrame({textInset, size.height / 2, width, 0.5});
+            return;
+        }
         title_->setFrame({textInset, 0, width, size.height});
         detail_->setFrame({textInset, 0, width, size.height});
-        line_->setFrame({textInset, size.height / 2, width, 0.5});
         if (switch_) {
             const auto fitting = switch_->sizeThatFits(size);
             switch_->setBounds({0, 0, fitting.width, fitting.height});
@@ -166,15 +198,14 @@ class MenuController::RowLine final : public Line {
         circle_ = std::make_shared<View>();
         circle_->layer()->setCornerRadius(circleSide / 2);
         circle_->setUserInteractionEnabled(false);
-        title_ = makeLabel(textSize, FontWeight::Regular, Color::label());
-        detail_ = makeLabel(smallTextSize, FontWeight::Regular, Color::secondaryLabel());
+        title_ = makeLabel(textSize, FontWeight::Regular);
+        detail_ = makeLabel(smallTextSize, FontWeight::Regular);
         mark_ = std::make_shared<ImageView>();
         mark_->setContentGravity(lightmorph::ContentGravity::Center);
         mark_->setUserInteractionEnabled(false);
         addSubview(circle_);
-        addSubview(title_);
-        addSubview(detail_);
-        addSubview(mark_);
+        vibrant(VibrancyEffectStyle::Label)->addSubview(title_);
+        vibrant(VibrancyEffectStyle::SecondaryLabel)->addSubview(detail_);
         addAction(
             [this](const auto &) {
                 if (item_.action) {
@@ -220,16 +251,18 @@ class MenuController::RowLine final : public Line {
         const bool waits = item_.mark == MenuItem::Mark::Progress;
         if (waits && !progress_) {
             progress_ = std::make_shared<ActivityIndicatorView>();
-            progress_->setColor(Color::secondaryLabel());
-            progress_->setUserInteractionEnabled(false);
-            addSubview(progress_);
+            progress_->setColor(Color::white());
+            vibrant(VibrancyEffectStyle::SecondaryLabel)->addSubview(progress_);
         }
         if (progress_) {
             waits ? progress_->startAnimating() : progress_->stopAnimating();
         }
         const bool checks = item_.mark == MenuItem::Mark::Check;
         mark_->setHidden(!checks && item_.mark != MenuItem::Mark::Lock);
-        mark_->setTintColor(checks ? Color::label() : Color::tertiaryLabel());
+        if (!mark_->isHidden()) {
+            vibrant(checks ? VibrancyEffectStyle::Label : VibrancyEffectStyle::TertiaryLabel)
+                ->addSubview(mark_);
+        }
         mark_->setImage(
             Image::systemNamed(
                 checks ? "checkmark" : "lock.fill",
@@ -364,9 +397,13 @@ void MenuController::viewDidLoad() {
     content_ = std::make_shared<View>();
     scroll_->addSubview(content_);
     view()->addSubview(scroll_);
-    // shortcut: the glass of a transparent window cannot see the desktop, so this covers it; take it away
-    // once the compositor tells what is behind.
-    view()->setBackgroundColor(Color::secondarySystemBackground());
+}
+
+const std::shared_ptr<const BlurEffect> &MenuController::material() {
+    // The nearest to a Mac's menu, and it can be read before the compositor blurs what is behind.
+    static const std::shared_ptr<const BlurEffect> effect =
+        BlurEffect::effectWithStyle(BlurEffectStyle::SystemThickMaterial);
+    return effect;
 }
 
 void MenuController::viewDidLayoutSubviews() {
@@ -421,7 +458,7 @@ std::shared_ptr<MenuController::Line> MenuController::make(MenuItem::Kind kind) 
             line = std::make_shared<PasswordLine>();
             break;
         default:
-            line = std::make_shared<TextLine>();
+            line = std::make_shared<TextLine>(kind);
             break;
     }
     line->install();
