@@ -5,6 +5,7 @@
 
 #include "Audio/AudioService.h"
 #include "Bar/BarController.h"
+#include "Media/MediaService.h"
 #include "MorphglassSDLHost.h"
 #include "Windows/LayerWindow.h"
 
@@ -16,8 +17,15 @@ int main() {
         return 1;
     }
     std::unique_ptr<dewmorph::AudioService> audio;
+    std::unique_ptr<dewmorph::MediaService> media;
     const auto bar = std::make_shared<BarController>(
         [&audio](const std::vector<uint32_t> &nodes, double volume) { audio->setVolume(nodes, volume); },
+        dewmorph::MediaActions{
+            .setPlaying = [&media](const auto &player, bool playing) { media->setPlaying(player, playing); },
+            .skip = [&media](const auto &player, bool forward) { media->skip(player, forward); },
+            .seek = [&media](const auto &player, double time) { media->seek(player, time); },
+            .setVolume = {}
+        },
         [&panel](lightmorph::Rect island) {
             panel->setInputRect(
                 {static_cast<float>(island.origin.x),
@@ -36,8 +44,12 @@ int main() {
     audio = std::make_unique<dewmorph::AudioService>([&bar](const dewmorph::AudioState &state) {
         bar->island()->setAudio(state);
     });
+    media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
+        bar->island()->setMedia(items);
+    });
     host->run();
-    // Before the bar it tells.
+    // Before the bar they tell.
+    media.reset();
     audio.reset();
     return 0;
 }

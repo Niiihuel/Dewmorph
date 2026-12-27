@@ -7,11 +7,9 @@
 // and PipeWireService. Copyright (c) 2026 Noctalia Authors, MIT: see Licenses/Noctalia.txt.
 
 #include "Audio/AudioService.h"
-#include <SDL3/SDL.h>
+#include "Services/ServiceLoop.h"
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
-#include <thread>
 #include <utility>
 #include <wp/wp.h>
 #include <pipewire/core.h>
@@ -19,22 +17,8 @@
 namespace dewmorph {
 namespace {
 
-constexpr guint retryDelay = 2000;
-
 // The scale of the mixer that is even to the ear, which the other mixers show.
 constexpr int cubicScale = 1;
-
-struct Message {
-    std::weak_ptr<AudioService::Handler> handler;
-    AudioState state;
-};
-
-void deliver(void *data) {
-    const std::unique_ptr<Message> message(static_cast<Message *>(data));
-    if (const auto handler = message->handler.lock()) {
-        (*handler)(message->state);
-    }
-}
 
 std::string property(WpPipewireObject *node, const char *key) {
     const char *value = wp_pipewire_object_get_property(node, key);
@@ -72,20 +56,16 @@ AudioStream describe(WpPipewireObject *node) {
 
 class AudioService::Connection {
     public:
-    explicit Connection(Handler changed)
-        : handler_(std::make_shared<Handler>(std::move(changed))), context_(g_main_context_new()),
-          loop_(g_main_loop_new(context_, FALSE)), thread_([this] { run(); }) {}
+    explicit Connection(Handler changed) : handler_(std::make_shared<Handler>(std::move(changed))) {
+        loop_.start([this] { return open(); }, [this] { close(); });
+    }
 
     ~Connection() {
-        ends_ = true;
-        perform([this] { g_main_loop_quit(loop_); });
-        thread_.join();
-        g_main_loop_unref(loop_);
-        g_main_context_unref(context_);
+        loop_.stop();
     }
 
     void setVolume(std::vector<uint32_t> nodes, double volume) {
-        perform([this, nodes = std::move(nodes), volume] {
+        loop_.perform([this, nodes = std::move(nodes), volume] {
             for (const uint32_t node : nodes) {
                 write(node, volume);
             }
@@ -93,49 +73,17 @@ class AudioService::Connection {
     }
 
     private:
-    // On the thread. Always through the loop, which also waits for work that came before it ran.
-    void perform(std::function<void()> work, guint delay = 0) {
-        GSource *source = delay ? g_timeout_source_new(delay) : g_idle_source_new();
-        g_source_set_priority(source, G_PRIORITY_DEFAULT);
-        g_source_set_callback(
-            source,
-            [](gpointer data) -> gboolean {
-                (*static_cast<std::function<void()> *>(data))();
-                return G_SOURCE_REMOVE;
-            },
-            new std::function<void()>(std::move(work)),
-            [](gpointer data) { delete static_cast<std::function<void()> *>(data); }
-        );
-        g_source_attach(source, context_);
-        g_source_unref(source);
-    }
-
-    void run() {
-        // What WirePlumber starts reports to the context that is the thread's own.
-        g_main_context_push_thread_default(context_);
-        wp_init(static_cast<WpInitFlags>(WP_INIT_PIPEWIRE | WP_INIT_SPA_TYPES));
-        while (!ends_) {
-            if (open()) {
-                g_main_loop_run(loop_);
-            }
-            close();
-            if (!ends_) {
-                publish();
-                perform([this] { g_main_loop_quit(loop_); }, retryDelay);
-                g_main_loop_run(loop_);
-            }
-        }
-        g_main_context_pop_thread_default(context_);
-    }
-
     bool open() {
+        wp_init(static_cast<WpInitFlags>(WP_INIT_PIPEWIRE | WP_INIT_SPA_TYPES));
         cancellable_ = g_cancellable_new();
         // The module would change the limits of the whole process, for sound that this does not play.
-        core_ = wp_core_new(context_, nullptr, wp_properties_new("module.rt", "false", nullptr));
+        core_ = wp_core_new(loop_.context(), nullptr, wp_properties_new("module.rt", "false", nullptr));
         if (!core_) {
             return false;
         }
-        g_signal_connect_swapped(core_, "disconnected", G_CALLBACK(g_main_loop_quit), loop_);
+        g_signal_connect_swapped(
+            core_, "disconnected", G_CALLBACK(+[](Connection *self) { self->loop_.interrupt(); }), this
+        );
         if (!wp_core_connect(core_)) {
             return false;
         }
@@ -173,12 +121,13 @@ class AudioService::Connection {
             g_clear_object(&nodes_);
         }
         if (core_) {
-            g_signal_handlers_disconnect_by_data(core_, loop_);
+            g_signal_handlers_disconnect_by_data(core_, this);
             if (wp_core_is_connected(core_)) {
                 wp_core_disconnect(core_);
             }
             g_clear_object(&core_);
         }
+        publish();
     }
 
     void load(const char *module, GAsyncReadyCallback loaded) {
@@ -234,7 +183,7 @@ class AudioService::Connection {
     // Changes come in bursts, and one look at the end is enough.
     static void changed(Connection *self) {
         if (!std::exchange(self->publishes_, true)) {
-            self->perform([self] {
+            self->loop_.perform([self] {
                 self->publishes_ = false;
                 self->publish();
             });
@@ -247,15 +196,15 @@ class AudioService::Connection {
 
     void publish() {
         AudioState state = read();
-        if (state == published_) {
+        if (state == published_ || loop_.isStopping()) {
             return;
         }
         published_ = state;
-        auto message = std::make_unique<Message>(handler_, std::move(state));
-        if (SDL_RunOnMainThread(deliver, message.get(), false)) {
-            // `deliver` has it now.
-            (void)message.release();
-        }
+        performOnMainThread([handler = std::weak_ptr(handler_), state = std::move(state)] {
+            if (const auto changed = handler.lock()) {
+                (*changed)(state);
+            }
+        });
     }
 
     AudioState read() {
@@ -334,9 +283,7 @@ class AudioService::Connection {
 
     // Of the main thread, which gets nothing more once this is gone.
     const std::shared_ptr<Handler> handler_;
-    GMainContext *const context_;
-    GMainLoop *const loop_;
-    std::atomic<bool> ends_ = false;
+    ServiceLoop loop_;
 
     // Of the thread.
     GCancellable *cancellable_ = nullptr;
@@ -346,9 +293,6 @@ class AudioService::Connection {
     WpPlugin *defaults_ = nullptr;
     bool publishes_ = false;
     AudioState published_;
-
-    // Last, since it uses the rest.
-    std::thread thread_;
 };
 
 AudioService::AudioService(Handler changed) : connection_(std::make_unique<Connection>(std::move(changed))) {}

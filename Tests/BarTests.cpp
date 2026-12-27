@@ -5,7 +5,10 @@
 
 #include "Bar/BarController.h"
 #include "Morphglass/Views/Slider/Slider.h"
+#include "Morphglass/Views/WaveformView/WaveformView.h"
 #include "Tests/Support/ComponentScene.h"
+#include "Tests/Support/ScrollInput.h"
+#include "Tests/Support/TestMediaPlayer.h"
 #include <iostream>
 
 namespace {
@@ -18,6 +21,7 @@ struct Desktop {
     morphglass::testing::ComponentScene scene;
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
+    std::string asked;
     lightmorph::Rect input;
     std::shared_ptr<BarController> bar;
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
@@ -27,6 +31,18 @@ struct Desktop {
             [this](const auto &nodes, double volume) {
                 changedNodes = nodes;
                 changedVolume = volume;
+            },
+            MediaActions{
+                .setPlaying = [this](
+                                  const auto &player, bool playing
+                              ) { asked = player + (playing ? " play" : " pause"); },
+                .skip = [this](
+                            const auto &player, bool forward
+                        ) { asked = player + (forward ? " next" : " previous"); },
+                .seek = [this](
+                            const auto &player, double time
+                        ) { asked = player + " " + std::to_string(std::lround(time)); },
+                .setVolume = {}
             },
             [this](lightmorph::Rect island) { input = island; }
         );
@@ -45,6 +61,35 @@ struct Desktop {
 
     void hover(lightmorph::Point point, bool exited = false) {
         scene.scene->dispatchHover({point, exited, 0, scene.time});
+        scene.advance(0.8);
+    }
+
+    // For a bar, which looks at it between the two.
+    void press(lightmorph::Point point) {
+        morphglass::PointerEvent press;
+        press.identifier = 1;
+        press.kind = morphglass::PointerKind::Mouse;
+        press.location = point;
+        for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
+            press.phase = phase;
+            press.buttons = phase == morphglass::PointerPhase::Began ? 1 : 0;
+            press.timestamp = scene.time;
+            morphglass::testing::sendTouch(scene.scene, press);
+            scene.advance();
+        }
+    }
+
+    // A step of a mouse's.
+    void wheel(lightmorph::Point point, lightmorph::Point distance) {
+        for (const auto phase : {morphglass::InputPhase::Began, morphglass::InputPhase::Ended}) {
+            const bool moves = phase == morphglass::InputPhase::Began;
+            scene.scene->dispatchScroll(
+                morphglass::testing::wheelScroll(
+                    point, moves ? distance : lightmorph::Point{}, scene.time, phase
+                )
+            );
+            scene.advance();
+        }
         scene.advance(0.8);
     }
 
@@ -125,17 +170,7 @@ void applications() {
     );
     // The middle of the browser's bar.
     const auto middle = desktop.scene.centerOf(browser->slider());
-    morphglass::PointerEvent press;
-    press.identifier = 1;
-    press.kind = morphglass::PointerKind::Mouse;
-    press.location = middle;
-    for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
-        press.phase = phase;
-        press.buttons = phase == morphglass::PointerPhase::Began ? 1 : 0;
-        press.timestamp = desktop.scene.time;
-        morphglass::testing::sendTouch(desktop.scene.scene, press);
-        desktop.scene.advance();
-    }
+    desktop.press(middle);
     require(
         desktop.changedNodes == std::vector<uint32_t>{61, 62} && near(desktop.changedVolume, 0.5, 0.01),
         "The browser's volume does not follow the pointer: " + std::to_string(desktop.changedVolume)
@@ -182,6 +217,133 @@ void movement() {
     desktop.requireIsland(Stage::Rest, 124, 30, "after it opened and closed");
 }
 
+MediaItem song(std::string player, bool playing = true) {
+    MediaItem item;
+    item.title = "Song of " + player;
+    item.artist = "Artist";
+    item.player = std::move(player);
+    item.playing = playing;
+    item.recent = playing;
+    item.duration = 200;
+    item.position = 50;
+    item.canSeek = item.canGoNext = true;
+    return item;
+}
+
+// The song that plays is in the pill, and the card opens when that is pressed.
+void media() {
+    Desktop desktop;
+    desktop.show();
+    IslandView &island = desktop.island();
+    const auto play = [&](std::vector<MediaItem> items) {
+        island.setMedia(items);
+        desktop.scene.advance(0.8);
+    };
+    play({song("music", false)});
+    desktop.requireIsland(Stage::Rest, 124, 30, "with a song that was paused long ago");
+    play({song("music")});
+    desktop.requireIsland(Stage::Media, 168, 30, "while something plays");
+    // Only what is seen is there, that of the pill or that of the card.
+    const auto waveforms = [&] { return morphglass::testing::all<morphglass::WaveformView>(island.media()); };
+    require(waveforms().size() == 1, "The card is there while it is closed");
+    const auto waveform = waveforms().front();
+    require(waveform->isPlaying(), "The waveform is still");
+    require(
+        near(desktop.scene.centerOf(waveform).x, 756 + 84 - 16.5, 0.1), "The waveform is out of the pill"
+    );
+
+    // The volume shows over it, and goes.
+    desktop.audio.output->volume = 0.7;
+    desktop.show();
+    desktop.requireIsland(Stage::Volume, 228, 44, "when the volume changes over a song");
+    desktop.scene.advance(1.5);
+    desktop.requireIsland(Stage::Media, 168, 30, "after the volume over a song");
+
+    desktop.hover({756, 19});
+    desktop.requireIsland(Stage::Media, 168, 30, "with the pointer over a song");
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    desktop.requireIsland(Stage::Card, 326, 183, "when a song is pressed");
+    const auto place = [&](double x, double y) { return lightmorph::Point{756 - 163 + x, 4 + y}; };
+    desktop.scene.tap(place(163, 142));
+    require(
+        desktop.asked == "music pause" && waveforms().size() == 1 && !waveforms().front()->isPlaying(),
+        "It does not pause: " + desktop.asked
+    );
+    desktop.scene.tap(place(163 + 61.6, 142));
+    require(desktop.asked == "music next", "It does not go to the next song: " + desktop.asked);
+    desktop.press(
+        desktop.scene.centerOf(morphglass::testing::all<morphglass::Slider>(island.media()).front())
+    );
+    require(desktop.asked == "music 100", "It does not move in the song: " + desktop.asked);
+
+    // In the card the volume has a row.
+    desktop.audio.output->volume = 0.5;
+    desktop.show();
+    desktop.requireIsland(Stage::Card, 326, 215.2, "when the volume changes in the card");
+    desktop.press(place(38.4 + (326 - 38.4 - 48) / 4, 183));
+    require(
+        desktop.changedNodes == std::vector<uint32_t>{40} && near(desktop.changedVolume, 0.25, 0.01),
+        "The card does not change the volume: " + std::to_string(desktop.changedVolume)
+    );
+    desktop.scene.advance(3);
+    require(island.stage() == Stage::Card, "It closes under the pointer");
+    desktop.hover({}, true);
+    desktop.scene.advance(2);
+    desktop.requireIsland(Stage::Media, 168, 30, "once the pointer leaves the card");
+    play({});
+    desktop.requireIsland(Stage::Rest, 124, 30, "when the player is gone");
+}
+
+// The wheel goes from player to player, and to the volumes when it is open.
+void turns() {
+    Desktop desktop;
+    desktop.show();
+    IslandView &island = desktop.island();
+    const auto play = [&](std::vector<MediaItem> items) {
+        island.setMedia(items);
+        desktop.scene.advance(0.8);
+    };
+    const lightmorph::Point point{756, 20};
+    const auto requireSong = [&](Stage stage, const std::string &player, const std::string &when) {
+        require(
+            island.stage() == stage && island.media()->item().player == player, "Another is shown " + when
+        );
+        for (const auto &view : morphglass::testing::all<MediaView>(desktop.bar->view())) {
+            const bool isHidden = view->mode() == MediaView::Mode::Hidden;
+            require(isHidden == (view != island.media()), "Two songs are shown " + when);
+        }
+    };
+    play({song("music")});
+    desktop.wheel(point, {0, -16});
+    requireSong(Stage::Media, "music", "with one player");
+    play({song("video"), song("music")});
+    requireSong(Stage::Media, "video", "after it starts");
+    desktop.wheel(point, {0, -16});
+    requireSong(Stage::Media, "music", "after the wheel");
+    play({song("video"), song("music")});
+    requireSong(Stage::Media, "music", "after the players say something");
+    desktop.wheel(point, {-16, 0});
+    requireSong(Stage::Media, "video", "after the wheel goes around");
+
+    desktop.hover(point);
+    desktop.scene.tap(point);
+    desktop.scene.advance(0.8);
+    requireSong(Stage::Card, "video", "when it opens");
+    desktop.wheel(point, {0, -16});
+    requireSong(Stage::Card, "music", "after the wheel in the card");
+    desktop.wheel(point, {0, -16});
+    require(island.stage() == Stage::Applications, "The volumes are not after the players");
+    desktop.wheel(point, {0, -16});
+    requireSong(Stage::Card, "video", "after the volumes");
+    desktop.wheel(point, {0, 16});
+    require(island.stage() == Stage::Applications, "The wheel does not go back");
+    desktop.wheel(point, {0, 16});
+    requireSong(Stage::Card, "music", "before the volumes");
+    play({song("video")});
+    requireSong(Stage::Card, "video", "when the one that was open is gone");
+}
+
 } // namespace
 
 int main() {
@@ -190,6 +352,8 @@ int main() {
         volume();
         applications();
         movement();
+        media();
+        turns();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

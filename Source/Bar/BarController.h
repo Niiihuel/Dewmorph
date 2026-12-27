@@ -20,8 +20,12 @@ class BarController final : public morphglass::ViewController {
     static constexpr int panelHeight = 320;
 
     // `islandMoved` gets the frame where the island is going to be, for the panel to take the pointer there.
-    BarController(IslandView::VolumeHandler setVolume, std::function<void(lightmorph::Rect)> islandMoved)
-        : setVolume_(std::move(setVolume)), islandMoved_(std::move(islandMoved)) {}
+    BarController(
+        IslandView::VolumeHandler setVolume,
+        MediaActions media,
+        std::function<void(lightmorph::Rect)> islandMoved
+    )
+        : setVolume_(std::move(setVolume)), media_(std::move(media)), islandMoved_(std::move(islandMoved)) {}
 
     void viewDidLoad() override;
 
@@ -35,6 +39,7 @@ class BarController final : public morphglass::ViewController {
     void layoutIsland();
 
     IslandView::VolumeHandler setVolume_;
+    MediaActions media_;
     std::function<void(lightmorph::Rect)> islandMoved_;
     std::shared_ptr<IslandView> island_;
 };

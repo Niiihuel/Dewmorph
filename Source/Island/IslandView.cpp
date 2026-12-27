@@ -23,39 +23,60 @@ constexpr double openWidth = VolumeRow::size.width;
 constexpr double rowHeight = VolumeRow::size.height;
 // Over the first row and under the last one.
 constexpr double margin = 5;
-constexpr double cornerRadius = 36;
+constexpr double cornerRadius = 42;
 // shortcut: the first five applications that sound; scroll the rows if more ever do at once.
 constexpr size_t mostApplications = 5;
 static_assert(2 * margin + (1 + mostApplications) * rowHeight < IslandView::largestSize.height);
+static_assert(MediaView::tallestCard < IslandView::largestSize.height);
 
 constexpr double closingDelay = 1.5;
+// What the wheel moves before it counts.
+constexpr double turnDistance = 12;
+
+bool isOpen(IslandView::Stage stage) {
+    return stage != IslandView::Stage::Rest && stage != IslandView::Stage::Media;
+}
+
+// Whether something in the view follows the pointer.
+bool isHeld(const std::shared_ptr<View> &view) {
+    const auto control = std::dynamic_pointer_cast<Control>(view);
+    return (control && control->isTracking()) || std::ranges::any_of(view->subviews(), isHeld);
+}
 
 // Black, which lets the desktop through toward the bottom edge while it is open.
 Gradient backgroundFor(IslandView::Stage stage, double height) {
-    const bool open = stage != IslandView::Stage::Rest;
+    const bool open = isOpen(stage);
     const double fade = std::min(62 / height, 0.6);
     return Gradient::linear(
-        {{Color::black(), open ? 1 - fade : 0},
-         {Color::black().withAlphaComponent(open ? 0.45 : 1), 1}}
+        {{Color::black(), open ? 1 - fade : 0}, {Color::black().withAlphaComponent(open ? 0.45 : 1), 1}}
     );
 }
 
 } // namespace
 
-std::shared_ptr<IslandView> IslandView::create(std::function<void()> resize, VolumeHandler setVolume) {
+std::shared_ptr<IslandView>
+IslandView::create(std::function<void()> resize, VolumeHandler setVolume, MediaActions media) {
     std::shared_ptr<IslandView> island(new IslandView());
     island->resize_ = std::move(resize);
     island->setVolume_ = std::move(setVolume);
     island->presentedSize_ = restingSize;
+    island->actions_ = std::make_shared<MediaActions>(std::move(media));
+    island->actions_->setVolume = [weak = std::weak_ptr(island)](double volume) {
+        if (const auto self = weak.lock(); self && self->audio_.output) {
+            self->setVolume_(self->audio_.output->nodes, volume);
+        }
+    };
     island->setCornerConfiguration(CornerConfiguration::capsule(cornerRadius));
     island->setClipsToBounds(true);
 
     island->background_ = GradientView::create(backgroundFor(Stage::Rest, restingSize.height));
     island->addSubview(island->background_);
 
-    island->content_ = std::make_shared<View>();
-    island->content_->setBounds({0, 0, openWidth, largestSize.height});
-    island->addSubview(island->content_);
+    island->volumes_ = std::make_shared<View>();
+    island->volumes_->setBounds({0, 0, openWidth, largestSize.height});
+    island->addSubview(island->volumes_);
+    island->players_ = std::make_shared<View>();
+    island->addSubview(island->players_);
 
     island->rim_ = ShapeView::create(Shape::roundedRectangle(cornerRadius), std::nullopt);
     island->rim_->setStroke(
@@ -78,12 +99,26 @@ std::shared_ptr<IslandView> IslandView::create(std::function<void()> resize, Vol
     const auto tap = std::make_shared<TapGestureRecognizer>();
     tap->addTarget(island, &IslandView::press);
     island->addGestureRecognizer(tap);
+    const auto wheel = std::make_shared<PanGestureRecognizer>();
+    wheel->setAllowedScrollTypesMask(ScrollTypeMask::All);
+    // It would take it from the distance.
+    wheel->setHysteresis(0);
+    // What drags is for the bars.
+    wheel->setShouldReceive([](const PointerEvent &) { return false; });
+    wheel->addTarget(island, &IslandView::scroll);
+    island->addGestureRecognizer(wheel);
     return island;
 }
 
 lightmorph::Size IslandView::size() const {
     if (stage_ == Stage::Rest) {
         return restingSize;
+    }
+    if (stage_ == Stage::Media) {
+        return MediaView::pillSize;
+    }
+    if (stage_ == Stage::Card) {
+        return {MediaView::cardWidth, current_->cardHeight()};
     }
     const size_t rows = 1 + (stage_ == Stage::Applications ? applications_.size() : 0);
     return {openWidth, 2 * margin + static_cast<double>(rows) * rowHeight};
@@ -92,21 +127,61 @@ lightmorph::Size IslandView::size() const {
 void IslandView::setAudio(AudioState audio) {
     const AudioState previous = std::exchange(audio_, std::move(audio));
     updateRows();
-    if (!audio_.output) {
-        present(Stage::Rest);
-        return;
+    if (audio_.output) {
+        for (const auto &media : media_) {
+            media->setVolume(audio_.output->volume, audio_.output->muted);
+        }
     }
     // Another output has a volume of its own, which nobody changed.
-    const bool changed = previous.output && previous.output->nodes == audio_.output->nodes &&
+    const bool changed = previous.output && audio_.output && previous.output->nodes == audio_.output->nodes &&
                          (previous.output->muted != audio_.output->muted ||
                           std::abs(previous.output->volume - audio_.output->volume) > 1e-3);
-    if (changed) {
-        present(pointerInside_ ? Stage::Applications : std::max(stage_, Stage::Volume));
-        closeLater();
-    } else {
+    if (!changed) {
         // There may be other applications.
         present(stage_);
+        return;
     }
+    if (stage_ == Stage::Card) {
+        current_->showVolume();
+        present(Stage::Card);
+    } else {
+        present(pointerInside_ || stage_ == Stage::Applications ? Stage::Applications : Stage::Volume);
+    }
+    closeLater();
+}
+
+void IslandView::setMedia(const std::vector<MediaItem> &items) {
+    const auto playing = [](const std::shared_ptr<MediaView> &media) { return media->item().playing; };
+    const auto before = std::exchange(media_, {});
+    bool starts = false;
+    for (const MediaItem &item : items) {
+        const auto known = std::ranges::find_if(before, [&](const auto &media) {
+            return media->item().player == item.player;
+        });
+        const bool isNew = known == before.end();
+        starts = starts || (media_.empty() && item.playing && (isNew || !playing(*known)));
+        media_.push_back(isNew ? MediaView::create(item, actions_) : *known);
+        if (isNew) {
+            media_.back()->setFrame(bounds());
+            players_->addSubview(media_.back());
+            if (audio_.output) {
+                media_.back()->setVolume(audio_.output->volume, audio_.output->muted);
+            }
+        } else {
+            (*known)->setItem(item);
+        }
+    }
+    for (const auto &media : before) {
+        if (std::ranges::find(media_, media) == media_.end()) {
+            media->removeFromSuperview();
+        }
+    }
+    const bool isGone = std::ranges::find(media_, current_) == media_.end();
+    // The one that starts takes the island, unless another is open.
+    if (isGone || (stage_ != Stage::Card && (starts || !current_->item().recent))) {
+        current_ = media_.empty() ? nullptr : media_.front();
+    }
+    present(stage_);
 }
 
 void IslandView::updateRows() {
@@ -123,8 +198,8 @@ void IslandView::updateRows() {
         }
         output_ = VolumeRow::create(*audio_.output, true, handler(audio_.output->nodes));
         output_->setFrame({0, margin, openWidth, rowHeight});
-        content_->addSubview(output_);
-        output_->setRevealed(stage_ != Stage::Rest);
+        volumes_->addSubview(output_);
+        output_->setRevealed(stage_ == Stage::Volume || stage_ == Stage::Applications);
     }
 
     std::vector<std::shared_ptr<VolumeRow>> rows;
@@ -140,7 +215,7 @@ void IslandView::updateRows() {
             rows.push_back(*known);
         } else {
             rows.push_back(VolumeRow::create(stream, false, handler(stream.nodes)));
-            content_->addSubview(rows.back());
+            volumes_->addSubview(rows.back());
         }
         rows.back()->setFrame(
             {0, margin + static_cast<double>(rows.size()) * rowHeight, openWidth, rowHeight}
@@ -155,12 +230,21 @@ void IslandView::updateRows() {
 }
 
 void IslandView::present(Stage stage) {
-    if (stage != Stage::Rest && !audio_.output) {
-        stage = Stage::Rest;
-    }
+    stage = available(stage);
     stage_ = stage;
+    const bool showsVolumes = stage == Stage::Volume || stage == Stage::Applications;
+    volumes_->setUserInteractionEnabled(showsVolumes);
+    players_->setUserInteractionEnabled(stage == Stage::Card);
     if (output_) {
-        output_->setRevealed(stage != Stage::Rest);
+        output_->setRevealed(showsVolumes);
+    }
+    for (const auto &media : media_) {
+        const bool isShown = media == current_ && !showsVolumes && stage != Stage::Rest;
+        media->setMode(
+            !isShown               ? MediaView::Mode::Hidden
+            : stage == Stage::Card ? MediaView::Mode::Card
+                                   : MediaView::Mode::Pill
+        );
     }
     for (size_t index = 0; index < applications_.size(); ++index) {
         applications_[index]->setRevealed(
@@ -176,7 +260,10 @@ void IslandView::present(Stage stage) {
     const auto change = [&] {
         resize_();
         background_->setGradient(backgroundFor(stage, size.height));
-        rim_->setAlpha(stage == Stage::Rest ? 0 : 1);
+        rim_->setAlpha(isOpen(stage) ? 1 : 0);
+        if (current_) {
+            current_->morph();
+        }
     };
     if (traitCollection().accessibilityReduceMotion) {
         change();
@@ -190,7 +277,7 @@ void IslandView::hover(HoverGestureRecognizer &recognizer) {
     switch (recognizer.state()) {
         case GestureState::Began:
             pointerInside_ = true;
-            if (stage_ != Stage::Rest) {
+            if (stage_ == Stage::Volume) {
                 present(Stage::Applications);
             }
             break;
@@ -205,10 +292,46 @@ void IslandView::hover(HoverGestureRecognizer &recognizer) {
 }
 
 void IslandView::press() {
-    if (stage_ == Stage::Rest) {
-        present(Stage::Applications);
+    if (!isOpen(stage_)) {
+        present(current_ ? Stage::Card : Stage::Applications);
         closeLater();
     }
+}
+
+void IslandView::scroll(PanGestureRecognizer &recognizer) {
+    if (recognizer.state() == GestureState::Began) {
+        turned_ = false;
+    }
+    const auto moved = recognizer.translationInView(shared_from_this()).value_or(lightmorph::Point{});
+    const double distance = std::abs(moved.x) > std::abs(moved.y) ? moved.x : moved.y;
+    // One at a time, however far it goes.
+    if (!turned_ && std::abs(distance) >= turnDistance) {
+        turned_ = true;
+        turn(distance < 0);
+    }
+}
+
+void IslandView::turn(bool forward) {
+    const size_t pages = media_.size() + (isOpen(stage_) && audio_.output ? 1 : 0);
+    if (pages < 2 || stage_ == Stage::Volume) {
+        return;
+    }
+    const auto shown = std::ranges::find(media_, current_) - media_.begin();
+    const size_t page = stage_ == Stage::Applications ? media_.size() : static_cast<size_t>(shown);
+    const size_t next = (page + (forward ? 1 : pages - 1)) % pages;
+    if (next < media_.size()) {
+        current_ = media_[next];
+    }
+    present(next == media_.size() ? Stage::Applications : isOpen(stage_) ? Stage::Card : Stage::Media);
+    closeLater();
+}
+
+IslandView::Stage IslandView::available(Stage stage) const {
+    const bool can = stage == Stage::Card ? current_ != nullptr : isOpen(stage) && audio_.output;
+    if (can) {
+        return stage;
+    }
+    return current_ && current_->item().recent ? Stage::Media : Stage::Rest;
 }
 
 void IslandView::closeLater() {
@@ -217,7 +340,7 @@ void IslandView::closeLater() {
         timer_.reset();
     }
     const auto window = this->window();
-    if (stage_ == Stage::Rest || !window) {
+    if (!isOpen(stage_) || !window) {
         return;
     }
     timer_ = Timer::create(closingDelay, false, [weak = weak_from_this()](Timer &) {
@@ -225,8 +348,7 @@ void IslandView::closeLater() {
         if (!self) {
             return;
         }
-        const auto isHeld = [](const auto &row) { return row && row->slider()->isTracking(); };
-        if (isHeld(self->output_) || std::ranges::any_of(self->applications_, isHeld)) {
+        if (isHeld(self)) {
             self->closeLater();
         } else if (!self->pointerInside_) {
             self->present(Stage::Rest);
@@ -241,10 +363,14 @@ void IslandView::layoutSubviews() {
     const lightmorph::Size size = bounds().size;
     background_->setFrame(bounds());
     rim_->setFrame(bounds());
+    players_->setFrame(bounds());
+    for (const auto &media : media_) {
+        media->setFrame(bounds());
+    }
     // What it shows grows and shrinks with it, from its top edge.
     const double scale = size.width / openWidth;
-    content_->setTransform(lightmorph::Transform3D::scale(scale, scale));
-    content_->setCenter({size.width / 2, largestSize.height * scale / 2});
+    volumes_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+    volumes_->setCenter({size.width / 2, largestSize.height * scale / 2});
 }
 
 } // namespace dewmorph

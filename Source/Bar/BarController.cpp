@@ -9,7 +9,7 @@ namespace dewmorph {
 
 void BarController::viewDidLoad() {
     ViewController::viewDidLoad();
-    island_ = IslandView::create([this] { layoutIsland(); }, setVolume_);
+    island_ = IslandView::create([this] { layoutIsland(); }, setVolume_, media_);
     view()->addSubview(island_);
 }
 

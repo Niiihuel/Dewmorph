@@ -1,9 +1,9 @@
 #!/bin/bash
 # headless.sh <picture.png> [width height scale], in pixels: shows the bar in a sway of its own, without a screen, over a colored
 # window that fills it and one that is tiled, and takes a picture, and others over the tiled one and while the volume
-# changes. The volume is of a PipeWire of its own with an output that is not real: neither the user's session nor the
-# computer's sound is reached.
-# Needs sway, grim, kitty, bubblewrap, PipeWire and WirePlumber; DEWMORPH_TOOLS is a root folder to take the first two
+# changes, and while a player that is not real plays. The volume is of a PipeWire of its own with an output that is not
+# real, and the player is in a D-Bus of its own: neither the user's session nor the computer's sound is reached.
+# Needs sway, grim, kitty, bubblewrap, PipeWire, WirePlumber, dbus-daemon and PyGObject; DEWMORPH_TOOLS is a root folder to take the first two
 # from when they are not installed.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -45,6 +45,14 @@ for _ in $(seq 50); do [ -S "$run/pipewire-0" ] && break; sleep 0.1; done
 "${sound[@]}" wireplumber > "$log-wireplumber.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do wpctl get-volume @DEFAULT_AUDIO_SINK@ > /dev/null 2>&1 && break; sleep 0.1; done
 
+cat > "$run/bus.conf" <<CONF
+<busconfig><type>session</type><listen>unix:path=$run/bus</listen><policy context="default">
+<allow send_destination="*" eavesdrop="true"/><allow eavesdrop="true"/><allow own="*"/></policy></busconfig>
+CONF
+dbus-daemon --config-file="$run/bus.conf" --nofork > "$log-dbus.log" 2>&1 & pids+=($!)
+for _ in $(seq 50); do [ -S "$run/bus" ] && break; sleep 0.1; done
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus
+
 cat > "$run/sway.conf" <<CONF
 output HEADLESS-1 resolution ${width}x$height scale $scale
 default_border none
@@ -65,4 +73,7 @@ ${tools[@]+"${tools[@]}"} grim "$picture"
 wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.6
 sleep 0.8
 ${tools[@]+"${tools[@]}"} grim "${picture%.png}-volume.png"
+python3 "$root/Tests/player.py" music "file://$picture" > /dev/null 2>&1 & pids+=($!)
+sleep 3
+${tools[@]+"${tools[@]}"} grim "${picture%.png}-media.png"
 kill -0 $bar || { cat "$log.log"; exit 1; }
