@@ -27,7 +27,7 @@ void RevealView::install() {
     setAnimatableData({hiddenBlur});
 }
 
-void RevealView::setRevealed(bool revealed, double delay) {
+void RevealView::setRevealed(bool revealed, double delay, std::function<void()> completion) {
     if (std::exchange(revealed_, revealed) == revealed) {
         return;
     }
@@ -45,10 +45,16 @@ void RevealView::setRevealed(bool revealed, double delay) {
             setAlpha(revealed ? 1 : 0);
             setAnimatableData({revealed ? 0 : hiddenBlur});
         },
-        [weak = weak_from_this()](bool finished) {
+        [weak = weak_from_this(), completion = std::move(completion)](bool finished) {
             const auto self = std::static_pointer_cast<RevealView>(weak.lock());
-            if (self && finished && !self->revealed_ && self->content_) {
+            if (!self || !finished || self->revealed_) {
+                return;
+            }
+            if (self->content_) {
                 self->content_->removeFromSuperview();
+            }
+            if (completion) {
+                completion();
             }
         }
     );

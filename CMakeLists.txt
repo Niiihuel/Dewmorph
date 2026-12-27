@@ -36,13 +36,23 @@ add_library(DewmorphShell STATIC
     Source/Applications/ApplicationIcon.cpp
     Source/Audio/AudioService.cpp
     Source/Bar/BarController.cpp
+    Source/Battery/BatteryService.cpp
+    Source/Bluetooth/BluetoothService.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
     Source/Island/RevealView.cpp
+    Source/Island/Rim.cpp
     Source/Island/VolumeRow.cpp
     Source/Media/Artwork.cpp
     Source/Media/MediaService.cpp
+    Source/Menus/MenuPanel.cpp
+    Source/Network/NetworkService.cpp
+    Source/Services/DBus.cpp
     Source/Services/ServiceLoop.cpp
+    Source/Services/SystemBus.cpp
+    Source/Status/StatusBar.cpp
+    Source/Status/StatusIcons.cpp
+    Source/Status/StatusMenus.cpp
     Source/Windows/LayerWindow.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"

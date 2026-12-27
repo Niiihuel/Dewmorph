@@ -4,12 +4,12 @@
 //
 
 #include "Island/IslandView.h"
+#include "Island/Rim.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
-#include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
 #include <cmath>
@@ -78,18 +78,7 @@ IslandView::create(std::function<void()> resize, VolumeHandler setVolume, MediaA
     island->players_ = std::make_shared<View>();
     island->addSubview(island->players_);
 
-    island->rim_ = ShapeView::create(Shape::roundedRectangle(cornerRadius), std::nullopt);
-    island->rim_->setStroke(
-        Gradient::linear(
-            {{Color::white().withAlphaComponent(0.06), 0},
-             {Color::white().withAlphaComponent(0.1), 0.6},
-             {Color::white().withAlphaComponent(0.55), 1}}
-        )
-    );
-    StrokeStyle line;
-    line.isInside = true;
-    island->rim_->setStrokeStyle(line);
-    island->rim_->setUserInteractionEnabled(false);
+    island->rim_ = makeRim(cornerRadius);
     island->rim_->setAlpha(0);
     island->addSubview(island->rim_);
 

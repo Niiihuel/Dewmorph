@@ -2,7 +2,8 @@
 # headless.sh <picture.png> [width height scale], in pixels: shows the bar in a sway of its own, without a screen, over a colored
 # window that fills it and one that is tiled, and takes a picture, and others over the tiled one and while the volume
 # changes, and while a player that is not real plays. The volume is of a PipeWire of its own with an output that is not
-# real, and the player is in a D-Bus of its own: neither the user's session nor the computer's sound is reached.
+# real, and the player, the battery, the Wi-Fi and the Bluetooth are in a D-Bus of its own: neither the user's session
+# nor the computer's sound and radios are reached.
 # Needs sway, grim, kitty, bubblewrap, PipeWire, WirePlumber, dbus-daemon and PyGObject; DEWMORPH_TOOLS is a root folder to take the first two
 # from when they are not installed.
 set -eu
@@ -51,7 +52,8 @@ cat > "$run/bus.conf" <<CONF
 CONF
 dbus-daemon --config-file="$run/bus.conf" --nofork > "$log-dbus.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do [ -S "$run/bus" ] && break; sleep 0.1; done
-export DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus
+export DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$run/bus
+python3 "$root/Tests/system.py" < /dev/null > /dev/null 2> "$log-system.log" & pids+=($!)
 
 cat > "$run/sway.conf" <<CONF
 output HEADLESS-1 resolution ${width}x$height scale $scale
@@ -63,7 +65,7 @@ WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 ${tools[@]+"${tools[@]}"} sway -
     > "$log-sway.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do [ -S "$run/wayland-1" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=wayland-1
-"$program" > "$log.log" 2>&1 & bar=$!; pids+=($bar)
+bwrap --dev-bind / / --tmpfs /run/dbus --ro-bind /dev/null /dev/rfkill --die-with-parent "$program" > "$log.log" 2>&1 & bar=$!; pids+=($bar)
 kitty --config NONE --class tiled -o background='#c04020' sleep 60 > /dev/null 2>&1 & pids+=($!)
 sleep 1
 ${tools[@]+"${tools[@]}"} grim "${picture%.png}-tiled.png"

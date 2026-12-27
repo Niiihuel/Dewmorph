@@ -7,6 +7,7 @@
 // MprisService. Copyright (c) 2026 Noctalia Authors, MIT: see Licenses/Noctalia.txt.
 
 #include "Media/MediaService.h"
+#include "Services/DBus.h"
 #include "Services/ServiceLoop.h"
 #include <algorithm>
 #include <cmath>
@@ -34,39 +35,9 @@ constexpr unsigned secondLook = 1000;
 // While a time is dragged.
 constexpr unsigned seekInterval = 80;
 
-using Value = std::unique_ptr<GVariant, decltype(&g_variant_unref)>;
-
-std::string text(GVariant *value) {
-    return value && (g_variant_is_of_type(value, G_VARIANT_TYPE_STRING) ||
-                     g_variant_is_of_type(value, G_VARIANT_TYPE_OBJECT_PATH))
-               ? g_variant_get_string(value, nullptr)
-               : "";
-}
-
-// Players do not agree on the type of the numbers either.
-double number(GVariant *value) {
-    if (!value) {
-        return 0;
-    }
-    switch (g_variant_classify(value)) {
-        case G_VARIANT_CLASS_INT64:
-            return static_cast<double>(g_variant_get_int64(value));
-        case G_VARIANT_CLASS_UINT64:
-            return static_cast<double>(g_variant_get_uint64(value));
-        case G_VARIANT_CLASS_INT32:
-            return g_variant_get_int32(value);
-        case G_VARIANT_CLASS_UINT32:
-            return g_variant_get_uint32(value);
-        case G_VARIANT_CLASS_DOUBLE:
-            return g_variant_get_double(value);
-        default:
-            return 0;
-    }
-}
-
-bool isTrue(GVariant *value) {
-    return value && g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN) && g_variant_get_boolean(value);
-}
+using dbus::isTrue;
+using dbus::number;
+using dbus::text;
 
 std::string joined(GVariant *value) {
     if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_STRING_ARRAY)) {
@@ -158,20 +129,7 @@ class MediaService::Connection {
     }
 
     bool open() {
-        // Its own connection: the one the libraries share ends the program with the bus.
-        g_autofree char *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, ends_, nullptr);
-        if (address) {
-            bus_ = g_dbus_connection_new_for_address_sync(
-                address,
-                static_cast<GDBusConnectionFlags>(
-                    G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT |
-                    G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION
-                ),
-                nullptr,
-                ends_,
-                nullptr
-            );
-        }
+        bus_ = dbus::connect(G_BUS_TYPE_SESSION, ends_);
         if (!bus_) {
             return false;
         }
@@ -336,9 +294,7 @@ class MediaService::Connection {
     }
 
     void read(Player &player) {
-        const auto property = [&](const char *name) {
-            return Value(g_dbus_proxy_get_cached_property(player.proxy, name), g_variant_unref);
-        };
+        const auto property = [&](const char *name) { return dbus::property(player.proxy, name); };
         MediaItem &item = player.item;
         const auto now = MediaItem::Clock::now();
         // From here it goes on as it says now.
@@ -362,11 +318,10 @@ class MediaService::Connection {
 
         g_autoptr(GVariant) metadata = g_dbus_proxy_get_cached_property(player.proxy, "Metadata");
         const auto entry = [&](const char *name) {
-            return Value(
+            return dbus::Value(
                 metadata && g_variant_is_of_type(metadata, G_VARIANT_TYPE_VARDICT)
                     ? g_variant_lookup_value(metadata, name, nullptr)
-                    : nullptr,
-                g_variant_unref
+                    : nullptr
             );
         };
         auto track = text(entry("mpris:trackid").get());

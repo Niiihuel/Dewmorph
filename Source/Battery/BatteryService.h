@@ -1,0 +1,58 @@
+//
+//  Created by niihuel on 2026/12/27.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#pragma once
+
+#include "Services/SystemBus.h"
+#include <string>
+#include <vector>
+
+namespace dewmorph {
+
+struct BatteryState {
+    // Whether the computer has one.
+    bool isPresent = false;
+    // From 0 to 1.
+    double level = 0;
+    bool isPluggedIn = false;
+    bool isCharging = false;
+    bool isFull = false;
+    // Until it is full while it charges, and until it is empty otherwise. 0 when nobody knows.
+    int minutesLeft = 0;
+    // Of power-profiles-daemon: the ones there are, from the quietest on, and the one in use.
+    std::vector<std::string> modes{};
+    std::string mode{};
+
+    bool operator==(const BatteryState &) const = default;
+};
+
+// The battery of the computer through UPower, and how much power it uses through power-profiles-daemon.
+class BatteryService final : public SystemService {
+    public:
+    // Called on the main thread.
+    using Handler = std::function<void(const BatteryState &)>;
+
+    explicit BatteryService(Handler changed);
+
+    ~BatteryService() override;
+
+    void setMode(std::string mode);
+
+    protected:
+    void open(GDBusConnection *bus) override;
+
+    void close() override;
+
+    private:
+    struct Connection;
+
+    void read();
+
+    const std::shared_ptr<Handler> handler_;
+    BatteryState state_;
+    std::unique_ptr<Connection> connection_;
+};
+
+} // namespace dewmorph

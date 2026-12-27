@@ -1,0 +1,70 @@
+//
+//  Created by niihuel on 2026/12/27.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#pragma once
+
+#include "Morphglass/Views/View/View.h"
+
+namespace morphglass {
+class ImageView;
+}
+
+namespace dewmorph {
+
+// The arcs of Wi-Fi, of which the ones that the signal does not reach are dim.
+class WiFiIcon final : public morphglass::View {
+    public:
+    static std::shared_ptr<WiFiIcon> create(double pointSize);
+
+    // From 0, with no network, to 3.
+    void setStrength(int strength);
+
+    int strength() const {
+        return strength_;
+    }
+
+    void setOn(bool on);
+
+    bool isOn() const {
+        return isOn_;
+    }
+
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    WiFiIcon() = default;
+
+    double pointSize_ = 0;
+    int strength_ = 3;
+    bool isOn_ = true;
+    std::shared_ptr<morphglass::ImageView> all_;
+    std::shared_ptr<morphglass::View> reach_;
+    std::shared_ptr<morphglass::ImageView> reached_;
+};
+
+// A battery that is filled up to its level, as in the menu bar of a Mac.
+class BatteryIcon final : public morphglass::View {
+    public:
+    static constexpr lightmorph::Size size{25, 12};
+
+    static std::shared_ptr<BatteryIcon> create();
+
+    void setLevel(double level, bool isPluggedIn, bool savesPower);
+
+    lightmorph::Size sizeThatFits(lightmorph::Size) const override {
+        return size;
+    }
+
+    private:
+    BatteryIcon() = default;
+
+    std::shared_ptr<morphglass::View> charge_;
+    std::shared_ptr<morphglass::View> bolt_;
+};
+
+} // namespace dewmorph

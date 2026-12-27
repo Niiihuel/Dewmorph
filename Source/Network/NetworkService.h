@@ -1,0 +1,105 @@
+//
+//  Created by niihuel on 2026/12/27.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#pragma once
+
+#include "Services/SystemBus.h"
+#include <map>
+#include <string>
+#include <vector>
+
+namespace dewmorph {
+
+struct WiFiNetwork {
+    // As it is told, which is what it is known by. It may not be text.
+    std::string name;
+    // From 1 to 3.
+    int strength = 1;
+    bool isSecured = false;
+    // It was joined before, and needs no password.
+    bool isKnown = false;
+    // shortcut: false for the ones of companies, that ask for a user too, unless they are known; ask for one
+    // when somebody has to join one from here.
+    bool canJoin = true;
+    bool isJoined = false;
+    bool isJoining = false;
+    // The last time that it was asked for here.
+    bool hasFailed = false;
+
+    bool operator==(const WiFiNetwork &) const = default;
+};
+
+struct NetworkState {
+    // Whether the computer has Wi-Fi.
+    bool isPresent = false;
+    bool isOn = false;
+    // The one in use, then the ones with more signal, and by name.
+    std::vector<WiFiNetwork> networks{};
+
+    bool operator==(const NetworkState &) const = default;
+};
+
+// The Wi-Fi networks nearby, through NetworkManager.
+class NetworkService final : public SystemService {
+    public:
+    // Called on the main thread.
+    using Handler = std::function<void(const NetworkState &)>;
+
+    explicit NetworkService(Handler changed);
+
+    ~NetworkService() override;
+
+    void setOn(bool on);
+
+    // Looks for the networks that there are now.
+    void scan();
+
+    // Without a password for one that is known or open. With one, a known network keeps it from now on.
+    void join(std::string network, std::string password);
+
+    // It does not come back to it by itself.
+    void leave();
+
+    protected:
+    void open(GDBusConnection *bus) override;
+
+    void close() override;
+
+    private:
+    struct Connection;
+    struct AccessPoint;
+
+    void read();
+
+    // What networks are known, which only their settings say.
+    void learn();
+
+    void learn(const std::string &settings);
+
+    void changePassword(const std::string &settings, const std::string &password, std::function<void()> then);
+
+    void activate(const std::string &settings, const AccessPoint &point);
+
+    void add(const AccessPoint &point, const std::string &password);
+
+    // The answer to what was asked for last, and what came of it.
+    void joining(const std::string &active, const std::string &added);
+
+    void finishJoining(bool joined);
+
+    void call(
+        const std::string &path,
+        const char *interface,
+        const char *method,
+        GVariant *arguments,
+        std::function<void(GVariant *)> reply = {}
+    );
+
+    const std::shared_ptr<Handler> handler_;
+    NetworkState state_;
+    std::unique_ptr<Connection> connection_;
+};
+
+} // namespace dewmorph

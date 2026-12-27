@@ -38,10 +38,18 @@ class LayerWindow final {
     // under it gets it.
     void setInputRect(SDL_FRect rect);
 
+    // Whether it takes the pointer wherever it is, and the keyboard, as an open menu does.
+    void setCapturing(bool capturing);
+
+    // Whether it is as tall as the screen, from the compositor's answer on. What it reserves stays.
+    void setTall(bool tall);
+
     private:
     LayerWindow() = default;
 
     bool open(const char *name, int height, int reserved);
+
+    void updateInput();
 
     static void
     configure(void *data, zwlr_layer_surface_v1 *surface, uint32_t serial, uint32_t width, uint32_t height);
@@ -50,7 +58,10 @@ class LayerWindow final {
 
     bool initialized_ = false;
     SDL_Window *window_ = nullptr;
+    int height_ = 0;
     int reserved_ = 0;
+    SDL_FRect inputRect_{};
+    bool capturing_ = false;
     wl_compositor *compositor_ = nullptr;
     wl_surface *content_ = nullptr;
     zwlr_layer_surface_v1 *surface_ = nullptr;

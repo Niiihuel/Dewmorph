@@ -4,6 +4,10 @@
 //
 
 #include "Bar/BarController.h"
+#include "Menus/MenuPanel.h"
+#include "Morphglass/Views/Switch/Switch.h"
+#include "Morphglass/Views/TextField/TextField.h"
+#include "Status/StatusIcons.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include "Morphglass/Views/WaveformView/WaveformView.h"
 #include "Tests/Support/ComponentScene.h"
@@ -23,6 +27,8 @@ struct Desktop {
     double changedVolume = -1;
     std::string asked;
     lightmorph::Rect input;
+    bool captures = false;
+    bool isTall = false;
     std::shared_ptr<BarController> bar;
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
 
@@ -44,7 +50,23 @@ struct Desktop {
                         ) { asked = player + " " + std::to_string(std::lround(time)); },
                 .setVolume = {}
             },
-            [this](lightmorph::Rect island) { input = island; }
+            StatusActions{
+                .setPowerMode = [this](const auto &mode) { asked = "mode " + mode; },
+                .setWiFi = [this](bool on) { asked = on ? "wifi on" : "wifi off"; },
+                .scan = [this] { asked = "scan"; },
+                .join = [this](
+                            const auto &network, const auto &password
+                        ) { asked = "join " + network + " " + password; },
+                .leave = [this] { asked = "leave"; },
+                .setBluetooth = [this](bool on) { asked = on ? "bluetooth on" : "bluetooth off"; },
+                .setConnected = [this](
+                                    const auto &device, bool connected
+                                ) { asked = (connected ? "connect " : "disconnect ") + device; }
+            },
+            [this](lightmorph::Rect island) { input = island; },
+            StatusBar::Room{
+                .capture = [this](bool on) { captures = on; }, .grow = [this](bool on) { isTall = on; }
+            }
         );
         scene.window->setRootViewController(bar);
         scene.advance();
@@ -62,6 +84,45 @@ struct Desktop {
     void hover(lightmorph::Point point, bool exited = false) {
         scene.scene->dispatchHover({point, exited, 0, scene.time});
         scene.advance(0.8);
+    }
+
+    StatusBar &status() const {
+        return *bar->status();
+    }
+
+    void tap(const std::shared_ptr<morphglass::View> &view) {
+        require(view != nullptr, "There is nothing to press");
+        scene.tap(scene.centerOf(view));
+        scene.advance(0.6);
+    }
+
+    void key(morphglass::Key key) {
+        morphglass::KeyEvent event;
+        event.key = key;
+        event.pressed = true;
+        scene.scene->dispatchKey(event);
+        event.pressed = false;
+        scene.scene->dispatchKey(event);
+        scene.advance(0.6);
+    }
+
+    void requireMenu(std::optional<StatusBar::Menu> menu, const std::string &when) const {
+        require(status().openMenu() == menu, "Another menu is open " + when);
+        require(
+            captures == menu.has_value() && isTall == menu.has_value(), "The panel is left behind " + when
+        );
+        const auto panels = morphglass::testing::all<MenuPanel>(bar->view());
+        require(panels.size() == (menu ? 1 : 0), "A menu stays " + when);
+        if (menu) {
+            const auto frame = status().menu()->frame();
+            const auto size = bar->view()->bounds().size;
+            require(
+                frame.origin.x >= 0 && frame.origin.x + frame.size.width <= size.width - 8 + 0.01 &&
+                    frame.origin.y >= BarController::height &&
+                    frame.origin.y + frame.size.height <= size.height,
+                "The menu is out of the screen " + when
+            );
+        }
     }
 
     // For a bar, which looks at it between the two.
@@ -344,6 +405,158 @@ void turns() {
     requireSong(Stage::Card, "video", "when the one that was open is gone");
 }
 
+NetworkState wifi() {
+    NetworkState state{.isPresent = true, .isOn = true};
+    state.networks = {
+        {.name = "home", .strength = 3, .isSecured = true, .isKnown = true, .isJoined = true},
+        {.name = "work", .strength = 2, .isSecured = true, .isKnown = true},
+        {.name = "coffee", .strength = 3},
+        {.name = "company", .strength = 2, .isSecured = true, .canJoin = false},
+        {.name = "secret", .strength = 1, .isSecured = true}
+    };
+    return state;
+}
+
+// Each icon is there while the computer has what it stands for, and opens its menu.
+void icons() {
+    Desktop desktop;
+    using Menu = StatusBar::Menu;
+    StatusBar &status = desktop.status();
+    for (const auto menu : {Menu::Bluetooth, Menu::Battery, Menu::WiFi}) {
+        require(status.icon(menu)->isHidden(), "An icon is there with nothing behind it");
+    }
+    require(!status.hitTest({1300, 100}), "What is under the bar cannot be pressed");
+    BatteryState battery{.isPresent = true, .level = 0.64, .minutesLeft = 252};
+    battery.modes = {"power-saver", "balanced", "performance"};
+    battery.mode = "balanced";
+    status.setBattery(battery);
+    status.setNetwork(wifi());
+    BluetoothState bluetooth{.isPresent = true, .isOn = true};
+    bluetooth.devices = {
+        {.path = "/1", .name = "Headphones", .iconName = "audio-headset", .isConnected = true, .battery = 80},
+        {.path = "/2", .name = "Mouse", .iconName = "input-mouse"}
+    };
+    status.setBluetooth(bluetooth);
+    desktop.scene.advance();
+    const auto x = [&](Menu menu) { return desktop.scene.centerOf(status.icon(menu)).x; };
+    require(
+        x(Menu::Bluetooth) < x(Menu::Battery) && x(Menu::Battery) < x(Menu::WiFi) && x(Menu::WiFi) < 1512,
+        "The icons are not in their order"
+    );
+    desktop.requireMenu({}, "before a press");
+
+    desktop.tap(status.icon(Menu::Battery));
+    desktop.requireMenu(Menu::Battery, "after its icon is pressed");
+    const auto &items = status.menu()->items();
+    require(items[0].detail == "64%" && items[2].title == "4:12 remaining", "The battery is not told");
+    desktop.tap(status.menu()->line("mode power-saver"));
+    require(desktop.asked == "mode power-saver", "The mode is not chosen: " + desktop.asked);
+    require(status.menu()->items()[5].mark == MenuItem::Mark::None, "It is checked before it is so");
+    battery.mode = "power-saver";
+    status.setBattery(battery);
+    require(status.menu()->items()[5].mark == MenuItem::Mark::Check, "It is not checked once it is so");
+
+    // Over another icon it goes there, and with nothing open it does not.
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Bluetooth)));
+    desktop.requireMenu(Menu::Bluetooth, "after the pointer goes to another icon");
+    desktop.tap(status.menu()->line("device /1"));
+    require(desktop.asked == "disconnect /1", "The device stays: " + desktop.asked);
+    desktop.tap(status.menu()->line("device /2"));
+    require(desktop.asked == "connect /2", "The device does not come: " + desktop.asked);
+    desktop.tap(morphglass::testing::all<morphglass::Switch>(status.menu()).front());
+    require(desktop.asked == "bluetooth off", "It does not turn off: " + desktop.asked);
+    bluetooth.isOn = false;
+    bluetooth.devices.clear();
+    status.setBluetooth(bluetooth);
+    require(status.menu()->items().size() == 1, "Something is left once it is off");
+    desktop.tap(status.icon(Menu::Bluetooth));
+    desktop.requireMenu({}, "after its icon is pressed again");
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Battery)));
+    desktop.requireMenu({}, "with the pointer over an icon");
+
+    // What is pressed elsewhere only closes it.
+    desktop.tap(status.icon(Menu::Battery));
+    desktop.scene.tap({300, 250});
+    desktop.scene.advance(0.6);
+    desktop.requireMenu({}, "after a press elsewhere");
+    desktop.tap(status.icon(Menu::Battery));
+    desktop.key(morphglass::Key::Escape);
+    desktop.requireMenu({}, "after Escape");
+    desktop.tap(status.icon(Menu::Battery));
+    battery.isPresent = false;
+    status.setBattery(battery);
+    desktop.scene.advance(0.6);
+    desktop.requireMenu({}, "after the battery is taken out");
+    require(!status.hitTest({1300, 100}), "What is under the bar cannot be pressed after a menu");
+}
+
+void networks() {
+    Desktop desktop;
+    StatusBar &status = desktop.status();
+    NetworkState state = wifi();
+    status.setNetwork(state);
+    desktop.scene.advance();
+    const auto open = [&] { desktop.tap(status.icon(StatusBar::Menu::WiFi)); };
+    const auto line = [&](const std::string &id) { return status.menu()->line(id); };
+    open();
+    desktop.requireMenu(StatusBar::Menu::WiFi, "after its icon is pressed");
+    require(desktop.asked == "scan", "It does not look for networks");
+    desktop.tap(line("network work"));
+    require(desktop.asked == "join work ", "A known network is not joined: " + desktop.asked);
+    desktop.tap(line("network coffee"));
+    require(desktop.asked == "join coffee ", "An open network is not joined: " + desktop.asked);
+    desktop.asked.clear();
+    desktop.tap(line("network company"));
+    require(desktop.asked.empty(), "It joins what it cannot");
+    desktop.tap(line("network home"));
+    require(desktop.asked == "leave", "It does not leave: " + desktop.asked);
+
+    // A password is asked for, kept while the networks change, and given with Return.
+    desktop.asked.clear();
+    desktop.tap(line("network secret"));
+    require(desktop.asked.empty() && line("password secret"), "It does not ask for the password");
+    const auto field = morphglass::testing::all<morphglass::TextField>(status.menu()).front();
+    require(field->isSecureTextEntry() && field->isFirstResponder(), "The password cannot be written");
+    desktop.key(morphglass::Key::Return);
+    require(desktop.asked.empty() && line("password secret"), "It joins without a password");
+    field->setText("12345678");
+    std::ranges::reverse(state.networks);
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    require(
+        morphglass::testing::all<morphglass::TextField>(status.menu()).front() == field &&
+            field->text() == "12345678" && field->isFirstResponder(),
+        "The password is lost when the networks change"
+    );
+    desktop.key(morphglass::Key::Return);
+    require(desktop.asked == "join secret 12345678", "The password is not given: " + desktop.asked);
+    require(!line("password secret"), "The password stays");
+
+    // One that was wrong is asked for again.
+    state = wifi();
+    state.networks[1].hasFailed = true;
+    status.setNetwork(state);
+    desktop.asked.clear();
+    desktop.tap(line("network work"));
+    require(desktop.asked.empty() && line("password work"), "It does not ask for another password");
+    desktop.key(morphglass::Key::Escape);
+    desktop.requireMenu({}, "after Escape in the password");
+    open();
+    require(!line("password work"), "It remembers what it asked for");
+
+    // More than fit are scrolled.
+    for (int index = 0; index < 40; ++index) {
+        state.networks.push_back({.name = std::to_string(index)});
+    }
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    desktop.requireMenu(StatusBar::Menu::WiFi, "with many networks");
+    state.isOn = false;
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    require(status.menu()->items().size() == 1, "There are networks while it is off");
+}
+
 } // namespace
 
 int main() {
@@ -354,6 +567,8 @@ int main() {
         movement();
         media();
         turns();
+        icons();
+        networks();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

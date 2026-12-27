@@ -1,0 +1,211 @@
+#!/usr/bin/python3
+"""system.py: a battery, a Wi-Fi and a Bluetooth that are not real, for the tests. It says that it is UPower,
+power-profiles-daemon, NetworkManager and BlueZ in the bus of DBUS_SYSTEM_BUS_ADDRESS, which must not be the computer's,
+does what it is asked, and writes it to the standard output. A line of the standard input such as `battery 15` or
+`plugged 0` changes the battery. The password of its networks is `password`. Needs PyGObject."""
+import os
+import sys
+
+from gi.repository import Gio, GLib
+
+address = os.environ.get("DBUS_SYSTEM_BUS_ADDRESS", "")
+if not address or "/run/dbus/" in address:
+    sys.exit("DBUS_SYSTEM_BUS_ADDRESS must be a bus of the tests")
+
+NM, NM_PATH = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"
+UPOWER, PROFILES = "org.freedesktop.UPower", "org.freedesktop.UPower.PowerProfiles"
+DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
+WIFI, ADAPTER = f"{NM_PATH}/Devices/3", "/org/bluez/hci0"
+PROPERTIES = "org.freedesktop.DBus.Properties"
+V = GLib.Variant
+
+METHODS = {
+    NM: """<method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/>
+<arg type="o" direction="in"/><arg type="o" direction="out"/></method>
+<method name="AddAndActivateConnection2"><arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/>
+<arg type="o" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/>
+<arg type="o" direction="out"/><arg type="a{sv}" direction="out"/></method>""",
+    f"{NM}.Device": '<method name="Disconnect"/>',
+    f"{NM}.Device.Wireless": '<method name="RequestScan"><arg type="a{sv}" direction="in"/></method>',
+    f"{NM}.Settings.Connection": """<method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+<method name="Update"><arg type="a{sa{sv}}" direction="in"/></method><method name="Delete"/><signal name="Updated"/>
+<method name="Update2"><arg type="a{sa{sv}}" direction="in"/><arg type="u" direction="in"/>
+<arg type="a{sv}" direction="in"/><arg type="a{sv}" direction="out"/></method>""",
+    "org.bluez.Device1": '<method name="Connect"/><method name="Disconnect"/>',
+}
+objects, settings, tokens = {}, {}, {}
+bus = Gio.DBusConnection.new_for_address_sync(
+    address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+
+def manager(path):
+    return "/" if path.startswith("/org/bluez") else "/org/freedesktop" if path.startswith(NM_PATH) else None
+
+
+def change(path, interface, **values):
+    objects[path][interface].update(values)
+    bus.emit_signal(None, path, PROPERTIES, "PropertiesChanged", V("(sa{sv}as)", (interface, values, [])))
+
+
+def add(path, **interfaces):
+    interfaces = {name.replace("_", "."): values for name, values in interfaces.items()}
+    objects[path] = interfaces
+    tokens[path] = []
+    for interface, values in interfaces.items():
+        properties = "".join(f'<property name="{key}" type="{value.get_type_string()}" access="readwrite"/>'
+                             for key, value in values.items())
+        xml = f'<node><interface name="{interface}">{METHODS.get(interface, "")}{properties}</interface></node>'
+        tokens[path].append(bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0], call,
+                                                lambda _b, _s, at, of, key: objects[at][of][key], write))
+    if manager(path):
+        bus.emit_signal(None, manager(path), "org.freedesktop.DBus.ObjectManager", "InterfacesAdded",
+                        V("(oa{sa{sv}})", (path, interfaces)))
+
+
+def remove(path):
+    names = list(objects.pop(path))
+    for token in tokens.pop(path):
+        bus.unregister_object(token)
+    bus.emit_signal(None, manager(path), "org.freedesktop.DBus.ObjectManager", "InterfacesRemoved",
+                    V("(oas)", (path, names)))
+
+
+def write(_bus, _sender, path, interface, key, value):
+    print("set", key, value.unpack(), flush=True)
+    change(path, interface, **{key: value})
+    if key == "WirelessEnabled" and not value.get_boolean():
+        leave()
+    return True
+
+
+def leave():
+    change(WIFI, f"{NM}.Device", State=V("u", 30))
+    change(WIFI, f"{NM}.Device.Wireless", ActiveAccessPoint=V("o", "/"))
+
+
+def know(network, password, count=[0]):
+    count[0] += 1
+    path = f"{NM_PATH}/Settings/{count[0]}"
+    wireless = {"ssid": V("ay", network.encode())}
+    settings[path] = {"802-11-wireless": wireless}
+    if password is not None:
+        settings[path]["802-11-wireless-security"] = {"key-mgmt": V("s", "wpa-psk"), "psk": V("s", password)}
+    add(path, **{f"{NM}.Settings.Connection": {"Unsaved": V("b", False)}})
+    return path
+
+
+def activate(setting, point, count=[0]):
+    count[0] += 1
+    path = f"{NM_PATH}/ActiveConnection/{count[0]}"
+    add(path, **{f"{NM}.Connection.Active": {"State": V("u", 1), "Connection": V("o", setting)}})
+    security = settings[setting].get("802-11-wireless-security")
+    joins = not security or security["psk"].get_string() == "password"
+    change(WIFI, f"{NM}.Device", State=V("u", 50))
+    change(WIFI, f"{NM}.Device.Wireless", ActiveAccessPoint=V("o", point))
+
+    def finish():
+        change(path, f"{NM}.Connection.Active", State=V("u", 2 if joins else 4))
+        if joins:
+            change(WIFI, f"{NM}.Device", State=V("u", 100))
+        else:
+            leave()
+            remove(path)
+    GLib.timeout_add(700, finish)
+    return path
+
+
+def call(_bus, _sender, path, interface, method, parameters, invocation):
+    arguments = parameters.unpack()
+    print(path.rsplit("/", 1)[-1], method, *arguments, flush=True)
+    reply = None
+    if method == "GetSettings":
+        reply = V("(a{sa{sv}})", ({name: {key: value for key, value in setting.items() if key != "psk"}
+                                   for name, setting in settings[path].items()},))
+    elif method == "ActivateConnection":
+        network = bytes(objects[arguments[2]][f"{NM}.AccessPoint"]["Ssid"].unpack())
+        setting = arguments[0] if arguments[0] != "/" else next(
+            each for each, value in settings.items() if bytes(value["802-11-wireless"]["ssid"].unpack()) == network)
+        reply = V("(o)", (activate(setting, arguments[2]),))
+    elif method == "AddAndActivateConnection2":
+        network = bytes(objects[arguments[2]][f"{NM}.AccessPoint"]["Ssid"].unpack()).decode()
+        security = arguments[0].get("802-11-wireless-security")
+        setting = know(network, security.get("psk", "") if security else None)
+        reply = V("(ooa{sv})", (setting, activate(setting, arguments[2]), {}))
+    elif method == "Update":
+        security = arguments[0]["802-11-wireless-security"]
+        settings[path]["802-11-wireless-security"]["psk"] = V("s", security["psk"])
+        bus.emit_signal(None, path, interface, "Updated", None)
+    elif method == "Update2":
+        reply = V("(a{sv})", ({},))
+    elif method == "Delete":
+        remove(path)
+        del settings[path]
+    elif method == "Disconnect" and interface == f"{NM}.Device":
+        leave()
+    elif method in ("Connect", "Disconnect"):
+        def finish():
+            if "Mouse" in objects[path][interface]["Alias"].get_string():
+                invocation.return_dbus_error("org.bluez.Error.Failed", "br-connection-page-timeout")
+                return
+            change(path, interface, Connected=V("b", method == "Connect"))
+            invocation.return_value(None)
+        GLib.timeout_add(700, finish)
+        return
+    invocation.return_value(reply)
+
+
+def listen(_channel, _condition):
+    lines = os.read(0, 4096).decode().splitlines()
+    for what, value in map(str.split, lines):
+        if what == "battery":
+            change(DISPLAY, f"{UPOWER}.Device", Percentage=V("d", float(value)))
+        elif what == "plugged":
+            change("/org/freedesktop/UPower", UPOWER, OnBattery=V("b", value == "0"))
+            change(DISPLAY, f"{UPOWER}.Device", State=V("u", 2 if value == "0" else 1))
+    return bool(lines)
+
+
+for path in ("/", "/org/freedesktop"):
+    xml = """<node><interface name="org.freedesktop.DBus.ObjectManager"><method name="GetManagedObjects">
+<arg type="a{oa{sa{sv}}}" direction="out"/></method></interface></node>"""
+    bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0],
+                        lambda _b, _s, at, _i, _m, _p, invocation: invocation.return_value(V("(a{oa{sa{sv}}})", (
+                            {each: value for each, value in objects.items() if manager(each) == at},))), None, None)
+add("/org/freedesktop/UPower", **{UPOWER: {"OnBattery": V("b", True)}})
+add(DISPLAY, **{f"{UPOWER}.Device": {
+    "IsPresent": V("b", True), "Type": V("u", 2), "Percentage": V("d", 64), "State": V("u", 2),
+    "TimeToEmpty": V("x", 15120), "TimeToFull": V("x", 4500)}})
+add("/org/freedesktop/UPower/PowerProfiles", **{PROFILES: {
+    "ActiveProfile": V("s", "balanced"),
+    "Profiles": V("aa{sv}", [{"Profile": V("s", name)} for name in ("power-saver", "balanced", "performance")])}})
+
+points = []
+for index, (network, strength, flags) in enumerate([
+        ("Casa", 82, 0x100), ("Casa", 40, 0x100), ("Oficina", 58, 0x400), ("Café de la esquina", 71, 0),
+        ("Vecino 5G", 44, 0x500), ("Empresa", 60, 0x200), ("Lejos", 12, 0x100), ("", 90, 0x100)]):
+    points.append(f"{NM_PATH}/AccessPoint/{index}")
+    add(points[-1], **{f"{NM}.AccessPoint": {
+        "Ssid": V("ay", network.encode()), "Strength": V("y", strength), "Flags": V("u", 1 if flags else 0),
+        "WpaFlags": V("u", 0), "RsnFlags": V("u", flags)}})
+know("Casa", "password")
+know("Oficina", "old password")
+add(NM_PATH, **{NM: {"WirelessEnabled": V("b", True)}})
+add(WIFI, **{f"{NM}.Device": {"State": V("u", 100)},
+             f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0])}})
+
+add(ADAPTER, org_bluez_Adapter1={"Powered": V("b", True), "PowerState": V("s", "on")})
+for index, (alias, icon, connected, battery, paired) in enumerate([
+        ("Auriculares", "audio-headset", True, 80, True), ("Mouse", "input-mouse", False, 0, True),
+        ("Teclado", "input-keyboard", False, 45, True), ("Desconocido", "phone", False, 0, False)]):
+    device = {"Adapter": V("o", ADAPTER), "Alias": V("s", alias), "Icon": V("s", icon),
+              "Connected": V("b", connected), "Paired": V("b", paired)}
+    interfaces = {"org_bluez_Device1": device}
+    if battery:
+        interfaces["org_bluez_Battery1"] = {"Percentage": V("y", battery)}
+    add(f"{ADAPTER}/dev_{index}", **interfaces)
+
+for name in (UPOWER, PROFILES, NM, "org.bluez"):
+    Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, None,
+                                   lambda *_: sys.exit("A name is taken"))
+GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.IO_IN, listen)
+GLib.MainLoop().run()

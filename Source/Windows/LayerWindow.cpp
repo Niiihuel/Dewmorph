@@ -69,6 +69,7 @@ LayerWindow::~LayerWindow() {
 }
 
 bool LayerWindow::open(const char *name, int height, int reserved) {
+    height_ = height;
     reserved_ = reserved;
     // SDL would choose X11 in some sessions, where there are no layers.
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
@@ -139,17 +140,46 @@ bool LayerWindow::open(const char *name, int height, int reserved) {
 }
 
 void LayerWindow::setInputRect(SDL_FRect rect) {
+    inputRect_ = rect;
+    updateInput();
+}
+
+void LayerWindow::setCapturing(bool capturing) {
+    capturing_ = capturing;
+    zwlr_layer_surface_v1_set_keyboard_interactivity(
+        surface_,
+        capturing ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
+                  : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
+    );
+    updateInput();
+}
+
+void LayerWindow::setTall(bool tall) {
+    SDL_Rect screen{};
+    // Anchoring it to the bottom edge too would make it reserve nothing.
+    const bool isKnown = SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window_), &screen);
+    zwlr_layer_surface_v1_set_size(
+        surface_, 0, static_cast<uint32_t>(tall && isKnown ? std::max(screen.h, height_) : height_)
+    );
+}
+
+void LayerWindow::updateInput() {
+    if (capturing_) {
+        // All of it.
+        wl_surface_set_input_region(content_, nullptr);
+        return;
+    }
     wl_region *region = wl_compositor_create_region(compositor_);
     // Wider than any screen.
     wl_region_add(region, 0, 0, 1 << 16, reserved_);
-    const int left = static_cast<int>(std::floor(rect.x));
-    const int top = static_cast<int>(std::floor(rect.y));
+    const int left = static_cast<int>(std::floor(inputRect_.x));
+    const int top = static_cast<int>(std::floor(inputRect_.y));
     wl_region_add(
         region,
         left,
         top,
-        static_cast<int>(std::ceil(rect.x + rect.w)) - left,
-        static_cast<int>(std::ceil(rect.y + rect.h)) - top
+        static_cast<int>(std::ceil(inputRect_.x + inputRect_.w)) - left,
+        static_cast<int>(std::ceil(inputRect_.y + inputRect_.h)) - top
     );
     wl_surface_set_input_region(content_, region);
     wl_region_destroy(region);

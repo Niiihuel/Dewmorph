@@ -5,8 +5,12 @@
 
 #include "Audio/AudioService.h"
 #include "Bar/BarController.h"
+#include "Battery/BatteryService.h"
+#include "Bluetooth/BluetoothService.h"
 #include "Media/MediaService.h"
 #include "MorphglassSDLHost.h"
+#include "Network/NetworkService.h"
+#include "Services/SystemBus.h"
 #include "Windows/LayerWindow.h"
 
 int main() {
@@ -18,13 +22,28 @@ int main() {
     }
     std::unique_ptr<dewmorph::AudioService> audio;
     std::unique_ptr<dewmorph::MediaService> media;
-    const auto bar = std::make_shared<BarController>(
+    std::shared_ptr<BarController> bar;
+    dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
+    dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
+    dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
+    bar = std::make_shared<BarController>(
         [&audio](const std::vector<uint32_t> &nodes, double volume) { audio->setVolume(nodes, volume); },
         dewmorph::MediaActions{
             .setPlaying = [&media](const auto &player, bool playing) { media->setPlaying(player, playing); },
             .skip = [&media](const auto &player, bool forward) { media->skip(player, forward); },
             .seek = [&media](const auto &player, double time) { media->seek(player, time); },
             .setVolume = {}
+        },
+        dewmorph::StatusActions{
+            .setPowerMode = [&battery](const auto &mode) { battery.setMode(mode); },
+            .setWiFi = [&network](bool on) { network.setOn(on); },
+            .scan = [&network] { network.scan(); },
+            .join = [&network](const auto &name, const auto &password) { network.join(name, password); },
+            .leave = [&network] { network.leave(); },
+            .setBluetooth = [&bluetooth](bool on) { bluetooth.setOn(on); },
+            .setConnected = [&bluetooth](
+                                const auto &device, bool connected
+                            ) { bluetooth.setConnected(device, connected); }
         },
         [&panel](lightmorph::Rect island) {
             panel->setInputRect(
@@ -33,6 +52,10 @@ int main() {
                  static_cast<float>(island.size.width),
                  static_cast<float>(island.size.height)}
             );
+        },
+        dewmorph::StatusBar::Room{
+            .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
+            .grow = [&panel](bool tall) { panel->setTall(tall); }
         }
     );
     morphglass::SDLHost::Options options;
@@ -47,8 +70,12 @@ int main() {
     media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
         bar->island()->setMedia(items);
     });
+    auto system = std::make_unique<dewmorph::SystemBus>(
+        std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth}
+    );
     host->run();
     // Before the bar they tell.
+    system.reset();
     media.reset();
     audio.reset();
     return 0;

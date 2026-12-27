@@ -7,10 +7,11 @@
 
 #include "Island/IslandView.h"
 #include "Morphglass/Controllers/ViewController.h"
+#include "Status/StatusBar.h"
 
 namespace dewmorph {
 
-// The header of the desktop. For now, only the island in its middle.
+// The header of the desktop: the island in its middle, and the icons at its right.
 class BarController final : public morphglass::ViewController {
     public:
     // As tall as the menu bar of a Mac with a notch.
@@ -23,16 +24,26 @@ class BarController final : public morphglass::ViewController {
     BarController(
         IslandView::VolumeHandler setVolume,
         MediaActions media,
-        std::function<void(lightmorph::Rect)> islandMoved
+        StatusActions status,
+        std::function<void(lightmorph::Rect)> islandMoved,
+        StatusBar::Room room
     )
-        : setVolume_(std::move(setVolume)), media_(std::move(media)), islandMoved_(std::move(islandMoved)) {}
+        : setVolume_(std::move(setVolume)), media_(std::move(media)), statusActions_(std::move(status)),
+          islandMoved_(std::move(islandMoved)), room_(std::move(room)) {}
 
     void viewDidLoad() override;
 
     void viewDidLayoutSubviews() override;
 
+    // Escape closes the menu that is open.
+    bool handleKeyEvent(const morphglass::KeyEvent &event) override;
+
     const std::shared_ptr<IslandView> &island() const {
         return island_;
+    }
+
+    const std::shared_ptr<StatusBar> &status() const {
+        return status_;
     }
 
     private:
@@ -40,8 +51,11 @@ class BarController final : public morphglass::ViewController {
 
     IslandView::VolumeHandler setVolume_;
     MediaActions media_;
+    StatusActions statusActions_;
     std::function<void(lightmorph::Rect)> islandMoved_;
+    StatusBar::Room room_;
     std::shared_ptr<IslandView> island_;
+    std::shared_ptr<StatusBar> status_;
 };
 
 } // namespace dewmorph

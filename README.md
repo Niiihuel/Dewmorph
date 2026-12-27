@@ -2,9 +2,15 @@
 
 A desktop shell for Wayland, in C++20. Its interface is made with [Morphglass](https://github.com/Niiihuel/Morphglass) and drawn by [Lightmorph](https://github.com/Niiihuel/Lightmorph), and it follows macOS: a header with the application's menus, a dynamic island in the middle, and the icons that applications add.
 
-For now it is the header with its island. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
+For now it is the header, with its island and the icons at its right. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
 
 While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
+
+At the right are Bluetooth, the battery and Wi-Fi, each while the computer has it. A press opens its menu, the pointer over another icon goes to that one, and a press elsewhere or Escape closes it:
+
+- Wi-Fi turns on and off, joins and leaves networks, and asks for the password of a new one, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
+- Bluetooth turns on and off, and connects the devices that are already paired.
+- The battery tells its level, the time left and where the power comes from, and chooses the energy mode.
 
 ## Build and run
 
@@ -16,6 +22,8 @@ cmake --build .build/release
 .build/release/dewmorph
 ```
 
+The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon; without one of them, what it stands for is not shown.
+
 It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME.
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
@@ -24,7 +32,7 @@ With two graphics cards Lightmorph takes the dedicated one. To draw with the int
 
 ```sh
 cmake --build .build/release --target DewmorphTests && ctest --test-dir .build/release -R Dewmorph
-Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compositor without a screen, with a sound and a player of its own
+Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compositor without a screen, with a sound, a player, a battery and radios of its own
 ```
 
 ## Layout
@@ -36,11 +44,16 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Island` | The island and what it shows |
 | `Source/Audio` | The volume of the output and of each application, through WirePlumber |
 | `Source/Media` | What plays in any application, through MPRIS, and its artwork |
-| `Source/Services` | The thread where a service listens |
+| `Source/Status` | The icons at the right and what their menus have |
+| `Source/Menus` | The panel of a menu |
+| `Source/Battery` | The battery and the energy modes, through UPower and power-profiles-daemon |
+| `Source/Network` | The Wi-Fi, through NetworkManager |
+| `Source/Bluetooth` | The paired devices, through BlueZ |
+| `Source/Services` | The threads where the services listen, and D-Bus |
 | `Source/Applications` | The icons of installed applications |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 
-What any application could use goes in Morphglass; what only a desktop needs goes here. [Noctalia](https://github.com/noctalia-dev/noctalia) (MIT) is the reference for how a shell is put together, and how `Source/Audio` talks to WirePlumber and `Source/Media` to the players comes from it.
+What any application could use goes in Morphglass; what only a desktop needs goes here. [Noctalia](https://github.com/noctalia-dev/noctalia) (MIT) is the reference for how a shell is put together, and how `Source/Audio`, `Source/Media`, `Source/Network`, `Source/Bluetooth` and `Source/Battery` talk to the system comes from it.
 
 ## License
 
