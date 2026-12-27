@@ -81,14 +81,14 @@ void volume() {
     desktop.requireIsland(Stage::Rest, 124, 30, "before a change");
     desktop.audio.output->volume = 0.55;
     desktop.show();
-    desktop.requireIsland(Stage::Volume, 228, 84, "after a change");
+    desktop.requireIsland(Stage::Volume, 228, 44, "after a change");
     require(near(desktop.island().output()->slider()->value(), 0.55), "It does not show the volume");
     require(near(desktop.island().output()->alpha(), 1), "The volume does not appear");
     // Another change keeps it open.
     desktop.scene.advance(0.5);
     desktop.audio.output->muted = true;
     desktop.show(1);
-    desktop.requireIsland(Stage::Volume, 228, 84, "after it is muted");
+    desktop.requireIsland(Stage::Volume, 228, 44, "after it is muted");
     require(desktop.island().output()->slider()->value() == 0, "It does not show that it is muted");
     desktop.scene.advance(2);
     desktop.requireIsland(Stage::Rest, 124, 30, "after a while");
@@ -112,11 +112,11 @@ void applications() {
     desktop.show();
     desktop.audio.output->volume = 0.6;
     desktop.show();
-    desktop.requireIsland(Stage::Volume, 228, 84, "with applications");
-    desktop.hover({756, 40});
-    desktop.requireIsland(Stage::Applications, 228, 168, "under the pointer");
+    desktop.requireIsland(Stage::Volume, 228, 44, "with applications");
+    desktop.hover({756, 30});
+    desktop.requireIsland(Stage::Applications, 228, 112, "under the pointer");
     desktop.scene.advance(3);
-    desktop.requireIsland(Stage::Applications, 228, 168, "while the pointer stays");
+    desktop.requireIsland(Stage::Applications, 228, 112, "while the pointer stays");
 
     const auto browser = desktop.island().applications().front();
     require(
@@ -143,16 +143,16 @@ void applications() {
 
     desktop.audio.applications.erase(desktop.audio.applications.begin());
     desktop.show();
-    desktop.requireIsland(Stage::Applications, 228, 126, "after an application goes away");
+    desktop.requireIsland(Stage::Applications, 228, 78, "after an application goes away");
     require(
-        near(desktop.scene.centerOf(desktop.island().applications().front()).y, 88), "Its row stays behind"
+        near(desktop.scene.centerOf(desktop.island().applications().front()).y, 60), "Its row stays behind"
     );
     desktop.audio.applications = std::vector<AudioStream>(9);
     for (uint32_t index = 0; index < 9; ++index) {
         desktop.audio.applications[index].nodes = {100 + index};
     }
     desktop.show();
-    desktop.requireIsland(Stage::Applications, 228, 294, "with many applications");
+    desktop.requireIsland(Stage::Applications, 228, 214, "with many applications");
     desktop.hover({}, true);
     desktop.scene.advance(2);
     desktop.requireIsland(Stage::Rest, 124, 30, "once the pointer leaves");
@@ -175,7 +175,7 @@ void movement() {
         const auto bar = desktop.scene.centerOf(desktop.island().output()->slider());
         const double scale = frame.size.width / 228;
         require(
-            near(bar.x - frame.origin.x, 91 * scale, 0.1) && near(bar.y - frame.origin.y, 42 * scale, 0.1),
+            near(bar.x - frame.origin.x, 95 * scale, 0.1) && near(bar.y - frame.origin.y, 22 * scale, 0.1),
             "The volume is out of its place in step " + std::to_string(step)
         );
     }

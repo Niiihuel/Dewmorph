@@ -14,11 +14,11 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-// Places in the row, as in the concept.
-const lightmorph::Rect track{28, 0, 126, VolumeRow::size.height};
-constexpr double iconMiddle = 187;
-constexpr double speakerSide = 26;
-constexpr double applicationSide = 22;
+// Placed as in the concept, and as small as what a phone's island shows on one line.
+const lightmorph::Rect track{22, 0, 146, VolumeRow::size.height};
+constexpr double iconMiddle = 197;
+constexpr double speakerSide = 22;
+constexpr double applicationSide = 20;
 constexpr double hiddenBlur = 8;
 
 const char *speaker(double volume, bool muted) {
@@ -43,7 +43,7 @@ std::shared_ptr<VolumeRow> VolumeRow::create(const AudioStream &stream, bool isO
 
     const auto slider = std::make_shared<Slider>();
     slider->setSliderStyle(SliderStyle::Thumbless);
-    slider->setThumblessTrack(11, 1.3);
+    slider->setThumblessTrack(8, 1.4);
     slider->setMinimumTrackTintColor(Color::white());
     slider->setMaximumTrackTintColor(Color::white().withAlphaComponent(0.1));
     slider->setAccessibilityLabel(isOutput ? "Volume" : "Volume of " + stream.name);

@@ -22,7 +22,7 @@ namespace dewmorph {
 // A line of the island with a volume and what it is of: the speaker for the output, or an application's icon.
 class VolumeRow final : public morphglass::View {
     public:
-    static constexpr lightmorph::Size size{228, 42};
+    static constexpr lightmorph::Size size{228, 34};
 
     using Handler = std::function<void(double volume)>;
 

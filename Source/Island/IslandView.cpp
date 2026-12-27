@@ -22,8 +22,8 @@ constexpr lightmorph::Size restingSize{124, 30};
 constexpr double openWidth = VolumeRow::size.width;
 constexpr double rowHeight = VolumeRow::size.height;
 // Over the first row and under the last one.
-constexpr double margin = 21;
-constexpr double cornerRadius = 42;
+constexpr double margin = 5;
+constexpr double cornerRadius = 36;
 // shortcut: the first five applications that sound; scroll the rows if more ever do at once.
 constexpr size_t mostApplications = 5;
 static_assert(2 * margin + (1 + mostApplications) * rowHeight < IslandView::largestSize.height);
@@ -33,8 +33,9 @@ constexpr double closingDelay = 1.5;
 // Black, which lets the desktop through toward the bottom edge while it is open.
 Gradient backgroundFor(IslandView::Stage stage, double height) {
     const bool open = stage != IslandView::Stage::Rest;
+    const double fade = std::min(62 / height, 0.6);
     return Gradient::linear(
-        {{Color::black(), open ? 1 - 62 / height : 0},
+        {{Color::black(), open ? 1 - fade : 0},
          {Color::black().withAlphaComponent(open ? 0.45 : 1), 1}}
     );
 }
