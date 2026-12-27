@@ -1,0 +1,51 @@
+cmake_minimum_required(VERSION 3.22)
+project(Dewmorph VERSION 0.0.1 LANGUAGES C CXX)
+
+# Morphglass from a checkout beside this one.
+# shortcut: only a local checkout, whose branch `dewmorph` has the window this needs; fetch it from GitHub by commit
+# once that is published.
+set(DEWMORPH_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-dewmorph" CACHE PATH "Checkout of Morphglass")
+set(MORPHGLASS_BUILD_SDL ON)
+set(MORPHGLASS_BUILD_TESTS OFF)
+set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
+add_subdirectory("${DEWMORPH_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
+
+find_package(SDL3 3.4 REQUIRED CONFIG)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
+pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
+
+# The layer shell names a type of the other.
+set(layerShell "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-layer-shell-unstable-v1.xml")
+set(xdgShell "${waylandProtocols}/stable/xdg-shell/xdg-shell.xml")
+set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
+file(MAKE_DIRECTORY "${protocols}")
+add_custom_command(
+    OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
+    DEPENDS "${layerShell}" "${xdgShell}"
+    VERBATIM)
+
+add_library(DewmorphShell STATIC
+    Source/Bar/BarController.cpp
+    Source/Windows/LayerWindow.cpp
+    "${protocols}/LayerShell.h"
+    "${protocols}/LayerShell.c"
+    "${protocols}/XDGShell.c")
+target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
+target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PRIVATE PkgConfig::WAYLAND)
+set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
+
+add_executable(Dewmorph Source/main.cpp)
+target_link_libraries(Dewmorph PRIVATE DewmorphShell)
+set_target_properties(Dewmorph PROPERTIES OUTPUT_NAME dewmorph CXX_EXTENSIONS OFF)
+morphglass_add_system_resources(Dewmorph)
+
+enable_testing()
+add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)
+target_link_libraries(DewmorphTests PRIVATE DewmorphShell)
+set_target_properties(DewmorphTests PROPERTIES CXX_EXTENSIONS OFF)
+add_test(NAME DewmorphTests COMMAND DewmorphTests)
