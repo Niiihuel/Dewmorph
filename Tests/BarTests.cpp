@@ -27,6 +27,7 @@
 #include "Tests/Support/ComponentScene.h"
 #include "Tests/Support/ScrollInput.h"
 #include "Tests/Support/TestMediaPlayer.h"
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -124,7 +125,21 @@ struct Desktop {
                                ) { asked = "invoke " + std::to_string(id) + " " + action; },
                      .remove = [this](uint32_t id) { asked = "remove " + std::to_string(id); },
                      .expire = [this](uint32_t id) { asked = "expire " + std::to_string(id); },
-                     .removeAll = [this] { asked = "remove all"; }}
+                     .removeAll = [this] { asked = "remove all"; }},
+                .tray =
+                    {.open =
+                         [this](uint32_t item) {
+                             asked = "open " + std::to_string(item);
+                             wasOpen = status().openMenu().has_value();
+                         },
+                     .show = [this](
+                                 uint32_t item, int row
+                             ) { asked = "show " + std::to_string(item) + " " + std::to_string(row); },
+                     .choose =
+                         [this](uint32_t item, int row) {
+                             asked = "choose " + std::to_string(item) + " " + std::to_string(row);
+                             wasOpen = status().openMenu().has_value();
+                         }}
             },
             [this](const std::vector<lightmorph::Rect> &taken) {
                 input = taken[0];
@@ -1731,6 +1746,193 @@ void edges() {
     require(fades(40, 0), "At the end it does not fade only at the top");
 }
 
+StatusBar::Menu menuOf(uint32_t item) {
+    return static_cast<StatusBar::Menu>(static_cast<uint32_t>(StatusBar::Menu::Program) + item);
+}
+
+// The icons that programs add, and their menus.
+void tray() {
+    using Menu = StatusBar::Menu;
+    Desktop desktop(1512, 900);
+    StatusBar &status = desktop.status();
+    status.setBluetooth({.isPresent = true, .isOn = true});
+    TrayItem chat{.number = 1, .name = "Chat", .canOpen = true};
+    chat.rows = {
+        {.id = 1, .title = "Chat", .isEnabled = false},
+        {.id = 2, .isLine = true},
+        {.id = 3, .title = "Mute", .isMarkable = true, .isMarked = true},
+        {.id = 4, .title = "Status", .isMenu = true},
+        {.id = 5, .isLine = true},
+        {.id = 6, .title = "Quit"},
+        {.id = 7, .isLine = true}
+    };
+    TrayItem sync{.number = 2, .name = "Sync"};
+    sync.rows = {{.id = 1, .title = "Pause"}};
+    const TrayItem old{.number = 3, .name = "Old"};
+    status.setTray({chat, sync, old});
+    desktop.scene.advance();
+    const auto x = [&](Menu menu) { return desktop.scene.centerOf(status.icon(menu)).x; };
+    require(
+        x(menuOf(3)) < x(menuOf(2)) && x(menuOf(2)) < x(menuOf(1)) && x(menuOf(1)) < x(Menu::Bluetooth),
+        "The icons are not in their order"
+    );
+    require(status.icon(menuOf(1))->accessibilityLabel() == "Chat", "The icon has no name");
+
+    desktop.tap(status.icon(menuOf(1)));
+    desktop.requireMenu(menuOf(1), "after the icon of a program is pressed");
+    require(desktop.asked == "show 1 0", "The program does not know: " + desktop.asked);
+    const auto row = [&](const std::string &id) { return status.menu()->rows().at(id); };
+    require(
+        status.menu()->rows().size() == 5 && row("open").title == "Open Chat" && !row("row 1").isEnabled &&
+            row("row 3").icon == "checkmark" && !row("row 3").hidesIcon && row("row 4").isPage &&
+            row("row 6").hidesIcon,
+        "The menu is not what the program says"
+    );
+    desktop.asked.clear();
+    desktop.tap(status.menu()->cell("row 1"));
+    desktop.requireMenu(menuOf(1), "after a press on what cannot be pressed");
+    require(desktop.asked.empty(), "What cannot be pressed does something");
+
+    // A page of its own, which the program fills as it opens, and another in it.
+    desktop.tap(status.menu()->cell("row 4"));
+    require(desktop.asked == "show 1 4" && status.menu()->rows().size() == 1, "The page is not there");
+    chat.rows[3].rows = {
+        {.id = 8, .title = "Away"},
+        {.id = 9, .title = "More", .isMenu = true, .rows = {{.id = 10, .title = "Hidden"}}}
+    };
+    status.setTray({chat, sync, old});
+    desktop.scene.advance(0.6);
+    desktop.tap(status.menu()->cell("row 9"));
+    require(desktop.asked == "show 1 9" && row("row 10").title == "Hidden", "There is no page in a page");
+    desktop.tap(status.menu()->cell("back"));
+    require(status.menu()->rows().contains("row 8"), "It does not go back to the page before");
+    desktop.tap(status.menu()->cell("row 9"));
+    chat.rows[3].rows.pop_back();
+    status.setTray({chat, sync, old});
+    desktop.scene.advance(0.8);
+    require(status.menu()->rows().contains("row 8"), "The page of what is gone stays");
+    desktop.tap(status.menu()->cell("row 8"));
+    require(desktop.asked == "choose 1 8" && !desktop.wasOpen, "It is not chosen: " + desktop.asked);
+    desktop.requireMenu({}, "after a row is chosen");
+    desktop.tap(status.icon(menuOf(1)));
+    desktop.tap(status.menu()->cell("open"));
+    require(desktop.asked == "open 1" && !desktop.wasOpen, "It is not opened: " + desktop.asked);
+
+    // Without a menu a press is for the program, and the pointer goes over it.
+    desktop.tap(status.icon(menuOf(3)));
+    require(desktop.asked == "open 3", "The program is not told of a press: " + desktop.asked);
+    desktop.requireMenu({}, "after the icon of a program without a menu is pressed");
+    desktop.tap(status.icon(menuOf(1)));
+    desktop.hover(desktop.scene.centerOf(status.icon(menuOf(3))));
+    desktop.requireMenu(menuOf(1), "with the pointer over one without a menu");
+    desktop.hover(desktop.scene.centerOf(status.icon(menuOf(2))));
+    desktop.requireMenu(menuOf(2), "with the pointer over another program");
+    require(!status.menu()->rows().contains("open"), "It opens what does not say so");
+    require(row("row 1").icon.empty(), "There is room for a mark that no row has");
+
+    // The program ends with its menu open.
+    status.setTray({chat});
+    desktop.scene.advance(0.8);
+    desktop.requireMenu({}, "after the program ends");
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Bluetooth)));
+    desktop.tap(status.icon(menuOf(1)));
+    status.setTray({});
+    desktop.scene.advance(0.8);
+    desktop.requireMenu({}, "after the last program ends");
+
+    // They do not go under the island.
+    std::vector<TrayItem> many;
+    for (uint32_t number = 10; number < 60; ++number) {
+        many.push_back({.number = number, .name = "Many", .rows = sync.rows});
+    }
+    status.setTray(many);
+    desktop.scene.advance();
+    require(
+        !status.icon(menuOf(10))->isHidden() && status.icon(menuOf(59))->isHidden(),
+        "There is room for all of them"
+    );
+    for (const TrayItem &each : many) {
+        const auto icon = status.icon(menuOf(each.number));
+        require(icon->isHidden() || icon->frame().origin.x >= 756 + 84, "One is under the island");
+    }
+}
+
+// What the programs send for it.
+void traySent() {
+    const auto rows = [](const char *text) {
+        g_autoptr(GError) error = nullptr;
+        g_autoptr(GVariant) value = g_variant_parse(G_VARIANT_TYPE("av"), text, nullptr, nullptr, &error);
+        require(value != nullptr, error ? error->message : "");
+        return sentRows(value);
+    };
+    const auto sent = rows(
+        "[<(1, {'label': <'_File __ a_'>, 'toggle-type': <'checkmark'>, 'toggle-state': <1>}, @av [])>,"
+        " <(2, {'type': <'separator'>}, @av [])>, <(3, {'label': <'No'>, 'visible': <false>}, @av [])>,"
+        " <(4, {'label': <'In'>, 'children-display': <'submenu'>, 'enabled': <false>},"
+        " [<(5, {'label': <'Deep'>, 'toggle-type': <'radio'>, 'toggle-state': <0>}, @av [])>])>,"
+        " <(1, {'label': <'Again'>}, @av [])>, <(6, @a{sv} {}, @av [])>, <'other'>, <(7, {'label': <3>}, @av "
+        "[])>]"
+    );
+    require(
+        sent.size() == 3 && sent[0].title == "File _ a" && sent[0].isMarked && sent[1].isLine &&
+            sent[2].isMenu && !sent[2].isEnabled && sent[2].rows.size() == 1 && sent[2].rows[0].isMarkable &&
+            !sent[2].rows[0].isMarked,
+        "The rows are not read"
+    );
+    std::string deep = "@av []";
+    for (int id = 30; id > 0; --id) {
+        deep = "[<(" + std::to_string(id) + ", {'label': <'a'>, 'children-display': <'submenu'>}, " + deep +
+               ")>]";
+    }
+    int depth = 0;
+    const auto nested = rows(deep.c_str());
+    for (const auto *each = &nested; !each->empty(); each = &each->front().rows) {
+        ++depth;
+    }
+    require(depth == 9 && sentRows(nullptr).empty(), "A menu has no end: " + std::to_string(depth));
+
+    // A, R, G and B of one color, in the sizes that are asked for.
+    const auto icon =
+        [](std::vector<std::pair<int, int>> sizes, std::array<uint8_t, 4> color, int missing = 0) {
+            GVariantBuilder all;
+            g_variant_builder_init(&all, G_VARIANT_TYPE("a(iiay)"));
+            for (const auto &[width, height] : sizes) {
+                std::vector<uint8_t> bytes;
+                for (int index = 0; index < std::min(width * height, 1 << 16); ++index) {
+                    bytes.insert(bytes.end(), color.begin(), color.end());
+                }
+                bytes.resize(bytes.size() - missing);
+                g_variant_builder_add(
+                    &all,
+                    "(ii@ay)",
+                    width,
+                    height,
+                    g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, bytes.data(), bytes.size(), 1)
+                );
+            }
+            g_autoptr(GVariant) value = g_variant_ref_sink(g_variant_builder_end(&all));
+            return sentIcon(value);
+        };
+    const auto red = icon({{16, 16}, {128, 128}, {48, 48}, {22, 22}}, {128, 255, 0, 0});
+    require(red && red->pixelSize().width == 48, "It is not the smallest that is sharp");
+    std::vector<uint8_t> pixels;
+    require(
+        red->source()->rasterize(1, 1, {1, 1}, pixels) && pixels == std::vector<uint8_t>{0, 0, 128, 128},
+        "Its colors are not those that are sent"
+    );
+    require(icon({{16, 16}, {22, 22}}, {255, 0, 0, 0})->pixelSize().width == 22, "It is not the largest");
+    require(
+        !icon({{22, 22}}, {255, 0, 0, 0}, 1) && !icon({{-1, -1}}, {255, 0, 0, 0}) &&
+            !icon({{2000, 2000}}, {255, 0, 0, 0}) && !icon({}, {}) && !sentIcon(nullptr),
+        "An icon that is not what it says is read"
+    );
+    require(
+        near(headerIcon(red)->size().height, 17) && !headerIcon(red)->rendersAsTemplate() &&
+            headerIcon(icon({{48, 48}}, {255, 20, 20, 20}))->rendersAsTemplate(),
+        "A black icon is not drawn as the others"
+    );
+}
+
 void messages() {
     require(
         plainText("<b>Tom</b> &amp; <a href=\"x>y\">J</a><br/>1 < 2 <c> &x; <") ==
@@ -1798,6 +2000,8 @@ int main() {
         quiet();
         edges();
         messages();
+        tray();
+        traySent();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

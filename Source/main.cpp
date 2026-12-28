@@ -14,6 +14,7 @@
 #include "Notifications/NotificationService.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
+#include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/ScreenPicture.h"
@@ -40,6 +41,7 @@ int main() {
         bar->status()->setNotifications(all);
         bar->banners()->setNotifications(all);
     });
+    dewmorph::TrayService tray([&bar](const auto &items) { bar->status()->setTray(items); });
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
         audio->setVolume(nodes, volume);
     };
@@ -86,7 +88,11 @@ int main() {
                      [&notifications](uint32_t id, const auto &action) { notifications.invoke(id, action); },
                  .remove = [&notifications](uint32_t id) { notifications.remove(id); },
                  .expire = [&notifications](uint32_t id) { notifications.expire(id); },
-                 .removeAll = [&notifications] { notifications.removeAll(); }}
+                 .removeAll = [&notifications] { notifications.removeAll(); }},
+            .tray =
+                {.open = [&tray](uint32_t item) { tray.activate(item); },
+                 .show = [&tray](uint32_t item, int row) { tray.show(item, row); },
+                 .choose = [&tray](uint32_t item, int row) { tray.choose(item, row); }}
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -137,7 +143,7 @@ int main() {
         std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session, &brightness}
     );
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&notifications}, G_BUS_TYPE_SESSION
+        std::vector<dewmorph::SystemService *>{&notifications, &tray}, G_BUS_TYPE_SESSION
     );
     host->run();
     // Before the bar they tell.

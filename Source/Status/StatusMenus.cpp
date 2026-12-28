@@ -479,4 +479,87 @@ std::vector<MenuSection> soundMenu(
     return sections;
 }
 
+namespace {
+
+// Where any of them can have a mark, the text of all lines up after it.
+MenuRow trayRow(std::string id, std::string title, const std::vector<TrayRow> &rows, bool isMarked) {
+    MenuRow row{.id = std::move(id), .title = std::move(title), .isPlain = true};
+    if (std::ranges::any_of(rows, &TrayRow::isMarkable)) {
+        row.icon = "checkmark";
+        row.hidesIcon = !isMarked;
+    }
+    return row;
+}
+
+std::vector<MenuSection> groupsOf(
+    const std::vector<TrayRow> &rows,
+    uint32_t item,
+    const TrayActions &actions,
+    const std::function<void(int row)> &open
+) {
+    std::vector<MenuSection> groups(1);
+    for (const TrayRow &each : rows) {
+        if (each.isLine) {
+            if (!groups.back().rows.empty()) {
+                groups.emplace_back();
+            }
+            continue;
+        }
+        MenuRow row = trayRow("row " + std::to_string(each.id), each.title, rows, each.isMarked);
+        row.isPage = each.isMenu;
+        row.isEnabled = each.isEnabled;
+        if (each.isMenu) {
+            row.action = [open, id = each.id] { open(id); };
+        } else {
+            row.action = [choose = actions.choose, item, id = each.id] { choose(item, id); };
+        }
+        groups.back().rows.push_back(std::move(row));
+    }
+    if (groups.back().rows.empty()) {
+        groups.pop_back();
+    }
+    return groups;
+}
+
+const TrayRow *findRow(const std::vector<TrayRow> &rows, int id) {
+    for (const TrayRow &row : rows) {
+        if (const TrayRow *found = row.id == id ? &row : findRow(row.rows, id)) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
+std::vector<MenuSection>
+trayMenu(const TrayItem &item, const TrayActions &actions, const std::function<void(int row)> &open) {
+    auto sections = groupsOf(item.rows, item.number, actions, open);
+    // A press on the icon is for its menu here, so what it does elsewhere is the first of its rows.
+    if (item.canOpen && !sections.empty()) {
+        MenuRow row = trayRow("open", "Open " + item.name, item.rows, false);
+        row.action = [ask = actions.open, number = item.number] { ask(number); };
+        sections.insert(sections.begin(), MenuSection{.title = "", .rows = {std::move(row)}});
+    }
+    return sections;
+}
+
+std::vector<MenuSection> trayPage(
+    const TrayItem &item,
+    int row,
+    const TrayActions &actions,
+    std::function<void()> back,
+    const std::function<void(int row)> &open
+) {
+    const TrayRow *known = findRow(item.rows, row);
+    if (!known) {
+        return {};
+    }
+    auto sections = groupsOf(known->rows, item.number, actions, open);
+    sections.insert(
+        sections.begin(), MenuSection{.title = "", .rows = {backRow(known->title, std::move(back))}}
+    );
+    return sections;
+}
+
 } // namespace dewmorph

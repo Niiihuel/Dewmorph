@@ -29,6 +29,9 @@ using Value = std::unique_ptr<GVariant, Release>;
 
 std::string text(GVariant *value);
 
+// No longer than this many characters.
+std::string cut(const char *text, glong most);
+
 double number(GVariant *value);
 
 bool isTrue(GVariant *value);

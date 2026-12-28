@@ -56,6 +56,10 @@ struct MenuRow {
     std::optional<int> strength{};
     // Of a command, whose row is lower: a symbol at the start without a circle.
     std::string icon{};
+    // Whether there is only the room of that symbol, for its text to line up with the others.
+    bool hidesIcon = false;
+    // Whether it is a command without a symbol.
+    bool isPlain = false;
     Mark mark = Mark::None;
     // Whether it opens a page of its own.
     bool isPage = false;

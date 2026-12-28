@@ -13,6 +13,7 @@
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
 #include "Session/SessionService.h"
+#include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
 
 namespace dewmorph {
@@ -34,6 +35,7 @@ struct StatusActions {
     std::function<void(uint32_t node)> setOutput;
     MediaActions media;
     NotificationActions notifications;
+    TrayActions tray;
     // The header's own.
     std::function<void(bool)> setDoNotDisturb{};
 };
@@ -96,6 +98,19 @@ std::vector<MenuSection> soundMenu(
     const std::vector<AudioOutput> &outputs,
     const StatusActions &actions,
     std::shared_ptr<morphglass::View> volume
+);
+
+// What a program put in the menu of its icon. A row with others in it calls `open`, for its page.
+std::vector<MenuSection>
+trayMenu(const TrayItem &item, const TrayActions &actions, const std::function<void(int row)> &open);
+
+// The ones that are in a row, or nothing once it is gone.
+std::vector<MenuSection> trayPage(
+    const TrayItem &item,
+    int row,
+    const TrayActions &actions,
+    std::function<void()> back,
+    const std::function<void(int row)> &open
 );
 
 } // namespace dewmorph

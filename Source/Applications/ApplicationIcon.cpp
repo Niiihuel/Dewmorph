@@ -35,32 +35,6 @@ std::string lowercase(std::string text) {
     return text;
 }
 
-// shortcut: only bitmaps of the theme every application installs in, no SVG and none of the user's theme;
-// look them up as the icon theme specification says when the icons of the tray come, which need it.
-std::shared_ptr<const morphglass::Image> bitmap(const std::string &name) {
-    std::error_code error;
-    if (name.starts_with('/')) {
-        return morphglass::Image::fromFile(name);
-    }
-    // An application names itself, and it must not name a file elsewhere.
-    if (name.empty() || name.find('/') != std::string::npos) {
-        return nullptr;
-    }
-    const std::string file = name + ".png";
-    for (const fs::path &folder : dataFolders()) {
-        // The smallest one that is sharp at twice the size it is shown.
-        for (const char *size : {"64x64", "128x128", "256x256", "512x512", "48x48"}) {
-            if (const auto path = folder / "icons/hicolor" / size / "apps" / file; fs::exists(path, error)) {
-                return morphglass::Image::fromFile(path);
-            }
-        }
-        if (const auto path = folder / "pixmaps" / file; fs::exists(path, error)) {
-            return morphglass::Image::fromFile(path);
-        }
-    }
-    return nullptr;
-}
-
 // What an application's entry in the menus has.
 struct Entry {
     std::string name;
@@ -94,13 +68,69 @@ std::optional<Entry> readEntry(const fs::path &path, const std::vector<std::stri
 
 } // namespace
 
+// shortcut: only bitmaps of the theme every application installs in, no SVG and none of the user's theme;
+// look them up as the icon theme specification says once something here draws an SVG, which most of those
+// are.
+std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, const std::string &folder) {
+    std::error_code error;
+    const auto read = [&](const fs::path &path) {
+        return fs::is_regular_file(path, error) ? morphglass::Image::fromFile(path) : nullptr;
+    };
+    if (name.starts_with('/')) {
+        return read(name);
+    }
+    // An application names itself, and it must not name a file elsewhere.
+    if (name.empty() || name.find('/') != std::string::npos) {
+        return nullptr;
+    }
+    const std::string file = name + ".png";
+    const auto readTheme = [&](const fs::path &theme, std::initializer_list<const char *> sizes) {
+        std::shared_ptr<const morphglass::Image> image;
+        for (const char *size : sizes) {
+            for (const char *kind : {"apps", "status"}) {
+                image = image ? image : read(theme / size / kind / file);
+            }
+        }
+        return image;
+    };
+    // The smallest one that is sharp at twice the size it is shown, and then those that are not.
+    const auto readSharp = [&](const fs::path &theme) {
+        return readTheme(theme, {"64x64", "128x128", "256x256", "512x512", "48x48"});
+    };
+    const auto readSmall = [&](const fs::path &theme) {
+        return readTheme(theme, {"32x32", "24x24", "22x22", "16x16"});
+    };
+    if (!folder.empty()) {
+        const fs::path own(folder);
+        for (const auto &image : {read(own / file), readSharp(own / "hicolor"), readSmall(own / "hicolor")}) {
+            if (image) {
+                return image;
+            }
+        }
+    }
+    for (const fs::path &data : dataFolders()) {
+        if (const auto image = readSharp(data / "icons/hicolor")) {
+            return image;
+        }
+        if (const auto image = read(data / "pixmaps" / file)) {
+            return image;
+        }
+    }
+    for (const fs::path &data : dataFolders()) {
+        if (const auto image = readSmall(data / "icons/hicolor")) {
+            return image;
+        }
+    }
+    return nullptr;
+}
+
 std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::string> &names) {
     std::vector<std::string> lowered;
     for (const std::string &name : names) {
         lowered.push_back(lowercase(name));
         for (const std::string &candidate : {name, lowered.back()}) {
             // Only an entry may name a file, not what an application says of itself.
-            if (auto image = candidate.starts_with('/') ? nullptr : bitmap(candidate)) {
+            if (auto image = candidate.starts_with('/') ? nullptr : themeIcon(candidate)) {
                 return image;
             }
         }
@@ -112,7 +142,7 @@ std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::
                 continue;
             }
             if (const auto known = readEntry(entry.path(), lowered)) {
-                if (auto image = bitmap(known->icon)) {
+                if (auto image = themeIcon(known->icon)) {
                     return image;
                 }
             }

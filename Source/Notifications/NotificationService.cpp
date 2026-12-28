@@ -42,10 +42,6 @@ constexpr double usualDuration = 5;
 constexpr int largestPicture = 256;
 constexpr double critical = 2;
 
-std::string cut(const char *text, glong most) {
-    return std::string(text, g_utf8_offset_to_pointer(text, std::min(most, g_utf8_strlen(text, -1))) - text);
-}
-
 } // namespace
 
 std::shared_ptr<const Image> sentPicture(GVariant *value) {
@@ -235,8 +231,8 @@ uint32_t NotificationService::add(GVariant *arguments, const char *sender) {
         name->second = applicationName(notification.entry);
     }
     notification.application = name->second;
-    notification.title = cut(title, longestTitle);
-    notification.text = plainText(cut(text, longestText));
+    notification.title = dbus::cut(title, longestTitle);
+    notification.text = plainText(dbus::cut(text, longestText));
     if (notification.title.empty()) {
         notification.title = notification.application;
     }
@@ -266,7 +262,7 @@ uint32_t NotificationService::add(GVariant *arguments, const char *sender) {
         g_variant_get_child(actions, index + 1, "&s", &name);
         entry.keys.emplace_back(key);
         if (entry.keys.back() != defaultAction) {
-            notification.actions.push_back({key, cut(name, longestTitle)});
+            notification.actions.push_back({key, dbus::cut(name, longestTitle)});
         }
     }
     notification.isUrgent = dbus::number(hint("urgency").get()) == critical;

@@ -36,6 +36,9 @@ constexpr double widestTitle = 240;
 // Between the first and the last one and the edges of the screen.
 constexpr double edge = 8;
 
+// At each side of the middle, for the island at rest and with what plays.
+constexpr double islandRoom = 100;
+
 constexpr const char *desktopGroup = "Desktop";
 constexpr double tallestScreen = 10000;
 constexpr double detailsFade = 0.2;
@@ -82,6 +85,8 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     actions.window = closing(std::move(actions.window));
     actions.notifications.open = closing(std::move(actions.notifications.open));
     actions.notifications.invoke = closing(std::move(actions.notifications.invoke));
+    actions.tray.open = closing(std::move(actions.tray.open));
+    actions.tray.choose = closing(std::move(actions.tray.choose));
     bar->actions_ = std::move(actions);
     bar->room_ = std::move(room);
     bar->presenter_ = presenter;
@@ -152,11 +157,19 @@ void StatusBar::addItem(Menu menu, const char *name, std::shared_ptr<View> icon)
     button->addGestureRecognizer(hover);
     // With the press, as a Mac does.
     button->addAction(
-        [this, menu](const auto &) { open(wanted_ == menu ? std::nullopt : std::optional(menu)); },
+        [this, menu](const auto &) {
+            if (const TrayItem *item = program(menu); item && item->rows.empty()) {
+                actions_.tray.open(item->number);
+                return;
+            }
+            open(wanted_ == menu ? std::nullopt : std::optional(menu));
+        },
         ControlEvent::TouchDown
     );
     addSubview(button);
-    icons_.push_back({menu, button, std::move(icon)});
+    const auto place =
+        menu < Menu::Program ? icons_.end() : std::ranges::find_if_not(icons_, isLeading, &Item::menu);
+    icons_.insert(place, {menu, button, std::move(icon)});
 }
 
 void StatusBar::hover(HoverGestureRecognizer &gesture) {
@@ -164,7 +177,10 @@ void StatusBar::hover(HoverGestureRecognizer &gesture) {
     // From menu to menu. The notifications are not one, and wait for a press.
     if (gesture.state() == GestureState::Began && wanted_ && over != icons_.end() &&
         wanted_ != Menu::Notifications && over->menu != Menu::Notifications) {
-        open(over->menu);
+        const TrayItem *item = program(over->menu);
+        if (!item || !item->rows.empty()) {
+            open(over->menu);
+        }
     }
 }
 
@@ -269,6 +285,68 @@ void StatusBar::setDoNotDisturb(bool isOn) {
     }
 }
 
+void StatusBar::setTray(std::vector<TrayItem> items) {
+    tray_ = std::move(items);
+    for (const auto menu : {wanted_, listed_}) {
+        const TrayItem *item = program(menu);
+        if (menu >= Menu::Program && (!item || item->rows.empty())) {
+            open({});
+        }
+    }
+    std::erase_if(icons_, [this](const Item &each) {
+        const bool isGone = each.menu >= Menu::Program && !program(each.menu);
+        if (isGone) {
+            each.button->removeFromSuperview();
+        }
+        return isGone;
+    });
+    for (const TrayItem &each : tray_) {
+        const auto menu = static_cast<Menu>(static_cast<uint32_t>(Menu::Program) + each.number);
+        if (std::ranges::find(icons_, menu, &Item::menu) == icons_.end()) {
+            addItem(menu, "", std::make_shared<ImageView>());
+        }
+        const Item &shown = item(menu);
+        shown.button->setAccessibilityLabel(each.name);
+        std::static_pointer_cast<ImageView>(shown.icon)
+            ->setImage(
+                each.icon
+                    ? each.icon
+                    : Image::systemNamed(
+                          "square.grid.2x2.fill",
+                          ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
+                      )
+            );
+    }
+    setNeedsLayout();
+    if (program(listed_)) {
+        update();
+    }
+}
+
+const TrayItem *StatusBar::program(std::optional<Menu> menu) const {
+    const auto item = std::ranges::find_if(tray_, [&](const TrayItem &each) {
+        return menu == static_cast<Menu>(static_cast<uint32_t>(Menu::Program) + each.number);
+    });
+    return item == tray_.end() ? nullptr : &*item;
+}
+
+void StatusBar::openProgramPage(uint32_t number, int row) {
+    actions_.tray.show(number, row);
+    openPage([this, number, row, index = pages_.size()]() -> std::optional<std::vector<MenuSection>> {
+        const auto item = std::ranges::find(tray_, number, &TrayItem::number);
+        if (item == tray_.end()) {
+            return std::vector<MenuSection>{};
+        }
+        return trayPage(
+            *item,
+            row,
+            actions_.tray,
+            [this, index] { closePage(index); },
+            [this, number](int inner) { openProgramPage(number, inner); }
+        );
+    });
+}
+
 std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
     const auto back = [this] { closePage(0); };
     switch (menu) {
@@ -303,6 +381,13 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
             return clockMenu();
         case Menu::Sound:
             return soundMenu(audio_.outputs, actions_, volume_);
+        case Menu::Program:
+            break;
+    }
+    if (const TrayItem *item = program(menu)) {
+        return trayMenu(*item, actions_.tray, [this, number = item->number](int row) {
+            openProgramPage(number, row);
+        });
     }
     return {};
 }
@@ -398,12 +483,14 @@ void StatusBar::openDetails(Menu menu) {
     const auto view = details->view();
     View::performWithoutAnimation([&] { view->setAlpha(0); });
     View::animate(detailsFade, [&] { view->setAlpha(1); });
-    scan();
+    refresh();
 }
 
-void StatusBar::scan() {
+void StatusBar::refresh() {
     if (listed_ == Menu::WiFi && network_.isOn) {
         actions_.scan();
+    } else if (const TrayItem *item = program(listed_)) {
+        actions_.tray.show(item->number, 0);
     }
 }
 
@@ -515,7 +602,7 @@ void StatusBar::follow() {
             bar->follow();
         }
     });
-    scan();
+    refresh();
 }
 
 void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
@@ -585,13 +672,21 @@ void StatusBar::layoutSubviews() {
     double left = edge;
     double right = bounds().size.width - edge;
     const auto place = [&](const Item &item) {
-        if (item.button->isHidden()) {
+        const bool isProgram = item.menu >= Menu::Program;
+        if (item.button->isHidden() && !isProgram) {
             return;
         }
         const auto fitting = item.icon->sizeThatFits({widestTitle, itemHeight});
         const double content = std::min(std::ceil(fitting.width), widestTitle);
         const double width = content + 2 * itemPadding;
         const double x = isLeading(item.menu) ? left : right - width;
+        if (isProgram) {
+            const bool fits = x >= bounds().size.width / 2 + islandRoom;
+            item.button->setHidden(!fits);
+            if (!fits) {
+                return;
+            }
+        }
         (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -width;
         item.button->setFrame({x, (bounds().size.height - itemHeight) / 2, width, itemHeight});
         item.icon->setFrame({itemPadding, (itemHeight - fitting.height) / 2, content, fitting.height});

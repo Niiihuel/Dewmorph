@@ -30,7 +30,7 @@ class WiFiIcon;
 // through.
 class StatusBar final : public morphglass::View, public morphglass::PopoverPresentationController::Delegate {
     public:
-    enum class Menu : uint8_t {
+    enum class Menu : uint32_t {
         System,
         Application,
         Window,
@@ -42,7 +42,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         Notifications,
         Clock,
         // Only from the controls.
-        Sound
+        Sound,
+        // Those of the programs are this one and its number.
+        Program
     };
 
     // What the panel of the desktop has to do for a menu.
@@ -83,6 +85,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setDoNotDisturb(bool isOn);
 
+    // The icons that the programs add, the newest at the left. Those that would go under the island are not
+    // there.
+    void setTray(std::vector<TrayItem> items);
+
     // The page that there is on the screen, which may be on its way out, or null.
     const std::shared_ptr<MenuController> &menu() const {
         return pages_.empty() ? menu_ : pages_.back().controller;
@@ -121,6 +127,11 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     };
 
     StatusBar() = default;
+
+    // Null when it is not one of a program, or that one is gone.
+    const TrayItem *program(std::optional<Menu> menu) const;
+
+    void openProgramPage(uint32_t number, int row);
 
     void addItem(Menu menu, const char *name, std::shared_ptr<morphglass::View> icon);
 
@@ -162,8 +173,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // As on a Mac, the controls give their place to what one of them is about.
     void openDetails(Menu menu);
 
-    // Looks for networks, when that is what is there.
-    void scan();
+    // Asks for what may have changed since it was last seen.
+    void refresh();
 
     // Of the network's page, or of the one that asks before it is forgotten.
     std::optional<std::vector<MenuSection>> networkSections(const std::string &name, bool isForgetting);
@@ -189,6 +200,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::optional<MediaItem> media_;
     std::vector<Notification> notifications_;
     bool isQuiet_ = false;
+    std::vector<TrayItem> tray_;
     // From left to right.
     std::vector<Item> icons_;
     std::shared_ptr<morphglass::Label> applicationTitle_;

@@ -66,6 +66,7 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusBar.cpp
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
+    Source/Tray/TrayService.cpp
     Source/Windows/CompositorService.cpp
     Source/Windows/LayerWindow.cpp
     Source/Windows/ScreenPicture.cpp

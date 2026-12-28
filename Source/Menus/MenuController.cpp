@@ -37,6 +37,8 @@ constexpr double commandMargin = 5;
 constexpr double iconSymbol = 13;
 constexpr double iconWidth = 18;
 constexpr double textAfterIcon = 8;
+// It is drawn larger than the others.
+constexpr double checkSymbol = 11;
 constexpr double lineMargin = 5;
 constexpr double cardRowMargin = 7;
 // A context menu's room for the corners, in the kit.
@@ -53,6 +55,8 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.symbol,
             row.strength,
             row.icon,
+            row.hidesIcon,
+            row.isPlain,
             row.mark,
             row.isPage,
             row.details != nullptr,
@@ -306,7 +310,7 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         cell.setContentConfiguration(std::make_shared<HostingConfiguration>(field));
         return;
     }
-    const bool isCommand = !row.icon.empty();
+    const bool isCommand = !row.icon.empty() || row.isPlain;
     const bool isProperty = row.kind == Kind::Property;
     const bool isInCard = isPage_ && row.kind != Kind::Back && !row.title.empty();
     // The kit's own for a cell has the least height of a row.
@@ -330,8 +334,14 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     if (isCommand) {
         content.directionalLayoutMargins = {commandMargin, 0, commandMargin, 0};
         content.textProperties.font = Font::systemFont(commandText);
+    }
+    if (!row.icon.empty()) {
         content.image = Image::systemNamed(row.icon, ImageSymbolConfiguration::withPointSize(iconSymbol));
-        content.imageProperties.tintColor = Color::label();
+        if (row.icon == "checkmark") {
+            content.imageProperties.preferredSymbolConfiguration =
+                ImageSymbolConfiguration::withPointSize(checkSymbol, ImageSymbolWeight::Semibold);
+        }
+        content.imageProperties.tintColor = row.hidesIcon ? Color::clear() : Color::label();
         content.imageProperties.reservedLayoutSize = {iconWidth, 0};
         content.imageToTextPadding = textAfterIcon;
     }

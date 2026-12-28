@@ -4,6 +4,7 @@
 //
 
 #include "Services/DBus.h"
+#include <algorithm>
 
 namespace dewmorph::dbus {
 
@@ -12,6 +13,10 @@ std::string text(GVariant *value) {
                      g_variant_is_of_type(value, G_VARIANT_TYPE_OBJECT_PATH))
                ? g_variant_get_string(value, nullptr)
                : "";
+}
+
+std::string cut(const char *text, glong most) {
+    return std::string(text, g_utf8_offset_to_pointer(text, std::min(most, g_utf8_strlen(text, -1))) - text);
 }
 
 // Programs do not agree on the type of the numbers either.
