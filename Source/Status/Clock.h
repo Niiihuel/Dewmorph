@@ -16,4 +16,9 @@ morphglass::CalendarLocale regionalDates();
 // As in the menu bar of a Mac: "Mon Dec 28  9:41 AM", or "Mon 28 Dec  21:41".
 std::string clockText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale);
 
+// The time of something that was today, and the day of what was before.
+std::string momentText(
+    std::chrono::local_seconds date, std::chrono::local_seconds now, const morphglass::CalendarLocale &locale
+);
+
 } // namespace dewmorph

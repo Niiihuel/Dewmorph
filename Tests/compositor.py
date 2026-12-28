@@ -42,6 +42,10 @@ def do(action, number):
         window[action] = not window[action]
         tell(f"fullscreen>>{int(window[action])}") if hyprland else event("window-changed", describe(number))
         return
+    if action == "focus":
+        focused = number
+        tell(f"activewindowv2>>{number:x}") if hyprland else event("focused-window-changed", {"id": number})
+        return
     if action == "close":
         del windows[number]
         tell(f"closewindow>>{number:x}") if hyprland else event("window-closed", {"id": number})
@@ -73,7 +77,7 @@ class AquaTide(socketserver.StreamRequestHandler):
                        asked["window"])
                 elif isinstance(request["action"], dict):
                     (action, arguments), = request["action"].items()
-                    do({"close-window": "close", "minimize-window": "minimize"}[action], arguments["window-id"])
+                    do({"close-window": "close", "minimize-window": "minimize", "focus-window": "focus"}[action], arguments["window-id"])
             self.wfile.write(b'"noop"\n')
 
 
@@ -96,6 +100,10 @@ class HyprlandRequests(socketserver.BaseRequestHandler):
                                        r'(?:, mode = "(maximized|fullscreen)", action = "toggle")? \}\)', request):
                 print(request, flush=True)
                 do({None: "close", "maximized": "zoomed", "fullscreen": "full"}[asked[3]], int(asked[2], 16))
+                answer = "ok"
+            elif asked := re.fullmatch(r'dispatch hl\.dsp\.focus\(\{ window = "address:0x(\w+)" \}\)', request):
+                print(request, flush=True)
+                do("focus", int(asked[1], 16))
                 answer = "ok"
             else:
                 print("unknown:", request, flush=True)

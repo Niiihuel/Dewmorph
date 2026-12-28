@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Menus/EdgeFade.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Views/CollectionView/CollectionView.h"
 #include "Morphglass/Views/CollectionViewDiffableDataSource/CollectionViewDiffableDataSource.h"
@@ -125,6 +126,12 @@ class MenuController final : public morphglass::ViewController, public morphglas
     // As tall as its rows.
     void resize();
 
+    void scrollViewDidScroll(morphglass::ScrollView &) override {
+        updateFade();
+    }
+
+    void updateFade();
+
     const MenuRow *rowAt(const morphglass::IndexPath &path) const;
 
     bool
@@ -140,6 +147,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     // Whether it goes back to another one.
     bool isPage_ = false;
     std::shared_ptr<morphglass::CollectionView> list_;
+    EdgeFade fade_;
     std::shared_ptr<DataSource> data_;
     // They outlive the cells that show them: what is written, and the movement of the switch.
     std::shared_ptr<morphglass::Switch> switch_;

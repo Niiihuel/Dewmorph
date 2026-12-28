@@ -60,6 +60,9 @@ class WindowList final {
     // What to write to the compositor for it, one request for each.
     std::vector<std::string> requests(WindowAction action) const;
 
+    // To go to a window of the application, known by its identifier in any case. None when it has no window.
+    std::vector<std::string> requestsToFocus(const std::string &application) const;
+
     private:
     Compositor compositor_;
     // By its number in aqua-tide, or its address in Hyprland.
@@ -84,6 +87,8 @@ class CompositorService final {
     CompositorService &operator=(const CompositorService &) = delete;
 
     void perform(WindowAction action);
+
+    void focus(std::string application);
 
     // aqua-tide locks the screen itself, and does it before the computer sleeps too. False in another
     // compositor, where something else listens to logind for it, as hypridle.

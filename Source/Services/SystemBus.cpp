@@ -8,8 +8,8 @@
 
 namespace dewmorph {
 
-SystemBus::SystemBus(std::vector<SystemService *> services)
-    : services_(std::move(services)), ending_(g_cancellable_new()) {
+SystemBus::SystemBus(std::vector<SystemService *> services, GBusType type)
+    : services_(std::move(services)), type_(type), ending_(g_cancellable_new()) {
     for (SystemService *service : services_) {
         service->loop_ = &loop_;
         service->ending_ = ending_;
@@ -24,7 +24,7 @@ SystemBus::~SystemBus() {
 }
 
 bool SystemBus::open() {
-    bus_ = dbus::connect(G_BUS_TYPE_SYSTEM, ending_);
+    bus_ = dbus::connect(type_, ending_);
     if (!bus_) {
         return false;
     }

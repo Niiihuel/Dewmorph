@@ -8,6 +8,7 @@
 #include <SDL3/SDL.h>
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 struct wl_compositor;
 struct wl_surface;
@@ -34,9 +35,9 @@ class LayerWindow final {
         return window_;
     }
 
-    // Where it takes the pointer, from its next frame on: the height it reserves, and this. What is elsewhere
-    // under it gets it.
-    void setInputRect(SDL_FRect rect);
+    // Where it takes the pointer, from its next frame on: the height it reserves, and these. What is
+    // elsewhere under it gets it.
+    void setInputRects(std::vector<SDL_FRect> rects);
 
     // Whether it takes the pointer wherever it is, and the keyboard, as an open menu does.
     void setCapturing(bool capturing);
@@ -60,7 +61,7 @@ class LayerWindow final {
     SDL_Window *window_ = nullptr;
     int height_ = 0;
     int reserved_ = 0;
-    SDL_FRect inputRect_{};
+    std::vector<SDL_FRect> inputRects_;
     bool capturing_ = false;
     wl_compositor *compositor_ = nullptr;
     wl_surface *content_ = nullptr;

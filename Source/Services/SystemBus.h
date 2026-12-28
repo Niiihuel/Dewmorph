@@ -41,11 +41,12 @@ class SystemService {
     GCancellable *ending_ = nullptr;
 };
 
-// The bus of the system, for as long as this is there, with one thread for all that listen to it.
+// The bus of the system, or that of the session, for as long as this is there, with one thread for all that
+// listen to it.
 class SystemBus final {
     public:
     // The services outlive it.
-    explicit SystemBus(std::vector<SystemService *> services);
+    explicit SystemBus(std::vector<SystemService *> services, GBusType type = G_BUS_TYPE_SYSTEM);
 
     ~SystemBus();
 
@@ -59,6 +60,7 @@ class SystemBus final {
     void close();
 
     const std::vector<SystemService *> services_;
+    const GBusType type_;
     GCancellable *const ending_;
     GDBusConnection *bus_ = nullptr;
     ServiceLoop loop_;

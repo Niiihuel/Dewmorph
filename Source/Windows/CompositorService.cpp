@@ -22,6 +22,9 @@ namespace {
 constexpr unsigned patience = 2;
 // What Hyprland tells comes in bursts, and what it means is asked for once.
 constexpr unsigned burstInMilliseconds = 20;
+// The panel gives the keyboard back with its next frame, and Hyprland goes to the window under the pointer
+// then. shortcut: longer than a frame takes; wait for the compositor's answer if some are still slower.
+constexpr unsigned keyboardInMilliseconds = 100;
 
 std::string variable(const char *name) {
     const char *value = std::getenv(name);
@@ -183,6 +186,20 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
     return {};
 }
 
+std::vector<std::string> WindowList::requestsToFocus(const std::string &application) const {
+    for (const auto &[id, window] : windows_) {
+        if (!application.empty() &&
+            g_ascii_strcasecmp(window.application.c_str(), application.c_str()) == 0) {
+            return {
+                compositor_ == Compositor::Hyprland
+                    ? "dispatch hl.dsp.focus({ window = \"address:" + id + "\" })"
+                    : R"({"action":{"focus-window":{"window-id":)" + id + "}}}"
+            };
+        }
+    }
+    return {};
+}
+
 class CompositorService::Connection {
     public:
     // Hyprland has a socket for what happens and another one for what it is asked.
@@ -202,6 +219,17 @@ class CompositorService::Connection {
                 command(request);
             }
         });
+    }
+
+    void focus(std::string application) {
+        loop_.perform(
+            [this, application = std::move(application)] {
+                for (const std::string &request : windows_.requestsToFocus(application)) {
+                    command(request);
+                }
+            },
+            keyboardInMilliseconds
+        );
     }
 
     void commandLater(std::string request) {
@@ -381,6 +409,12 @@ CompositorService::~CompositorService() = default;
 void CompositorService::perform(WindowAction action) {
     if (connection_) {
         connection_->perform(action);
+    }
+}
+
+void CompositorService::focus(std::string application) {
+    if (connection_) {
+        connection_->focus(std::move(application));
     }
 }
 

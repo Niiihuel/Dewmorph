@@ -11,6 +11,7 @@
 #include "Media/MediaService.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
+#include "Notifications/NotificationService.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
 #include "Windows/CompositorService.h"
@@ -34,6 +35,10 @@ int main() {
     dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
     dewmorph::BrightnessService brightness([&bar](const auto &level) {
         bar->status()->setBrightness(level);
+    });
+    dewmorph::NotificationService notifications([&bar](const auto &all) {
+        bar->status()->setNotifications(all);
+        bar->banners()->setNotifications(all);
     });
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
         audio->setVolume(nodes, volume);
@@ -70,15 +75,30 @@ int main() {
             .setBrightness = [&brightness](double level) { brightness.setLevel(level); },
             .setVolume = setVolume,
             .setOutput = [&audio](uint32_t node) { audio->setOutput(node); },
-            .media = mediaActions
+            .media = mediaActions,
+            .notifications =
+                {.open =
+                     [&notifications, &compositor](const dewmorph::Notification &one) {
+                         notifications.invoke(one.id, dewmorph::NotificationService::defaultAction);
+                         compositor->focus(one.entry);
+                     },
+                 .invoke =
+                     [&notifications](uint32_t id, const auto &action) { notifications.invoke(id, action); },
+                 .remove = [&notifications](uint32_t id) { notifications.remove(id); },
+                 .expire = [&notifications](uint32_t id) { notifications.expire(id); },
+                 .removeAll = [&notifications] { notifications.removeAll(); }}
         },
-        [&panel](lightmorph::Rect island) {
-            panel->setInputRect(
-                {static_cast<float>(island.origin.x),
-                 static_cast<float>(island.origin.y),
-                 static_cast<float>(island.size.width),
-                 static_cast<float>(island.size.height)}
-            );
+        [&panel](const std::vector<lightmorph::Rect> &taken) {
+            std::vector<SDL_FRect> rects;
+            for (const lightmorph::Rect &rect : taken) {
+                rects.push_back(
+                    {static_cast<float>(rect.origin.x),
+                     static_cast<float>(rect.origin.y),
+                     static_cast<float>(rect.size.width),
+                     static_cast<float>(rect.size.height)}
+                );
+            }
+            panel->setInputRects(std::move(rects));
         },
         dewmorph::StatusBar::Room{
             .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
@@ -116,8 +136,12 @@ int main() {
     auto system = std::make_unique<dewmorph::SystemBus>(
         std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session, &brightness}
     );
+    auto sessionBus = std::make_unique<dewmorph::SystemBus>(
+        std::vector<dewmorph::SystemService *>{&notifications}, G_BUS_TYPE_SESSION
+    );
     host->run();
     // Before the bar they tell.
+    sessionBus.reset();
     system.reset();
     compositor.reset();
     media.reset();

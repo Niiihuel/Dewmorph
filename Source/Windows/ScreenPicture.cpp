@@ -4,6 +4,7 @@
 //
 
 #include "Windows/ScreenPicture.h"
+#include "Images/Pixels.h"
 #include "Scene/ImageContent.h"
 #include "ScreenCopy.h"
 #include <algorithm>
@@ -27,41 +28,6 @@ constexpr std::chrono::milliseconds patience{120};
 
 template <class Proxy, auto Destroy>
 using Owned = std::unique_ptr<Proxy, decltype([](Proxy *proxy) { Destroy(proxy); })>;
-
-class Pixels final : public lightmorph::ImageSource {
-    public:
-    Pixels(size_t width, size_t height, std::vector<uint32_t> values)
-        : width_(width), height_(height), values_(std::move(values)) {}
-
-    lightmorph::Size pixelSize() const override {
-        return {static_cast<double>(width_), static_cast<double>(height_)};
-    }
-
-    bool isOpaque() const override {
-        return true;
-    }
-
-    bool
-    rasterize(size_t width, size_t height, lightmorph::Size, std::vector<uint8_t> &output) const override {
-        if (width == 0 || height == 0 || width > 16384 || height > 16384) {
-            return false;
-        }
-        output.resize(width * height * 4);
-        for (size_t y = 0; y < height; ++y) {
-            const uint32_t *row = values_.data() + y * height_ / height * width_;
-            for (size_t x = 0; x < width; ++x) {
-                std::memcpy(output.data() + (y * width + x) * 4, row + x * width_ / width, 4);
-            }
-        }
-        return true;
-    }
-
-    private:
-    size_t width_;
-    size_t height_;
-    // BGRA in memory.
-    std::vector<uint32_t> values_;
-};
 
 // Where the upper 8 bits of each color are.
 struct Layout {
@@ -325,7 +291,7 @@ std::shared_ptr<const Image> pictureOfScreen(SDL_Window *window, SDL_Rect part) 
         }
     }
     return Image::fromSource(
-        std::make_shared<Pixels>(frame.width, frame.height, std::move(values)),
+        std::make_shared<Pixels>(frame.width, frame.height, std::move(values), true),
         static_cast<double>(frame.width) / part.w
     );
 }

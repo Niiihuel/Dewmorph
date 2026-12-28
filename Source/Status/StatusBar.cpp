@@ -26,6 +26,7 @@ using namespace morphglass;
 // As in the menu bar of a Mac.
 constexpr double symbolSize = 15;
 constexpr double bluetoothSize = 14;
+constexpr double bellSize = 13;
 constexpr double logoHeight = 17;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
@@ -36,8 +37,7 @@ constexpr double widestTitle = 240;
 constexpr double edge = 8;
 
 constexpr const char *desktopGroup = "Desktop";
-// Around the menus, for the glass to bend what is beside it.
-constexpr double desktopMargin = 64;
+constexpr double tallestScreen = 10000;
 constexpr double detailsFade = 0.2;
 
 bool isLeading(StatusBar::Menu menu) {
@@ -73,13 +73,15 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     std::shared_ptr<StatusBar> bar(new StatusBar());
     // Commands close their menu, and first: the windows have the keyboard again then.
     const auto closing = [self = bar.get()](auto ask) {
-        return [self, ask = std::move(ask)](auto action) {
+        return [self, ask = std::move(ask)](auto... action) {
             self->open({});
-            ask(action);
+            ask(action...);
         };
     };
     actions.session = closing(std::move(actions.session));
     actions.window = closing(std::move(actions.window));
+    actions.notifications.open = closing(std::move(actions.notifications.open));
+    actions.notifications.invoke = closing(std::move(actions.notifications.invoke));
     bar->actions_ = std::move(actions);
     bar->room_ = std::move(room);
     bar->presenter_ = presenter;
@@ -118,9 +120,12 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
             "switch.2", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
         ))
     );
+    bar->bell_ = BellIcon::create(bellSize);
+    bar->addItem(Menu::Notifications, "Notifications", bar->bell_);
     bar->addItem(Menu::Clock, "Clock", clock);
     bar->setItem(Menu::System, true, "");
     bar->setItem(Menu::ControlCenter, true, "");
+    bar->setItem(Menu::Notifications, true, "");
     bar->setItem(Menu::Clock, true, "");
     return bar;
 }
@@ -156,7 +161,9 @@ void StatusBar::addItem(Menu menu, const char *name, std::shared_ptr<View> icon)
 
 void StatusBar::hover(HoverGestureRecognizer &gesture) {
     const auto over = std::ranges::find(icons_, gesture.view(), &Item::button);
-    if (gesture.state() == GestureState::Began && wanted_ && over != icons_.end()) {
+    // From menu to menu. The notifications are not one, and wait for a press.
+    if (gesture.state() == GestureState::Began && wanted_ && over != icons_.end() &&
+        wanted_ != Menu::Notifications && over->menu != Menu::Notifications) {
         open(over->menu);
     }
 }
@@ -240,6 +247,16 @@ void StatusBar::setMedia(const std::vector<MediaItem> &items) {
     }
 }
 
+void StatusBar::setNotifications(std::vector<Notification> notifications) {
+    std::erase_if(notifications, [](const Notification &each) { return each.isTransient; });
+    notifications_ = std::move(notifications);
+    bell_->setMarked(!notifications_.empty());
+    item(Menu::Notifications).button->setAccessibilityValue(std::to_string(notifications_.size()));
+    if (center_) {
+        center_->setNotifications(notifications_);
+    }
+}
+
 std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
     const auto back = [this] { closePage(0); };
     switch (menu) {
@@ -268,6 +285,7 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
                 openPage([this, network] { return networkSections(network, false); });
             });
         case Menu::ControlCenter:
+        case Menu::Notifications:
             break;
         case Menu::Clock:
             return clockMenu();
@@ -418,6 +436,19 @@ void StatusBar::follow() {
         }
         return;
     }
+    if (center_) {
+        if (wanted_ != Menu::Notifications) {
+            center_->leave(!wanted_, [self] {
+                if (const auto bar = self()) {
+                    bar->room_.seen();
+                    bar->center_->removeFromSuperview();
+                    bar->center_.reset();
+                    bar->follow();
+                }
+            });
+        }
+        return;
+    }
     if (!wanted_) {
         if (desktop_) {
             desktop_->removeFromSuperview();
@@ -426,9 +457,15 @@ void StatusBar::follow() {
         room_.grow(false);
         return;
     }
+    // The picture is taken without them.
+    const bool hasNotifications = room_.showsNotifications();
     // A menu that takes another's place has that one's: the screen shows the menus too.
     if (!desktop_) {
         takeDesktop();
+    }
+    if (wanted_ == Menu::Notifications) {
+        showCenter(presenter->view(), hasNotifications);
+        return;
     }
     shown_ = wanted_;
     if (shown_ == Menu::ControlCenter) {
@@ -469,6 +506,21 @@ void StatusBar::follow() {
     scan();
 }
 
+void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
+    center_ = NotificationCenter::create(
+        actions_.notifications,
+        desktop_ ? std::optional<std::string>(desktopGroup) : std::nullopt,
+        bounds().size.height,
+        [this] { open({}); }
+    );
+    center_->setFrame(root->bounds());
+    // Under the header, whose icons open the others, and the island, but over the notifications that leave:
+    // the picture behind their glass would hide it.
+    root->insertSubview(center_, desktop_ ? 2 : 1);
+    center_->setNotifications(notifications_);
+    center_->enter(isInPlace);
+}
+
 std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
     const auto controls = std::make_shared<ControlCenterController>(
         actions_,
@@ -487,10 +539,9 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
 // shortcut: it stays as it was when the menu opened, since a picture of the screen has the menus in it too;
 // give `BackdropSourceView` something live when the compositor can say what is behind a window.
 void StatusBar::takeDesktop() {
-    // From one end to the other, since the pointer can take a menu there.
-    const lightmorph::Rect part{
-        0, 0, bounds().size.width, bounds().size.height + MenuController::maximumHeight + desktopMargin
-    };
+    // From one end to the other, since the pointer can take a menu there, and all of its height, which the
+    // notifications have.
+    const lightmorph::Rect part{0, 0, bounds().size.width, tallestScreen};
     const auto picture = room_.picture(part);
     const auto presenter = presenter_.lock();
     if (!picture) {

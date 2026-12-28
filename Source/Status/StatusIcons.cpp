@@ -21,6 +21,9 @@ constexpr double wholeReach = 1;
 
 constexpr double dim = 0.3;
 
+// Of what there is to see, at the corner of the bell.
+constexpr double dotSide = 6;
+
 const lightmorph::Rect body{0, 0, 22, 12};
 constexpr double bodyRadius = 3.8;
 constexpr double chargeInset = 2;
@@ -113,6 +116,33 @@ void WiFiIcon::layoutSubviews() {
     reach_->setFrame({center.x - radius, center.y - radius, 2 * radius, 2 * radius});
     reach_->layer()->setCornerRadius(radius);
     place(*reached_, {radius, size.height / 2 - center.y + radius});
+}
+
+std::shared_ptr<BellIcon> BellIcon::create(double pointSize) {
+    std::shared_ptr<BellIcon> icon(new BellIcon());
+    icon->setUserInteractionEnabled(false);
+    icon->bell_ = makeSymbol("bell.fill", pointSize, ImageSymbolWeight::Semibold);
+    icon->dot_ = std::make_shared<View>();
+    icon->dot_->setBackgroundColor(Color::systemRed());
+    icon->dot_->layer()->setCornerRadius(dotSide / 2);
+    icon->addSubview(icon->bell_);
+    icon->addSubview(icon->dot_);
+    icon->setMarked(false);
+    return icon;
+}
+
+void BellIcon::setMarked(bool isMarked) {
+    dot_->setHidden(!isMarked);
+}
+
+lightmorph::Size BellIcon::sizeThatFits(lightmorph::Size size) const {
+    return bell_->sizeThatFits(size);
+}
+
+void BellIcon::layoutSubviews() {
+    View::layoutSubviews();
+    bell_->setFrame(bounds());
+    dot_->setFrame({bounds().size.width - dotSide + 1, -1, dotSide, dotSide});
 }
 
 std::shared_ptr<BatteryIcon> BatteryIcon::create() {

@@ -38,16 +38,35 @@ morphglass::CalendarLocale regionalDates() {
     return dates;
 }
 
-std::string clockText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
-    const auto midnight = std::chrono::floor<std::chrono::days>(date);
-    const std::chrono::year_month_day day(midnight);
-    const std::chrono::hh_mm_ss time(date - midnight);
+namespace {
+
+std::string dayText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
+    const std::chrono::year_month_day day(std::chrono::floor<std::chrono::days>(date));
     const std::string month = locale.shortMonths[static_cast<unsigned>(day.month()) - 1];
     const std::string number = std::to_string(static_cast<unsigned>(day.day()));
     const bool isDayFirst = locale.dateOrder == morphglass::CalendarLocale::DateOrder::DayMonthYear;
-    return locale.shortWeekdays[std::chrono::weekday(midnight).c_encoding()] + " " +
-           (isDayFirst ? number + " " + month : month + " " + number) + "  " +
-           locale.time(static_cast<int>(time.hours().count()), static_cast<int>(time.minutes().count()));
+    return isDayFirst ? number + " " + month : month + " " + number;
+}
+
+std::string timeText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
+    const std::chrono::hh_mm_ss time(date - std::chrono::floor<std::chrono::days>(date));
+    return locale.time(static_cast<int>(time.hours().count()), static_cast<int>(time.minutes().count()));
+}
+
+} // namespace
+
+std::string clockText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
+    const std::chrono::weekday day(std::chrono::floor<std::chrono::days>(date));
+    return locale.shortWeekdays[day.c_encoding()] + " " + dayText(date, locale) + "  " +
+           timeText(date, locale);
+}
+
+std::string momentText(
+    std::chrono::local_seconds date, std::chrono::local_seconds now, const morphglass::CalendarLocale &locale
+) {
+    using std::chrono::days;
+    return std::chrono::floor<days>(date) == std::chrono::floor<days>(now) ? timeText(date, locale)
+                                                                           : dayText(date, locale);
 }
 
 } // namespace dewmorph

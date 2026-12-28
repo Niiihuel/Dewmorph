@@ -5,13 +5,16 @@
 
 #include "Bar/BarController.h"
 #include "Display/BrightnessService.h"
+#include "Images/Pixels.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Application.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/ControlTile/ControlTile.h"
+#include "Morphglass/Views/ListContent/ListContentView.h"
 #include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
@@ -44,6 +47,7 @@ struct Desktop {
     bool wasOpen = false;
     double changedBrightness = -1;
     lightmorph::Rect input;
+    lightmorph::Rect bannerInput;
     bool captures = false;
     bool isTall = false;
     std::shared_ptr<const morphglass::Image> picture;
@@ -108,9 +112,24 @@ struct Desktop {
                                  const auto &player, bool forward
                              ) { asked = player + (forward ? " next" : " previous"); },
                      .seek = {},
-                     .setVolume = {}}
+                     .setVolume = {}},
+                .notifications =
+                    {.open =
+                         [this](const Notification &one) {
+                             asked = "open " + std::to_string(one.id);
+                             wasOpen = status().openMenu().has_value();
+                         },
+                     .invoke = [this](
+                                   uint32_t id, const auto &action
+                               ) { asked = "invoke " + std::to_string(id) + " " + action; },
+                     .remove = [this](uint32_t id) { asked = "remove " + std::to_string(id); },
+                     .expire = [this](uint32_t id) { asked = "expire " + std::to_string(id); },
+                     .removeAll = [this] { asked = "remove all"; }}
             },
-            [this](lightmorph::Rect island) { input = island; },
+            [this](const std::vector<lightmorph::Rect> &taken) {
+                input = taken[0];
+                bannerInput = taken[1];
+            },
             StatusBar::Room{
                 .capture = [this](bool on) { captures = on; },
                 .grow = [this](bool on) { isTall = on; },
@@ -919,6 +938,11 @@ void clocks() {
     dates.dateOrder = morphglass::CalendarLocale::DateOrder::MonthDayYear;
     dates.uses24HourClock = false;
     const std::string text = clockText(date, dates);
+    require(
+        momentText(date - 21h, date, dates).starts_with("12:05") &&
+            momentText(date - 22h, date, dates) == "Dec 27",
+        "When something was is wrong"
+    );
     require(text.starts_with("Mon Dec 28  9:05") && text.ends_with("PM"), "It has no 12 hours: " + text);
 }
 
@@ -1016,6 +1040,12 @@ void hyprland() {
             R"(", action = "toggle" }))"
         };
     };
+    require(
+        list.requestsToFocus("Kitty") ==
+                Requests{R"(dispatch hl.dsp.focus({ window = "address:0x5581a0" }))"} &&
+            list.requestsToFocus("").empty() && list.requestsToFocus("firefox").empty(),
+        "It goes to another window"
+    );
     require(
         list.requests(WindowAction::Zoom) == cover("maximized") &&
             list.requests(WindowAction::FullScreen) == cover("fullscreen") &&
@@ -1307,6 +1337,396 @@ void screens() {
     require(isFound, "The one in use is not taken");
 }
 
+// The notifications: over the windows for a while, and then in the menu of the clock.
+void notifications() {
+    using Menu = StatusBar::Menu;
+    Desktop desktop;
+    uint64_t arrival = 0;
+    const auto make = [&arrival](uint32_t id) {
+        return Notification{
+            .id = id,
+            .arrival = ++arrival,
+            .application = "Mail",
+            .entry = "program " + std::to_string(id),
+            .title = "Title " + std::to_string(id),
+            .text = "What it tells",
+            .duration = 5
+        };
+    };
+    const auto tell = [&](const std::vector<Notification> &all) {
+        desktop.status().setNotifications(all);
+        desktop.bar->banners()->setNotifications(all);
+        desktop.scene.advance(0.8);
+    };
+    const auto shown = [&] { return desktop.bar->banners()->banners(); };
+    const auto pressed = [&](const std::string &label) {
+        std::function<std::shared_ptr<morphglass::View>(const std::shared_ptr<morphglass::View> &)> find =
+            [&](const auto &view) -> std::shared_ptr<morphglass::View> {
+            const auto button = std::dynamic_pointer_cast<morphglass::Button>(view);
+            if (button && (button->accessibilityLabel() == label ||
+                           (button->configuration() && button->configuration()->title == label))) {
+                return button;
+            }
+            for (const auto &each : view->subviews()) {
+                if (const auto found = find(each)) {
+                    return found;
+                }
+            }
+            return nullptr;
+        };
+        desktop.asked.clear();
+        desktop.tap(find(shown().front()));
+        return desktop.asked;
+    };
+
+    require(desktop.bannerInput.size.width == 0, "It takes the pointer without notifications");
+    const auto first = make(1);
+    desktop.status().setNotifications({first});
+    desktop.bar->banners()->setNotifications({first});
+    const auto text = [&] {
+        std::shared_ptr<morphglass::View> view;
+        std::function<void(const std::shared_ptr<morphglass::View> &)> find = [&](const auto &one) {
+            const auto label = std::dynamic_pointer_cast<morphglass::Label>(one);
+            if (label && label->text() == "What it tells") {
+                view = one;
+            }
+            for (const auto &other : one->subviews()) {
+                find(other);
+            }
+        };
+        find(shown()[0]);
+        return view->bounds();
+    };
+    const auto written = text();
+    desktop.scene.advance(0.8);
+    const auto place = desktop.bannerInput;
+    require(
+        shown().size() == 1 && place.origin.y >= BarController::height &&
+            near(place.origin.x + place.size.width, 1512 - 8) &&
+            near(shown()[0]->frame().origin.x, place.origin.x) &&
+            near(shown()[0]->frame().size.height, place.size.height),
+        "A notification does not come to its place"
+    );
+    require(written.size.width > 10 && text() == written, "Its text changes on the way");
+    desktop.scene.advance(5);
+    require(shown().empty() && desktop.bannerInput.size.width == 0, "It stays after its time");
+    require(desktop.asked.empty(), "It is taken away from the menu too");
+    tell({first});
+    require(shown().empty(), "It comes twice");
+
+    // The menus have what is behind it, and not itself, behind their glass.
+    const auto paint = [](size_t width, size_t height, uint32_t color) {
+        return morphglass::Image::fromSource(
+            std::make_shared<Pixels>(width, height, std::vector<uint32_t>(width * height, color), true), 1
+        );
+    };
+    desktop.picture = paint(416, 320, 0xff0000ff);
+    tell({make(50)});
+    const auto screen = desktop.bar->banners()->cleared(paint(1512, 600, 0xffff0000), {});
+    std::vector<uint8_t> screenPixels;
+    screen->source()->rasterize(1512, 600, {1512, 600}, screenPixels);
+    // Its blue comes first.
+    const auto blue = [&](size_t x, size_t y) { return screenPixels[4 * (y * 1512 + x)]; };
+    require(
+        blue(1096, 0) == 255 && blue(1511, 319) == 255 && blue(1095, 0) == 0 && blue(1511, 320) == 0,
+        "A menu has a notification behind it"
+    );
+    desktop.scene.advance(6);
+    desktop.picture.reset();
+
+    // Under the pointer it stays, and those that wait for an answer do always.
+    auto second = make(2);
+    tell({second, first});
+    desktop.hover({place.origin.x + 100, place.origin.y + 20});
+    desktop.scene.advance(8);
+    require(shown().size() == 1, "It leaves the pointer that is on it");
+    desktop.hover({10, 300});
+    desktop.scene.advance(6);
+    require(shown().empty(), "It stays after the pointer");
+    auto third = make(3);
+    third.duration = 0;
+    third.actions = {{"later", "Later"}, {"done", "Done"}};
+    tell({third, second, first});
+    desktop.scene.advance(30);
+    require(shown().size() == 1, "It does not wait for its answer");
+    require(pressed("Later") == "invoke 3 later" && shown().empty(), "Its button does something else");
+    third.arrival = make(0).arrival;
+    tell({third, second, first});
+    const double before = desktop.bannerInput.size.height;
+    third.arrival = make(0).arrival;
+    third.actions.clear();
+    tell({third, second, first});
+    require(
+        shown().size() == 1 && desktop.bannerInput.size.height < before, "What takes its place is not shown"
+    );
+    require(pressed("Mail, Title 3, What it tells") == "open 3", "A press does not open it");
+    third.arrival = make(0).arrival;
+    tell({third, second, first});
+    // It has a button for that under the pointer.
+    desktop.hover({place.origin.x + 100, place.origin.y + 20});
+    require(pressed("Close") == "remove 3" && shown().empty(), "It cannot be closed");
+    third.arrival = make(0).arrival;
+    tell({third, second, first});
+    tell({second, first});
+    require(shown().empty(), "It stays when its program takes it away");
+
+    // As many as there is room for, the newest first, and a transient one is gone after its time.
+    std::vector<Notification> many;
+    for (uint32_t id = 10; id < 30; ++id) {
+        many.insert(many.begin(), make(id));
+    }
+    tell(many);
+    require(
+        shown().size() > 1 && shown().size() < 8 &&
+            desktop.bannerInput.origin.y + desktop.bannerInput.size.height <= BarController::panelHeight &&
+            shown()[0]->frame().origin.y < shown()[1]->frame().origin.y,
+        "They leave the panel: " + std::to_string(shown().size())
+    );
+    desktop.scene.advance(6);
+    auto transient = make(40);
+    transient.isTransient = true;
+    desktop.asked.clear();
+    tell({transient});
+    require(shown().size() == 1 && desktop.asked.empty(), "A transient one is not shown");
+    desktop.scene.advance(6);
+    require(desktop.asked == "expire 40", "A transient one stays");
+
+    // Those of a program lie in a pile, but for one that waits for an answer.
+    std::vector<Notification> pile;
+    for (uint32_t id = 60; id < 65; ++id) {
+        pile.insert(pile.begin(), make(id));
+        pile.front().entry = "chat";
+    }
+    pile[1].duration = 0;
+    tell(pile);
+    require(
+        shown().size() == 2 && shown()[0]->frame().origin.y < shown()[1]->frame().origin.y &&
+            near(
+                desktop.bannerInput.size.height,
+                shown()[0]->frame().size.height + shown()[1]->frame().size.height + 8 + 14
+            ),
+        "Those of a program do not lie in a pile: " + std::to_string(shown().size())
+    );
+    desktop.hover({place.origin.x + 100, place.origin.y + 20});
+    require(pressed("Close") == "remove 64" && shown().size() == 2, "What was behind does not come forward");
+    desktop.hover({10, 300});
+    desktop.scene.advance(6);
+    require(shown().size() == 1, "The one that waits is taken away with the others");
+}
+
+// The column that the bell opens.
+void center() {
+    using Menu = StatusBar::Menu;
+    Desktop desktop(1512, 900);
+    StatusBar &status = desktop.status();
+    uint64_t arrival = 0;
+    const auto make = [&arrival](uint32_t id, const std::string &program) {
+        return Notification{
+            .id = id,
+            .arrival = ++arrival,
+            .application = program,
+            .entry = program,
+            .title = "Title " + std::to_string(id),
+            .text = "What it tells",
+            .duration = 5
+        };
+    };
+    std::vector<Notification> all;
+    const auto tell = [&](std::vector<Notification> notifications) {
+        all = std::move(notifications);
+        status.setNotifications(all);
+        desktop.bar->banners()->setNotifications(all);
+        desktop.scene.advance(0.8);
+    };
+    const auto press = [&] {
+        desktop.tap(status.icon(Menu::Notifications));
+        desktop.scene.advance(0.4);
+    };
+    const auto cards = [&] { return status.notificationCenter()->cards(); };
+    const auto isOpen = [&] {
+        require(
+            (status.notificationCenter() != nullptr) == (status.openMenu() == Menu::Notifications) &&
+                desktop.captures == status.openMenu().has_value() &&
+                desktop.isTall == status.openMenu().has_value(),
+            "The panel is left behind"
+        );
+        return status.notificationCenter() != nullptr;
+    };
+
+    press();
+    require(isOpen() && cards().empty(), "It does not open without notifications");
+    press();
+    require(!isOpen(), "It does not close");
+
+    auto mail = make(1, "Mail");
+    mail.actions = {{"reply", "Reply"}};
+    std::vector<Notification> notifications{mail};
+    for (uint32_t id = 2; id < 8; ++id) {
+        notifications.insert(notifications.begin(), make(id, "Chat"));
+    }
+    tell(notifications);
+    press();
+    require(isOpen() && desktop.bar->banners()->banners().empty(), "The ones that came stay over it");
+    require(
+        cards().size() == 2 && cards()[0]->notification().id == 7 && cards()[0]->look().others == 5 &&
+            cards()[1]->notification().id == 1 && cards()[1]->look().others == 0 &&
+            cards()[1]->goal().origin.y > cards()[0]->goal().origin.y + cards()[0]->goal().size.height + 8,
+        "Those of a program are not in a pile, the newest first"
+    );
+    const auto edge = cards()[0]->convertPointToView({}, desktop.bar->view());
+    require(
+        near(edge->x + cards()[0]->bounds().size.width, 1512 - 8) && edge->y >= BarController::height,
+        "It is not at the edge of the screen, under the header"
+    );
+
+    // A press opens the pile, and the other one opens what it tells.
+    const auto open = [&](size_t index) {
+        const auto act = cards()[index]->open;
+        act();
+        desktop.scene.advance(0.8);
+    };
+    desktop.asked.clear();
+    open(0);
+    require(
+        desktop.asked.empty() && cards().size() == 7 && cards()[5]->notification().id == 2,
+        "A press does not open the pile"
+    );
+    const auto less = status.notificationCenter()->buttons()[0];
+    desktop.tap(less);
+    require(isOpen() && cards().size() == 2, "The pile does not close");
+    open(0);
+    tell({all.begin() + 1, all.end()});
+    require(cards().size() == 6 && cards()[0]->notification().id == 6, "One that is gone stays");
+    const auto clear = [&](size_t index) {
+        desktop.asked.clear();
+        const auto act = cards()[index]->close;
+        act();
+        return desktop.asked;
+    };
+    require(clear(1) == "remove 5", "One cannot be cleared");
+    desktop.tap(status.notificationCenter()->buttons()[1]);
+    require(desktop.asked == "remove 2", "A program cannot be cleared: " + desktop.asked);
+    desktop.tap(status.notificationCenter()->buttons().back());
+    require(desktop.asked == "remove all", "They cannot be cleared");
+
+    // What comes meanwhile is there, and does not come again once it closes, by a press beside them.
+    auto next = all;
+    next.insert(next.begin(), make(20, "Mail"));
+    tell(next);
+    require(
+        cards()[0]->notification().id == 20 && cards()[0]->look().others == 1, "The next one is not there"
+    );
+    desktop.press({400, 500});
+    desktop.scene.advance(0.8);
+    require(!isOpen() && desktop.bar->banners()->banners().empty(), "It stays, or they come again");
+    press();
+    desktop.key(morphglass::Key::Escape);
+    desktop.scene.advance(0.4);
+    require(!isOpen(), "Escape does not close it");
+    tell({make(21, "Mail")});
+    require(desktop.bar->banners()->banners().size() == 1, "The next one does not come");
+
+    // It closes before it opens the window of what is told, and gives its place to the menus.
+    press();
+    open(0);
+    require(desktop.asked == "open 21" && !desktop.wasOpen && !isOpen(), "It opens behind it");
+    press();
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Clock)));
+    require(isOpen(), "The pointer takes them away on its way to the header");
+    desktop.tap(status.icon(Menu::Clock));
+    desktop.requireMenu(Menu::Clock, "after the notifications");
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Notifications)));
+    desktop.requireMenu(Menu::Clock, "with the pointer on the bell");
+    press();
+    require(isOpen() && !status.menu(), "It does not take the place of a menu");
+
+    // More than the screen is tall fade at its edges, and what is out of sight is not drawn.
+    std::vector<Notification> many;
+    for (uint32_t id = 100; id < 200; ++id) {
+        many.insert(many.begin(), make(id, "Mail"));
+    }
+    tell(many);
+    open(0);
+    const auto shown = std::ranges::count_if(cards(), [](const auto &card) { return !card->isHidden(); });
+    require(cards().size() == 100 && shown > 8 && shown < 20, "It draws " + std::to_string(shown));
+}
+
+void edges() {
+    Desktop desktop(1512, 900);
+    StatusBar &status = desktop.status();
+    NetworkState state = wifi();
+    status.setNetwork(state);
+    desktop.scene.advance();
+    desktop.tap(status.icon(StatusBar::Menu::WiFi));
+    desktop.scene.advance(1);
+    const auto menu = status.menu()->view();
+    require(!menu->mask(), "A menu that is seen whole fades");
+    while (state.networks.size() < 30) {
+        state.networks.push_back({.name = "network " + std::to_string(state.networks.size())});
+    }
+    status.setNetwork(state);
+    desktop.scene.advance(1);
+    const auto list = morphglass::testing::all<morphglass::CollectionView>(menu).front();
+    // How far the top and the bottom fade.
+    const auto fades = [&](double top, double bottom) {
+        const auto fade = std::dynamic_pointer_cast<morphglass::GradientView>(menu->mask());
+        require(fade != nullptr, "A menu that goes on does not fade");
+        const auto &stops = fade->gradient().stops();
+        const double height = fade->bounds().size.height;
+        const auto clear = morphglass::Color::black().withAlphaComponent(0);
+        return std::abs(stops[1].location * height - top) < 0.01 &&
+               std::abs((1 - stops[2].location) * height - bottom) < 0.01 &&
+               (stops[0].color == clear) == (top > 0) && (stops[3].color == clear) == (bottom > 0);
+    };
+    require(fades(0, 40), "At the start it does not fade only at the bottom");
+    list->setContentOffset({0, 10}, false);
+    require(fades(10, 40), "The top does not fade as it is scrolled");
+    list->setContentOffset({0, list->contentSize().height - list->bounds().size.height}, false);
+    require(fades(40, 0), "At the end it does not fade only at the top");
+}
+
+void messages() {
+    require(
+        plainText("<b>Tom</b> &amp; <a href=\"x>y\">J</a><br/>1 < 2 <c> &x; <") ==
+            "Tom & y\">J\n1 < 2 <c> &x; <",
+        "The text is wrong: " + plainText("<b>Tom</b> &amp; <a href=\"x>y\">J</a><br/>1 < 2 <c> &x; <")
+    );
+    require(plainText("").empty() && plainText("a\n \n") == "a", "The end of a text stays");
+
+    const auto picture =
+        [](int width, int height, int stride, bool hasAlpha, int bits, int channels, size_t count) {
+            const std::vector<uint8_t> bytes(count, 128);
+            g_autoptr(GVariant) value = g_variant_ref_sink(g_variant_new(
+                "(iiibii@ay)",
+                width,
+                height,
+                stride,
+                hasAlpha,
+                bits,
+                channels,
+                g_variant_new_fixed_array(G_VARIANT_TYPE_BYTE, bytes.data(), bytes.size(), 1)
+            ));
+            return sentPicture(value);
+        };
+    // The last row may end with its pixels.
+    const auto small = picture(3, 2, 16, true, 8, 4, 28);
+    require(small && small->pixelSize() == lightmorph::Size{3, 2}, "A picture is not read");
+    std::vector<uint8_t> pixels;
+    require(
+        small->source()->rasterize(3, 2, {3, 2}, pixels) && pixels[0] == 64 && pixels[3] == 128,
+        "Its colors are not multiplied by their alpha"
+    );
+    const auto large = picture(1000, 500, 3000, false, 8, 3, 1500000);
+    require(large && large->pixelSize().width <= 256 && large->pixelSize().height <= 128, "It is kept whole");
+    require(
+        !picture(3, 2, 16, true, 8, 4, 27) && !picture(3, 2, 8, true, 8, 4, 28) &&
+            !picture(0, 2, 16, true, 8, 4, 28) && !picture(-3, 2, 16, true, 8, 4, 28) &&
+            !picture(3, 2, 16, false, 8, 4, 28) && !picture(3, 2, 16, true, 16, 4, 28) &&
+            !picture(1 << 30, 1 << 30, 0, true, 8, 4, 28) && !sentPicture(nullptr),
+        "A picture that is not what it says is read"
+    );
+}
+
 } // namespace
 
 int main() {
@@ -1327,6 +1747,10 @@ int main() {
         commands();
         controls();
         screens();
+        notifications();
+        center();
+        edges();
+        messages();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

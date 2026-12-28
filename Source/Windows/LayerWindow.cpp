@@ -139,8 +139,8 @@ bool LayerWindow::open(const char *name, int height, int reserved) {
     return configured_ || fail("The compositor has no screen for the panel");
 }
 
-void LayerWindow::setInputRect(SDL_FRect rect) {
-    inputRect_ = rect;
+void LayerWindow::setInputRects(std::vector<SDL_FRect> rects) {
+    inputRects_ = std::move(rects);
     updateInput();
 }
 
@@ -172,15 +172,17 @@ void LayerWindow::updateInput() {
     wl_region *region = wl_compositor_create_region(compositor_);
     // Wider than any screen.
     wl_region_add(region, 0, 0, 1 << 16, reserved_);
-    const int left = static_cast<int>(std::floor(inputRect_.x));
-    const int top = static_cast<int>(std::floor(inputRect_.y));
-    wl_region_add(
-        region,
-        left,
-        top,
-        static_cast<int>(std::ceil(inputRect_.x + inputRect_.w)) - left,
-        static_cast<int>(std::ceil(inputRect_.y + inputRect_.h)) - top
-    );
+    for (const SDL_FRect &rect : inputRects_) {
+        const int left = static_cast<int>(std::floor(rect.x));
+        const int top = static_cast<int>(std::floor(rect.y));
+        wl_region_add(
+            region,
+            left,
+            top,
+            static_cast<int>(std::ceil(rect.x + rect.w)) - left,
+            static_cast<int>(std::ceil(rect.y + rect.h)) - top
+        );
+    }
     wl_surface_set_input_region(content_, region);
     wl_region_destroy(region);
 }

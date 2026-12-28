@@ -51,8 +51,13 @@ add_library(DewmorphShell STATIC
     Source/Island/VolumeRow.cpp
     Source/Media/Artwork.cpp
     Source/Media/MediaService.cpp
+    Source/Menus/EdgeFade.cpp
     Source/Menus/MenuController.cpp
     Source/Network/NetworkService.cpp
+    Source/Notifications/BannersView.cpp
+    Source/Notifications/NotificationCard.cpp
+    Source/Notifications/NotificationCenter.cpp
+    Source/Notifications/NotificationService.cpp
     Source/Services/DBus.cpp
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp

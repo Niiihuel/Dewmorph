@@ -8,6 +8,7 @@
 #include "ControlCenter/ControlCenterController.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Notifications/NotificationCenter.h"
 #include "Status/StatusMenus.h"
 
 namespace morphglass {
@@ -20,6 +21,7 @@ class NavigationController;
 namespace dewmorph {
 
 class BatteryIcon;
+class BellIcon;
 class SliderRow;
 class WiFiIcon;
 
@@ -36,6 +38,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         Battery,
         WiFi,
         ControlCenter,
+        // Not in a popover: a column of its own at the edge of the screen.
+        Notifications,
         Clock,
         // Only from the controls.
         Sound
@@ -49,6 +53,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         std::function<void(bool)> grow;
         // Say what the screen shows in a part of it, or null when it cannot be known.
         std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
+        // Say whether there are notifications on the screen.
+        std::function<bool()> showsNotifications{};
+        // Know that the ones there are were seen.
+        std::function<void()> seen{};
     };
 
     // The menus are presented by the controller.
@@ -70,6 +78,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // What plays goes first.
     void setMedia(const std::vector<MediaItem> &items);
 
+    // The newest first.
+    void setNotifications(std::vector<Notification> notifications);
+
     // The page that there is on the screen, which may be on its way out, or null.
     const std::shared_ptr<MenuController> &menu() const {
         return pages_.empty() ? menu_ : pages_.back().controller;
@@ -78,6 +89,11 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Null while they are not on the screen, also when one of them has taken their place.
     const std::shared_ptr<ControlCenterController> &controls() const {
         return controls_;
+    }
+
+    // Null while it is not on the screen.
+    const std::shared_ptr<NotificationCenter> &notificationCenter() const {
+        return center_;
     }
 
     // The one that is asked for.
@@ -154,6 +170,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     std::shared_ptr<ControlCenterController> makeControls();
 
+    void showCenter(const std::shared_ptr<morphglass::View> &root, bool isInPlace);
+
     // Puts what the screen shows now behind the glass of the menus.
     void takeDesktop();
 
@@ -167,12 +185,14 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::optional<double> brightness_;
     AudioState audio_;
     std::optional<MediaItem> media_;
+    std::vector<Notification> notifications_;
     // From left to right.
     std::vector<Item> icons_;
     std::shared_ptr<morphglass::Label> applicationTitle_;
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
     std::shared_ptr<morphglass::View> bluetoothIcon_;
+    std::shared_ptr<BellIcon> bell_;
     std::optional<Menu> wanted_;
     std::optional<Menu> shown_;
     // What the popover shows: the menu, and over it the pages that are open, or the controls.
@@ -182,6 +202,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::optional<Menu> listed_;
     std::vector<Page> pages_;
     std::shared_ptr<ControlCenterController> controls_;
+    std::shared_ptr<NotificationCenter> center_;
     // While the menu is the sound's.
     std::shared_ptr<SliderRow> volume_;
     // While there is a menu, where the screen can be seen.

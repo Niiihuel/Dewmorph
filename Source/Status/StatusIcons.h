@@ -67,6 +67,25 @@ class BatteryIcon final : public morphglass::View {
     std::shared_ptr<morphglass::View> bolt_;
 };
 
+// A bell, with a dot while there is something to see.
+class BellIcon final : public morphglass::View {
+    public:
+    static std::shared_ptr<BellIcon> create(double pointSize);
+
+    void setMarked(bool isMarked);
+
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    BellIcon() = default;
+
+    std::shared_ptr<morphglass::ImageView> bell_;
+    std::shared_ptr<morphglass::View> dot_;
+};
+
 // The logo of Hyprland, for when it is the compositor. It is a trademark of Hyprland Development, whose
 // policy asks for its official artwork, as it is but for its color: https://hypr.land/trademark-usage.
 std::shared_ptr<morphglass::View> makeHyprlandLogo(double height);

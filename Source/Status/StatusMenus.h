@@ -11,6 +11,7 @@
 #include "Media/ItemPlayer.h"
 #include "Menus/MenuController.h"
 #include "Network/NetworkService.h"
+#include "Notifications/NotificationService.h"
 #include "Session/SessionService.h"
 #include "Windows/CompositorService.h"
 
@@ -32,6 +33,7 @@ struct StatusActions {
     std::function<void(const std::vector<uint32_t> &nodes, double volume)> setVolume;
     std::function<void(uint32_t node)> setOutput;
     MediaActions media;
+    NotificationActions notifications;
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.

@@ -1,10 +1,10 @@
 #!/bin/bash
 # headless.sh <picture.png> [width height scale], in pixels: shows the bar in a sway of its own, without a screen, over a colored
 # window that fills it and one that is tiled, and takes a picture, and others over the tiled one and while the volume
-# changes, and while a player that is not real plays. The volume is of a PipeWire of its own with an output that is not
+# changes, while a player that is not real plays, and with notifications, which it also sends and takes back. The volume is of a PipeWire of its own with an output that is not
 # real, the player, the battery, the Wi-Fi, the Bluetooth and logind are in a D-Bus of its own, and the windows that the
 # header tells of are not real: neither the user's session nor the computer's sound and radios are reached.
-# Needs sway, grim, kitty, bubblewrap, PipeWire, WirePlumber, dbus-daemon and PyGObject; DEWMORPH_TOOLS is a root folder to take the first two
+# Needs sway, grim, kitty, bubblewrap, PipeWire, WirePlumber, dbus-daemon, notify-send, busctl and PyGObject; DEWMORPH_TOOLS is a root folder to take the first two
 # from when they are not installed.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -80,4 +80,12 @@ ${tools[@]+"${tools[@]}"} grim "${picture%.png}-volume.png"
 python3 "$root/Tests/player.py" music "file://$picture" > /dev/null 2>&1 & pids+=($!)
 sleep 3
 ${tools[@]+"${tools[@]}"} grim "${picture%.png}-media.png"
+notify-send -a kitty "A notification" "What it tells"
+number=$(notify-send -p -a nobody -i "$picture" -h string:desktop-entry:kitty "Another one" "With a <b>picture</b> &amp; more")
+sleep 0.8
+${tools[@]+"${tools[@]}"} grim "${picture%.png}-notifications.png"
+take=(busctl --address="$DBUS_SESSION_BUS_ADDRESS" call org.freedesktop.Notifications /org/freedesktop/Notifications
+    org.freedesktop.Notifications CloseNotification u "$number")
+"${take[@]}" || { echo "A notification cannot be taken back"; exit 1; }
+! "${take[@]}" 2> /dev/null || { echo "A notification that was taken back is still there"; exit 1; }
 kill -0 $bar || { cat "$log.log"; exit 1; }
