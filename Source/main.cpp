@@ -7,6 +7,7 @@
 #include "Bar/BarController.h"
 #include "Battery/BatteryService.h"
 #include "Bluetooth/BluetoothService.h"
+#include "Display/BrightnessService.h"
 #include "Media/MediaService.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
@@ -31,20 +32,28 @@ int main() {
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
+    dewmorph::BrightnessService brightness([&bar](const auto &level) {
+        bar->status()->setBrightness(level);
+    });
+    const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
+        audio->setVolume(nodes, volume);
+    };
+    const dewmorph::MediaActions mediaActions{
+        .setPlaying = [&media](const auto &player, bool playing) { media->setPlaying(player, playing); },
+        .skip = [&media](const auto &player, bool forward) { media->skip(player, forward); },
+        .seek = [&media](const auto &player, double time) { media->seek(player, time); },
+        .setVolume = {}
+    };
     bar = std::make_shared<BarController>(
-        [&audio](const std::vector<uint32_t> &nodes, double volume) { audio->setVolume(nodes, volume); },
-        dewmorph::MediaActions{
-            .setPlaying = [&media](const auto &player, bool playing) { media->setPlaying(player, playing); },
-            .skip = [&media](const auto &player, bool forward) { media->skip(player, forward); },
-            .seek = [&media](const auto &player, double time) { media->seek(player, time); },
-            .setVolume = {}
-        },
+        setVolume,
+        mediaActions,
         dewmorph::StatusActions{
             .setPowerMode = [&battery](const auto &mode) { battery.setMode(mode); },
             .setWiFi = [&network](bool on) { network.setOn(on); },
             .scan = [&network] { network.scan(); },
             .join = [&network](const auto &name, const auto &password) { network.join(name, password); },
             .leave = [&network] { network.leave(); },
+            .forget = [&network](const auto &name) { network.forget(name); },
             .setBluetooth = [&bluetooth](bool on) { bluetooth.setOn(on); },
             .setConnected = [&bluetooth](
                                 const auto &device, bool connected
@@ -57,7 +66,11 @@ int main() {
                         session.perform(action);
                     }
                 },
-            .window = [&compositor](dewmorph::WindowAction action) { compositor->perform(action); }
+            .window = [&compositor](dewmorph::WindowAction action) { compositor->perform(action); },
+            .setBrightness = [&brightness](double level) { brightness.setLevel(level); },
+            .setVolume = setVolume,
+            .setOutput = [&audio](uint32_t node) { audio->setOutput(node); },
+            .media = mediaActions
         },
         [&panel](lightmorph::Rect island) {
             panel->setInputRect(
@@ -89,16 +102,19 @@ int main() {
         return 1;
     }
     audio = std::make_unique<dewmorph::AudioService>([&bar](const dewmorph::AudioState &state) {
-        bar->island()->setAudio(state);
+        using Menu = dewmorph::StatusBar::Menu;
+        bar->status()->setAudio(state);
+        bar->island()->setAudio(state, bar->status()->openMenu() == Menu::ControlCenter);
     });
     media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
         bar->island()->setMedia(items);
+        bar->status()->setMedia(items);
     });
     compositor = std::make_unique<dewmorph::CompositorService>([&bar](const auto &application) {
         bar->status()->setApplication(application);
     });
     auto system = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session}
+        std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session, &brightness}
     );
     host->run();
     // Before the bar they tell.

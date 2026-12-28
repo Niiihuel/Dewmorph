@@ -21,6 +21,15 @@ struct BatteryState {
     bool isFull = false;
     // Until it is full while it charges, and until it is empty otherwise. 0 when nobody knows.
     int minutesLeft = 0;
+    // Of what it held when it was new, from 0 to 1. 0 when nobody knows.
+    double health = 0;
+    // In watt-hours: what it holds now and what it did.
+    double fullCharge = 0;
+    double designCharge = 0;
+    // How many times it was charged. 0 when it does not say.
+    int cycles = 0;
+    // What it gives or takes, in watts.
+    double power = 0;
     // Of power-profiles-daemon: the ones there are, from the quietest on, and the one in use.
     std::vector<std::string> modes{};
     std::string mode{};

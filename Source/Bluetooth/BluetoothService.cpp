@@ -64,6 +64,7 @@ void BluetoothService::open(GDBusConnection *bus) {
 void BluetoothService::close() {
     connection_.reset();
     connecting_.clear();
+    failed_.clear();
     read();
 }
 
@@ -93,7 +94,9 @@ void BluetoothService::read() {
             device.name = dbus::text(dbus::property(proxy, "Alias").get());
             device.iconName = dbus::text(dbus::property(proxy, "Icon").get());
             device.isConnected = dbus::isTrue(dbus::property(proxy, "Connected").get());
+            device.address = dbus::text(dbus::property(proxy, "Address").get());
             device.isConnecting = !device.isConnected && connecting_.contains(device.path);
+            device.hasFailed = !device.isConnected && !device.isConnecting && failed_.contains(device.path);
             if (const auto battery = objects.find(device.path, batteryInterface);
                 battery && device.isConnected) {
                 device.battery =
@@ -141,6 +144,7 @@ void BluetoothService::setConnected(std::string device, bool connected) {
         if (!connection_ || (connected && !connecting_.insert(device).second)) {
             return;
         }
+        failed_.erase(device);
         read();
         dbus::call(
             connection_->bus,
@@ -148,8 +152,11 @@ void BluetoothService::setConnected(std::string device, bool connected) {
             connected ? "Connect" : "Disconnect",
             nullptr,
             ending(),
-            [this, device](GVariant *) {
+            [this, device, connected](GVariant *reply) {
                 connecting_.erase(device);
+                if (connected && !reply) {
+                    failed_.insert(device);
+                }
                 read();
             },
             connectingTimeout

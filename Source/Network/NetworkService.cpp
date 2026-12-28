@@ -24,6 +24,7 @@ constexpr const char *wirelessInterface = "org.freedesktop.NetworkManager.Device
 constexpr const char *pointInterface = "org.freedesktop.NetworkManager.AccessPoint";
 constexpr const char *activeInterface = "org.freedesktop.NetworkManager.Connection.Active";
 constexpr const char *settingsInterface = "org.freedesktop.NetworkManager.Settings.Connection";
+constexpr const char *addressInterface = "org.freedesktop.NetworkManager.IP4Config";
 constexpr const char *securitySetting = "802-11-wireless-security";
 
 // NetworkManager's names for where a device and a connection are.
@@ -52,6 +53,15 @@ std::string bytes(GVariant *value) {
     return {data, length};
 }
 
+// Of what may have several.
+std::string firstAddress(GVariant *list) {
+    if (!list || !g_variant_is_of_type(list, G_VARIANT_TYPE("aa{sv}")) || g_variant_n_children(list) == 0) {
+        return {};
+    }
+    const dbus::Value first(g_variant_get_child_value(list, 0));
+    return dbus::text(dbus::Value(g_variant_lookup_value(first.get(), "address", nullptr)).get());
+}
+
 } // namespace
 
 struct NetworkService::AccessPoint {
@@ -59,6 +69,8 @@ struct NetworkService::AccessPoint {
     double strength = -1;
     // Null for one that is open, and empty for one that cannot be joined from here.
     const char *keyManagement = nullptr;
+    const char *security = "";
+    const char *band = "";
 };
 
 struct NetworkService::Connection {
@@ -185,6 +197,7 @@ void NetworkService::read() {
 
         connection_->points.clear();
         std::string activeNetwork;
+        const char *activeBand = "";
         const dbus::Value list = wireless ? dbus::property(wireless.get(), "AccessPoints") : nullptr;
         const gsize count = list && g_variant_is_of_type(list.get(), G_VARIANT_TYPE_OBJECT_PATH_ARRAY)
                                 ? g_variant_n_children(list.get())
@@ -210,8 +223,22 @@ void NetworkService::read() {
                                   : asks & opportunistic                         ? "owe"
                                   : asks != 0 || (flags("Flags") & privacy) != 0 ? ""
                                                                                  : nullptr;
+            const bool takesBoth = (asks & sharedKey) && (asks & simultaneous);
+            point.security = asks & company         ? "Enterprise"
+                             : takesBoth            ? "WPA2/WPA3 Personal"
+                             : asks & simultaneous  ? "WPA3 Personal"
+                             : asks & sharedKey     ? flags("RsnFlags") ? "WPA2 Personal" : "WPA Personal"
+                             : asks & opportunistic ? "Enhanced Open"
+                             : point.keyManagement  ? "WEP"
+                                                    : "None";
+            const unsigned megahertz = flags("Frequency");
+            point.band = megahertz >= 5925   ? "6 GHz"
+                         : megahertz >= 4900 ? "5 GHz"
+                         : megahertz > 0     ? "2.4 GHz"
+                                             : "";
             if (point.path == active) {
                 activeNetwork = name;
+                activeBand = point.band;
             }
             auto &strongest = connection_->points[name];
             if (point.strength > strongest.strength) {
@@ -247,6 +274,17 @@ void NetworkService::read() {
                 !network.isJoined && (isAsked || (!connection_->joining && isActive &&
                                                   does >= devicePreparing && does < deviceActivated));
             network.hasFailed = !network.isJoined && !network.isJoining && connection_->failed == name;
+            network.security = point.security;
+            network.band = isActive ? activeBand : point.band;
+            if (const auto addresses =
+                    network.isJoined
+                        ? objects.find(
+                              dbus::text(dbus::property(device.get(), "Ip4Config").get()), addressInterface
+                          )
+                        : nullptr) {
+                network.address = firstAddress(dbus::property(addresses.get(), "AddressData").get());
+                network.router = dbus::text(dbus::property(addresses.get(), "Gateway").get());
+            }
             state.networks.push_back(std::move(network));
         }
         std::ranges::sort(state.networks, {}, [](const WiFiNetwork &network) {
@@ -292,6 +330,19 @@ void NetworkService::leave() {
     perform([this] {
         if (connection_ && !connection_->device.empty()) {
             call(connection_->device, deviceInterface, "Disconnect", nullptr);
+        }
+    });
+}
+
+void NetworkService::forget(std::string network) {
+    perform([this, network = std::move(network)] {
+        if (!connection_) {
+            return;
+        }
+        for (const auto &[settings, name] : connection_->known) {
+            if (name == network) {
+                call(settings, settingsInterface, "Delete", nullptr);
+            }
         }
     });
 }

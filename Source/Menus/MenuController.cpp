@@ -54,6 +54,7 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.icon,
             row.mark,
             row.isPage,
+            row.details != nullptr,
             row.kind != Kind::Title && row.isOn,
             row.isEnabled
         );
@@ -141,9 +142,9 @@ class MenuController::Cell final : public CollectionViewListCell {
         CollectionViewListCell::updateConfiguration(state);
         auto background = BackgroundConfiguration::clear();
         background.cornerRadius = rowRadius;
-        background.backgroundColor = state.isHighlighted          ? Color::secondarySystemFill()
-                                     : isHovered_ && canBeHovered ? Color::tertiarySystemFill()
-                                                                  : Color::clear();
+        background.backgroundColor = state.isHighlighted || (isHovered_ && canBeHovered)
+                                         ? Color::tertiarySystemFill()
+                                         : Color::clear();
         setBackgroundConfiguration(background);
     }
 
@@ -282,10 +283,20 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         return;
     }
     const bool isCommand = !row.icon.empty();
+    const bool isProperty = row.kind == Kind::Property;
     // The kit's own for a cell has the least height of a row.
-    auto content = isCommand ? ListContentConfiguration() : cell.defaultContentConfiguration();
-    content.text = row.title;
+    auto content = isCommand || isProperty ? ListContentConfiguration() : cell.defaultContentConfiguration();
     content.directionalLayoutMargins = {4, 0, 4, 0};
+    if (!row.title.empty()) {
+        content.text = row.title;
+    }
+    if (isProperty) {
+        content.textProperties.font = Font::systemFont(commandText);
+        content.secondaryText = row.value;
+        content.secondaryTextProperties.font = Font::systemFont(commandText);
+        content.secondaryTextProperties.color = Color::secondaryLabel();
+        content.prefersSideBySideTextAndSecondaryText = true;
+    }
     if (!row.detail.empty()) {
         content.secondaryText = row.detail;
         content.secondaryTextProperties.numberOfLines = 0;
@@ -325,7 +336,7 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     if (row.strength || !row.symbol.empty()) {
         add(makeCircle(row), CellAccessoryPlacement::Leading);
     }
-    if (!row.value.empty()) {
+    if (!row.value.empty() && !isProperty) {
         accessories.push_back(CellAccessory::label(row.value));
     }
     if (row.kind == Kind::Title && row.action) {
@@ -354,6 +365,14 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
             add(progress, CellAccessoryPlacement::Trailing);
             break;
         }
+    }
+    if (row.details) {
+        accessories.push_back(CellAccessory::detail([weak = weak_from_this(), id = row.id] {
+            if (const auto menu = std::static_pointer_cast<MenuController>(weak.lock())) {
+                const auto details = menu->rows_.at(id).details;
+                details();
+            }
+        }));
     }
     if (row.isPage) {
         accessories.push_back(CellAccessory::disclosureIndicator());
@@ -468,6 +487,15 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
         // The room that it measures its rows in.
         root->setFrame({0, 0, width, maximumHeight});
         root->layoutIfNeeded();
+    }
+    if (isShown) {
+        // The list makes no rows while others move, so it is already as tall as it may get.
+        View::performWithoutAnimation([&] {
+            const auto frame = list_->frame();
+            list_->setFrame({frame.origin.x, frame.origin.y, frame.size.width, maximumHeight});
+            list_->layoutIfNeeded();
+        });
+        root->setNeedsLayout();
     }
     // The new rows have told by then how tall they are.
     const auto finish = [weak = weak_from_this()] {

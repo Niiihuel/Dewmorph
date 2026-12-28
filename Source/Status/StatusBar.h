@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "ControlCenter/ControlCenterController.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Images/Image.h"
 #include "Status/StatusMenus.h"
@@ -19,6 +20,7 @@ class NavigationController;
 namespace dewmorph {
 
 class BatteryIcon;
+class SliderRow;
 class WiFiIcon;
 
 // What the header has at its ends, each of which opens its menu in a popover: the menus of the system and of
@@ -26,7 +28,18 @@ class WiFiIcon;
 // through.
 class StatusBar final : public morphglass::View, public morphglass::PopoverPresentationController::Delegate {
     public:
-    enum class Menu : uint8_t { System, Application, Window, Bluetooth, Battery, WiFi, Clock };
+    enum class Menu : uint8_t {
+        System,
+        Application,
+        Window,
+        Bluetooth,
+        Battery,
+        WiFi,
+        ControlCenter,
+        Clock,
+        // Only from the controls.
+        Sound
+    };
 
     // What the panel of the desktop has to do for a menu.
     struct Room {
@@ -50,9 +63,21 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setBluetooth(BluetoothState state);
 
+    void setBrightness(std::optional<double> level);
+
+    void setAudio(const AudioState &audio);
+
+    // What plays goes first.
+    void setMedia(const std::vector<MediaItem> &items);
+
     // The page that there is on the screen, which may be on its way out, or null.
     const std::shared_ptr<MenuController> &menu() const {
-        return page_ ? page_ : menu_;
+        return pages_.empty() ? menu_ : pages_.back().controller;
+    }
+
+    // Null while they are not on the screen, also when one of them has taken their place.
+    const std::shared_ptr<ControlCenterController> &controls() const {
+        return controls_;
     }
 
     // The one that is asked for.
@@ -91,7 +116,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void update();
 
     // What a page has now. Without a value it stays as it is, and with no sections it closes.
-    using Page = std::function<std::optional<std::vector<MenuSection>>()>;
+    using Sections = std::function<std::optional<std::vector<MenuSection>>()>;
+
+    struct Page {
+        std::shared_ptr<MenuController> controller;
+        Sections sections;
+    };
 
     // Shows what is asked for. A popover cannot be stopped while it opens or closes, so this is called again
     // when it has.
@@ -106,11 +136,23 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::vector<MenuSection> sectionsOf(Menu menu);
 
     // The popover goes from a menu to what one of its rows opens, and back.
-    void openPage(Page page);
+    void openPage(Sections sections);
 
-    void closePage();
+    // With the ones over it.
+    void closePage(size_t index);
 
-    std::optional<std::vector<MenuSection>> networkSections(const std::string &name);
+    // As on a Mac, the controls give their place to what one of them is about.
+    void openDetails(Menu menu);
+
+    // Looks for networks, when that is what is there.
+    void scan();
+
+    // Of the network's page, or of the one that asks before it is forgotten.
+    std::optional<std::vector<MenuSection>> networkSections(const std::string &name, bool isForgetting);
+
+    std::vector<MenuSection> deviceSections(const std::string &path);
+
+    std::shared_ptr<ControlCenterController> makeControls();
 
     // Puts what the screen shows now behind the glass of the menus.
     void takeDesktop();
@@ -122,6 +164,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     BatteryState battery_;
     NetworkState network_;
     BluetoothState bluetooth_;
+    std::optional<double> brightness_;
+    AudioState audio_;
+    std::optional<MediaItem> media_;
     // From left to right.
     std::vector<Item> icons_;
     std::shared_ptr<morphglass::Label> applicationTitle_;
@@ -130,11 +175,15 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<morphglass::View> bluetoothIcon_;
     std::optional<Menu> wanted_;
     std::optional<Menu> shown_;
-    // What the popover shows: the menu, and over it a page, if one is open.
+    // What the popover shows: the menu, and over it the pages that are open, or the controls.
     std::shared_ptr<morphglass::NavigationController> navigation_;
     std::shared_ptr<MenuController> menu_;
-    std::shared_ptr<MenuController> page_;
-    Page pageSections_;
+    // Whose rows the menu has: the one that is shown, or what was opened from the controls.
+    std::optional<Menu> listed_;
+    std::vector<Page> pages_;
+    std::shared_ptr<ControlCenterController> controls_;
+    // While the menu is the sound's.
+    std::shared_ptr<SliderRow> volume_;
     // While there is a menu, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;
 };

@@ -1,0 +1,83 @@
+//
+//  Created by niihuel on 2026/12/28.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "ControlCenter/SliderRow.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Slider/Slider.h"
+
+namespace dewmorph {
+namespace {
+using namespace morphglass;
+
+// Measured on macOS 26, with the ends of each slider below.
+constexpr double height = 24;
+constexpr double trackHeight = 4;
+constexpr double symbolSize = 13;
+
+} // namespace
+
+std::shared_ptr<SliderRow> SliderRow::brightness(std::function<void(double)> changed) {
+    return create("Display", {"sun.min", 23, 36}, {"sun.max.fill", 23.5, 37}, std::move(changed));
+}
+
+std::shared_ptr<SliderRow> SliderRow::volume(std::function<void(double)> changed) {
+    return create("Sound", {"speaker.fill", 21, 34}, {"speaker.wave.3.fill", 26.5, 43}, std::move(changed));
+}
+
+std::shared_ptr<SliderRow>
+SliderRow::create(const char *name, const End &low, const End &high, std::function<void(double)> changed) {
+    const auto row = std::make_shared<SliderRow>();
+    row->low_ = low;
+    row->high_ = high;
+    const auto symbol = [&](const End &end) {
+        const auto symbol = std::make_shared<ImageView>(
+            Image::systemNamed(end.symbol, ImageSymbolConfiguration::withPointSize(symbolSize))
+        );
+        symbol->setTintColor(Color::white());
+        const auto size = symbol->sizeThatFits({});
+        symbol->setBounds({0, 0, size.width, size.height});
+        row->addSubview(symbol);
+        return symbol;
+    };
+    row->lowSymbol_ = symbol(low);
+    row->highSymbol_ = symbol(high);
+    const auto slider = std::make_shared<Slider>();
+    slider->setSliderStyle(SliderStyle::Thumbless);
+    slider->setThumblessTrack(trackHeight, 1.5);
+    slider->setMinimumTrackTintColor(Color::white());
+    slider->setMaximumTrackTintColor(Color::white().withAlphaComponent(0.15));
+    slider->setAccessibilityLabel(name);
+    slider->addAction(
+        [changed = std::move(changed), weak = std::weak_ptr(slider)](const auto &) {
+            if (const auto slider = weak.lock()) {
+                changed(slider->value());
+            }
+        },
+        ControlEvent::ValueChanged
+    );
+    row->addSubview(slider);
+    row->slider_ = slider;
+    return row;
+}
+
+void SliderRow::setValue(double value) {
+    if (!slider_->isTracking()) {
+        slider_->setValue(static_cast<float>(value), window() != nullptr);
+    }
+}
+
+lightmorph::Size SliderRow::sizeThatFits(lightmorph::Size available) const {
+    return {available.width, height};
+}
+
+void SliderRow::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    lowSymbol_->setCenter({low_.middle, size.height / 2});
+    highSymbol_->setCenter({size.width - high_.middle, size.height / 2});
+    slider_->setFrame({low_.track, 0, size.width - low_.track - high_.track, size.height});
+}
+
+} // namespace dewmorph

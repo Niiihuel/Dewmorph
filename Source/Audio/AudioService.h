@@ -28,10 +28,25 @@ struct AudioStream {
     bool operator==(const AudioStream &) const = default;
 };
 
+// As it is heard, from 0 to 1.
+double heardVolume(const std::optional<AudioStream> &stream);
+
+// Where the sound can go.
+struct AudioOutput {
+    uint32_t node = 0;
+    std::string name{};
+    // Of the icon naming specification, such as `audio-headphones`.
+    std::string iconName{};
+    bool isDefault = false;
+
+    bool operator==(const AudioOutput &) const = default;
+};
+
 struct AudioState {
     // None while PipeWire is away.
     std::optional<AudioStream> output;
     std::vector<AudioStream> applications;
+    std::vector<AudioOutput> outputs{};
 
     bool operator==(const AudioState &) const = default;
 };
@@ -53,6 +68,9 @@ class AudioService final {
 
     // It also stops being muted.
     void setVolume(std::vector<uint32_t> nodes, double volume);
+
+    // For everything that sounds, and from now on.
+    void setOutput(uint32_t node);
 
     private:
     class Connection;

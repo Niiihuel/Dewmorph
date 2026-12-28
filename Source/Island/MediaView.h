@@ -6,7 +6,7 @@
 #pragma once
 
 #include "Island/RevealView.h"
-#include "Media/MediaService.h"
+#include "Media/ItemPlayer.h"
 
 namespace morphglass {
 class ImageView;
@@ -15,15 +15,6 @@ class WaveformView;
 } // namespace morphglass
 
 namespace dewmorph {
-
-// What the island can ask of the players and of the sound.
-struct MediaActions {
-    std::function<void(const std::string &player, bool playing)> setPlaying;
-    std::function<void(const std::string &player, bool forward)> skip;
-    std::function<void(const std::string &player, double time)> seek;
-    // Of the output.
-    std::function<void(double volume)> setVolume;
-};
 
 // What a player plays, as a phone's island has it: its picture and a waveform at the ends of the pill, which
 // go to their places in a card with the time and the buttons when it opens. It fills the island, and is laid
@@ -68,13 +59,11 @@ class MediaView final : public morphglass::View {
     void animatableDataDidChange() override;
 
     private:
-    class Player;
-
     MediaView() = default;
 
     void showArtwork(const MediaItem &item);
 
-    std::shared_ptr<Player> player_;
+    std::shared_ptr<ItemPlayer> player_;
     Mode mode_ = Mode::Hidden;
     std::shared_ptr<RevealView> cardHolder_;
     std::shared_ptr<morphglass::NowPlayingView> card_;

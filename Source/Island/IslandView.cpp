@@ -124,7 +124,7 @@ lightmorph::Size IslandView::size() const {
     return {openWidth, 2 * margin + static_cast<double>(rows) * rowHeight};
 }
 
-void IslandView::setAudio(AudioState audio) {
+void IslandView::setAudio(AudioState audio, bool isShown) {
     const AudioState previous = std::exchange(audio_, std::move(audio));
     updateRows();
     if (audio_.output) {
@@ -136,7 +136,7 @@ void IslandView::setAudio(AudioState audio) {
     const bool changed = previous.output && audio_.output && previous.output->nodes == audio_.output->nodes &&
                          (previous.output->muted != audio_.output->muted ||
                           std::abs(previous.output->volume - audio_.output->volume) > 1e-3);
-    if (!changed) {
+    if (!changed || isShown) {
         // There may be other applications.
         present(stage_);
         return;

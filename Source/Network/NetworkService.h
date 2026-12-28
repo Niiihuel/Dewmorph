@@ -27,6 +27,12 @@ struct WiFiNetwork {
     bool isJoining = false;
     // The last time that it was asked for here.
     bool hasFailed = false;
+    // As a Mac tells them: `WPA2 Personal`, `5 GHz`.
+    std::string security{};
+    std::string band{};
+    // Of the one in use, once it has them.
+    std::string address{};
+    std::string router{};
 
     bool operator==(const WiFiNetwork &) const = default;
 };
@@ -61,6 +67,9 @@ class NetworkService final : public SystemService {
 
     // It does not come back to it by itself.
     void leave();
+
+    // Its password goes too, and it is left if it is the one in use.
+    void forget(std::string network);
 
     protected:
     void open(GDBusConnection *bus) override;

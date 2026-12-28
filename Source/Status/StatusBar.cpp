@@ -4,6 +4,7 @@
 //
 
 #include "Status/StatusBar.h"
+#include "ControlCenter/SliderRow.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
@@ -37,6 +38,7 @@ constexpr double edge = 8;
 constexpr const char *desktopGroup = "Desktop";
 // Around the menus, for the glass to bend what is beside it.
 constexpr double desktopMargin = 64;
+constexpr double detailsFade = 0.2;
 
 bool isLeading(StatusBar::Menu menu) {
     return menu <= StatusBar::Menu::Window;
@@ -109,8 +111,16 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->addItem(Menu::Bluetooth, "Bluetooth", bar->bluetoothIcon_);
     bar->addItem(Menu::Battery, "Battery", bar->batteryIcon_);
     bar->addItem(Menu::WiFi, "Wi-Fi", bar->wifiIcon_);
+    bar->addItem(
+        Menu::ControlCenter,
+        "Control Center",
+        std::make_shared<ImageView>(Image::systemNamed(
+            "switch.2", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
+        ))
+    );
     bar->addItem(Menu::Clock, "Clock", clock);
     bar->setItem(Menu::System, true, "");
+    bar->setItem(Menu::ControlCenter, true, "");
     bar->setItem(Menu::Clock, true, "");
     return bar;
 }
@@ -162,10 +172,10 @@ void StatusBar::setItem(Menu menu, bool isPresent, std::string value) {
         button->setHidden(!isPresent);
         setNeedsLayout();
     }
-    if (!isPresent && wanted_ == menu) {
+    if (!isPresent && (wanted_ == menu || listed_ == menu)) {
         open({});
     }
-    if (shown_ == menu) {
+    if (listed_ == menu) {
         update();
     }
 }
@@ -191,16 +201,47 @@ void StatusBar::setNetwork(NetworkState state) {
     wifiIcon_->setOn(network_.isOn);
     wifiIcon_->setStrength(isJoined ? joined->strength : 0);
     setItem(Menu::WiFi, network_.isPresent, !network_.isOn ? "Off" : isJoined ? joined->name : "On");
+    if (controls_) {
+        controls_->setNetwork(network_);
+    }
 }
 
 void StatusBar::setBluetooth(BluetoothState state) {
     bluetooth_ = std::move(state);
     bluetoothIcon_->setAlpha(bluetooth_.isOn ? 1 : 0.4);
     setItem(Menu::Bluetooth, bluetooth_.isPresent, bluetooth_.isOn ? "On" : "Off");
+    if (controls_) {
+        controls_->setBluetooth(bluetooth_);
+    }
+}
+
+void StatusBar::setBrightness(std::optional<double> level) {
+    brightness_ = level;
+    if (controls_) {
+        controls_->setBrightness(brightness_);
+    }
+}
+
+void StatusBar::setAudio(const AudioState &audio) {
+    audio_ = audio;
+    if (controls_) {
+        controls_->setOutput(audio_.output);
+    }
+    if (listed_ == Menu::Sound) {
+        volume_->setValue(heardVolume(audio_.output));
+        update();
+    }
+}
+
+void StatusBar::setMedia(const std::vector<MediaItem> &items) {
+    media_ = items.empty() ? std::nullopt : std::optional(items.front());
+    if (controls_) {
+        controls_->setMedia(media_);
+    }
 }
 
 std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
-    const auto back = [this] { closePage(); };
+    const auto back = [this] { closePage(0); };
     switch (menu) {
         case Menu::System:
             return systemMenu(
@@ -215,20 +256,29 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
         case Menu::Window:
             return windowMenu(application_, actions_);
         case Menu::Bluetooth:
-            return bluetoothMenu(bluetooth_, actions_);
+            return bluetoothMenu(bluetooth_, actions_, [this](const std::string &device) {
+                openPage([this, device] { return deviceSections(device); });
+            });
         case Menu::Battery:
-            return batteryMenu(battery_, actions_);
+            return batteryMenu(battery_, actions_, [this, back] {
+                openPage([this, back] { return batteryPage(battery_, back); });
+            });
         case Menu::WiFi:
             return networkMenu(network_, actions_, [this](const std::string &network) {
-                openPage([this, network] { return networkSections(network); });
+                openPage([this, network] { return networkSections(network, false); });
             });
+        case Menu::ControlCenter:
+            break;
         case Menu::Clock:
             return clockMenu();
+        case Menu::Sound:
+            return soundMenu(audio_.outputs, actions_, volume_);
     }
     return {};
 }
 
-std::optional<std::vector<MenuSection>> StatusBar::networkSections(const std::string &name) {
+std::optional<std::vector<MenuSection>>
+StatusBar::networkSections(const std::string &name, bool isForgetting) {
     if (!network_.isOn) {
         return std::vector<MenuSection>{};
     }
@@ -237,44 +287,93 @@ std::optional<std::vector<MenuSection>> StatusBar::networkSections(const std::st
     if (network == network_.networks.end()) {
         return std::nullopt;
     }
-    return networkPage(*network, actions_, [this] { closePage(); });
+    if (isForgetting) {
+        return forgettingPage(*network, actions_, [this] { closePage(1); });
+    }
+    return networkPage(
+        *network,
+        actions_,
+        [this] { closePage(0); },
+        [this, name] { openPage([this, name] { return networkSections(name, true); }); }
+    );
+}
+
+std::vector<MenuSection> StatusBar::deviceSections(const std::string &path) {
+    const auto device = std::ranges::find(bluetooth_.devices, path, &BluetoothDevice::path);
+    if (!bluetooth_.isOn || device == bluetooth_.devices.end()) {
+        return {};
+    }
+    return devicePage(*device, actions_, [this] { closePage(0); });
 }
 
 void StatusBar::update() {
     if (!menu_) {
         return;
     }
-    menu_->setSections(sectionsOf(*shown_));
-    if (!page_) {
-        return;
-    }
-    if (const auto sections = pageSections_()) {
-        if (sections->empty()) {
-            closePage();
-        } else {
-            page_->setSections(*sections);
+    menu_->setSections(sectionsOf(*listed_));
+    for (size_t index = 0; index < pages_.size(); ++index) {
+        const auto sections = pages_[index].sections();
+        if (sections && sections->empty()) {
+            closePage(index);
+            return;
+        }
+        if (sections) {
+            pages_[index].controller->setSections(*sections);
         }
     }
 }
 
-void StatusBar::openPage(Page page) {
-    if (page_) {
+void StatusBar::openPage(Sections sections) {
+    const auto first = sections();
+    if (!first || first->empty()) {
         return;
     }
-    pageSections_ = std::move(page);
-    page_ = std::make_shared<MenuController>();
-    update();
-    navigation_->pushViewController(page_);
-    if (navigation_->topViewController() != page_) {
-        // Another page was still moving.
-        page_.reset();
+    const auto page = std::make_shared<MenuController>();
+    page->setSections(*first);
+    navigation_->pushViewController(page);
+    // It does not while another page is still moving.
+    if (navigation_->topViewController() == page) {
+        pages_.push_back({page, std::move(sections)});
     }
 }
 
-void StatusBar::closePage() {
+void StatusBar::closePage(size_t index) {
     // It does not while the pages move.
-    if (!navigation_->popToRootViewController().empty()) {
-        page_.reset();
+    if (index < pages_.size() &&
+        !navigation_->popToViewController(index ? pages_[index - 1].controller : menu_).empty()) {
+        pages_.resize(index);
+    }
+}
+
+void StatusBar::openDetails(Menu menu) {
+    if (menu == Menu::Sound) {
+        volume_ = SliderRow::volume([this](double volume) {
+            if (audio_.output) {
+                actions_.setVolume(audio_.output->nodes, volume);
+            }
+        });
+        volume_->setValue(heardVolume(audio_.output));
+    }
+    const auto details = std::make_shared<MenuController>();
+    details->setSections(sectionsOf(menu));
+    navigation_->setViewControllers({details});
+    if (navigation_->topViewController() != details) {
+        // The controls were still on their way in.
+        return;
+    }
+    navigation_->popoverPresentationController()->setCornerRadius({});
+    menu_ = details;
+    listed_ = menu;
+    controls_.reset();
+    const auto view = details->view();
+    View::performWithoutAnimation([&] { view->setAlpha(0); });
+    View::animate(detailsFade, [&] { view->setAlpha(1); });
+    scan();
+}
+
+void StatusBar::scan() {
+    if (listed_ == Menu::WiFi && network_.isOn) {
+        actions_.scan();
     }
 }
 
@@ -308,7 +407,10 @@ void StatusBar::follow() {
                 if (const auto bar = self(); bar && completed) {
                     bar->navigation_.reset();
                     bar->menu_.reset();
-                    bar->page_.reset();
+                    bar->controls_.reset();
+                    bar->pages_.clear();
+                    bar->volume_.reset();
+                    bar->listed_.reset();
                     bar->shown_.reset();
                     bar->follow();
                 }
@@ -329,15 +431,22 @@ void StatusBar::follow() {
         takeDesktop();
     }
     shown_ = wanted_;
-    menu_ = std::make_shared<MenuController>();
-    update();
+    if (shown_ == Menu::ControlCenter) {
+        controls_ = makeControls();
+    } else {
+        menu_ = std::make_shared<MenuController>();
+        listed_ = shown_;
+        update();
+    }
     navigation_ = std::make_shared<NavigationController>();
     navigation_->setNavigationBarHidden(true);
-    navigation_->setViewControllers({menu_});
+    navigation_->setViewControllers({controls_ ? std::shared_ptr<ViewController>(controls_) : menu_});
     navigation_->setModalPresentationStyle(PresentationStyle::Popover);
     const auto popover = navigation_->popoverPresentationController();
     popover->setSourceView(icon(*shown_));
-    popover->setPermittedArrowDirections(PopoverArrowDirection::Up);
+    popover->setPanelAlignment(
+        isLeading(*shown_) ? PopoverPanelAlignment::Leading : PopoverPanelAlignment::Trailing
+    );
     popover->setAdaptsToSheet(false);
     if (desktop_) {
         popover->setBackdropGroupName(desktopGroup);
@@ -346,18 +455,35 @@ void StatusBar::follow() {
         // before the compositor blurs what is behind.
         popover->setBackgroundEffect(BlurEffect::effectWithStyle(BlurEffectStyle::SystemThickMaterial));
     }
-    // Nearer to the edges of the screen, for the arrows of the first icon and the last to be clear of the
-    // corners.
-    popover->setPopoverLayoutMargins({10, 6, 10, 6});
+    // As near to the edges of the screen as the first icon and the last.
+    popover->setPopoverLayoutMargins({0, edge, edge, edge});
+    if (controls_) {
+        popover->setCornerRadius(ControlCenterController::cornerRadius);
+        // As a Mac has it, whatever its appearance.
+        popover->presentedView()->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+    }
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
     presenter->present(navigation_, true, [self](bool) {
         if (const auto bar = self()) {
             bar->follow();
         }
     });
-    if (shown_ == Menu::WiFi && network_.isOn) {
-        actions_.scan();
-    }
+    scan();
+}
+
+std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
+    const auto controls = std::make_shared<ControlCenterController>(
+        actions_,
+        [this] { openDetails(Menu::WiFi); },
+        [this] { openDetails(Menu::Bluetooth); },
+        [this] { openDetails(Menu::Sound); }
+    );
+    controls->setNetwork(network_);
+    controls->setBluetooth(bluetooth_);
+    controls->setBrightness(brightness_);
+    controls->setOutput(audio_.output);
+    controls->setMedia(media_);
+    return controls;
 }
 
 // shortcut: it stays as it was when the menu opened, since a picture of the screen has the menus in it too;

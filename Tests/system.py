@@ -15,12 +15,15 @@ if not address or "/run/dbus/" in address:
 NM, NM_PATH = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"
 UPOWER, PROFILES = "org.freedesktop.UPower", "org.freedesktop.UPower.PowerProfiles"
 DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
+BATTERY = "/org/freedesktop/UPower/devices/battery_BAT0"
 LOGIND, LOGIND_PATH = "org.freedesktop.login1", "/org/freedesktop/login1"
 WIFI, ADAPTER = f"{NM_PATH}/Devices/3", "/org/bluez/hci0"
+ADDRESSES = f"{NM_PATH}/IP4Config/1"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 V = GLib.Variant
 
 METHODS = {
+    UPOWER: '<method name="EnumerateDevices"><arg type="ao" direction="out"/></method>',
     NM: """<method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/>
 <arg type="o" direction="in"/><arg type="o" direction="out"/></method>
 <method name="AddAndActivateConnection2"><arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/>
@@ -35,7 +38,9 @@ METHODS = {
     "org.bluez.Device1": '<method name="Connect"/><method name="Disconnect"/>',
     f"{LOGIND}.Manager": "".join(f'<method name="{name}"><arg type="b" direction="in"/></method>'
                                  for name in ("Suspend", "Reboot", "PowerOff")),
-    f"{LOGIND}.Session": '<method name="Lock"/><method name="Terminate"/>',
+    f"{LOGIND}.Session": '<method name="Lock"/><method name="Terminate"/>'
+                        '<method name="SetBrightness"><arg type="s" direction="in"/><arg type="s" direction="in"/>'
+                        '<arg type="u" direction="in"/></method>',
 }
 objects, settings, tokens = {}, {}, {}
 bus = Gio.DBusConnection.new_for_address_sync(
@@ -122,7 +127,9 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
     arguments = parameters.unpack()
     print(path.rsplit("/", 1)[-1], method, *arguments, flush=True)
     reply = None
-    if method == "GetSettings":
+    if method == "EnumerateDevices":
+        reply = V("(ao)", ([BATTERY],))
+    elif method == "GetSettings":
         reply = V("(a{sa{sv}})", ({name: {key: value for key, value in setting.items() if key != "psk"}
                                    for name, setting in settings[path].items()},))
     elif method == "ActivateConnection":
@@ -179,6 +186,9 @@ add("/org/freedesktop/UPower", **{UPOWER: {"OnBattery": V("b", True)}})
 add(DISPLAY, **{f"{UPOWER}.Device": {
     "IsPresent": V("b", True), "Type": V("u", 2), "Percentage": V("d", 64), "State": V("u", 2),
     "TimeToEmpty": V("x", 15120), "TimeToFull": V("x", 4500)}})
+add(BATTERY, **{f"{UPOWER}.Device": {
+    "Type": V("u", 2), "PowerSupply": V("b", True), "Capacity": V("d", 86.9), "EnergyFull": V("d", 63.45),
+    "EnergyFullDesign": V("d", 73), "ChargeCycles": V("i", 214), "EnergyRate": V("d", 9.27)}})
 add("/org/freedesktop/UPower/PowerProfiles", **{PROFILES: {
     "ActiveProfile": V("s", "balanced"),
     "Profiles": V("aa{sv}", [{"Profile": V("s", name)} for name in ("power-saver", "balanced", "performance")])}})
@@ -192,11 +202,14 @@ for index, (network, strength, flags) in enumerate([
     points.append(f"{NM_PATH}/AccessPoint/{index}")
     add(points[-1], **{f"{NM}.AccessPoint": {
         "Ssid": V("ay", network.encode()), "Strength": V("y", strength), "Flags": V("u", 1 if flags else 0),
-        "WpaFlags": V("u", 0), "RsnFlags": V("u", flags)}})
+        "WpaFlags": V("u", 0), "RsnFlags": V("u", flags), "Frequency": V("u", 2437 if strength < 50 else 5180)}})
 know("Casa", "password")
 know("Oficina", "old password")
 add(NM_PATH, **{NM: {"WirelessEnabled": V("b", True)}})
-add(WIFI, **{f"{NM}.Device": {"State": V("u", 100)},
+add(ADDRESSES, **{f"{NM}.IP4Config": {
+    "AddressData": V("aa{sv}", [{"address": V("s", "192.168.1.34"), "prefix": V("u", 24)}]),
+    "Gateway": V("s", "192.168.1.1")}})
+add(WIFI, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES)},
              f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0])}})
 
 add(ADAPTER, org_bluez_Adapter1={"Powered": V("b", True), "PowerState": V("s", "on")})
@@ -204,7 +217,7 @@ for index, (alias, icon, connected, battery, paired) in enumerate([
         ("Auriculares", "audio-headset", True, 80, True), ("Mouse", "input-mouse", False, 0, True),
         ("Teclado", "input-keyboard", False, 45, True), ("Desconocido", "phone", False, 0, False)]):
     device = {"Adapter": V("o", ADAPTER), "Alias": V("s", alias), "Icon": V("s", icon),
-              "Connected": V("b", connected), "Paired": V("b", paired)}
+              "Connected": V("b", connected), "Paired": V("b", paired), "Address": V("s", f"38:18:4C:00:00:0{index}")}
     interfaces = {"org_bluez_Device1": device}
     if battery:
         interfaces["org_bluez_Battery1"] = {"Percentage": V("y", battery)}

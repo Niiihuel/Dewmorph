@@ -44,7 +44,8 @@ class IslandView final : public morphglass::View {
     // Of its stage, which it may still be on its way to.
     lightmorph::Size size() const;
 
-    void setAudio(AudioState audio);
+    // It does not open for a change of what is shown somewhere else.
+    void setAudio(AudioState audio, bool isShown = false);
 
     void setMedia(const std::vector<MediaItem> &items);
 

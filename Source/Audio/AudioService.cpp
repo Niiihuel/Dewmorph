@@ -10,6 +10,7 @@
 #include "Services/ServiceLoop.h"
 #include <algorithm>
 #include <cstdio>
+#include <map>
 #include <utility>
 #include <wp/wp.h>
 #include <pipewire/core.h>
@@ -68,6 +69,19 @@ class AudioService::Connection {
         loop_.perform([this, nodes = std::move(nodes), volume] {
             for (const uint32_t node : nodes) {
                 write(node, volume);
+            }
+        });
+    }
+
+    void setOutput(uint32_t node) {
+        loop_.perform([this, node] {
+            const std::string name = isActive(defaults_) ? outputNames_[node] : "";
+            if (!name.empty()) {
+                // As `wpctl set-default` does it.
+                gboolean done = FALSE;
+                g_signal_emit_by_name(
+                    defaults_, "set-default-configured-node-name", "Audio/Sink", name.c_str(), &done
+                );
             }
         });
     }
@@ -226,8 +240,15 @@ class AudioService::Connection {
         }
         std::sort(nodes.begin(), nodes.end());
 
+        outputNames_.clear();
         for (const auto &[id, node] : nodes) {
             const bool isOutput = id == output;
+            if (property(node, "media.class") == "Audio/Sink") {
+                outputNames_[id] = property(node, "node.name");
+                state.outputs.push_back(
+                    {id, describe(node).name, property(node, "device.icon-name"), isOutput}
+                );
+            }
             if (!isOutput && (property(node, "media.class") == "Audio/Sink" || !isApplication(node))) {
                 continue;
             }
@@ -292,6 +313,7 @@ class AudioService::Connection {
     WpPlugin *mixer_ = nullptr;
     WpPlugin *defaults_ = nullptr;
     bool publishes_ = false;
+    std::map<uint32_t, std::string> outputNames_;
     AudioState published_;
 };
 
@@ -301,6 +323,14 @@ AudioService::~AudioService() = default;
 
 void AudioService::setVolume(std::vector<uint32_t> nodes, double volume) {
     connection_->setVolume(std::move(nodes), volume);
+}
+
+void AudioService::setOutput(uint32_t node) {
+    connection_->setOutput(node);
+}
+
+double heardVolume(const std::optional<AudioStream> &stream) {
+    return stream && !stream->muted ? std::min(stream->volume, 1.0) : 0;
 }
 
 } // namespace dewmorph

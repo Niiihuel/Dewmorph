@@ -31,6 +31,8 @@ struct MenuRow {
         Back,
         // Something to press.
         Choice,
+        // `title` and at its side `value`, to be read.
+        Property,
         // What a page does, in the color of the buttons. With `enter` it takes what the password has.
         Button,
         // `title` is what it asks for, and Return enters it.
@@ -45,7 +47,7 @@ struct MenuRow {
     // Tells it from the others of its menu while they change, so it must be unique there.
     std::string id{};
     std::string title{};
-    // Under the title.
+    // Under the title, or alone.
     std::string detail{};
     std::string value{};
     // In a circle at the start, which is colored while it is on. Wi-Fi has its strength instead.
@@ -59,6 +61,8 @@ struct MenuRow {
     bool isOn = false;
     bool isEnabled = true;
     std::function<void()> action{};
+    // Of a button of its own at the end, that opens what there is to know.
+    std::function<void()> details{};
     std::function<void(const std::string &)> enter{};
     // The first one of its row stays while the menu is open.
     std::shared_ptr<morphglass::View> view{};
@@ -74,8 +78,8 @@ struct MenuSection {
 // the pages, and the popover goes to the size of the one that is seen.
 class MenuController final : public morphglass::ViewController, public morphglass::CollectionViewDelegate {
     public:
-    // The kit's list of outputs on a Mac.
-    static constexpr double width = 280;
+    // The Control Center of macOS 26 and what opens from it.
+    static constexpr double width = 308;
     // A context menu's, in the kit. Beyond it the rows are scrolled.
     static constexpr double maximumHeight = 520;
 

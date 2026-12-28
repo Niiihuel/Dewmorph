@@ -22,6 +22,10 @@ struct BluetoothDevice {
     bool isConnected = false;
     // Because it was asked for here.
     bool isConnecting = false;
+    // The last time that it was asked for here.
+    bool hasFailed = false;
+    // Of its radio, such as `38:18:4C:00:00:00`.
+    std::string address{};
     // From 0 to 100.
     std::optional<int> battery{};
 
@@ -65,6 +69,7 @@ class BluetoothService final : public SystemService {
     const std::shared_ptr<Handler> handler_;
     BluetoothState state_;
     std::set<std::string> connecting_;
+    std::set<std::string> failed_;
     std::unique_ptr<Connection> connection_;
 };
 

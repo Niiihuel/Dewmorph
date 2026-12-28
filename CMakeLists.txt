@@ -42,6 +42,9 @@ add_library(DewmorphShell STATIC
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
+    Source/ControlCenter/ControlCenterController.cpp
+    Source/ControlCenter/SliderRow.cpp
+    Source/Display/BrightnessService.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
     Source/Island/RevealView.cpp

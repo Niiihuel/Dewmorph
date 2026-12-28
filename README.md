@@ -2,7 +2,7 @@
 
 A desktop shell for Wayland, in C++20. Its interface is made with [Morphglass](https://github.com/Niiihuel/Morphglass) and drawn by [Lightmorph](https://github.com/Niiihuel/Lightmorph), and it follows macOS: a header with the application's menus, a dynamic island in the middle, and the icons that applications add.
 
-For now it is the header, with its island, the menus at its left, and the icons and the clock at its right. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
+For now it is the header, with its island, the menus at its left, and the icons, the Control Center and the clock at its right. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
 
 While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
 
@@ -14,9 +14,10 @@ A press on anything else in the header opens its menu in a popover of Liquid Gla
 
 At the right are the clock, whose menu is a calendar and which writes the date as the region of `LC_TIME` does, and Bluetooth, the battery and Wi-Fi, each while the computer has it:
 
-- Wi-Fi turns on and off and lists the networks. A press on one takes the popover to a page of its own, where it is joined or left and a new one asks for its password, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
-- Bluetooth turns on and off, and connects the devices that are already paired.
-- The battery tells its level, the time left and where the power comes from, and chooses the energy mode.
+- Wi-Fi turns on and off and lists the networks. A press on one takes the popover to a page of its own, where it is joined, left or forgotten and tells its security, its band and its addresses. A new one asks there for its password, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
+- Bluetooth turns on and off, and connects the devices that are already paired. The button at the end of each opens its page, with its battery and its address.
+- The Control Center has Wi-Fi, Bluetooth, what plays, the light of the screen and the volume in one panel, laid out as in macOS 26. The disc of a tile turns it on or off, and the rest of it takes the place of the panel with what it is about, as on a Mac: the networks, the devices, or, for the sound, the outputs to choose from. What the computer does not have is not there.
+- The battery tells its level, the time left and where the power comes from, and chooses the energy mode. Its page tells how much it still holds of what it did when it was new.
 
 A program cannot see what is behind its own window, so as a menu opens the shell takes a picture of that part of the screen for the glass to bend (`Source/Windows/ScreenPicture.cpp`). It stays in memory while there is a menu and goes nowhere else. It needs a compositor with `wlr-screencopy`, as Sway, Hyprland and niri; with others the menus are of the system's thick material. What moves behind an open menu does not move in its glass.
 
@@ -30,7 +31,7 @@ cmake --build .build/release
 .build/release/dewmorph
 ```
 
-The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo logind; without one of the first four, what it stands for is not shown.
+The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown.
 
 It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; aqua-tide does too, and in others the header has neither of the two menus. The screen is locked by what listens to logind for it, as `hypridle` with `hyprlock`; without it Lock Screen does nothing.
 
@@ -58,6 +59,8 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Session` | To sleep, restart, shut down, lock and log out, through logind |
 | `Source/Network` | The Wi-Fi, through NetworkManager |
 | `Source/Bluetooth` | The paired devices, through BlueZ |
+| `Source/ControlCenter` | The controls of the Control Center |
+| `Source/Display` | The light of the screen, from the kernel and through logind |
 | `Source/Services` | The threads where the services listen, and D-Bus |
 | `Source/Applications` | The icons and the names of installed applications |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |

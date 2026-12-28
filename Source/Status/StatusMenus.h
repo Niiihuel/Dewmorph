@@ -5,8 +5,10 @@
 
 #pragma once
 
+#include "Audio/AudioService.h"
 #include "Battery/BatteryService.h"
 #include "Bluetooth/BluetoothService.h"
+#include "Media/ItemPlayer.h"
 #include "Menus/MenuController.h"
 #include "Network/NetworkService.h"
 #include "Session/SessionService.h"
@@ -21,10 +23,15 @@ struct StatusActions {
     std::function<void()> scan;
     std::function<void(const std::string &network, const std::string &password)> join;
     std::function<void()> leave;
+    std::function<void(const std::string &network)> forget;
     std::function<void(bool on)> setBluetooth;
     std::function<void(const std::string &device, bool connected)> setConnected;
     std::function<void(SessionAction action)> session;
     std::function<void(WindowAction action)> window;
+    std::function<void(double level)> setBrightness;
+    std::function<void(const std::vector<uint32_t> &nodes, double volume)> setVolume;
+    std::function<void(uint32_t node)> setOutput;
+    MediaActions media;
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
@@ -46,7 +53,11 @@ std::vector<MenuSection> windowMenu(const ApplicationState &state, const StatusA
 // The month of today, and the others.
 std::vector<MenuSection> clockMenu();
 
-std::vector<MenuSection> batteryMenu(const BatteryState &state, const StatusActions &actions);
+std::vector<MenuSection>
+batteryMenu(const BatteryState &state, const StatusActions &actions, const std::function<void()> &openHealth);
+
+// What the battery is like, or nothing when it does not say.
+std::vector<MenuSection> batteryPage(const BatteryState &state, std::function<void()> back);
 
 // A network calls `open`, for its page.
 std::vector<MenuSection> networkMenu(
@@ -56,9 +67,31 @@ std::vector<MenuSection> networkMenu(
 );
 
 // What can be done with a network.
-std::vector<MenuSection>
-networkPage(const WiFiNetwork &network, const StatusActions &actions, std::function<void()> back);
+std::vector<MenuSection> networkPage(
+    const WiFiNetwork &network,
+    const StatusActions &actions,
+    std::function<void()> back,
+    std::function<void()> forget
+);
 
-std::vector<MenuSection> bluetoothMenu(const BluetoothState &state, const StatusActions &actions);
+// Asks before the network is forgotten.
+std::vector<MenuSection>
+forgettingPage(const WiFiNetwork &network, const StatusActions &actions, std::function<void()> back);
+
+std::vector<MenuSection> bluetoothMenu(
+    const BluetoothState &state,
+    const StatusActions &actions,
+    const std::function<void(const std::string &device)> &open
+);
+
+std::vector<MenuSection>
+devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back);
+
+// `volume` is the slider of the sound.
+std::vector<MenuSection> soundMenu(
+    const std::vector<AudioOutput> &outputs,
+    const StatusActions &actions,
+    std::shared_ptr<morphglass::View> volume
+);
 
 } // namespace dewmorph

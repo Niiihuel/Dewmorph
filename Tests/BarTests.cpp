@@ -4,12 +4,15 @@
 //
 
 #include "Bar/BarController.h"
+#include "Display/BrightnessService.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Application.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
+#include "Morphglass/Views/ControlTile/ControlTile.h"
+#include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Applications/ApplicationIcon.h"
@@ -21,7 +24,10 @@
 #include "Tests/Support/ComponentScene.h"
 #include "Tests/Support/ScrollInput.h"
 #include "Tests/Support/TestMediaPlayer.h"
+#include <filesystem>
+#include <fstream>
 #include <iostream>
+#include <unistd.h>
 
 namespace {
 using namespace dewmorph;
@@ -36,6 +42,7 @@ struct Desktop {
     std::string asked;
     // Whether a menu was, when a command was asked for.
     bool wasOpen = false;
+    double changedBrightness = -1;
     lightmorph::Rect input;
     bool captures = false;
     bool isTall = false;
@@ -71,6 +78,7 @@ struct Desktop {
                             const auto &network, const auto &password
                         ) { asked = "join " + network + " " + password; },
                 .leave = [this] { asked = "leave"; },
+                .forget = [this](const auto &network) { asked = "forget " + network; },
                 .setBluetooth = [this](bool on) { asked = on ? "bluetooth on" : "bluetooth off"; },
                 .setConnected = [this](
                                     const auto &device, bool connected
@@ -84,7 +92,23 @@ struct Desktop {
                     [this](WindowAction action) {
                         asked = "window " + std::to_string(static_cast<int>(action));
                         wasOpen = status().openMenu().has_value();
-                    }
+                    },
+                .setBrightness = [this](double level) { changedBrightness = level; },
+                .setVolume =
+                    [this](const auto &nodes, double volume) {
+                        changedNodes = nodes;
+                        changedVolume = volume;
+                    },
+                .setOutput = [this](uint32_t node) { asked = "output " + std::to_string(node); },
+                .media =
+                    {.setPlaying = [this](
+                                       const auto &player, bool playing
+                                   ) { asked = player + (playing ? " play" : " pause"); },
+                     .skip = [this](
+                                 const auto &player, bool forward
+                             ) { asked = player + (forward ? " next" : " previous"); },
+                     .seek = {},
+                     .setVolume = {}}
             },
             [this](lightmorph::Rect island) { input = island; },
             StatusBar::Room{
@@ -157,7 +181,7 @@ struct Desktop {
             require(
                 origin.x >= 6 && origin.x + frame.width <= size.width - 6 &&
                     origin.y >= BarController::height && origin.y + frame.height <= size.height &&
-                    frame.width == 280,
+                    frame.width == 308,
                 "The menu is out of its place " + when + ": " + std::to_string(origin.x) + ", " +
                     std::to_string(origin.y) + ", " + std::to_string(frame.width) + " x " +
                     std::to_string(frame.height)
@@ -457,6 +481,120 @@ NetworkState wifi() {
     return state;
 }
 
+// What a page tells and does, beyond what its row did.
+void pages() {
+    Desktop desktop(1512, 900);
+    using Menu = StatusBar::Menu;
+    StatusBar &status = desktop.status();
+    const auto cell = [&](const std::string &id) { return status.menu()->cell(id); };
+    const auto value = [&](const std::string &id) {
+        const auto found = status.menu()->rows().find(id);
+        return found == status.menu()->rows().end() ? "" : found->second.value;
+    };
+    const auto press = [&](const std::string &id) {
+        desktop.tap(cell(id));
+        desktop.scene.advance(0.4);
+    };
+    NetworkState state = wifi();
+    state.networks[0].security = "WPA2 Personal";
+    state.networks[0].address = "192.168.1.34";
+    status.setNetwork(state);
+    desktop.scene.advance();
+    desktop.tap(status.icon(Menu::WiFi));
+    press("network home");
+    require(
+        cell("leave") && cell("Security") && value("Security") == "WPA2 Personal" &&
+            value("Signal") == "Strong" && value("IP Address") == "192.168.1.34" && !cell("Router"),
+        "The network does not tell what it is like"
+    );
+    press("back");
+    press("network secret");
+    require(cell("password") && !cell("Signal") && !cell("forget"), "Something is beside the password");
+    press("back");
+
+    // It is asked for twice, and the page of a network that is not known anymore asks for its password.
+    press("network work");
+    press("forget");
+    require(desktop.asked == "scan" && cell("confirm"), "It forgets at once: " + desktop.asked);
+    press("back");
+    require(cell("forget") && !cell("confirm"), "It does not go back to the network");
+    press("forget");
+    desktop.tap(cell("confirm"));
+    require(desktop.asked == "forget work", "It does not forget: " + desktop.asked);
+    state.networks[1].isKnown = false;
+    status.setNetwork(state);
+    desktop.scene.advance(1);
+    require(cell("password") && !cell("confirm"), "The network stays as it was");
+    // What is under the pages closes them all.
+    state = wifi();
+    status.setNetwork(state);
+    desktop.scene.advance(0.6);
+    press("forget");
+    state.isOn = false;
+    status.setNetwork(state);
+    desktop.scene.advance(1);
+    require(status.menu()->rows().size() == 1, "A page stays once the Wi-Fi is off");
+    state.isOn = true;
+    status.setNetwork(state);
+    desktop.scene.advance(0.1);
+    require(cell("network home") && cell("network secret"), "The networks come once the menu has grown");
+    desktop.key(morphglass::Key::Escape);
+
+    BluetoothState bluetooth{.isPresent = true, .isOn = true};
+    bluetooth.devices = {
+        {.path = "/1",
+         .name = "Headphones",
+         .iconName = "audio-headset",
+         .isConnected = true,
+         .address = "38:18:4C:00:00:00",
+         .battery = 80}
+    };
+    status.setBluetooth(bluetooth);
+    desktop.scene.advance();
+    desktop.tap(status.icon(Menu::Bluetooth));
+    desktop.asked.clear();
+    const auto openDevice = [&] {
+        const auto row = cell("device /1");
+        const auto size = row->bounds().size;
+        // Its button is at the end.
+        desktop.scene.tap(*row->convertPointToView({size.width - 20, size.height / 2}, desktop.scene.window));
+        desktop.scene.advance(1);
+    };
+    openDevice();
+    require(desktop.asked.empty(), "The button of a device also asks for something: " + desktop.asked);
+    require(
+        cell("connect") && value("Battery") == "80%" && value("Address") == "38:18:4C:00:00:00",
+        "The device does not tell what it is like"
+    );
+    press("connect");
+    require(desktop.asked == "disconnect /1", "The device stays: " + desktop.asked);
+    bluetooth.devices[0].isConnected = false;
+    bluetooth.devices[0].battery.reset();
+    bluetooth.devices[0].hasFailed = true;
+    status.setBluetooth(bluetooth);
+    desktop.scene.advance(0.6);
+    require(
+        status.menu()->rows().at("connect").title == "Connect" && !cell("Battery"),
+        "The page of a device does not follow it"
+    );
+    bluetooth.devices.clear();
+    status.setBluetooth(bluetooth);
+    desktop.scene.advance(1);
+    require(!cell("back"), "The page of a device that is gone stays");
+    desktop.key(morphglass::Key::Escape);
+
+    BatteryState battery{.isPresent = true, .level = 0.64, .health = 0.87, .fullCharge = 63.45, .power = 9.3};
+    status.setBattery(battery);
+    desktop.scene.advance();
+    desktop.tap(status.icon(Menu::Battery));
+    press("health");
+    require(
+        value("Maximum Capacity") == "87%" && value("Full Charge") == "63.5 Wh" &&
+            value("Power in Use") == "9.3 W" && !cell("Cycle Count"),
+        "The battery does not tell what it is like: " + value("Full Charge")
+    );
+}
+
 // Each icon is there while the computer has what it stands for, and opens its menu.
 void icons() {
     Desktop desktop;
@@ -625,7 +763,7 @@ void networks() {
     const double between = height();
     desktop.scene.advance(0.8);
     const double page = height();
-    require(cell("back") && !cell("network home") && page < whole / 2, "The network has no page of its own");
+    require(cell("back") && !cell("network home") && page < whole - 40, "The network has no page of its own");
     require(between < whole - 1 && between > page + 1, "The popover jumps to the size of the page");
     require(desktop.asked.empty(), "It joins before it is asked to");
     desktop.requireMenu(StatusBar::Menu::WiFi, "with the page of a network");
@@ -976,13 +1114,193 @@ void commands() {
     desktop.tap(status.icon(Menu::Clock));
     desktop.requireMenu(Menu::Clock, "after the clock is pressed");
     const auto calendar = morphglass::testing::all<morphglass::CalendarView>(status.menu()->view());
-    require(calendar.size() == 1 && calendar.front()->bounds().size.width == 264, "There is no calendar");
+    require(calendar.size() == 1 && calendar.front()->bounds().size.width == 292, "There is no calendar");
     status.setBattery({.isPresent = true, .level = 0.3});
     desktop.scene.advance(0.4);
     require(
         morphglass::testing::all<morphglass::CalendarView>(status.menu()->view()) == calendar,
         "The calendar goes back to today when something else changes"
     );
+}
+
+// The controls are where a Mac has them, and what the computer does not have leaves no hole.
+void controls() {
+    Desktop desktop(1512, 900);
+    using Menu = StatusBar::Menu;
+    using morphglass::ControlTile;
+    using morphglass::Slider;
+    StatusBar &status = desktop.status();
+    status.setNetwork(wifi());
+    status.setBluetooth({.isPresent = true, .isOn = true});
+    status.setBrightness(0.65);
+    status.setAudio(desktop.audio);
+    status.setMedia(
+        {{.player = "player", .title = "Song", .artist = "Artist", .playing = true, .canGoNext = true}}
+    );
+    desktop.show();
+    const auto icon = [&] { return desktop.scene.centerOf(status.icon(Menu::ControlCenter)); };
+    require(
+        desktop.scene.centerOf(status.icon(Menu::WiFi)).x < icon().x &&
+            icon().x < desktop.scene.centerOf(status.icon(Menu::Clock)).x,
+        "Its icon is not in its place"
+    );
+    const auto requirePanel = [&](double height, const std::string &when) {
+        require(status.controls() != nullptr && !status.menu(), "The controls are not there " + when);
+        const auto shown = status.controls()->view();
+        const auto origin = *shown->convertPointToView({}, desktop.bar->view());
+        const auto size = shown->bounds().size;
+        const auto button = status.icon(Menu::ControlCenter);
+        const double right =
+            button->convertPointToView({button->bounds().size.width, 0}, desktop.bar->view())->x;
+        require(
+            near(size.width, 308) && near(size.height, height) && near(origin.x + size.width, right) &&
+                origin.y >= BarController::height,
+            "The controls are out of their place " + when + ": " + std::to_string(origin.x) + ", " +
+                std::to_string(origin.y) + ", " + std::to_string(size.width) + " x " +
+                std::to_string(size.height)
+        );
+    };
+    const auto tiles = [&] { return morphglass::testing::all<ControlTile>(status.controls()->view()); };
+    const auto slider = [&](const std::string &name) {
+        for (const auto &slider : morphglass::testing::all<Slider>(status.controls()->view())) {
+            if (slider->accessibilityLabel() == name) {
+                return slider;
+            }
+        }
+        throw std::runtime_error("There is no slider of " + name);
+    };
+
+    desktop.tap(status.icon(Menu::ControlCenter));
+    requirePanel(308, "after its icon is pressed");
+    require(desktop.captures && desktop.isTall, "The panel has no room for the controls");
+    require(
+        tiles().size() == 2 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
+    );
+    require(
+        near(slider("Display")->value(), 0.65) && near(slider("Sound")->value(), 0.5),
+        "The sliders do not tell"
+    );
+
+    // The disc turns it off, and stays; the rest opens what it is about.
+    const auto at = [&](const std::shared_ptr<morphglass::View> &view, double x) {
+        return *view->convertPointToView({x, view->bounds().size.height / 2}, desktop.bar->view());
+    };
+    desktop.press(at(tiles()[1], 32));
+    desktop.scene.advance(0.6);
+    require(desktop.asked == "bluetooth off", "The disc does not turn it off: " + desktop.asked);
+    requirePanel(308, "after a control is used");
+
+    // What is done here does not open the island.
+    desktop.press(at(slider("Sound"), slider("Sound")->bounds().size.width / 2));
+    desktop.audio.output->volume = 0.8;
+    status.setAudio(desktop.audio);
+    desktop.island().setAudio(desktop.audio, true);
+    desktop.scene.advance(0.8);
+    require(near(slider("Sound")->value(), 0.8), "The slider does not follow the volume");
+    require(desktop.island().stage() == Stage::Rest, "The island opens over the controls");
+
+    // Without a screen of its own the sound takes its place.
+    status.setBrightness({});
+    desktop.scene.advance(0.6);
+    requirePanel(232, "without a screen");
+    // Its button to pause, and then with nothing to play.
+    const auto pause = [&] {
+        const auto player =
+            morphglass::testing::all<morphglass::NowPlayingView>(status.controls()->view()).front();
+        desktop.asked.clear();
+        desktop.press(*player->convertPointToView({70, 111}, desktop.bar->view()));
+        desktop.scene.advance(0.6);
+        return desktop.asked;
+    };
+    require(pause() == "player pause", "The song is not paused: " + desktop.asked);
+    status.setMedia({});
+    desktop.scene.advance(0.6);
+    require(pause().empty(), "It plays nothing: " + desktop.asked);
+    status.setAudio({});
+    status.setBluetooth({});
+    desktop.scene.advance(0.6);
+    requirePanel(156, "with only Wi-Fi");
+
+    // In its place, under the same icon.
+    const auto right = [&](const std::shared_ptr<morphglass::View> &view) {
+        return view->convertPointToView({view->bounds().size.width, 0}, desktop.bar->view())->x;
+    };
+    desktop.asked.clear();
+    desktop.press(at(tiles()[0], 110));
+    desktop.scene.advance(1.2);
+    desktop.requireMenu(Menu::ControlCenter, "after the details of Wi-Fi are asked for");
+    require(
+        !status.controls() && desktop.asked == "scan" && status.menu()->cell("network home") &&
+            near(right(status.menu()->view()), right(status.icon(Menu::ControlCenter))),
+        "The details of Wi-Fi are not in the place of the controls"
+    );
+    desktop.tap(status.menu()->cell("network work"));
+    desktop.scene.advance(0.4);
+    require(status.menu()->cell("join") != nullptr, "The details have no pages");
+    status.setNetwork({});
+    desktop.scene.advance(0.6);
+    desktop.requireMenu({}, "after the computer is left without Wi-Fi");
+
+    // A press while the panel opens leaves one of the two, whole.
+    status.setNetwork(wifi());
+    desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::ControlCenter)));
+    desktop.scene.advance(0.05);
+    desktop.press(at(tiles()[0], 110));
+    desktop.scene.advance(1.2);
+    require(
+        status.controls() ? !status.menu() : status.menu()->cell("network home") != nullptr,
+        "The panel is left between the controls and the details"
+    );
+    desktop.key(morphglass::Key::Escape);
+    desktop.requireMenu({}, "after a press while it opens");
+
+    // Those of the sound choose where it goes.
+    desktop.audio.outputs = {
+        {.node = 40, .name = "Speakers", .isDefault = true},
+        {.node = 41, .name = "Headphones", .iconName = "audio-headphones"}
+    };
+    status.setAudio(desktop.audio);
+    desktop.tap(status.icon(Menu::ControlCenter));
+    desktop.press(at(slider("Sound"), slider("Sound")->bounds().size.width + 56));
+    desktop.scene.advance(1.2);
+    desktop.requireMenu(Menu::ControlCenter, "after the outputs are asked for");
+    const auto shown = morphglass::testing::all<Slider>(status.menu()->view());
+    require(shown.size() == 1 && near(shown.front()->value(), 0.8), "The sound has no volume");
+    desktop.tap(status.menu()->cell("output 41"));
+    require(desktop.asked == "output 41", "The output is not chosen: " + desktop.asked);
+    std::swap(desktop.audio.outputs[0].isDefault, desktop.audio.outputs[1].isDefault);
+    desktop.audio.output->volume = 0.3;
+    status.setAudio(desktop.audio);
+    desktop.scene.advance(0.6);
+    require(
+        status.menu()->rows().at("output 41").isOn && !status.menu()->rows().at("output 40").isOn &&
+            near(shown.front()->value(), 0.3),
+        "The sound does not tell where it goes"
+    );
+    desktop.key(morphglass::Key::Escape);
+    desktop.requireMenu({}, "after Escape");
+}
+
+// The screen in use is found among those of all the graphics cards.
+void screens() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-screens-" + std::to_string(getpid()));
+    const auto add = [&](const std::string &name, const char *enabled) {
+        fs::create_directories(folder / name / "device");
+        std::ofstream(folder / name / "max_brightness") << 100;
+        if (enabled) {
+            std::ofstream(folder / name / "device" / "enabled") << enabled;
+        }
+    };
+    require(backlight(folder).empty(), "There is a screen in no folder");
+    add("a", "disabled");
+    require(backlight(folder).filename() == "a", "The only one is not taken");
+    add("b", nullptr);
+    require(backlight(folder).filename() == "b", "One that is off is taken");
+    add("c", "enabled");
+    const bool isFound = backlight(folder).filename() == "c";
+    fs::remove_all(folder);
+    require(isFound, "The one in use is not taken");
 }
 
 } // namespace
@@ -998,10 +1316,13 @@ int main() {
         icons();
         glass();
         networks();
+        pages();
         clocks();
         windows();
         hyprland();
         commands();
+        controls();
+        screens();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;
