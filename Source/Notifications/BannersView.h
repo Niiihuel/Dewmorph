@@ -28,6 +28,11 @@ class BannersView final : public morphglass::View {
     // While a menu has the screen there are none, and those that come wait.
     void setHeld(bool isHeld);
 
+    // Do Not Disturb: only those that are urgent come.
+    void setQuiet(bool isQuiet) {
+        isQuiet_ = isQuiet;
+    }
+
     // Those that wait were seen elsewhere, and do not come.
     void skip();
 
@@ -73,6 +78,7 @@ class BannersView final : public morphglass::View {
     // The arrival of the last one that had its time here.
     uint64_t last_ = 0;
     bool isHeld_ = false;
+    bool isQuiet_ = false;
     std::vector<std::shared_ptr<NotificationCard>> banners_;
     // While there is any, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;

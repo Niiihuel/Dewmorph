@@ -121,7 +121,9 @@ void WiFiIcon::layoutSubviews() {
 std::shared_ptr<BellIcon> BellIcon::create(double pointSize) {
     std::shared_ptr<BellIcon> icon(new BellIcon());
     icon->setUserInteractionEnabled(false);
-    icon->bell_ = makeSymbol("bell.fill", pointSize, ImageSymbolWeight::Semibold);
+    icon->pointSize_ = pointSize;
+    icon->bell_ = std::make_shared<ImageView>();
+    icon->setQuiet(false);
     icon->dot_ = std::make_shared<View>();
     icon->dot_->setBackgroundColor(Color::systemRed());
     icon->dot_->layer()->setCornerRadius(dotSide / 2);
@@ -133,6 +135,15 @@ std::shared_ptr<BellIcon> BellIcon::create(double pointSize) {
 
 void BellIcon::setMarked(bool isMarked) {
     dot_->setHidden(!isMarked);
+}
+
+void BellIcon::setQuiet(bool isQuiet) {
+    bell_->setImage(
+        Image::systemNamed(
+            isQuiet ? "moon.fill" : "bell.fill",
+            ImageSymbolConfiguration::withPointSize(pointSize_, ImageSymbolWeight::Semibold)
+        )
+    );
 }
 
 lightmorph::Size BellIcon::sizeThatFits(lightmorph::Size size) const {

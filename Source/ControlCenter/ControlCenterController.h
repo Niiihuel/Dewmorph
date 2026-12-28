@@ -44,6 +44,8 @@ class ControlCenterController final : public morphglass::ViewController {
     // What plays, or played last.
     void setMedia(const std::optional<MediaItem> &item);
 
+    void setDoNotDisturb(bool isOn);
+
     protected:
     void viewDidLoad() override;
 
@@ -57,6 +59,7 @@ class ControlCenterController final : public morphglass::ViewController {
     std::vector<uint32_t> outputNodes_;
     std::shared_ptr<morphglass::ControlTile> wifi_;
     std::shared_ptr<morphglass::ControlTile> bluetooth_;
+    std::shared_ptr<morphglass::ControlTile> quiet_;
     std::shared_ptr<morphglass::View> media_;
     std::shared_ptr<morphglass::NowPlayingView> nowPlaying_;
     std::shared_ptr<SliderTile> display_;

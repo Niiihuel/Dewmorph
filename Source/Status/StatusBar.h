@@ -81,6 +81,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // The newest first.
     void setNotifications(std::vector<Notification> notifications);
 
+    void setDoNotDisturb(bool isOn);
+
     // The page that there is on the screen, which may be on its way out, or null.
     const std::shared_ptr<MenuController> &menu() const {
         return pages_.empty() ? menu_ : pages_.back().controller;
@@ -186,6 +188,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     AudioState audio_;
     std::optional<MediaItem> media_;
     std::vector<Notification> notifications_;
+    bool isQuiet_ = false;
     // From left to right.
     std::vector<Item> icons_;
     std::shared_ptr<morphglass::Label> applicationTitle_;

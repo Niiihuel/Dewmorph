@@ -34,6 +34,8 @@ struct StatusActions {
     std::function<void(uint32_t node)> setOutput;
     MediaActions media;
     NotificationActions notifications;
+    // The header's own.
+    std::function<void(bool)> setDoNotDisturb{};
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.

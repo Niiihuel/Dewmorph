@@ -29,6 +29,10 @@ void BarController::viewDidLoad() {
     };
     room.showsNotifications = [this] { return banners_->takenRect().size.width > 0; };
     room.seen = [this] { banners_->skip(); };
+    statusActions_.setDoNotDisturb = [this](bool isOn) {
+        banners_->setQuiet(isOn);
+        status_->setDoNotDisturb(isOn);
+    };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
     );

@@ -269,8 +269,10 @@ uint32_t NotificationService::add(GVariant *arguments, const char *sender) {
             notification.actions.push_back({key, cut(name, longestTitle)});
         }
     }
-    const bool waits = timeout == 0 || dbus::number(hint("urgency").get()) == critical;
-    notification.duration = waits ? 0 : timeout < 0 ? usualDuration : timeout / 1000.0;
+    notification.isUrgent = dbus::number(hint("urgency").get()) == critical;
+    notification.duration = timeout == 0 || notification.isUrgent ? 0
+                            : timeout < 0                         ? usualDuration
+                                                                  : timeout / 1000.0;
     notification.isTransient = dbus::isTrue(hint("transient").get());
     entry.isResident = dbus::isTrue(hint("resident").get());
     entry.sender = sender;

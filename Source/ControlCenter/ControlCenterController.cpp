@@ -133,11 +133,19 @@ ControlCenterController::ControlCenterController(
             },
             ControlEvent::ValueChanged
         );
-        tile->setDetailHandler(std::move(open));
+        if (open) {
+            tile->setDetailHandler(std::move(open));
+        }
         return tile;
     };
     wifi_ = tile("wifi", "Wi-Fi", actions.setWiFi, std::move(openWiFi));
     bluetooth_ = tile("bluetooth", "Bluetooth", actions.setBluetooth, std::move(openBluetooth));
+
+    // shortcut: as wide as the sliders, since there is nothing to put beside it; give it two columns when
+    // there is.
+    quiet_ = tile("moon.fill", "Do Not Disturb", actions.setDoNotDisturb, {});
+    quiet_->setOnTintColor(Color::systemIndigo());
+    quiet_->setBounds({0, 0, contentWidth, tileSide});
 
     const auto media = std::make_shared<Card>();
     const double side = 2 * pitch - ControlTile::spacing;
@@ -159,7 +167,7 @@ ControlCenterController::ControlCenterController(
 void ControlCenterController::viewDidLoad() {
     ViewController::viewDidLoad();
     for (const std::shared_ptr<View> &tile :
-         std::initializer_list<std::shared_ptr<View>>{wifi_, bluetooth_, media_, display_, sound_}) {
+         std::initializer_list<std::shared_ptr<View>>{wifi_, bluetooth_, media_, quiet_, display_, sound_}) {
         view()->addSubview(tile);
     }
     layoutTiles();
@@ -177,7 +185,8 @@ void ControlCenterController::layoutTiles() {
     place(wifi_, 0, 0);
     place(bluetooth_, 0, wifi_->isHidden() ? 0 : 1);
     place(media_, 2, 0);
-    int rows = 2;
+    place(quiet_, 0, 2);
+    int rows = 3;
     for (const auto &tile : {display_, sound_}) {
         if (!tile->isHidden()) {
             place(tile, 0, rows++);
@@ -213,6 +222,11 @@ void ControlCenterController::setOutput(const std::optional<AudioStream> &output
     sound_->setHidden(!output);
     sound_->setValue(heardVolume(output));
     layoutTiles();
+}
+
+void ControlCenterController::setDoNotDisturb(bool isOn) {
+    quiet_->setSubtitle(isOn ? "On" : "Off");
+    quiet_->setOn(isOn, true);
 }
 
 void ControlCenterController::setMedia(const std::optional<MediaItem> &item) {

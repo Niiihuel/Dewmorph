@@ -67,12 +67,14 @@ class BatteryIcon final : public morphglass::View {
     std::shared_ptr<morphglass::View> bolt_;
 };
 
-// A bell, with a dot while there is something to see.
+// A bell, or a moon while it does not ring, with a dot while there is something to see.
 class BellIcon final : public morphglass::View {
     public:
     static std::shared_ptr<BellIcon> create(double pointSize);
 
     void setMarked(bool isMarked);
+
+    void setQuiet(bool isQuiet);
 
     lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
 
@@ -82,6 +84,7 @@ class BellIcon final : public morphglass::View {
     private:
     BellIcon() = default;
 
+    double pointSize_ = 0;
     std::shared_ptr<morphglass::ImageView> bell_;
     std::shared_ptr<morphglass::View> dot_;
 };

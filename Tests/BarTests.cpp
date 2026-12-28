@@ -1205,10 +1205,10 @@ void controls() {
     };
 
     desktop.tap(status.icon(Menu::ControlCenter));
-    requirePanel(308, "after its icon is pressed");
+    requirePanel(384, "after its icon is pressed");
     require(desktop.captures && desktop.isTall, "The panel has no room for the controls");
     require(
-        tiles().size() == 2 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
+        tiles().size() == 3 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
     );
     require(
         near(slider("Display")->value(), 0.65) && near(slider("Sound")->value(), 0.5),
@@ -1222,7 +1222,7 @@ void controls() {
     desktop.press(at(tiles()[1], 32));
     desktop.scene.advance(0.6);
     require(desktop.asked == "bluetooth off", "The disc does not turn it off: " + desktop.asked);
-    requirePanel(308, "after a control is used");
+    requirePanel(384, "after a control is used");
 
     // What is done here does not open the island.
     desktop.press(at(slider("Sound"), slider("Sound")->bounds().size.width / 2));
@@ -1236,7 +1236,7 @@ void controls() {
     // Without a screen of its own the sound takes its place.
     status.setBrightness({});
     desktop.scene.advance(0.6);
-    requirePanel(232, "without a screen");
+    requirePanel(308, "without a screen");
     // Its button to pause, and then with nothing to play.
     const auto pause = [&] {
         const auto player =
@@ -1253,7 +1253,7 @@ void controls() {
     status.setAudio({});
     status.setBluetooth({});
     desktop.scene.advance(0.6);
-    requirePanel(156, "with only Wi-Fi");
+    requirePanel(232, "with only Wi-Fi");
 
     // In its place, under the same icon.
     const auto right = [&](const std::shared_ptr<morphglass::View> &view) {
@@ -1651,6 +1651,52 @@ void center() {
     require(cards().size() == 100 && shown > 8 && shown < 20, "It draws " + std::to_string(shown));
 }
 
+// Do Not Disturb.
+void quiet() {
+    using Menu = StatusBar::Menu;
+    Desktop desktop(1512, 900);
+    StatusBar &status = desktop.status();
+    const auto turn = [&](bool isOn) {
+        desktop.tap(status.icon(Menu::ControlCenter));
+        const auto tile = morphglass::testing::all<morphglass::ControlTile>(status.controls()->view()).back();
+        require(tile->title() == "Do Not Disturb" && tile->isOn() != isOn, "Its tile does not tell");
+        // Anywhere on it: it has nothing to open.
+        desktop.press(*tile->convertPointToView({200, 32}, desktop.bar->view()));
+        desktop.scene.advance(0.6);
+        require(
+            status.controls() && tile->isOn() == isOn && tile->subtitle() == (isOn ? "On" : "Off"),
+            "A press does not turn it"
+        );
+        desktop.key(morphglass::Key::Escape);
+    };
+    uint64_t arrival = 0;
+    const auto tell = [&](Notification one) {
+        one.id = one.arrival = ++arrival;
+        one.entry = "program " + std::to_string(arrival);
+        desktop.asked.clear();
+        status.setNotifications({one});
+        desktop.bar->banners()->setNotifications({one});
+        desktop.scene.advance(0.8);
+        return desktop.bar->banners()->banners().size();
+    };
+    turn(true);
+    require(tell({.title = "One", .duration = 5}) == 0, "It disturbs");
+    desktop.tap(status.icon(Menu::Notifications));
+    require(status.notificationCenter()->cards().size() == 1, "What came is not kept");
+    desktop.key(morphglass::Key::Escape);
+    require(
+        tell({.title = "Volume", .duration = 5, .isTransient = true}) == 0 && desktop.asked == "expire 2",
+        "One that is not kept waits: " + desktop.asked
+    );
+    require(tell({.title = "Fire", .isUrgent = true}) == 1, "One that is urgent does not come");
+    status.setNotifications({});
+    desktop.bar->banners()->setNotifications({});
+    tell({.title = "Four", .duration = 5});
+    turn(false);
+    require(desktop.bar->banners()->banners().empty(), "What came before comes late");
+    require(tell({.title = "Five", .duration = 5}) == 1, "They do not come again");
+}
+
 void edges() {
     Desktop desktop(1512, 900);
     StatusBar &status = desktop.status();
@@ -1749,6 +1795,7 @@ int main() {
         screens();
         notifications();
         center();
+        quiet();
         edges();
         messages();
     } catch (const std::exception &error) {

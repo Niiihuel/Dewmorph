@@ -257,6 +257,18 @@ void StatusBar::setNotifications(std::vector<Notification> notifications) {
     }
 }
 
+void StatusBar::setDoNotDisturb(bool isOn) {
+    isQuiet_ = isOn;
+    bell_->setQuiet(isOn);
+    item(Menu::Notifications)
+        .button->setAccessibilityLabel(isOn ? "Notifications, Do Not Disturb" : "Notifications");
+    // The moon is not as wide.
+    setNeedsLayout();
+    if (controls_) {
+        controls_->setDoNotDisturb(isOn);
+    }
+}
+
 std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
     const auto back = [this] { closePage(0); };
     switch (menu) {
@@ -533,6 +545,7 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
     controls->setBrightness(brightness_);
     controls->setOutput(audio_.output);
     controls->setMedia(media_);
+    controls->setDoNotDisturb(isQuiet_);
     return controls;
 }
 

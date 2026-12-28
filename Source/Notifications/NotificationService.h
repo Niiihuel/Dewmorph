@@ -44,6 +44,8 @@ struct Notification {
     double duration = 0;
     // Whether it is gone after that.
     bool isTransient = false;
+    // Whether it comes even when one is not to be disturbed.
+    bool isUrgent = false;
 };
 
 struct NotificationActions {
