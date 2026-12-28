@@ -34,7 +34,9 @@ struct MenuRow {
         // What a page does, in the color of the buttons. With `enter` it takes what the password has.
         Button,
         // `title` is what it asks for, and Return enters it.
-        Password
+        Password,
+        // `view`, from edge to edge.
+        View
     };
 
     enum class Mark : uint8_t { None, Check, Lock, Progress };
@@ -49,6 +51,8 @@ struct MenuRow {
     // In a circle at the start, which is colored while it is on. Wi-Fi has its strength instead.
     std::string symbol{};
     std::optional<int> strength{};
+    // Of a command, whose row is lower: a symbol at the start without a circle.
+    std::string icon{};
     Mark mark = Mark::None;
     // Whether it opens a page of its own.
     bool isPage = false;
@@ -56,10 +60,12 @@ struct MenuRow {
     bool isEnabled = true;
     std::function<void()> action{};
     std::function<void(const std::string &)> enter{};
+    // The first one of its row stays while the menu is open.
+    std::shared_ptr<morphglass::View> view{};
 };
 
 struct MenuSection {
-    // Over its rows, and unique in the menu. The first one may have none.
+    // Over its rows, and unique in the menu. Without one there is a line before them, but for the first.
     std::string title;
     std::vector<MenuRow> rows{};
 };
@@ -94,7 +100,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     private:
     class Cell;
     class PasswordField;
-    // A section is known by its title.
+    // A section is known by its title, or by its place when it has none.
     using DataSource = morphglass::CollectionViewDiffableDataSource<std::string, std::string>;
 
     void configure(Cell &cell, const MenuRow &row);

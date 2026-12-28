@@ -4,6 +4,8 @@
 //
 
 #include "Status/StatusMenus.h"
+#include "Morphglass/Views/CalendarView/CalendarView.h"
+#include "Status/Clock.h"
 #include <algorithm>
 #include <cmath>
 #include <ranges>
@@ -54,7 +56,126 @@ std::string stateOf(const WiFiNetwork &network) {
                                : "";
 }
 
+const char *sessionName(SessionAction action) {
+    switch (action) {
+        case SessionAction::Sleep:
+            return "Sleep";
+        case SessionAction::Restart:
+            return "Restart";
+        case SessionAction::ShutDown:
+            return "Shut Down";
+        case SessionAction::Lock:
+            return "Lock Screen";
+        case SessionAction::LogOut:
+            return "Log Out";
+    }
+    return "";
+}
+
+MenuRow windowRow(const char *title, const char *icon, WindowAction action, const StatusActions &actions) {
+    return {.id = title, .title = title, .icon = icon, .action = [ask = actions.window, action] {
+                ask(action);
+            }};
+}
+
 } // namespace
+
+std::vector<MenuSection> systemMenu(
+    const StatusActions &actions,
+    const std::function<void()> &openComputer,
+    const std::function<void(SessionAction action)> &confirm
+) {
+    const auto row = [&](SessionAction action, const char *icon, bool isPage) {
+        const auto &does = isPage ? confirm : actions.session;
+        // As a Mac tells that it asks first.
+        const std::string title = std::string(sessionName(action)) + (isPage ? "…" : "");
+        return MenuRow{.id = title, .title = title, .icon = icon, .action = [does, action] { does(action); }};
+    };
+    return {
+        {.title = "",
+         .rows =
+             {{.id = "computer",
+               .title = "About This Computer",
+               .icon = "info.circle",
+               .action = openComputer}}},
+        {.title = "",
+         .rows =
+             {row(SessionAction::Sleep, "moon.fill", false),
+              row(SessionAction::Restart, "arrow.clockwise", true),
+              row(SessionAction::ShutDown, "power", true)}},
+        {.title = "",
+         .rows = {
+             row(SessionAction::Lock, "lock.fill", false),
+             row(SessionAction::LogOut, "rectangle.portrait.and.arrow.right", true)
+         }}
+    };
+}
+
+std::vector<MenuSection> computerPage(const Computer &computer, std::function<void()> back) {
+    std::vector<MenuSection> sections{
+        {.title = "",
+         .rows = {{.kind = Kind::Back, .id = "back", .title = computer.name, .action = std::move(back)}}}
+    };
+    for (const auto &[title, detail] :
+         {std::pair("Processor", computer.processor),
+          std::pair("Memory", computer.memory),
+          std::pair("System", computer.system),
+          std::pair("Kernel", computer.kernel)}) {
+        // Not every processor tells its name.
+        if (!detail.empty()) {
+            sections.back().rows.push_back({.id = title, .title = title, .detail = detail});
+        }
+    }
+    return sections;
+}
+
+std::vector<MenuSection>
+confirmationPage(SessionAction action, const StatusActions &actions, std::function<void()> back) {
+    const std::string name = sessionName(action);
+    return {
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Back,
+              .id = "back",
+              .title = name,
+              .detail = "The applications will close, and what is not saved will be lost.",
+              .action = std::move(back)},
+             {.kind = Kind::Button,
+              .id = "confirm",
+              .title = name + " Now",
+              .action = [ask = actions.session, action] { ask(action); }}
+         }}
+    };
+}
+
+std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions) {
+    MenuRow quit = windowRow("Quit", "xmark", WindowAction::Quit, actions);
+    quit.title += " " + shown(state.name);
+    return {{.title = "", .rows = {std::move(quit)}}};
+}
+
+std::vector<MenuSection> windowMenu(const ApplicationState &state, const StatusActions &actions) {
+    MenuRow zoom = windowRow("Zoom", "plus", WindowAction::Zoom, actions);
+    zoom.mark = state.isZoomed ? Mark::Check : Mark::None;
+    MenuRow full =
+        windowRow("Full Screen", "arrow.up.left.and.arrow.down.right", WindowAction::FullScreen, actions);
+    full.title = state.isFullScreen ? "Exit Full Screen" : "Enter Full Screen";
+    return {
+        {.title = "",
+         .rows =
+             {windowRow("Minimize", "minus", WindowAction::Minimize, actions),
+              std::move(zoom),
+              std::move(full)}},
+        {.title = "", .rows = {windowRow("Close Window", "xmark", WindowAction::Close, actions)}}
+    };
+}
+
+std::vector<MenuSection> clockMenu() {
+    const auto calendar = std::make_shared<morphglass::CalendarView>();
+    calendar->setLocale(regionalDates());
+    calendar->setWantsDecorations(false);
+    return {{.title = "", .rows = {{.kind = Kind::View, .id = "calendar", .view = calendar}}}};
+}
 
 std::vector<MenuSection> batteryMenu(const BatteryState &state, const StatusActions &actions) {
     MenuRow title{

@@ -8,9 +8,12 @@
 #include "Morphglass/Application/Application.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Applications/ApplicationIcon.h"
+#include "Status/Clock.h"
 #include "Status/StatusIcons.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
@@ -31,6 +34,8 @@ struct Desktop {
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
     std::string asked;
+    // Whether a menu was, when a command was asked for.
+    bool wasOpen = false;
     lightmorph::Rect input;
     bool captures = false;
     bool isTall = false;
@@ -69,7 +74,17 @@ struct Desktop {
                 .setBluetooth = [this](bool on) { asked = on ? "bluetooth on" : "bluetooth off"; },
                 .setConnected = [this](
                                     const auto &device, bool connected
-                                ) { asked = (connected ? "connect " : "disconnect ") + device; }
+                                ) { asked = (connected ? "connect " : "disconnect ") + device; },
+                .session =
+                    [this](SessionAction action) {
+                        asked = "session " + std::to_string(static_cast<int>(action));
+                        wasOpen = status().openMenu().has_value();
+                    },
+                .window =
+                    [this](WindowAction action) {
+                        asked = "window " + std::to_string(static_cast<int>(action));
+                        wasOpen = status().openMenu().has_value();
+                    }
             },
             [this](lightmorph::Rect island) { input = island; },
             StatusBar::Room{
@@ -140,7 +155,7 @@ struct Desktop {
             const auto frame = shown->bounds().size;
             const auto size = bar->view()->bounds().size;
             require(
-                origin.x >= 8 && origin.x + frame.width <= size.width - 6 &&
+                origin.x >= 6 && origin.x + frame.width <= size.width - 6 &&
                     origin.y >= BarController::height && origin.y + frame.height <= size.height &&
                     frame.width == 280,
                 "The menu is out of its place " + when + ": " + std::to_string(origin.x) + ", " +
@@ -752,6 +767,165 @@ void networks() {
     require(end > 100 && near(scroll->contentOffset().y, end, 1), "The list moves while a page is open");
 }
 
+void clocks() {
+    using namespace std::chrono;
+    morphglass::CalendarLocale dates;
+    const local_seconds date = local_days(2026y / December / 28) + 21h + 5min + 59s;
+    dates.dateOrder = morphglass::CalendarLocale::DateOrder::DayMonthYear;
+    dates.uses24HourClock = true;
+    require(clockText(date, dates) == "Mon 28 Dec  21:05", "The clock is wrong: " + clockText(date, dates));
+    dates.dateOrder = morphglass::CalendarLocale::DateOrder::MonthDayYear;
+    dates.uses24HourClock = false;
+    const std::string text = clockText(date, dates);
+    require(text.starts_with("Mon Dec 28  9:05") && text.ends_with("PM"), "It has no 12 hours: " + text);
+}
+
+// The windows, from what aqua-tide writes, and what it is asked for.
+void windows() {
+    WindowList list;
+    using Requests = std::vector<std::string>;
+    require(!list.focused() && list.requests(WindowAction::Quit).empty(), "There is a window before any");
+    list.read(R"({"event":"windows","data":{
+        "7":{"id":7,"title":"a \"b\" {c","app-id":"kitty","size":[1,2],"maximized":true,"fullscreened":false},
+        "8":{"id":8,"title":null,"app-id":null,"maximized":false,"fullscreened":true},
+        "9":{"id":9,"title":"","app-id":"kitty","maximized":false,"fullscreened":false}}})");
+    require(!list.focused(), "A window is in use before it is told");
+    list.read(R"({"event":"focused-window-changed","data":{"id":7}})");
+    require(
+        list.focused() && list.focused()->application == "kitty" && list.focused()->isZoomed &&
+            !list.focused()->isFullScreen,
+        "The window in use is not read"
+    );
+    require(
+        list.requests(WindowAction::Quit) ==
+            Requests{
+                R"({"action":{"close-window":{"window-id":7}}})",
+                R"({"action":{"close-window":{"window-id":9}}})"
+            },
+        "To quit does not close the windows of the application, and only them"
+    );
+    require(
+        list.requests(WindowAction::Close) == Requests{R"({"action":{"close-window":{"window-id":7}}})"} &&
+            list.requests(WindowAction::Minimize) ==
+                Requests{R"({"action":{"minimize-window":{"window-id":7}}})"} &&
+            list.requests(WindowAction::Zoom) ==
+                Requests{R"({"action-on":{"window":7,"action":"maximize-window-to-edges"}})"} &&
+            list.requests(WindowAction::FullScreen) ==
+                Requests{R"({"action-on":{"window":7,"action":"fullscreen-window"}})"},
+        "The compositor is asked for something else"
+    );
+    // Those that do not say whose they are have nothing to do with one another.
+    list.read(R"({"event":"window-changed","data":{"id":9,"app-id":null}})");
+    list.read(R"({"event":"focused-window-changed","data":{"id":8}})");
+    require(list.requests(WindowAction::Quit).size() == 1, "It closes windows of others");
+    list.read(R"({"event":"window-closed","data":{"id":8}})");
+    require(!list.focused(), "A window that was closed stays");
+    for (const char *event : {"", "{", "[]", R"({"event":"windows","data":null})", R"({"event":7})"}) {
+        list.read(event);
+    }
+    list.read(R"({"event":"focused-window-changed","data":{"id":7}})");
+    require(list.focused(), "What cannot be read takes the windows away");
+    list.read(R"({"event":"focused-window-changed","data":{"id":null}})");
+    require(!list.focused(), "A window is in use when none is");
+
+    require(applicationName("org.example.Nowhere") == "Nowhere", "It has no name without an entry");
+    require(applicationName("").empty(), "What does not say its name has one");
+}
+
+// The menus at the left, and the clock.
+void commands() {
+    Desktop desktop(1512, 900);
+    using Menu = StatusBar::Menu;
+    StatusBar &status = desktop.status();
+    const auto cell = [&](const std::string &id) { return status.menu()->cell(id); };
+    const auto x = [&](Menu menu) { return desktop.scene.centerOf(status.icon(menu)).x; };
+    require(
+        !status.icon(Menu::System)->isHidden() && !status.icon(Menu::Clock)->isHidden() &&
+            status.icon(Menu::Application)->isHidden() && status.icon(Menu::Window)->isHidden(),
+        "There is an application before any is in use"
+    );
+    ApplicationState application{.name = "Notes"};
+    status.setApplication(application);
+    status.setBattery({.isPresent = true, .level = 0.5});
+    desktop.scene.advance();
+    require(
+        x(Menu::System) < x(Menu::Application) && x(Menu::Application) < x(Menu::Window) &&
+            x(Menu::Window) < 500 && x(Menu::Battery) < x(Menu::Clock) && x(Menu::Battery) > 1000,
+        "The header is not in its order"
+    );
+    const auto requireAsked = [&](const std::string &action) {
+        desktop.scene.advance(0.6);
+        require(desktop.asked == action, "It asks for something else than " + action + ": " + desktop.asked);
+        require(!desktop.wasOpen, "The menu is over the screen when it asks for " + action);
+        desktop.requireMenu({}, "after " + action);
+        desktop.asked.clear();
+    };
+    const auto session = [](SessionAction action) {
+        return "session " + std::to_string(static_cast<int>(action));
+    };
+    const auto window = [](WindowAction action) {
+        return "window " + std::to_string(static_cast<int>(action));
+    };
+
+    desktop.tap(status.icon(Menu::System));
+    desktop.requireMenu(Menu::System, "after the system's is pressed");
+    require(cell("Sleep")->bounds().size.height < 30, "The commands are taller than in a Mac");
+    desktop.tap(cell("computer"));
+    desktop.scene.advance(0.4);
+    require(cell("Kernel") && cell("back"), "It does not tell of the computer");
+    desktop.tap(cell("back"));
+    desktop.scene.advance(0.4);
+    desktop.tap(cell("Sleep"));
+    requireAsked(session(SessionAction::Sleep));
+    desktop.tap(status.icon(Menu::System));
+    desktop.tap(cell("Lock Screen"));
+    requireAsked(session(SessionAction::Lock));
+    // What closes the applications asks first.
+    for (const auto &[id, action] :
+         {std::pair("Restart…", SessionAction::Restart),
+          std::pair("Shut Down…", SessionAction::ShutDown),
+          std::pair("Log Out…", SessionAction::LogOut)}) {
+        desktop.tap(status.icon(Menu::System));
+        desktop.tap(cell(id));
+        desktop.scene.advance(0.4);
+        require(desktop.asked.empty(), std::string("It does not ask before ") + id);
+        // What happens in the meantime leaves the page as it is.
+        status.setBattery({.isPresent = true, .level = 0.4});
+        desktop.scene.advance(0.4);
+        desktop.tap(cell("confirm"));
+        requireAsked(session(action));
+    }
+
+    desktop.tap(status.icon(Menu::Window));
+    desktop.requireMenu(Menu::Window, "after the window's is pressed");
+    application.isZoomed = true;
+    status.setApplication(application);
+    require(
+        status.menu()->rows().at("Zoom").mark == MenuRow::Mark::Check, "It does not tell that it is zoomed"
+    );
+    desktop.tap(cell("Minimize"));
+    requireAsked(window(WindowAction::Minimize));
+    desktop.tap(status.icon(Menu::Application));
+    require(status.menu()->rows().at("Quit").title == "Quit Notes", "It does not tell what it quits");
+    desktop.tap(cell("Quit"));
+    requireAsked(window(WindowAction::Quit));
+    desktop.tap(status.icon(Menu::Application));
+    status.setApplication({});
+    desktop.scene.advance(0.6);
+    desktop.requireMenu({}, "after its application is gone");
+
+    desktop.tap(status.icon(Menu::Clock));
+    desktop.requireMenu(Menu::Clock, "after the clock is pressed");
+    const auto calendar = morphglass::testing::all<morphglass::CalendarView>(status.menu()->view());
+    require(calendar.size() == 1 && calendar.front()->bounds().size.width == 264, "There is no calendar");
+    status.setBattery({.isPresent = true, .level = 0.3});
+    desktop.scene.advance(0.4);
+    require(
+        morphglass::testing::all<morphglass::CalendarView>(status.menu()->view()) == calendar,
+        "The calendar goes back to today when something else changes"
+    );
+}
+
 } // namespace
 
 int main() {
@@ -765,6 +939,9 @@ int main() {
         icons();
         glass();
         networks();
+        clocks();
+        windows();
+        commands();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

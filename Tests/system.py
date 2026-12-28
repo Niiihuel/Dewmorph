@@ -1,6 +1,6 @@
 #!/usr/bin/python3
-"""system.py: a battery, a Wi-Fi and a Bluetooth that are not real, for the tests. It says that it is UPower,
-power-profiles-daemon, NetworkManager and BlueZ in the bus of DBUS_SYSTEM_BUS_ADDRESS, which must not be the computer's,
+"""system.py: a battery, a Wi-Fi, a Bluetooth and a session that are not real, for the tests. It says that it is UPower,
+power-profiles-daemon, NetworkManager, BlueZ and logind in the bus of DBUS_SYSTEM_BUS_ADDRESS, which must not be the computer's,
 does what it is asked, and writes it to the standard output. A line of the standard input such as `battery 15` or
 `plugged 0` changes the battery. The password of its networks is `password`. Needs PyGObject."""
 import os
@@ -15,6 +15,7 @@ if not address or "/run/dbus/" in address:
 NM, NM_PATH = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager"
 UPOWER, PROFILES = "org.freedesktop.UPower", "org.freedesktop.UPower.PowerProfiles"
 DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
+LOGIND, LOGIND_PATH = "org.freedesktop.login1", "/org/freedesktop/login1"
 WIFI, ADAPTER = f"{NM_PATH}/Devices/3", "/org/bluez/hci0"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 V = GLib.Variant
@@ -32,6 +33,9 @@ METHODS = {
 <method name="Update2"><arg type="a{sa{sv}}" direction="in"/><arg type="u" direction="in"/>
 <arg type="a{sv}" direction="in"/><arg type="a{sv}" direction="out"/></method>""",
     "org.bluez.Device1": '<method name="Connect"/><method name="Disconnect"/>',
+    f"{LOGIND}.Manager": "".join(f'<method name="{name}"><arg type="b" direction="in"/></method>'
+                                 for name in ("Suspend", "Reboot", "PowerOff")),
+    f"{LOGIND}.Session": '<method name="Lock"/><method name="Terminate"/>',
 }
 objects, settings, tokens = {}, {}, {}
 bus = Gio.DBusConnection.new_for_address_sync(
@@ -206,7 +210,10 @@ for index, (alias, icon, connected, battery, paired) in enumerate([
         interfaces["org_bluez_Battery1"] = {"Percentage": V("y", battery)}
     add(f"{ADAPTER}/dev_{index}", **interfaces)
 
-for name in (UPOWER, PROFILES, NM, "org.bluez"):
+add(LOGIND_PATH, **{f"{LOGIND}.Manager": {}})
+add(f"{LOGIND_PATH}/session/auto", **{f"{LOGIND}.Session": {}})
+
+for name in (UPOWER, PROFILES, NM, "org.bluez", LOGIND):
     Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, None,
                                    lambda *_: sys.exit("A name is taken"))
 GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.IO_IN, listen)

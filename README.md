@@ -2,11 +2,17 @@
 
 A desktop shell for Wayland, in C++20. Its interface is made with [Morphglass](https://github.com/Niiihuel/Morphglass) and drawn by [Lightmorph](https://github.com/Niiihuel/Lightmorph), and it follows macOS: a header with the application's menus, a dynamic island in the middle, and the icons that applications add.
 
-For now it is the header, with its island and the icons at its right. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
+For now it is the header, with its island, the menus at its left, and the icons and the clock at its right. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
 
 While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
 
-At the right are Bluetooth, the battery and Wi-Fi, each while the computer has it. A press opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another icon goes to that one, and a press elsewhere or Escape closes it:
+A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:
+
+- The drop, with what the computer is, and to sleep, restart, shut down, lock the screen and log out. What closes the applications asks first, on a page of its own.
+- The name of the application in use, to quit it, which closes all its windows.
+- Window, to minimize the one in use, zoom it, take it to the full screen and close it.
+
+At the right are the clock, whose menu is a calendar and which writes the date as the region of `LC_TIME` does, and Bluetooth, the battery and Wi-Fi, each while the computer has it:
 
 - Wi-Fi turns on and off and lists the networks. A press on one takes the popover to a page of its own, where it is joined or left and a new one asks for its password, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
 - Bluetooth turns on and off, and connects the devices that are already paired.
@@ -24,9 +30,9 @@ cmake --build .build/release
 .build/release/dewmorph
 ```
 
-The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon; without one of them, what it stands for is not shown.
+The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the drop logind; without one of the first four, what it stands for is not shown.
 
-It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME.
+It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. The application in use and its window are only told by aqua-tide, through the socket in `AQUA_SOCKET_PATH`, which locks the screen too; in others the header has neither of the two menus, and what locks the screen has to listen to logind.
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
 
@@ -34,25 +40,26 @@ With two graphics cards Lightmorph takes the dedicated one. To draw with the int
 
 ```sh
 cmake --build .build/release --target DewmorphTests && ctest --test-dir .build/release -R Dewmorph
-Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compositor without a screen, with a sound, a player, a battery and radios of its own
+Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compositor without a screen, with a sound, a player, windows, a battery and radios of its own
 ```
 
 ## Layout
 
 | Path | What |
 | --- | --- |
-| `Source/Windows` | The panels of the desktop, over the layer shell |
+| `Source/Windows` | The panels of the desktop, over the layer shell, and what the compositor tells of the windows |
 | `Source/Bar` | The header |
 | `Source/Island` | The island and what it shows |
 | `Source/Audio` | The volume of the output and of each application, through WirePlumber |
 | `Source/Media` | What plays in any application, through MPRIS, and its artwork |
-| `Source/Status` | The icons at the right and what their menus have |
+| `Source/Status` | What is at both ends of the header, and what their menus have |
 | `Source/Menus` | What a menu shows in its popover, with the kit's list |
 | `Source/Battery` | The battery and the energy modes, through UPower and power-profiles-daemon |
+| `Source/Session` | To sleep, restart, shut down, lock and log out, through logind |
 | `Source/Network` | The Wi-Fi, through NetworkManager |
 | `Source/Bluetooth` | The paired devices, through BlueZ |
 | `Source/Services` | The threads where the services listen, and D-Bus |
-| `Source/Applications` | The icons of installed applications |
+| `Source/Applications` | The icons and the names of installed applications |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 
 What any application could use goes in Morphglass; what only a desktop needs goes here. [Noctalia](https://github.com/noctalia-dev/noctalia) (MIT) is the reference for how a shell is put together, and how `Source/Audio`, `Source/Media`, `Source/Network`, `Source/Bluetooth` and `Source/Battery` talk to the system comes from it.

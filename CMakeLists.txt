@@ -53,9 +53,12 @@ add_library(DewmorphShell STATIC
     Source/Services/DBus.cpp
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp
+    Source/Session/SessionService.cpp
+    Source/Status/Clock.cpp
     Source/Status/StatusBar.cpp
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
+    Source/Windows/CompositorService.cpp
     Source/Windows/LayerWindow.cpp
     Source/Windows/ScreenPicture.cpp
     "${protocols}/LayerShell.h"

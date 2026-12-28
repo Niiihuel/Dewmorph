@@ -8,8 +8,11 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/TimelineView/TimelineView.h"
 #include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
+#include "Status/Clock.h"
 #include "Status/StatusIcons.h"
 #include <algorithm>
 #include <cmath>
@@ -24,17 +27,42 @@ constexpr double symbolSize = 15;
 constexpr double bluetoothSize = 14;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
-constexpr double trailing = 8;
+constexpr double titleSize = 13;
+// A longer name of an application ends in an ellipsis.
+constexpr double widestTitle = 240;
+// Between the first and the last one and the edges of the screen.
+constexpr double edge = 8;
 
 constexpr const char *desktopGroup = "Desktop";
 // Around the menus, for the glass to bend what is beside it.
 constexpr double desktopMargin = 64;
+
+bool isLeading(StatusBar::Menu menu) {
+    return menu <= StatusBar::Menu::Window;
+}
+
+std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
+    const auto title = std::make_shared<Label>();
+    title->setFont(Font::systemFont(titleSize, weight));
+    title->setTextColor(Color::white());
+    title->setText(std::move(text));
+    return title;
+}
 
 } // namespace
 
 std::shared_ptr<StatusBar>
 StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewController> &presenter) {
     std::shared_ptr<StatusBar> bar(new StatusBar());
+    // Commands close their menu, and first: the windows have the keyboard again then.
+    const auto closing = [self = bar.get()](auto ask) {
+        return [self, ask = std::move(ask)](auto action) {
+            self->open({});
+            ask(action);
+        };
+    };
+    actions.session = closing(std::move(actions.session));
+    actions.window = closing(std::move(actions.window));
     bar->actions_ = std::move(actions);
     bar->room_ = std::move(room);
     bar->presenter_ = presenter;
@@ -50,9 +78,31 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->bluetoothIcon_ = bluetooth;
     bar->batteryIcon_ = BatteryIcon::create();
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
+    const auto logo = std::make_shared<ImageView>();
+    logo->setImage(
+        Image::systemNamed(
+            "drop.halffull", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
+        )
+    );
+    bar->applicationTitle_ = makeTitle("", FontWeight::Bold);
+    const auto time = makeTitle("", FontWeight::Medium);
+    const auto clock = TimelineView::create(
+        TimelineSchedule::everyMinute(),
+        time,
+        [self = bar.get(), time = time.get(), dates = regionalDates()](TimelineView::Date) {
+            time->setText(clockText(currentCalendarDate(), dates));
+            self->setNeedsLayout();
+        }
+    );
+    bar->addItem(Menu::System, "System", logo);
+    bar->addItem(Menu::Application, "Application", bar->applicationTitle_);
+    bar->addItem(Menu::Window, "Window", makeTitle("Window", FontWeight::Medium));
     bar->addItem(Menu::Bluetooth, "Bluetooth", bar->bluetoothIcon_);
     bar->addItem(Menu::Battery, "Battery", bar->batteryIcon_);
     bar->addItem(Menu::WiFi, "Wi-Fi", bar->wifiIcon_);
+    bar->addItem(Menu::Clock, "Clock", clock);
+    bar->setItem(Menu::System, true, "");
+    bar->setItem(Menu::Clock, true, "");
     return bar;
 }
 
@@ -111,6 +161,14 @@ void StatusBar::setItem(Menu menu, bool isPresent, std::string value) {
     }
 }
 
+void StatusBar::setApplication(ApplicationState state) {
+    application_ = std::move(state);
+    applicationTitle_->setText(application_.name);
+    setNeedsLayout();
+    setItem(Menu::Application, !application_.name.empty(), application_.name);
+    setItem(Menu::Window, !application_.name.empty(), "");
+}
+
 void StatusBar::setBattery(BatteryState state) {
     battery_ = std::move(state);
     batteryIcon_->setLevel(battery_.level, battery_.isPluggedIn, battery_.mode == "power-saver");
@@ -133,15 +191,44 @@ void StatusBar::setBluetooth(BluetoothState state) {
 }
 
 std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
+    const auto back = [this] { closePage(); };
     switch (menu) {
-        case Menu::Battery:
-            return batteryMenu(battery_, actions_);
+        case Menu::System:
+            return systemMenu(
+                actions_,
+                [this, back] { openPage([back] { return computerPage(thisComputer(), back); }); },
+                [this, back](SessionAction action) {
+                    openPage([this, back, action] { return confirmationPage(action, actions_, back); });
+                }
+            );
+        case Menu::Application:
+            return applicationMenu(application_, actions_);
+        case Menu::Window:
+            return windowMenu(application_, actions_);
         case Menu::Bluetooth:
             return bluetoothMenu(bluetooth_, actions_);
+        case Menu::Battery:
+            return batteryMenu(battery_, actions_);
         case Menu::WiFi:
-            break;
+            return networkMenu(network_, actions_, [this](const std::string &network) {
+                openPage([this, network] { return networkSections(network); });
+            });
+        case Menu::Clock:
+            return clockMenu();
     }
-    return networkMenu(network_, actions_, [this](const std::string &network) { openNetwork(network); });
+    return {};
+}
+
+std::optional<std::vector<MenuSection>> StatusBar::networkSections(const std::string &name) {
+    if (!network_.isOn) {
+        return std::vector<MenuSection>{};
+    }
+    // One that is out of reach for a moment keeps its page, and what is written there.
+    const auto network = std::ranges::find(network_.networks, name, &WiFiNetwork::name);
+    if (network == network_.networks.end()) {
+        return std::nullopt;
+    }
+    return networkPage(*network, actions_, [this] { closePage(); });
 }
 
 void StatusBar::update() {
@@ -152,22 +239,20 @@ void StatusBar::update() {
     if (!page_) {
         return;
     }
-    if (!network_.isOn) {
-        closeNetwork();
-        return;
-    }
-    // One that is out of reach for a moment keeps its page, and what is written there.
-    const auto network = std::ranges::find(network_.networks, pageNetwork_, &WiFiNetwork::name);
-    if (network != network_.networks.end()) {
-        page_->setSections(networkPage(*network, actions_, [this] { closeNetwork(); }));
+    if (const auto sections = pageSections_()) {
+        if (sections->empty()) {
+            closePage();
+        } else {
+            page_->setSections(*sections);
+        }
     }
 }
 
-void StatusBar::openNetwork(const std::string &name) {
+void StatusBar::openPage(Page page) {
     if (page_) {
         return;
     }
-    pageNetwork_ = name;
+    pageSections_ = std::move(page);
     page_ = std::make_shared<MenuController>();
     update();
     navigation_->pushViewController(page_);
@@ -177,7 +262,7 @@ void StatusBar::openNetwork(const std::string &name) {
     }
 }
 
-void StatusBar::closeNetwork() {
+void StatusBar::closePage() {
     // It does not while the pages move.
     if (!navigation_->popToRootViewController().empty()) {
         page_.reset();
@@ -252,8 +337,9 @@ void StatusBar::follow() {
         // before the compositor blurs what is behind.
         popover->setBackgroundEffect(BlurEffect::effectWithStyle(BlurEffectStyle::SystemThickMaterial));
     }
-    // Nearer to the edge of the screen, for the arrow of the last icon to be clear of the corner.
-    popover->setPopoverLayoutMargins({10, 10, 10, 6});
+    // Nearer to the edges of the screen, for the arrows of the first icon and the last to be clear of the
+    // corners.
+    popover->setPopoverLayoutMargins({10, 6, 10, 6});
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
     presenter->present(navigation_, true, [self](bool) {
         if (const auto bar = self()) {
@@ -268,15 +354,9 @@ void StatusBar::follow() {
 // shortcut: it stays as it was when the menu opened, since a picture of the screen has the menus in it too;
 // give `BackdropSourceView` something live when the compositor can say what is behind a window.
 void StatusBar::takeDesktop() {
-    const auto first =
-        std::ranges::find(icons_, false, [](const auto &each) { return each.button->isHidden(); });
-    const double left =
-        std::max(0.0, std::floor(first->button->frame().origin.x - MenuController::width - desktopMargin));
+    // From one end to the other, since the pointer can take a menu there.
     const lightmorph::Rect part{
-        left,
-        0,
-        std::floor(bounds().size.width - left),
-        bounds().size.height + MenuController::maximumHeight + desktopMargin
+        0, 0, bounds().size.width, bounds().size.height + MenuController::maximumHeight + desktopMargin
     };
     const auto picture = room_.picture(part);
     const auto presenter = presenter_.lock();
@@ -305,19 +385,28 @@ std::shared_ptr<View> StatusBar::hitTest(lightmorph::Point point) {
 
 void StatusBar::layoutSubviews() {
     View::layoutSubviews();
-    double x = bounds().size.width - trailing;
+    double left = edge;
+    double right = bounds().size.width - edge;
+    const auto place = [&](const Item &item) {
+        if (item.button->isHidden()) {
+            return;
+        }
+        const auto fitting = item.icon->sizeThatFits({widestTitle, itemHeight});
+        const double content = std::min(std::ceil(fitting.width), widestTitle);
+        const double width = content + 2 * itemPadding;
+        const double x = isLeading(item.menu) ? left : right - width;
+        (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -width;
+        item.button->setFrame({x, (bounds().size.height - itemHeight) / 2, width, itemHeight});
+        item.icon->setFrame({itemPadding, (itemHeight - fitting.height) / 2, content, fitting.height});
+    };
+    for (const Item &item : icons_) {
+        if (isLeading(item.menu)) {
+            place(item);
+        }
+    }
     for (const Item &item : icons_ | std::views::reverse) {
-        if (!item.button->isHidden()) {
-            const auto fitting = item.icon->sizeThatFits({100, itemHeight});
-            const double width = std::ceil(fitting.width) + 2 * itemPadding;
-            x -= width;
-            item.button->setFrame({x, (bounds().size.height - itemHeight) / 2, width, itemHeight});
-            item.icon->setFrame(
-                {(width - fitting.width) / 2,
-                 (itemHeight - fitting.height) / 2,
-                 fitting.width,
-                 fitting.height}
-            );
+        if (!isLeading(item.menu)) {
+            place(item);
         }
     }
 }

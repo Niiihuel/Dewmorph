@@ -31,6 +31,13 @@ constexpr double lockSymbol = 12;
 constexpr double backSymbol = 13;
 constexpr double backWidth = 20;
 constexpr double switchScale = 0.76;
+// Commands are as low as in the menus of a Mac, and the other rows as in its Control Center.
+constexpr double commandText = 13;
+constexpr double commandMargin = 5;
+constexpr double iconSymbol = 13;
+constexpr double iconWidth = 18;
+constexpr double textAfterIcon = 8;
+constexpr double lineMargin = 5;
 // A context menu's room for the corners, in the kit.
 constexpr double indicatorInset = 24;
 
@@ -44,6 +51,7 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.value,
             row.symbol,
             row.strength,
+            row.icon,
             row.mark,
             row.isPage,
             row.kind != Kind::Title && row.isOn,
@@ -53,10 +61,27 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
     return look(one) == look(other);
 }
 
+// Of a section, whose title no menu starts like this.
+std::string identifierOf(const std::string &title, size_t index) {
+    return title.empty() ? "\n" + std::to_string(index) : title;
+}
+
+bool hasTitle(const std::optional<std::string> &section) {
+    return section && !section->starts_with('\n');
+}
+
 bool canBePressed(const MenuRow *row) {
     return row && row->isEnabled && row->kind != Kind::Title && row->kind != Kind::Password &&
            (row->action || row->enter);
 }
+
+// Between the groups of commands.
+class LineView final : public View {
+    public:
+    lightmorph::Size sizeThatFits(lightmorph::Size available) const override {
+        return {available.width, 1};
+    }
+};
 
 // The circle of a row, with the room up to its text.
 class CircleView final : public View {
@@ -166,13 +191,23 @@ void MenuController::viewDidLoad() {
             CollectionLayoutListConfiguration list(CollectionLayoutListAppearance::Sidebar);
             list.backgroundColor = Color::clear();
             const auto menu = self();
-            const auto title = menu ? menu->data_->sectionIdentifierForIndex(index) : std::nullopt;
-            if (title && !title->empty()) {
+            if (menu && hasTitle(menu->data_->sectionIdentifierForIndex(index))) {
                 list.headerMode = CollectionLayoutListHeaderMode::Supplementary;
+            } else if (index > 0) {
+                list.headerMode = CollectionLayoutListHeaderMode::Supplementary;
+                list.headerTopPadding = 0;
             } else {
                 list.headerTopPadding = margin;
             }
-            return CollectionLayoutSection::list(list, environment);
+            const auto section = CollectionLayoutSection::list(list, environment);
+            const auto next = menu ? menu->data_->sectionIdentifierForIndex(index + 1) : std::nullopt;
+            if (next && !hasTitle(next)) {
+                // The line has its own room.
+                auto insets = section->contentInsets();
+                insets.bottom = 0;
+                section->setContentInsets(insets);
+            }
+            return section;
         }
     ));
     list_->setBackgroundColor(Color::clear());
@@ -201,9 +236,19 @@ void MenuController::viewDidLoad() {
     const CollectionView::SupplementaryRegistration<CollectionViewListCell> headers(
         CollectionElementKindSectionHeader,
         [self](CollectionViewListCell &cell, const std::string &, const IndexPath &path) {
-            auto content = cell.defaultContentConfiguration();
             const auto menu = self();
-            content.text = menu ? menu->data_->sectionIdentifierForIndex(path.section) : std::nullopt;
+            const auto title = menu ? menu->data_->sectionIdentifierForIndex(path.section) : std::nullopt;
+            if (!hasTitle(title)) {
+                const auto view = std::make_shared<LineView>();
+                view->setBackgroundColor(Color::separator());
+                HostingConfiguration line(view);
+                line.verticalMargin = lineMargin;
+                line.minimumHeight = 0;
+                cell.setContentConfiguration(std::make_shared<HostingConfiguration>(line));
+                return;
+            }
+            auto content = cell.defaultContentConfiguration();
+            content.text = title;
             content.textProperties.font =
                 Font::preferredFont(FontTextStyle::Footnote).withWeight(FontWeight::Medium);
             cell.setContentConfiguration(std::make_shared<ListContentConfiguration>(content));
@@ -219,6 +264,15 @@ void MenuController::viewDidLoad() {
 void MenuController::configure(Cell &cell, const MenuRow &row) {
     cell.canBeHovered = canBePressed(&row);
     cell.setNeedsUpdateConfiguration();
+    if (row.kind == Kind::View) {
+        cell.setAccessories({});
+        HostingConfiguration whole(row.view);
+        whole.verticalMargin = 0;
+        whole.minimumHeight = 0;
+        whole.ignoresMargins = true;
+        cell.setContentConfiguration(std::make_shared<HostingConfiguration>(whole));
+        return;
+    }
     if (row.kind == Kind::Password) {
         cell.setAccessories({});
         HostingConfiguration field(makeField(row));
@@ -227,12 +281,22 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         cell.setContentConfiguration(std::make_shared<HostingConfiguration>(field));
         return;
     }
-    auto content = cell.defaultContentConfiguration();
+    const bool isCommand = !row.icon.empty();
+    // The kit's own for a cell has the least height of a row.
+    auto content = isCommand ? ListContentConfiguration() : cell.defaultContentConfiguration();
     content.text = row.title;
     content.directionalLayoutMargins = {4, 0, 4, 0};
     if (!row.detail.empty()) {
         content.secondaryText = row.detail;
         content.secondaryTextProperties.numberOfLines = 0;
+    }
+    if (isCommand) {
+        content.directionalLayoutMargins = {commandMargin, 0, commandMargin, 0};
+        content.textProperties.font = Font::systemFont(commandText);
+        content.image = Image::systemNamed(row.icon, ImageSymbolConfiguration::withPointSize(iconSymbol));
+        content.imageProperties.tintColor = Color::label();
+        content.imageProperties.reservedLayoutSize = {iconWidth, 0};
+        content.imageToTextPadding = textAfterIcon;
     }
     if (row.kind == Kind::Title || row.kind == Kind::Back) {
         content.textProperties.font = Font::preferredFont(FontTextStyle::Headline);
@@ -383,8 +447,9 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
     const auto root = view();
     DataSource::Snapshot snapshot;
     std::vector<std::string> changed;
-    for (const MenuSection &section : sections) {
-        snapshot.appendSections({section.title});
+    for (size_t index = 0; index < sections.size(); ++index) {
+        const MenuSection &section = sections[index];
+        snapshot.appendSections({identifierOf(section.title, index)});
         for (const MenuRow &row : section.rows) {
             snapshot.appendItems({row.id});
             const auto known = rows_.find(row.id);

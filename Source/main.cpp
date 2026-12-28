@@ -11,6 +11,8 @@
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Services/SystemBus.h"
+#include "Session/SessionService.h"
+#include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/ScreenPicture.h"
 
@@ -23,6 +25,8 @@ int main() {
     }
     std::unique_ptr<dewmorph::AudioService> audio;
     std::unique_ptr<dewmorph::MediaService> media;
+    std::unique_ptr<dewmorph::CompositorService> compositor;
+    dewmorph::SessionService session;
     std::shared_ptr<BarController> bar;
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
@@ -44,7 +48,16 @@ int main() {
             .setBluetooth = [&bluetooth](bool on) { bluetooth.setOn(on); },
             .setConnected = [&bluetooth](
                                 const auto &device, bool connected
-                            ) { bluetooth.setConnected(device, connected); }
+                            ) { bluetooth.setConnected(device, connected); },
+            .session =
+                [&compositor, &session](dewmorph::SessionAction action) {
+                    using Action = dewmorph::SessionAction;
+                    if (!(action == Action::Lock && compositor->lock()) &&
+                        !(action == Action::Sleep && compositor->sleep())) {
+                        session.perform(action);
+                    }
+                },
+            .window = [&compositor](dewmorph::WindowAction action) { compositor->perform(action); }
         },
         [&panel](lightmorph::Rect island) {
             panel->setInputRect(
@@ -81,12 +94,16 @@ int main() {
     media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
         bar->island()->setMedia(items);
     });
+    compositor = std::make_unique<dewmorph::CompositorService>([&bar](const auto &application) {
+        bar->status()->setApplication(application);
+    });
     auto system = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth}
+        std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session}
     );
     host->run();
     // Before the bar they tell.
     system.reset();
+    compositor.reset();
     media.reset();
     audio.reset();
     return 0;

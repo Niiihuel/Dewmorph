@@ -15,4 +15,8 @@ namespace dewmorph {
 // the likeliest first. Null when none is installed.
 std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::string> &names);
 
+// How people call the application that Wayland knows by this identifier: the name in its entry in the menus,
+// or the end of the identifier when there is none.
+std::string applicationName(const std::string &identifier);
+
 } // namespace dewmorph

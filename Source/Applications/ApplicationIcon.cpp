@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <ranges>
 
 namespace dewmorph {
@@ -60,20 +61,27 @@ std::shared_ptr<const morphglass::Image> bitmap(const std::string &name) {
     return nullptr;
 }
 
-// The icon that an application's entry in the menus names, when the entry is known by one of the names.
-std::string iconOfEntry(const fs::path &path, const std::vector<std::string> &names) {
+// What an application's entry in the menus has.
+struct Entry {
+    std::string name;
+    std::string icon;
+};
+
+// None when the entry is not known by any of the names.
+std::optional<Entry> readEntry(const fs::path &path, const std::vector<std::string> &names) {
     const auto isKnown = [&](std::string text) {
         return std::ranges::find(names, lowercase(std::move(text))) != names.end();
     };
     std::ifstream file(path);
-    std::string icon;
+    Entry entry;
     bool known = isKnown(path.stem().string());
     // Other groups are for actions, with names and icons of their own.
     for (std::string line;
          std::getline(file, line) && (!line.starts_with('[') || line == "[Desktop Entry]");) {
         if (line.starts_with("Icon=")) {
-            icon = line.substr(5);
+            entry.icon = line.substr(5);
         } else if (line.starts_with("Name=")) {
+            entry.name = line.substr(5);
             known = known || isKnown(line.substr(5));
         } else if (line.starts_with("StartupWMClass=")) {
             known = known || isKnown(line.substr(15));
@@ -81,7 +89,7 @@ std::string iconOfEntry(const fs::path &path, const std::vector<std::string> &na
             known = known || isKnown(fs::path(line.substr(5, line.find(' ') - 5)).filename().string());
         }
     }
-    return known ? icon : "";
+    return known ? std::optional(entry) : std::nullopt;
 }
 
 } // namespace
@@ -103,14 +111,42 @@ std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::
             if (entry.path().extension() != ".desktop") {
                 continue;
             }
-            if (const std::string icon = iconOfEntry(entry.path(), lowered); !icon.empty()) {
-                if (auto image = bitmap(icon)) {
+            if (const auto known = readEntry(entry.path(), lowered)) {
+                if (auto image = bitmap(known->icon)) {
                     return image;
                 }
             }
         }
     }
     return nullptr;
+}
+
+std::string applicationName(const std::string &identifier) {
+    // Some entries leave their keys empty, and would be taken for it.
+    if (identifier.empty()) {
+        return "";
+    }
+    const std::vector<std::string> names{lowercase(identifier)};
+    std::error_code error;
+    // Its own entry has its identifier for a name, and others may start the same program.
+    if (identifier.find('/') == std::string::npos) {
+        for (const fs::path &folder : dataFolders()) {
+            const auto path = folder / "applications" / (identifier + ".desktop");
+            if (const auto entry = readEntry(path, names); entry && !entry->name.empty()) {
+                return entry->name;
+            }
+        }
+    }
+    for (const fs::path &folder : dataFolders()) {
+        for (const auto &each : fs::directory_iterator(folder / "applications", error)) {
+            if (each.path().extension() == ".desktop") {
+                if (const auto entry = readEntry(each.path(), names); entry && !entry->name.empty()) {
+                    return entry->name;
+                }
+            }
+        }
+    }
+    return identifier.substr(identifier.rfind('.') + 1);
 }
 
 } // namespace dewmorph
