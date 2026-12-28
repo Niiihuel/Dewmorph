@@ -24,8 +24,8 @@ constexpr double pitch = tileSide + ControlTile::spacing;
 constexpr double contentWidth = 4 * pitch - ControlTile::spacing;
 constexpr double margin = 8;
 constexpr double tileCornerRadius = 32;
-constexpr float shade = 0.72F;
-constexpr float shadeUnderPointer = 0.63F;
+// As the kit's tiles without glass.
+constexpr float cardAlpha = 0.5F;
 
 constexpr lightmorph::Point sliderTitle{16, 11};
 constexpr double titleSize = 12;
@@ -36,16 +36,16 @@ constexpr double outputsLeft = 252;
 constexpr double outputsSymbol = 14;
 constexpr double rowBesideOutputs = 258;
 
-// What is behind what the kit has no tile for.
-class Shade : public View {
+// What is behind what the kit has no tile for: a card that lets the glass of the panel through.
+class Card : public View {
     public:
     void install(lightmorph::Size size) {
         setBounds({0, 0, size.width, size.height});
-        setBackgroundColor(Color::black().withAlphaComponent(shade));
+        setHighlighted(false);
         layer()->setCornerRadius(tileCornerRadius);
         layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
         const auto hover = std::make_shared<HoverGestureRecognizer>();
-        hover->addTarget(std::static_pointer_cast<Shade>(shared_from_this()), &Shade::hover);
+        hover->addTarget(std::static_pointer_cast<Card>(shared_from_this()), &Card::hover);
         addGestureRecognizer(hover);
     }
 
@@ -53,16 +53,20 @@ class Shade : public View {
     void hover(HoverGestureRecognizer &gesture) {
         const bool isOver =
             gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
-        View::animate(0.15, [&] {
-            setBackgroundColor(Color::black().withAlphaComponent(isOver ? shadeUnderPointer : shade));
-        });
+        View::animate(0.15, [&] { setHighlighted(isOver); });
+    }
+
+    void setHighlighted(bool highlighted) {
+        setBackgroundColor((highlighted ? Color::secondarySystemGroupedBackground()
+                                        : Color::systemGroupedBackground())
+                               .withAlphaComponent(cardAlpha));
     }
 };
 
 } // namespace
 
 // Its title opens what it is about, when there is anything.
-class ControlCenterController::SliderTile final : public Shade {
+class ControlCenterController::SliderTile final : public Card {
     public:
     static std::shared_ptr<SliderTile>
     create(const char *title, std::shared_ptr<SliderRow> row, const std::function<void()> &open = {}) {
@@ -135,7 +139,7 @@ ControlCenterController::ControlCenterController(
     wifi_ = tile("wifi", "Wi-Fi", actions.setWiFi, std::move(openWiFi));
     bluetooth_ = tile("bluetooth", "Bluetooth", actions.setBluetooth, std::move(openBluetooth));
 
-    const auto media = std::make_shared<Shade>();
+    const auto media = std::make_shared<Card>();
     const double side = 2 * pitch - ControlTile::spacing;
     media->install({side, side});
     nowPlaying_ = NowPlayingView::create(nullptr, NowPlayingStyle::Tile);
