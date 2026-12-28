@@ -5,6 +5,7 @@
 
 #include "Notifications/NotificationService.h"
 #include "Applications/ApplicationIcon.h"
+#include "Images/ImageFile.h"
 #include "Images/Pixels.h"
 #include "Media/Artwork.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
@@ -288,7 +289,8 @@ std::shared_ptr<const Image> NotificationService::picture(const std::string &sou
     }
     const auto [known, isNew] = icons_.try_emplace(source);
     if (isNew && !source.empty()) {
-        known->second = applicationIcon({source});
+        const auto icon = applicationIcon({source});
+        known->second = icon ? tinted(icon) : nullptr;
     }
     return known->second;
 }

@@ -5,6 +5,7 @@
 
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
+#include <algorithm>
 #include <librsvg/rsvg.h>
 
 namespace dewmorph {
@@ -14,6 +15,9 @@ using morphglass::Image;
 // The largest that an icon is shown, in a notification, at twice its size.
 constexpr int side = 72;
 constexpr uintmax_t mostBytes = 4 * 1024 * 1024;
+
+// Between the darkest and the lightest of what is still one gray.
+constexpr int grayRange = 48;
 
 std::shared_ptr<const Image> drawVector(const std::filesystem::path &path) {
     g_autoptr(GFile) file = g_file_new_for_path(path.c_str());
@@ -50,6 +54,28 @@ std::shared_ptr<const Image> loadImage(const std::filesystem::path &path) {
     }
     const auto size = std::filesystem::file_size(path, error);
     return !error && size <= mostBytes ? drawVector(path) : nullptr;
+}
+
+std::shared_ptr<const Image> tinted(const std::shared_ptr<const Image> &icon) {
+    const auto size = icon->pixelSize();
+    std::vector<uint8_t> pixels;
+    if (!icon->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels)) {
+        return icon;
+    }
+    int darkest = 255;
+    int lightest = 0;
+    for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
+        const int alpha = pixels[index + 3];
+        // The edges say little of the color.
+        for (size_t channel = 0; channel < 3 && alpha >= 128; ++channel) {
+            const int value = std::min(pixels[index + channel] * 255 / alpha, 255);
+            darkest = std::min(darkest, value);
+            lightest = std::max(lightest, value);
+        }
+    }
+    return lightest - darkest < grayRange
+               ? icon->withRenderingMode(morphglass::ImageRenderingMode::AlwaysTemplate)
+               : icon;
 }
 
 } // namespace dewmorph

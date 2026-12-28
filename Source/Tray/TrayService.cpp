@@ -5,6 +5,7 @@
 
 #include "Tray/TrayService.h"
 #include "Applications/ApplicationIcon.h"
+#include "Images/ImageFile.h"
 #include "Images/Pixels.h"
 #include "Services/DBus.h"
 #include <algorithm>
@@ -44,8 +45,6 @@ constexpr unsigned gatherInMilliseconds = 50;
 constexpr double iconHeight = 17;
 // Sharp at twice the size it is shown.
 constexpr int sharpHeight = 2 * static_cast<int>(iconHeight);
-// Between the darkest and the lightest of what is still one gray.
-constexpr int grayRange = 48;
 
 // Without the marks of the keys, which are for a menu that the keyboard goes through.
 std::string titleOf(const std::string &label) {
@@ -147,26 +146,7 @@ std::shared_ptr<const Image> sentIcon(GVariant *sizes) {
 }
 
 std::shared_ptr<const Image> headerIcon(const std::shared_ptr<const Image> &image) {
-    const auto size = image->pixelSize();
-    const auto icon = Image::fromSource(image->source(), size.height / iconHeight);
-    std::vector<uint8_t> pixels;
-    if (!image->source()->rasterize(size_t(size.width), size_t(size.height), size, pixels)) {
-        return icon;
-    }
-    int darkest = 255;
-    int lightest = 0;
-    for (size_t index = 0; index + 3 < pixels.size(); index += 4) {
-        const int alpha = pixels[index + 3];
-        // The edges say little of the color.
-        for (size_t channel = 0; channel < 3 && alpha >= 128; ++channel) {
-            const int value = std::min(pixels[index + channel] * 255 / alpha, 255);
-            darkest = std::min(darkest, value);
-            lightest = std::max(lightest, value);
-        }
-    }
-    return lightest - darkest < grayRange
-               ? icon->withRenderingMode(morphglass::ImageRenderingMode::AlwaysTemplate)
-               : icon;
+    return tinted(Image::fromSource(image->source(), image->pixelSize().height / iconHeight));
 }
 
 TrayService::TrayService(Handler changed) : handler_(std::make_shared<Handler>(std::move(changed))) {}

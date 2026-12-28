@@ -43,6 +43,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         Clock,
         // Only from the controls.
         Sound,
+        Focus,
         // Those of the programs are this one and its number.
         Program
     };
@@ -83,7 +84,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // The newest first.
     void setNotifications(std::vector<Notification> notifications);
 
-    void setDoNotDisturb(bool isOn);
+    void setDoNotDisturb(const Quiet &quiet);
+
+    // Nothing for what the desktop cannot change.
+    void setDark(std::optional<bool> isDark);
+
+    void setNightShift(std::optional<bool> isOn);
 
     // The icons that the programs add, the newest at the left. Those that would go under the island are not
     // there.
@@ -199,7 +205,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     AudioState audio_;
     std::optional<MediaItem> media_;
     std::vector<Notification> notifications_;
-    bool isQuiet_ = false;
+    Quiet quiet_;
+    std::optional<bool> isDark_;
+    std::optional<bool> isNightShift_;
     std::vector<TrayItem> tray_;
     // From left to right.
     std::vector<Item> icons_;

@@ -67,7 +67,8 @@ WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 ${tools[@]+"${tools[@]}"} sway -
     > "$log-sway.log" 2>&1 & pids+=($!)
 for _ in $(seq 50); do [ -S "$run/wayland-1" ] && break; sleep 0.1; done
 export WAYLAND_DISPLAY=wayland-1
-bwrap --dev-bind / / --tmpfs /run/dbus --ro-bind /dev/null /dev/rfkill --die-with-parent "$program" > "$log.log" 2>&1 & bar=$!; pids+=($bar)
+bwrap --dev-bind / / --tmpfs /run/dbus --ro-bind /dev/null /dev/rfkill --die-with-parent \
+    env GSETTINGS_BACKEND=keyfile XDG_CONFIG_HOME="$run/config" XDG_STATE_HOME="$run/state" "$program" > "$log.log" 2>&1 & bar=$!; pids+=($bar)
 kitty --config NONE --class tiled -o background='#c04020' sleep 60 > /dev/null 2>&1 & pids+=($!)
 sleep 1
 ${tools[@]+"${tools[@]}"} grim "${picture%.png}-tiled.png"

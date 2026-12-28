@@ -15,8 +15,15 @@
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
+#include <chrono>
+#include <optional>
 
 namespace dewmorph {
+
+// Until when notifications do not disturb, or nothing while they do. `untilTurnedOff` has no end.
+using Quiet = std::optional<std::chrono::local_seconds>;
+
+inline constexpr std::chrono::local_seconds untilTurnedOff = std::chrono::local_seconds::max();
 
 // What the menus ask for. They show it once the services tell that it is so.
 struct StatusActions {
@@ -36,8 +43,10 @@ struct StatusActions {
     MediaActions media;
     NotificationActions notifications;
     TrayActions tray;
-    // The header's own.
-    std::function<void(bool)> setDoNotDisturb{};
+    std::function<void(bool isDark)> setDark;
+    std::function<void(bool on)> setNightShift;
+    // The header does this one itself. What is here is told of it, to keep it.
+    std::function<void(Quiet until)> setDoNotDisturb{};
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
@@ -99,6 +108,13 @@ std::vector<MenuSection> soundMenu(
     const StatusActions &actions,
     std::shared_ptr<morphglass::View> volume
 );
+
+// "Until 19:00", or "On" when it has no end.
+std::string quietText(std::chrono::local_seconds until, std::chrono::local_seconds now);
+
+// Turns Do Not Disturb on and off, or on for a while.
+std::vector<MenuSection>
+focusMenu(const Quiet &quiet, std::chrono::local_seconds now, const StatusActions &actions);
 
 // What a program put in the menu of its icon. A row with others in it calls `open`, for its page.
 std::vector<MenuSection>

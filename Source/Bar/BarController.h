@@ -38,6 +38,9 @@ class BarController final : public morphglass::ViewController {
 
     void viewDidLayoutSubviews() override;
 
+    // Once its view is loaded. The menus ask for it too.
+    void setDoNotDisturb(const Quiet &quiet);
+
     const std::shared_ptr<IslandView> &island() const {
         return island_;
     }

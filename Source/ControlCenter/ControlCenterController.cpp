@@ -7,11 +7,14 @@
 #include "Applications/ApplicationIcon.h"
 #include "ControlCenter/SliderRow.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ControlTile/ControlTile.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
+#include "Morphglass/VisualEffects/GlassEffect.h"
 #include <algorithm>
 
 namespace dewmorph {
@@ -24,7 +27,6 @@ constexpr double pitch = tileSide + ControlTile::spacing;
 constexpr double contentWidth = 4 * pitch - ControlTile::spacing;
 constexpr double margin = 8;
 constexpr double tileCornerRadius = 32;
-
 constexpr lightmorph::Point sliderTitle{16, 11};
 constexpr double titleSize = 12;
 constexpr double sliderMiddle = 42;
@@ -34,14 +36,37 @@ constexpr double outputsLeft = 252;
 constexpr double outputsSymbol = 14;
 constexpr double rowBesideOutputs = 258;
 
-// What is behind what the kit has no tile for: a card that lets the glass of the panel through.
-class Card : public View {
+// What a tile has over its glass, which is lighter than that of the panel by itself only in the light style,
+// or what it has instead of glass.
+Color tileFill(bool isGlass, bool isHighlighted) {
+    if (!isGlass) {
+        return (isHighlighted ? Color::secondarySystemGroupedBackground() : Color::systemGroupedBackground())
+            .withAlphaComponent(MenuController::cardAlpha);
+    }
+    return Color::dynamic([isHighlighted](const TraitCollection &traits) {
+        const bool isDark = traits.userInterfaceStyle == UserInterfaceStyle::Dark;
+        return Color::white().withAlphaComponent(
+            isDark ? (isHighlighted ? 0.17F : 0.1F) : (isHighlighted ? 0.3F : 0)
+        );
+    });
+}
+
+// What is behind what the kit has no tile for, which goes in its content. As the kit's tiles, it takes what
+// is behind by itself: in a backdrop group they break while the panel fades.
+class Card : public VisualEffectView {
     public:
+    explicit Card(bool isGlass)
+        : VisualEffectView(isGlass ? GlassEffect::effectWithStyle(GlassEffectStyle::Regular) : nullptr),
+          isGlass_(isGlass) {}
+
     void install(lightmorph::Size size) {
         setBounds({0, 0, size.width, size.height});
-        setHighlighted(false);
-        layer()->setCornerRadius(tileCornerRadius);
-        layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        setContinuousCornerRadius(tileCornerRadius);
+        surface_->setFrame(bounds());
+        surface_->layer()->setCornerRadius(tileCornerRadius);
+        surface_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        surface_->setBackgroundColor(tileFill(isGlass_, false));
+        contentView()->addSubview(surface_);
         const auto hover = std::make_shared<HoverGestureRecognizer>();
         hover->addTarget(std::static_pointer_cast<Card>(shared_from_this()), &Card::hover);
         addGestureRecognizer(hover);
@@ -51,14 +76,11 @@ class Card : public View {
     void hover(HoverGestureRecognizer &gesture) {
         const bool isOver =
             gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
-        View::animate(0.15, [&] { setHighlighted(isOver); });
+        View::animate(0.15, [&] { surface_->setBackgroundColor(tileFill(isGlass_, isOver)); });
     }
 
-    void setHighlighted(bool highlighted) {
-        setBackgroundColor((highlighted ? Color::secondarySystemGroupedBackground()
-                                        : Color::systemGroupedBackground())
-                               .withAlphaComponent(MenuController::cardAlpha));
-    }
+    const bool isGlass_;
+    const std::shared_ptr<View> surface_ = std::make_shared<View>();
 };
 
 } // namespace
@@ -66,9 +88,15 @@ class Card : public View {
 // Its title opens what it is about, when there is anything.
 class ControlCenterController::SliderTile final : public Card {
     public:
-    static std::shared_ptr<SliderTile>
-    create(const char *title, std::shared_ptr<SliderRow> row, const std::function<void()> &open = {}) {
-        const auto tile = std::make_shared<SliderTile>();
+    using Card::Card;
+
+    static std::shared_ptr<SliderTile> create(
+        const char *title,
+        std::shared_ptr<SliderRow> row,
+        bool isGlass,
+        const std::function<void()> &open = {}
+    ) {
+        const auto tile = std::make_shared<SliderTile>(isGlass);
         tile->install({contentWidth, tileSide});
         const auto label = std::make_shared<Label>();
         label->setFont(Font::systemFont(titleSize, FontWeight::Semibold));
@@ -76,10 +104,10 @@ class ControlCenterController::SliderTile final : public Card {
         label->setText(title);
         const auto size = label->sizeThatFits({contentWidth, tileSide});
         label->setFrame({sliderTitle.x, sliderTitle.y, size.width, size.height});
-        tile->addSubview(label);
+        tile->contentView()->addSubview(label);
         const auto fitting = row->sizeThatFits({open ? rowBesideOutputs : contentWidth, tileSide});
         row->setFrame({0, sliderMiddle - fitting.height / 2, fitting.width, fitting.height});
-        tile->addSubview(row);
+        tile->contentView()->addSubview(row);
         tile->row_ = std::move(row);
         if (open) {
             const auto add = [&](lightmorph::Rect frame, std::string name) {
@@ -87,7 +115,7 @@ class ControlCenterController::SliderTile final : public Card {
                 button->setFrame(frame);
                 button->setAccessibilityLabel(std::move(name));
                 button->addAction([open](const auto &) { open(); }, ControlEvent::PrimaryActionTriggered);
-                tile->addSubview(button);
+                tile->contentView()->addSubview(button);
                 return button;
             };
             add({0, 0, contentWidth, sliderMiddle - outputsSide / 2}, title);
@@ -118,13 +146,17 @@ ControlCenterController::ControlCenterController(
     const StatusActions &actions,
     std::function<void()> openWiFi,
     std::function<void()> openBluetooth,
-    const std::function<void()> &openSound
+    const std::function<void()> &openSound,
+    std::function<void()> openFocus,
+    bool isGlass
 )
     : mediaActions_(std::make_shared<MediaActions>(actions.media)) {
-    const auto tile = [](const char *symbol, const char *title, auto set, std::function<void()> open) {
-        const auto tile = ControlTile::create(symbol, title, ControlTileSize::Medium);
-        // The panel is of glass already.
-        tile->setShowsGlass(false);
+    // With what it opens, or a small one.
+    const auto tile = [&](const char *symbol, const char *title, auto set, std::function<void()> open) {
+        const auto tile =
+            ControlTile::create(symbol, title, open ? ControlTileSize::Medium : ControlTileSize::Small);
+        tile->setShowsGlass(isGlass);
+        tile->setFillColor(tileFill(isGlass, false), tileFill(isGlass, true));
         // The kit has them dark, as a Mac does. Here they are as the other menus.
         tile->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
         tile->addAction(
@@ -141,33 +173,40 @@ ControlCenterController::ControlCenterController(
     wifi_ = tile("wifi", "Wi-Fi", actions.setWiFi, std::move(openWiFi));
     bluetooth_ = tile("bluetooth", "Bluetooth", actions.setBluetooth, std::move(openBluetooth));
 
-    // shortcut: as wide as the sliders, since there is nothing to put beside it; give it two columns when
-    // there is.
-    quiet_ = tile("moon.fill", "Do Not Disturb", actions.setDoNotDisturb, {});
-    quiet_->setOnTintColor(Color::systemIndigo());
-    quiet_->setBounds({0, 0, contentWidth, tileSide});
+    focus_ = tile(
+        "moon.fill",
+        "Focus",
+        [set = actions.setDoNotDisturb](bool isOn) { set(isOn ? Quiet(untilTurnedOff) : Quiet()); },
+        std::move(openFocus)
+    );
+    focus_->setOnTintColor(Color::systemIndigo());
+    dark_ = tile("circle.righthalf.filled", "Dark Mode", actions.setDark, {});
+    night_ = tile("sun.horizon.fill", "Night Shift", actions.setNightShift, {});
+    night_->setOnTintColor(Color::systemOrange());
 
-    const auto media = std::make_shared<Card>();
+    const auto media = std::make_shared<Card>(isGlass);
     const double side = 2 * pitch - ControlTile::spacing;
     media->install({side, side});
     nowPlaying_ = NowPlayingView::create(nullptr, NowPlayingStyle::Tile);
     nowPlaying_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
     nowPlaying_->setFrame({0, 0, side, side});
-    media->addSubview(nowPlaying_);
+    media->contentView()->addSubview(nowPlaying_);
     media_ = media;
 
-    display_ = SliderTile::create("Display", SliderRow::brightness(actions.setBrightness));
+    display_ = SliderTile::create("Display", SliderRow::brightness(actions.setBrightness), isGlass);
     sound_ = SliderTile::create(
         "Sound",
         SliderRow::volume([this, set = actions.setVolume](double volume) { set(outputNodes_, volume); }),
+        isGlass,
         openSound
     );
 }
 
 void ControlCenterController::viewDidLoad() {
     ViewController::viewDidLoad();
-    for (const std::shared_ptr<View> &tile :
-         std::initializer_list<std::shared_ptr<View>>{wifi_, bluetooth_, media_, quiet_, display_, sound_}) {
+    for (const std::shared_ptr<View> &tile : std::initializer_list<std::shared_ptr<View>>{
+             wifi_, bluetooth_, media_, focus_, dark_, night_, display_, sound_
+         }) {
         view()->addSubview(tile);
     }
     layoutTiles();
@@ -178,14 +217,16 @@ void ControlCenterController::layoutTiles() {
         const auto size = tile->bounds().size;
         tile->setFrame({margin + column * pitch, margin + row * pitch, size.width, size.height});
     };
-    for (const auto &tile : {wifi_, bluetooth_}) {
+    for (const auto &tile : {wifi_, bluetooth_, focus_, dark_, night_}) {
         const auto size = tile->sizeThatFits({});
         tile->setBounds({0, 0, size.width, size.height});
     }
     place(wifi_, 0, 0);
     place(bluetooth_, 0, wifi_->isHidden() ? 0 : 1);
     place(media_, 2, 0);
-    place(quiet_, 0, 2);
+    place(focus_, 0, 2);
+    place(dark_, 2, 2);
+    place(night_, dark_->isHidden() ? 2 : 3, 2);
     int rows = 3;
     for (const auto &tile : {display_, sound_}) {
         if (!tile->isHidden()) {
@@ -224,9 +265,21 @@ void ControlCenterController::setOutput(const std::optional<AudioStream> &output
     layoutTiles();
 }
 
-void ControlCenterController::setDoNotDisturb(bool isOn) {
-    quiet_->setSubtitle(isOn ? "On" : "Off");
-    quiet_->setOn(isOn, true);
+void ControlCenterController::setDoNotDisturb(const Quiet &quiet) {
+    focus_->setSubtitle(quiet ? quietText(*quiet, currentCalendarDate()) : "Off");
+    focus_->setOn(quiet.has_value(), true);
+}
+
+void ControlCenterController::setDark(std::optional<bool> isDark) {
+    dark_->setOn(isDark.value_or(false), true);
+    dark_->setHidden(!isDark);
+    layoutTiles();
+}
+
+void ControlCenterController::setNightShift(std::optional<bool> isOn) {
+    night_->setOn(isOn.value_or(false), true);
+    night_->setHidden(!isOn);
+    layoutTiles();
 }
 
 void ControlCenterController::setMedia(const std::optional<MediaItem> &item) {

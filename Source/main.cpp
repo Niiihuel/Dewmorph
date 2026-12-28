@@ -3,21 +3,33 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Appearance/AppearanceService.h"
 #include "Audio/AudioService.h"
 #include "Bar/BarController.h"
 #include "Battery/BatteryService.h"
 #include "Bluetooth/BluetoothService.h"
 #include "Display/BrightnessService.h"
+#include "Display/NightLight.h"
 #include "Media/MediaService.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
+#include "Services/Kept.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/ScreenPicture.h"
+
+namespace {
+
+// What is kept from one time to the next.
+constexpr const char *quietName = "DoNotDisturbUntil";
+constexpr const char *nightShiftName = "NightShift";
+
+} // namespace
 
 int main() {
     using dewmorph::BarController;
@@ -29,6 +41,7 @@ int main() {
     std::unique_ptr<dewmorph::AudioService> audio;
     std::unique_ptr<dewmorph::MediaService> media;
     std::unique_ptr<dewmorph::CompositorService> compositor;
+    std::unique_ptr<dewmorph::NightLight> nightLight;
     dewmorph::SessionService session;
     std::shared_ptr<BarController> bar;
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
@@ -41,6 +54,7 @@ int main() {
         bar->status()->setNotifications(all);
         bar->banners()->setNotifications(all);
     });
+    dewmorph::AppearanceService appearance([&bar](const auto &isDark) { bar->status()->setDark(isDark); });
     dewmorph::TrayService tray([&bar](const auto &items) { bar->status()->setTray(items); });
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
         audio->setVolume(nodes, volume);
@@ -92,7 +106,12 @@ int main() {
             .tray =
                 {.open = [&tray](uint32_t item) { tray.activate(item); },
                  .show = [&tray](uint32_t item, int row) { tray.show(item, row); },
-                 .choose = [&tray](uint32_t item, int row) { tray.choose(item, row); }}
+                 .choose = [&tray](uint32_t item, int row) { tray.choose(item, row); }},
+            .setDark = [&appearance](bool isDark) { appearance.setDark(isDark); },
+            .setNightShift = [&nightLight](bool on) { nightLight->setOn(on); },
+            .setDoNotDisturb = [](
+                                   const dewmorph::Quiet &quiet
+                               ) { dewmorph::keep(quietName, quiet ? quiet->time_since_epoch().count() : 0); }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -139,16 +158,30 @@ int main() {
     compositor = std::make_unique<dewmorph::CompositorService>([&bar](const auto &application) {
         bar->status()->setApplication(application);
     });
+    nightLight = std::make_unique<dewmorph::NightLight>(
+        [&bar](const auto &isOn) {
+            bar->status()->setNightShift(isOn);
+            if (isOn) {
+                dewmorph::keep(nightShiftName, *isOn);
+            }
+        },
+        dewmorph::kept(nightShiftName)
+    );
+    const std::chrono::local_seconds quiet{std::chrono::seconds(dewmorph::kept(quietName))};
+    if (quiet > morphglass::currentCalendarDate()) {
+        bar->setDoNotDisturb(quiet);
+    }
     auto system = std::make_unique<dewmorph::SystemBus>(
         std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session, &brightness}
     );
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&notifications, &tray}, G_BUS_TYPE_SESSION
+        std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance}, G_BUS_TYPE_SESSION
     );
     host->run();
     // Before the bar they tell.
     sessionBus.reset();
     system.reset();
+    nightLight.reset();
     compositor.reset();
     media.reset();
     audio.reset();

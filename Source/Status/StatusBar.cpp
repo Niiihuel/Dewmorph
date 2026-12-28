@@ -108,7 +108,11 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
         TimelineSchedule::everyMinute(),
         time,
         [self = bar.get(), time = time.get(), dates = regionalDates()](TimelineView::Date) {
-            time->setText(clockText(currentCalendarDate(), dates));
+            const auto now = currentCalendarDate();
+            time->setText(clockText(now, dates));
+            if (self->quiet_ && now >= *self->quiet_) {
+                self->actions_.setDoNotDisturb({});
+            }
             self->setNeedsLayout();
         }
     );
@@ -273,15 +277,32 @@ void StatusBar::setNotifications(std::vector<Notification> notifications) {
     }
 }
 
-void StatusBar::setDoNotDisturb(bool isOn) {
-    isQuiet_ = isOn;
-    bell_->setQuiet(isOn);
+void StatusBar::setDoNotDisturb(const Quiet &quiet) {
+    quiet_ = quiet;
+    bell_->setQuiet(quiet.has_value());
     item(Menu::Notifications)
-        .button->setAccessibilityLabel(isOn ? "Notifications, Do Not Disturb" : "Notifications");
+        .button->setAccessibilityLabel(quiet ? "Notifications, Do Not Disturb" : "Notifications");
     // The moon is not as wide.
     setNeedsLayout();
     if (controls_) {
-        controls_->setDoNotDisturb(isOn);
+        controls_->setDoNotDisturb(quiet_);
+    }
+    if (listed_ == Menu::Focus) {
+        update();
+    }
+}
+
+void StatusBar::setDark(std::optional<bool> isDark) {
+    isDark_ = isDark;
+    if (controls_) {
+        controls_->setDark(isDark_);
+    }
+}
+
+void StatusBar::setNightShift(std::optional<bool> isOn) {
+    isNightShift_ = isOn;
+    if (controls_) {
+        controls_->setNightShift(isNightShift_);
     }
 }
 
@@ -381,6 +402,8 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
             return clockMenu();
         case Menu::Sound:
             return soundMenu(audio_.outputs, actions_, volume_);
+        case Menu::Focus:
+            return focusMenu(quiet_, currentCalendarDate(), actions_);
         case Menu::Program:
             break;
     }
@@ -625,14 +648,18 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
         actions_,
         [this] { openDetails(Menu::WiFi); },
         [this] { openDetails(Menu::Bluetooth); },
-        [this] { openDetails(Menu::Sound); }
+        [this] { openDetails(Menu::Sound); },
+        [this] { openDetails(Menu::Focus); },
+        desktop_ != nullptr
     );
     controls->setNetwork(network_);
     controls->setBluetooth(bluetooth_);
     controls->setBrightness(brightness_);
     controls->setOutput(audio_.output);
     controls->setMedia(media_);
-    controls->setDoNotDisturb(isQuiet_);
+    controls->setDoNotDisturb(quiet_);
+    controls->setDark(isDark_);
+    controls->setNightShift(isNightShift_);
     return controls;
 }
 

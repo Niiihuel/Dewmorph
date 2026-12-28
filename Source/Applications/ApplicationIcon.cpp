@@ -4,11 +4,14 @@
 //
 
 #include "Applications/ApplicationIcon.h"
+#include "Appearance/AppearanceService.h"
 #include "Images/ImageFile.h"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <mutex>
 #include <optional>
 #include <ranges>
 
@@ -29,6 +32,119 @@ std::vector<fs::path> dataFolders() {
         folders.emplace_back(std::string(part.begin(), part.end()));
     }
     return folders;
+}
+
+// Where the themes of icons are.
+std::vector<fs::path> iconFolders() {
+    std::vector<fs::path> folders{fs::path(g_get_home_dir()) / ".icons"};
+    for (const fs::path &data : dataFolders()) {
+        folders.push_back(data / "icons");
+    }
+    return folders;
+}
+
+// The theme where every application puts its own icon.
+constexpr const char *commonTheme = "hicolor";
+
+// Sharp in the header at twice its size, and nearly so in a notification.
+constexpr int wantedSize = 64;
+
+struct Theme {
+    // Those that there are, from the best size for what is shown here to the worst.
+    std::vector<fs::path> folders;
+    // The themes that it builds on.
+    std::vector<std::string> parents;
+};
+
+// As the icon theme specification says, but that one too large goes before one too small. `places` are where
+// the theme may have its folders.
+Theme readTheme(const std::string &name, const std::vector<fs::path> &places) {
+    Theme theme;
+    g_autoptr(GKeyFile) index = g_key_file_new();
+    g_key_file_set_list_separator(index, ',');
+    const bool isThere = std::ranges::any_of(iconFolders(), [&](const fs::path &place) {
+        return g_key_file_load_from_file(
+            index, (place / name / "index.theme").c_str(), G_KEY_FILE_NONE, nullptr
+        );
+    });
+    if (!isThere) {
+        return theme;
+    }
+    const auto list = [&](const char *key) {
+        g_auto(GStrv) values = g_key_file_get_string_list(index, "Icon Theme", key, nullptr, nullptr);
+        std::vector<std::string> list;
+        for (char **value = values; value && *value; ++value) {
+            list.emplace_back(g_strstrip(*value));
+        }
+        return list;
+    };
+    theme.parents = list("Inherits");
+    std::vector<std::string> directories = list("Directories");
+    std::ranges::copy(list("ScaledDirectories"), std::back_inserter(directories));
+
+    struct Ranked {
+        // Whether its icons are smaller than wanted, and how far they are.
+        std::pair<bool, int> rank;
+        std::string directory;
+    };
+
+    std::vector<Ranked> ranked;
+    for (const std::string &directory : directories) {
+        const auto number = [&](const char *key, int otherwise) {
+            const int value = g_key_file_get_integer(index, directory.c_str(), key, nullptr);
+            return value > 0 ? value : otherwise;
+        };
+        g_autofree char *type = g_key_file_get_string(index, directory.c_str(), "Type", nullptr);
+        const int size = number("Size", 0);
+        int least = size;
+        int most = size;
+        if (g_strcmp0(type, "Scalable") == 0) {
+            least = number("MinSize", size);
+            most = number("MaxSize", size);
+        } else if (g_strcmp0(type, "Fixed") != 0) {
+            least -= number("Threshold", 2);
+            most += number("Threshold", 2);
+        }
+        const int scale = number("Scale", 1);
+        const bool isSmall = most * scale < wantedSize;
+        const int distance = isSmall ? wantedSize - most * scale : std::max(least * scale - wantedSize, 0);
+        ranked.push_back({{isSmall, distance}, directory});
+    }
+    std::ranges::stable_sort(ranked, {}, &Ranked::rank);
+    std::error_code error;
+    for (const Ranked &each : ranked) {
+        for (const fs::path &place : places) {
+            const fs::path folder = place / name / each.directory;
+            if (fs::is_directory(folder, error)) {
+                theme.folders.push_back(folder);
+            }
+        }
+    }
+    return theme;
+}
+
+// Read once, and again after something is installed there, which by the specification touches its folder.
+// From any thread.
+std::shared_ptr<const Theme> knownTheme(const std::string &name) {
+    struct Known {
+        std::vector<fs::file_time_type> times;
+        std::shared_ptr<const Theme> theme;
+    };
+
+    static std::mutex mutex;
+    static std::map<std::string, Known> all;
+    const auto places = iconFolders();
+    std::vector<fs::file_time_type> times;
+    std::error_code error;
+    for (const fs::path &place : places) {
+        times.push_back(fs::last_write_time(place / name, error));
+    }
+    const std::lock_guard lock(mutex);
+    Known &known = all[name];
+    if (!known.theme || known.times != times) {
+        known = {std::move(times), std::make_shared<const Theme>(readTheme(name, places))};
+    }
+    return known.theme;
 }
 
 std::string lowercase(std::string text) {
@@ -69,8 +185,6 @@ std::optional<Entry> readEntry(const fs::path &path, const std::vector<std::stri
 
 } // namespace
 
-// shortcut: only the theme every application installs in, and none of the user's; look them up as the icon
-// theme specification says when a program names an icon that it does not bring.
 std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, const std::string &folder) {
     if (name.starts_with('/')) {
         return loadImage(name);
@@ -79,48 +193,48 @@ std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, cons
     if (name.empty() || name.find('/') != std::string::npos) {
         return nullptr;
     }
-    const auto readIn = [&](const fs::path &place) {
-        const auto image = loadImage(place / (name + ".png"));
-        return image ? image : loadImage(place / (name + ".svg"));
-    };
-    const auto readTheme = [&](const fs::path &theme, std::initializer_list<const char *> sizes) {
-        std::shared_ptr<const morphglass::Image> image;
-        for (const char *size : sizes) {
-            for (const char *kind : {"apps", "status"}) {
-                image = image ? image : readIn(theme / size / kind);
+    const auto readIn = [&](const std::vector<fs::path> &places) {
+        for (const fs::path &place : places) {
+            for (const char *ending : {".png", ".svg"}) {
+                if (auto image = loadImage(place / (name + ending))) {
+                    return image;
+                }
             }
         }
-        return image;
-    };
-    // The smallest one that is sharp at twice the size it is shown, and then those that are not.
-    const auto readSharp = [&](const fs::path &theme) {
-        return readTheme(theme, {"64x64", "128x128", "256x256", "512x512", "scalable", "symbolic", "48x48"});
-    };
-    const auto readSmall = [&](const fs::path &theme) {
-        return readTheme(theme, {"32x32", "24x24", "22x22", "16x16"});
+        return std::shared_ptr<const morphglass::Image>();
     };
     if (!folder.empty()) {
-        const fs::path own(folder);
-        for (const auto &image : {readIn(own), readSharp(own / "hicolor"), readSmall(own / "hicolor")}) {
-            if (image) {
-                return image;
-            }
+        if (const auto image = readIn({folder})) {
+            return image;
+        }
+        if (const auto image = readIn(readTheme(commonTheme, {folder}).folders)) {
+            return image;
         }
     }
+    // The one that the user chose, and what it builds on. The one of every application is always the last.
+    std::vector<std::string> waiting{iconThemeName()};
+    std::vector<std::string> seen{commonTheme, ""};
+    while (!waiting.empty()) {
+        const std::string next = std::move(waiting.back());
+        waiting.pop_back();
+        if (std::ranges::find(seen, next) != seen.end()) {
+            continue;
+        }
+        const auto theme = knownTheme(next);
+        if (const auto image = readIn(theme->folders)) {
+            return image;
+        }
+        seen.push_back(next);
+        waiting.insert(waiting.end(), theme->parents.rbegin(), theme->parents.rend());
+    }
+    if (const auto image = readIn(knownTheme(commonTheme)->folders)) {
+        return image;
+    }
+    std::vector<fs::path> others = iconFolders();
     for (const fs::path &data : dataFolders()) {
-        if (const auto image = readSharp(data / "icons/hicolor")) {
-            return image;
-        }
-        if (const auto image = readIn(data / "pixmaps")) {
-            return image;
-        }
+        others.push_back(data / "pixmaps");
     }
-    for (const fs::path &data : dataFolders()) {
-        if (const auto image = readSmall(data / "icons/hicolor")) {
-            return image;
-        }
-    }
-    return nullptr;
+    return readIn(others);
 }
 
 std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::string> &names) {

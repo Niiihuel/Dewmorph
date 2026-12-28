@@ -532,6 +532,55 @@ const TrayRow *findRow(const std::vector<TrayRow> &rows, int id) {
 
 } // namespace
 
+std::string quietText(std::chrono::local_seconds until, std::chrono::local_seconds now) {
+    if (until == untilTurnedOff) {
+        return "On";
+    }
+    const auto dates = regionalDates();
+    const auto day = [](std::chrono::local_seconds time) {
+        return std::chrono::floor<std::chrono::days>(time);
+    };
+    return (day(until) == day(now) ? "Until " : "Until tomorrow, ") + momentText(until, until, dates);
+}
+
+std::vector<MenuSection>
+focusMenu(const Quiet &quiet, std::chrono::local_seconds now, const StatusActions &actions) {
+    using namespace std::chrono_literals;
+    constexpr auto morning = 7h;
+    constexpr auto evening = 19h;
+    const auto today = std::chrono::floor<std::chrono::days>(now);
+    const auto set = actions.setDoNotDisturb;
+    MenuSection times{.title = "Turn On"};
+    const auto add = [&](const char *title, std::chrono::local_seconds until) {
+        times.rows.push_back(
+            {.id = title,
+             .title = title,
+             .mark = quiet == until ? Mark::Check : Mark::None,
+             .action = [set, until] { set(until); }}
+        );
+    };
+    // The header looks at it when a minute begins.
+    add("For 1 Hour", std::chrono::floor<std::chrono::minutes>(now) + 1h);
+    if (now < today + morning) {
+        add("Until This Morning", today + morning);
+    }
+    if (now < today + evening) {
+        add("Until This Evening", today + evening);
+    }
+    add("Until Tomorrow", today + std::chrono::days(1) + morning);
+    return {
+        {.title = "",
+         .rows =
+             {{.kind = Kind::Title,
+               .id = "title",
+               .title = "Do Not Disturb",
+               .detail = quiet && *quiet != untilTurnedOff ? quietText(*quiet, now) : "",
+               .isOn = quiet.has_value(),
+               .action = [set, isOn = quiet.has_value()] { set(isOn ? Quiet() : untilTurnedOff); }}}},
+        std::move(times)
+    };
+}
+
 std::vector<MenuSection>
 trayMenu(const TrayItem &item, const TrayActions &actions, const std::function<void(int row)> &open) {
     auto sections = groupsOf(item.rows, item.number, actions, open);

@@ -54,7 +54,7 @@ std::vector<TrayRow> sentRows(GVariant *rows);
 // The best for the header of the sizes that a program sends, a(iiay), or null when there is none.
 std::shared_ptr<const morphglass::Image> sentIcon(GVariant *sizes);
 
-// As tall as the others of the header. One of a single gray takes their color, since it may be black.
+// As tall as the others of the header, and of their color when it is of a single gray.
 std::shared_ptr<const morphglass::Image> headerIcon(const std::shared_ptr<const morphglass::Image> &image);
 
 // Where the programs of the session add their icons, as the StatusNotifierItem of KDE and freedesktop.org,

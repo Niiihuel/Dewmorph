@@ -29,9 +29,9 @@ void BarController::viewDidLoad() {
     };
     room.showsNotifications = [this] { return banners_->takenRect().size.width > 0; };
     room.seen = [this] { banners_->skip(); };
-    statusActions_.setDoNotDisturb = [this](bool isOn) {
-        banners_->setQuiet(isOn);
-        status_->setDoNotDisturb(isOn);
+    statusActions_.setDoNotDisturb = [this, keep = statusActions_.setDoNotDisturb](Quiet quiet) {
+        setDoNotDisturb(quiet);
+        keep(quiet);
     };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
@@ -50,6 +50,11 @@ void BarController::viewDidLayoutSubviews() {
     if (const auto &center = status_->notificationCenter()) {
         center->setFrame(view()->bounds());
     }
+}
+
+void BarController::setDoNotDisturb(const Quiet &quiet) {
+    banners_->setQuiet(quiet.has_value());
+    status_->setDoNotDisturb(quiet);
 }
 
 void BarController::layoutIsland() {

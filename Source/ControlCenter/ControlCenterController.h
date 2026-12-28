@@ -24,12 +24,15 @@ class ControlCenterController final : public morphglass::ViewController {
     // Around its tiles, whose corners it follows.
     static constexpr double cornerRadius = 40;
 
-    // The others open what each tile is about.
+    // The others open what each tile is about. The tiles are of glass, or cards where there is nothing behind
+    // the panel for it to show.
     ControlCenterController(
         const StatusActions &actions,
         std::function<void()> openWiFi,
         std::function<void()> openBluetooth,
-        const std::function<void()> &openSound
+        const std::function<void()> &openSound,
+        std::function<void()> openFocus,
+        bool isGlass
     );
 
     void setNetwork(const NetworkState &state);
@@ -44,7 +47,11 @@ class ControlCenterController final : public morphglass::ViewController {
     // What plays, or played last.
     void setMedia(const std::optional<MediaItem> &item);
 
-    void setDoNotDisturb(bool isOn);
+    void setDoNotDisturb(const Quiet &quiet);
+
+    void setDark(std::optional<bool> isDark);
+
+    void setNightShift(std::optional<bool> isOn);
 
     protected:
     void viewDidLoad() override;
@@ -59,7 +66,9 @@ class ControlCenterController final : public morphglass::ViewController {
     std::vector<uint32_t> outputNodes_;
     std::shared_ptr<morphglass::ControlTile> wifi_;
     std::shared_ptr<morphglass::ControlTile> bluetooth_;
-    std::shared_ptr<morphglass::ControlTile> quiet_;
+    std::shared_ptr<morphglass::ControlTile> focus_;
+    std::shared_ptr<morphglass::ControlTile> dark_;
+    std::shared_ptr<morphglass::ControlTile> night_;
     std::shared_ptr<morphglass::View> media_;
     std::shared_ptr<morphglass::NowPlayingView> nowPlaying_;
     std::shared_ptr<SliderTile> display_;

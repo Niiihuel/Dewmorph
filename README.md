@@ -16,7 +16,7 @@ At the right are the clock, whose menu is a calendar and which writes the date a
 
 - Wi-Fi turns on and off and lists the networks. A press on one takes the popover to a page of its own, where it is joined, left or forgotten and tells its security, its band and its addresses. A new one asks there for its password, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
 - Bluetooth turns on and off, and connects the devices that are already paired. The button at the end of each opens its page, with its battery and its address.
-- The Control Center has Wi-Fi, Bluetooth, what plays, Do Not Disturb, the light of the screen and the volume in one panel, laid out as in macOS 26. The disc of a tile turns it on or off, and the rest of it takes the place of the panel with what it is about, as on a Mac: the networks, the devices, or, for the sound, the outputs to choose from. What the computer does not have is not there.
+- The Control Center has Wi-Fi, Bluetooth, what plays, Focus, Dark Mode, Night Shift, the light of the screen and the volume in one panel, laid out as in macOS 26, each on a glass of its own. The disc of a tile turns it on or off, and the rest of it takes the place of the panel with what it is about, as on a Mac: the networks, the devices, how long Do Not Disturb lasts, or, for the sound, the outputs to choose from. Dark Mode is the setting of the desktop that the other programs follow, with the theme of the older ones when it has a pair, as `adw-gtk3` and `adw-gtk3-dark`. Night Shift makes the screens warmer until it is turned off, where the compositor has wlr-gamma-control and no other program does the same. Do Not Disturb and Night Shift are as they were when the header starts again. What the computer does not have is not there.
 - The battery tells its level, the time left and where the power comes from, and chooses the energy mode. Its page tells how much it still holds of what it did when it was new.
 
 Between them and the island are the icons that the programs add, as Discord or OBS, the newest at the left. A press opens the menu of the program with its marks, and a row with others in it goes to a page of its own. "Open", over the rest, does what a press on the icon does in other desktops, for the programs that say that they do something then. Icons of a single gray are drawn in white, as the others, and those that would go under the island are not shown. Dewmorph does this as `org.kde.StatusNotifierWatcher`, which one program has at a time, as the notifications. The pictures inside the menus are not drawn.
@@ -65,8 +65,9 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Network` | The Wi-Fi, through NetworkManager |
 | `Source/Bluetooth` | The paired devices, through BlueZ |
 | `Source/ControlCenter` | The controls of the Control Center |
-| `Source/Display` | The light of the screen, from the kernel and through logind |
-| `Source/Services` | The threads where the services listen, and D-Bus |
+| `Source/Display` | The light of the screen, from the kernel and through logind, and its colors at night |
+| `Source/Appearance` | Whether the desktop is dark, and its theme of icons, from its settings |
+| `Source/Services` | The threads where the services listen, D-Bus, and what is kept from one time to the next |
 | `Source/Applications` | The icons and the names of installed applications |
 | `Source/Images` | Pictures from files and from memory |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |

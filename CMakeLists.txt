@@ -23,21 +23,26 @@ pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
 # The layer shell names a type of the other.
 set(layerShell "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-layer-shell-unstable-v1.xml")
 set(screenCopy "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-screencopy-unstable-v1.xml")
+set(gammaControl "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-gamma-control-unstable-v1.xml")
 set(xdgShell "${waylandProtocols}/stable/xdg-shell/xdg-shell.xml")
 set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
 file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
     OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.c"
         "${protocols}/ScreenCopy.h" "${protocols}/ScreenCopy.c"
+        "${protocols}/GammaControl.h" "${protocols}/GammaControl.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
     COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${screenCopy}" "${protocols}/ScreenCopy.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${screenCopy}" "${protocols}/ScreenCopy.c"
-    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${gammaControl}" "${protocols}/GammaControl.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${gammaControl}" "${protocols}/GammaControl.c"
+    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}"
     VERBATIM)
 
 add_library(DewmorphShell STATIC
+    Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
     Source/Audio/AudioService.cpp
     Source/Bar/BarController.cpp
@@ -46,6 +51,7 @@ add_library(DewmorphShell STATIC
     Source/ControlCenter/ControlCenterController.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
+    Source/Display/NightLight.cpp
     Source/Images/ImageFile.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
@@ -61,6 +67,7 @@ add_library(DewmorphShell STATIC
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationService.cpp
     Source/Services/DBus.cpp
+    Source/Services/Kept.cpp
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp
     Source/Session/SessionService.cpp
@@ -76,7 +83,9 @@ add_library(DewmorphShell STATIC
     "${protocols}/LayerShell.c"
     "${protocols}/XDGShell.c"
     "${protocols}/ScreenCopy.h"
-    "${protocols}/ScreenCopy.c")
+    "${protocols}/ScreenCopy.c"
+    "${protocols}/GammaControl.h"
+    "${protocols}/GammaControl.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
     PRIVATE PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)

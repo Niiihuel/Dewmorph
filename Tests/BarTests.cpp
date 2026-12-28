@@ -3,8 +3,10 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
 #include "Display/BrightnessService.h"
+#include "Display/NightLight.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
 #include "Menus/MenuController.h"
@@ -20,6 +22,7 @@
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Applications/ApplicationIcon.h"
+#include "Services/Kept.h"
 #include "Status/Clock.h"
 #include "Status/StatusIcons.h"
 #include "Morphglass/Views/Slider/Slider.h"
@@ -45,6 +48,7 @@ struct Desktop {
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
     std::string asked;
+    Quiet kept;
     // Whether a menu was, when a command was asked for.
     bool wasOpen = false;
     double changedBrightness = -1;
@@ -140,7 +144,10 @@ struct Desktop {
                          [this](uint32_t item, int row) {
                              asked = "choose " + std::to_string(item) + " " + std::to_string(row);
                              wasOpen = status().openMenu().has_value();
-                         }}
+                         }},
+                .setDark = [this](bool isDark) { asked = isDark ? "dark" : "light"; },
+                .setNightShift = [this](bool on) { asked = on ? "night on" : "night off"; },
+                .setDoNotDisturb = [this](const Quiet &quiet) { kept = quiet; }
             },
             [this](const std::vector<lightmorph::Rect> &taken) {
                 input = taken[0];
@@ -1224,7 +1231,7 @@ void controls() {
     requirePanel(384, "after its icon is pressed");
     require(desktop.captures && desktop.isTall, "The panel has no room for the controls");
     require(
-        tiles().size() == 3 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
+        tiles().size() == 5 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
     );
     require(
         near(slider("Display")->value(), 0.65) && near(slider("Sound")->value(), 0.5),
@@ -1239,6 +1246,26 @@ void controls() {
     desktop.scene.advance(0.6);
     require(desktop.asked == "bluetooth off", "The disc does not turn it off: " + desktop.asked);
     requirePanel(384, "after a control is used");
+
+    // The small ones are only there where the desktop can, one beside the other.
+    const auto dark = tiles()[3];
+    const auto night = tiles()[4];
+    require(dark->isHidden() && night->isHidden(), "There is what the desktop cannot change");
+    status.setNightShift(false);
+    const double left = night->frame().origin.x;
+    status.setDark(true);
+    desktop.scene.advance(0.6);
+    require(
+        dark->isOn() && !night->isOn() && near(dark->frame().origin.x, left) &&
+            near(night->frame().origin.x, left + 76) &&
+            near(night->frame().origin.y, tiles()[2]->frame().origin.y),
+        "The appearance is not in its place"
+    );
+    desktop.press(at(dark, 32));
+    require(desktop.asked == "light", "It does not turn light: " + desktop.asked);
+    desktop.press(at(night, 32));
+    require(desktop.asked == "night on", "The night does not begin: " + desktop.asked);
+    requirePanel(384, "with the appearance");
 
     // What is done here does not open the island.
     desktop.press(at(slider("Sound"), slider("Sound")->bounds().size.width / 2));
@@ -1672,15 +1699,17 @@ void quiet() {
     using Menu = StatusBar::Menu;
     Desktop desktop(1512, 900);
     StatusBar &status = desktop.status();
+    const auto tile = [&] {
+        return morphglass::testing::all<morphglass::ControlTile>(status.controls()->view())[2];
+    };
     const auto turn = [&](bool isOn) {
         desktop.tap(status.icon(Menu::ControlCenter));
-        const auto tile = morphglass::testing::all<morphglass::ControlTile>(status.controls()->view()).back();
-        require(tile->title() == "Do Not Disturb" && tile->isOn() != isOn, "Its tile does not tell");
-        // Anywhere on it: it has nothing to open.
-        desktop.press(*tile->convertPointToView({200, 32}, desktop.bar->view()));
+        require(tile()->title() == "Focus" && tile()->isOn() != isOn, "Its tile does not tell");
+        desktop.press(*tile()->convertPointToView({32, 32}, desktop.bar->view()));
         desktop.scene.advance(0.6);
         require(
-            status.controls() && tile->isOn() == isOn && tile->subtitle() == (isOn ? "On" : "Off"),
+            status.controls() && tile()->isOn() == isOn && tile()->subtitle() == (isOn ? "On" : "Off") &&
+                desktop.kept == (isOn ? Quiet(untilTurnedOff) : Quiet()),
             "A press does not turn it"
         );
         desktop.key(morphglass::Key::Escape);
@@ -1711,6 +1740,148 @@ void quiet() {
     turn(false);
     require(desktop.bar->banners()->banners().empty(), "What came before comes late");
     require(tell({.title = "Five", .duration = 5}) == 1, "They do not come again");
+
+    // For a while, from what its tile opens.
+    desktop.tap(status.icon(Menu::ControlCenter));
+    desktop.press(*tile()->convertPointToView({120, 32}, desktop.bar->view()));
+    desktop.scene.advance(1.2);
+    desktop.requireMenu(Menu::ControlCenter, "after its times are asked for");
+    desktop.tap(status.menu()->cell("Until Tomorrow"));
+    const auto &rows = status.menu()->rows();
+    require(
+        desktop.kept && *desktop.kept != untilTurnedOff && rows.at("title").isOn &&
+            rows.at("title").detail.starts_with("Until tomorrow, ") &&
+            rows.at("Until Tomorrow").mark == MenuRow::Mark::Check,
+        "It is not on until tomorrow"
+    );
+    desktop.key(morphglass::Key::Escape);
+    require(tell({.title = "Six", .duration = 5}) == 0, "It disturbs before its time");
+    desktop.bar->setDoNotDisturb(morphglass::currentCalendarDate() - std::chrono::seconds(1));
+    desktop.scene.advance(61);
+    require(!desktop.kept && tell({.title = "Seven", .duration = 5}) == 1, "It does not end at its time");
+
+    // The times of each part of the day.
+    using namespace std::chrono;
+    const auto day = local_days(2026y / December / 31);
+    const auto times = [&](seconds hour) {
+        std::string ids;
+        const auto menu = focusMenu({}, day + hour, {});
+        for (const MenuRow &row : menu.back().rows) {
+            ids += row.id + ";";
+        }
+        return ids;
+    };
+    require(
+        times(2h) == "For 1 Hour;Until This Morning;Until This Evening;Until Tomorrow;" &&
+            times(7h) == "For 1 Hour;Until This Evening;Until Tomorrow;" &&
+            times(19h) == "For 1 Hour;Until Tomorrow;",
+        "The times are not those of the day"
+    );
+}
+
+// The icons of the theme that the user chose, of those that it builds on, and of every application's.
+void iconThemes() {
+    namespace fs = std::filesystem;
+    const fs::path data = fs::temp_directory_path() / ("dewmorph-themes-" + std::to_string(getpid()));
+    const auto write = [&](const std::string &file, const std::string &text) {
+        fs::create_directories((data / "icons" / file).parent_path());
+        std::ofstream(data / "icons" / file) << text;
+    };
+    // Of a gray of its own, to know which one it is.
+    const auto icon = [&](const std::string &file, int gray) {
+        const std::string color = std::to_string(gray);
+        write(
+            file,
+            R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1" fill="rgb()" +
+                color + "," + color + "," + color + R"xml()"/></svg>)xml"
+        );
+    };
+    write(
+        "Chosen/index.theme",
+        "[Icon Theme]\nName=Chosen\nInherits=hicolor,Base,Gone\nDirectories=a/22,a/48,a/128,a/any\n"
+        "ScaledDirectories=a/32@2\n[a/22]\nSize=22\nType=Fixed\n[a/48]\nSize=48\n[a/128]\nSize=128\n"
+        "[a/any]\nSize=16\nType=Scalable\nMinSize=8\nMaxSize=512\n[a/32@2]\nSize=32\nScale=2\nType=Fixed\n"
+    );
+    // Each one builds on the other.
+    write("Base/index.theme", "[Icon Theme]\nName=Base\nInherits=Chosen\nDirectories=b\n[b]\nSize=64\n");
+    write("hicolor/index.theme", "[Icon Theme]\nName=Hicolor\nDirectories=apps\n[apps]\nSize=64\n");
+    icon("Chosen/a/22/dewmorph-small.svg", 10);
+    icon("Chosen/a/48/dewmorph-small.svg", 20);
+    icon("Chosen/a/48/dewmorph-large.svg", 30);
+    icon("Chosen/a/128/dewmorph-large.svg", 40);
+    icon("Chosen/a/128/dewmorph-double.svg", 50);
+    icon("Chosen/a/32@2/dewmorph-double.svg", 60);
+    icon("Chosen/a/any/dewmorph-any.svg", 70);
+    icon("Chosen/a/128/dewmorph-any.svg", 80);
+    icon("Base/b/dewmorph-base.svg", 90);
+    icon("hicolor/apps/dewmorph-base.svg", 100);
+    icon("hicolor/apps/dewmorph-common.svg", 110);
+    icon("dewmorph-loose.svg", 120);
+    icon("own/hicolor/apps/dewmorph-any.svg", 130);
+
+    const char *old = std::getenv("XDG_DATA_HOME");
+    const std::string before = old ? old : "";
+    setenv("XDG_DATA_HOME", data.c_str(), true);
+    GSettings *settings = g_settings_new("org.gnome.desktop.interface");
+    g_settings_set_string(settings, "icon-theme", "Chosen");
+    const auto gray = [&](const std::string &name, const std::string &folder = "") {
+        const auto image = themeIcon("dewmorph-" + name, folder);
+        std::vector<uint8_t> pixels;
+        return image && image->source()->rasterize(72, 72, {72, 72}, pixels) ? int(pixels[0]) : -1;
+    };
+    std::string found;
+    for (const char *name : {"small", "large", "double", "any", "base", "common", "loose", "none"}) {
+        found += std::to_string(gray(name)) + " ";
+    }
+    const int own = gray("any", data / "icons/own");
+    // What is installed later touches the folder of its theme.
+    icon("Base/c/dewmorph-later.svg", 140);
+    write("Base/index.theme", "[Icon Theme]\nName=Base\nDirectories=b,c\n[b]\nSize=64\n[c]\nSize=64\n");
+    fs::last_write_time(data / "icons/Base", fs::file_time_type::clock::now() + std::chrono::seconds(5));
+    const int later = gray("later");
+    g_settings_set_string(settings, "icon-theme", "Gone");
+    const int common = gray("base");
+    g_settings_reset(settings, "icon-theme");
+    g_object_unref(settings);
+    old ? setenv("XDG_DATA_HOME", before.c_str(), true) : unsetenv("XDG_DATA_HOME");
+    fs::remove_all(data);
+    require(found == "20 40 60 70 90 110 120 -1 ", "The icons are not those of the theme: " + found);
+    require(own == 130, "The one that a program brings is not the first");
+    require(later == 140 && common == 100, "Another theme is not taken");
+}
+
+// What makes the screens dark, and warm, and what is kept of it.
+void appearance() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-kept-" + std::to_string(getpid()));
+    fs::create_directories(folder / "Name");
+    fs::create_directories(folder / "Name-dark");
+    const std::vector<std::string> folders{"/none", folder};
+    const bool isPaired =
+        themeFor(true, "Name", folders) == "Name-dark" && themeFor(false, "Name-dark", folders) == "Name" &&
+        themeFor(true, "Name-dark", folders) == "Name-dark" && themeFor(false, "Name", folders) == "Name" &&
+        themeFor(true, "Other", folders) == "Other" && themeFor(false, "Other-dark", folders) == "Other-dark";
+    const int64_t before = kept("One", folder / "new");
+    keep("One", untilTurnedOff.time_since_epoch().count(), folder / "new");
+    keep("Two", 2, folder / "new");
+    const bool isKept = before == 0 && kept("Two", folder / "new") == 2 &&
+                        kept("One", folder / "new") == untilTurnedOff.time_since_epoch().count();
+    fs::remove_all(folder);
+    require(isPaired, "The theme of the older programs is not the other one");
+    require(isKept, "What is asked for is not kept");
+
+    const auto plain = colorTable(256, 0);
+    const auto warm = colorTable(1024, 1);
+    require(
+        plain.size() == 768 && plain[0] == 0 && plain[128] == 128 * 257 && plain[255] == 65535 &&
+            plain[767] == 65535,
+        "The colors change without warmth"
+    );
+    require(
+        warm.size() == 3072 && warm[1023] == 65535 && warm[2047] < 60000 && warm[3071] < warm[2047] &&
+            warm[1024] == 0,
+        "The white is not warm"
+    );
 }
 
 void edges() {
@@ -2008,6 +2179,8 @@ void messages() {
 } // namespace
 
 int main() {
+    // Not the settings of who runs this.
+    setenv("GSETTINGS_BACKEND", "memory", true);
     try {
         rest();
         volume();
@@ -2028,6 +2201,8 @@ int main() {
         notifications();
         center();
         quiet();
+        iconThemes();
+        appearance();
         edges();
         messages();
         pictures();

@@ -14,4 +14,7 @@ namespace dewmorph {
 // it is a pipe or a device, which may never end.
 std::shared_ptr<const morphglass::Image> loadImage(const std::filesystem::path &path);
 
+// An icon of a single gray takes the color of what is beside it, since it may be black. The others stay.
+std::shared_ptr<const morphglass::Image> tinted(const std::shared_ptr<const morphglass::Image> &icon);
+
 } // namespace dewmorph

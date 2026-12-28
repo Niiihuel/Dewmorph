@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The interfaces of wlr-gamma-control-unstable-v1, a protocol of wlroots by Giulio Camuffo and Simon Ser, with
+     descriptions of our own: https://gitlab.freedesktop.org/wlroots/wlr-protocols -->
+<protocol name="wlr_gamma_control_unstable_v1">
+  <interface name="zwlr_gamma_control_manager_v1" version="1">
+    <description summary="gives the control of the colors of each output"/>
+    <request name="get_gamma_control">
+      <description summary="take the control of an output, which only one client has"/>
+      <arg name="id" type="new_id" interface="zwlr_gamma_control_v1"/>
+      <arg name="output" type="object" interface="wl_output"/>
+    </request>
+    <request name="destroy" type="destructor">
+      <description summary="the controls that were taken stay"/>
+    </request>
+  </interface>
+  <interface name="zwlr_gamma_control_v1" version="1">
+    <description summary="the colors of an output"/>
+    <event name="gamma_size">
+      <description summary="how many values each of the three ramps has, sent once"/>
+      <arg name="size" type="uint"/>
+    </event>
+    <enum name="error">
+      <entry name="invalid_gamma" value="1" summary="the file is not of that size"/>
+    </enum>
+    <request name="set_gamma">
+      <description summary="the ramps of red, green and blue, of 16 bits each value, one after the other"/>
+      <arg name="fd" type="fd"/>
+    </request>
+    <event name="failed">
+      <description summary="the control is of no use any more: another client has it, or the output is gone or has none"/>
+    </event>
+    <request name="destroy" type="destructor">
+      <description summary="put back the colors that there were"/>
+    </request>
+  </interface>
+</protocol>
