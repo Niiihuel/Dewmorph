@@ -4,8 +4,19 @@
 //
 
 #include "Bar/BarController.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
+#include "Morphglass/Events/Timer/Timer.h"
+#include <cstdio>
 
 namespace dewmorph {
+namespace {
+
+constexpr double tallestScreen = 10000;
+// For the menu that asked for it to be gone from the screen too.
+constexpr double screenshotDelay = 0.1;
+
+} // namespace
 
 void BarController::viewDidLoad() {
     ViewController::viewDidLoad();
@@ -22,9 +33,15 @@ void BarController::viewDidLoad() {
         return picture;
     };
     room.grow = [this](bool isTall) {
-        room_.grow(isTall);
+        hasMenu_ = isTall;
+        updateHeight();
         if (!isTall) {
             banners_->setHeld(false);
+            if (std::exchange(wantsScreenshot_, false)) {
+                screenshotTimer_ =
+                    morphglass::Timer::create(screenshotDelay, false, [this](auto &) { takeScreenshot(); });
+                view()->window()->eventDispatcher()->addTimer(screenshotTimer_);
+            }
         }
     };
     room.showsNotifications = [this] { return banners_->takenRect().size.width > 0; };
@@ -32,6 +49,10 @@ void BarController::viewDidLoad() {
     statusActions_.setDoNotDisturb = [this, keep = statusActions_.setDoNotDisturb](Quiet quiet) {
         setDoNotDisturb(quiet);
         keep(quiet);
+    };
+    statusActions_.takeScreenshot = [this] {
+        wantsScreenshot_ = true;
+        status_->open({});
     };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
@@ -50,6 +71,61 @@ void BarController::viewDidLayoutSubviews() {
     if (const auto &center = status_->notificationCenter()) {
         center->setFrame(view()->bounds());
     }
+    // It waits for the panel to reach its corner.
+    if (thumbnail_ && !isThumbnailLeaving_ && view()->bounds().size.height > panelHeight) {
+        thumbnail_->enter(view()->bounds().size);
+        tellMoved();
+    }
+}
+
+void BarController::updateHeight() {
+    room_.grow(hasMenu_ || thumbnail_);
+}
+
+// shortcut: a menu that opens while the thumbnail is there has it behind its glass, in that corner; clear it
+// from the picture as the notifications are if one ever reaches there.
+void BarController::takeScreenshot() {
+    removeThumbnail(false);
+    const auto picture = room_.picture({0, 0, view()->bounds().size.width, tallestScreen});
+    if (!picture) {
+        std::fprintf(stderr, "Dewmorph: the compositor gives no picture of the screen\n");
+        return;
+    }
+    statusActions_.saveScreenshot(picture, [this](const auto &file, const auto &thumbnail) {
+        if (!thumbnail) {
+            removeThumbnail(true);
+            return;
+        }
+        removeThumbnail(false);
+        thumbnail_ = ThumbnailView::create(
+            thumbnail,
+            [this, file] { statusActions_.openScreenshot(file); },
+            [this] { removeThumbnail(true); }
+        );
+        view()->addSubview(thumbnail_);
+        updateHeight();
+        view()->setNeedsLayout();
+    });
+}
+
+void BarController::removeThumbnail(bool isSlow) {
+    if (!thumbnail_) {
+        return;
+    }
+    if (isSlow) {
+        isThumbnailLeaving_ = true;
+        thumbnail_->leave([this, leaving = std::weak_ptr(thumbnail_)] {
+            if (thumbnail_ == leaving.lock()) {
+                removeThumbnail(false);
+            }
+        });
+        return;
+    }
+    isThumbnailLeaving_ = false;
+    thumbnail_->removeFromSuperview();
+    thumbnail_.reset();
+    updateHeight();
+    tellMoved();
 }
 
 void BarController::setDoNotDisturb(const Quiet &quiet) {
@@ -71,7 +147,7 @@ void BarController::layoutIsland() {
 }
 
 void BarController::tellMoved() const {
-    moved_({islandFrame_, banners_->takenRect()});
+    moved_({islandFrame_, banners_->takenRect(), thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{}});
 }
 
 } // namespace dewmorph

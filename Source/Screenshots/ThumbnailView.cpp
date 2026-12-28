@@ -1,0 +1,128 @@
+//
+//  Created by niihuel on 2026/12/28.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "Screenshots/ThumbnailView.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
+#include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
+#include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
+#include "Notifications/NotificationCard.h"
+#include <algorithm>
+#include <cmath>
+
+namespace dewmorph {
+namespace {
+using namespace morphglass;
+
+// As the thumbnail of a Mac.
+constexpr double shortestSide = 40;
+constexpr double margin = 16;
+constexpr double cornerRadius = 12;
+constexpr double border = 3;
+constexpr double duration = 5;
+
+} // namespace
+
+std::shared_ptr<ThumbnailView> ThumbnailView::create(
+    const std::shared_ptr<const Image> &picture, std::function<void()> open, std::function<void()> end
+) {
+    std::shared_ptr<ThumbnailView> view(new ThumbnailView());
+    view->end_ = std::move(end);
+    const auto whole = picture->pixelSize();
+    const double scale = longestSide / std::max(whole.width, whole.height);
+    const lightmorph::Size size{
+        std::max(std::round(whole.width * scale), shortestSide),
+        std::max(std::round(whole.height * scale), shortestSide)
+    };
+    view->setBounds({0, 0, size.width + 2 * border, size.height + 2 * border});
+    view->setBackgroundColor(Color::white());
+    const auto &layer = view->layer();
+    layer->setCornerRadius(cornerRadius);
+    layer->setCornerCurve(lightmorph::CornerCurve::Continuous);
+    layer->setShadowPathIsBounds(true);
+    layer->setShadowColor(lightmorph::Color{0, 0, 0, 1});
+    layer->setShadowRadius(12);
+    layer->setShadowOffset({0, 4});
+    layer->setShadowOpacity(0.35F);
+    const auto image = std::make_shared<ImageView>(picture);
+    image->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
+    image->setFrame({border, border, size.width, size.height});
+    image->setClipsToBounds(true);
+    image->layer()->setCornerRadius(cornerRadius - border);
+    image->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+    view->addSubview(image);
+    const auto button = std::make_shared<Button>();
+    button->setFrame(view->bounds());
+    button->setAccessibilityLabel("Open Screenshot");
+    button->addAction(
+        [self = view.get(), open = std::move(open)](const auto &) {
+            open();
+            // It may take this away.
+            const auto end = self->end_;
+            end();
+        },
+        ControlEvent::TouchUpInside
+    );
+    view->addSubview(button);
+    const auto hover = std::make_shared<HoverGestureRecognizer>();
+    hover->addTarget(view, &ThumbnailView::hover);
+    view->addGestureRecognizer(hover);
+    return view;
+}
+
+void ThumbnailView::enter(lightmorph::Size room) {
+    const auto size = bounds().size;
+    const lightmorph::Rect corner{
+        room.width - margin - size.width, room.height - margin - size.height, size.width, size.height
+    };
+    const bool isNew = std::exchange(corner_, corner).size.width == 0;
+    if (!isNew) {
+        setFrame(corner);
+        return;
+    }
+    View::performWithoutAnimation([&] {
+        auto outside = corner;
+        outside.origin.x = room.width + margin;
+        setFrame(outside);
+    });
+    animateCards(*this, [&] { setFrame(corner); });
+    endLater();
+}
+
+void ThumbnailView::leave(std::function<void()> completion) {
+    if (timer_) {
+        timer_->invalidate();
+        timer_.reset();
+    }
+    setUserInteractionEnabled(false);
+    auto outside = std::exchange(corner_, {});
+    outside.origin.x += outside.size.width + 2 * margin;
+    animateCards(*this, [&] { setFrame(outside); }, std::move(completion));
+}
+
+void ThumbnailView::endLater() {
+    timer_ = Timer::create(duration, false, [weak = weak_from_this()](Timer &) {
+        if (const auto self = std::static_pointer_cast<ThumbnailView>(weak.lock())) {
+            const auto end = self->end_;
+            end();
+        }
+    });
+    window()->eventDispatcher()->addTimer(timer_);
+}
+
+void ThumbnailView::hover(HoverGestureRecognizer &gesture) {
+    if (timer_) {
+        timer_->invalidate();
+        timer_.reset();
+    }
+    const bool isOver = gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
+    if (!isOver && window() && isUserInteractionEnabled()) {
+        endLater();
+    }
+}
+
+} // namespace dewmorph

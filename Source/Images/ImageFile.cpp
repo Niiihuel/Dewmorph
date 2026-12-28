@@ -6,6 +6,8 @@
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <librsvg/rsvg.h>
 
 namespace dewmorph {
@@ -76,6 +78,43 @@ std::shared_ptr<const Image> tinted(const std::shared_ptr<const Image> &icon) {
     return lightest - darkest < grayRange
                ? icon->withRenderingMode(morphglass::ImageRenderingMode::AlwaysTemplate)
                : icon;
+}
+
+std::shared_ptr<const Image> shrunk(const std::shared_ptr<const Image> &picture, double longestSide) {
+    const auto size = picture->size();
+    const double ratio = longestSide / std::max(size.width, size.height);
+    const auto whole = picture->pixelSize();
+    const auto wide = static_cast<size_t>(whole.width);
+    const auto high = static_cast<size_t>(whole.height);
+    std::vector<uint8_t> bytes;
+    if (ratio >= 1 || !picture->source()->rasterize(wide, high, whole, bytes)) {
+        return picture;
+    }
+    const size_t width = std::max(std::lround(whole.width * ratio), 1L);
+    const size_t height = std::max(std::lround(whole.height * ratio), 1L);
+    std::vector<uint32_t> values(width * height);
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            const size_t top = y * high / height;
+            const size_t bottom = (y + 1) * high / height;
+            const size_t left = x * wide / width;
+            const size_t right = (x + 1) * wide / width;
+            std::array<uint32_t, 4> sum{};
+            for (size_t row = top; row < bottom; ++row) {
+                for (size_t at = 4 * (row * wide + left); at < 4 * (row * wide + right); ++at) {
+                    sum[at % 4] += bytes[at];
+                }
+            }
+            const auto count = static_cast<uint32_t>((bottom - top) * (right - left));
+            for (size_t channel = 0; channel < 4; ++channel) {
+                values[y * width + x] |= (sum[channel] / count) << (8 * channel);
+            }
+        }
+    }
+    return Image::fromSource(
+        std::make_shared<Pixels>(width, height, std::move(values), picture->source()->isOpaque()),
+        picture->scale()
+    );
 }
 
 } // namespace dewmorph

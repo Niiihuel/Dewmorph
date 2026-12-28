@@ -8,14 +8,17 @@
 #include "Audio/AudioService.h"
 #include "Battery/BatteryService.h"
 #include "Bluetooth/BluetoothService.h"
+#include "ControlCenter/ControlGrid.h"
 #include "Media/ItemPlayer.h"
 #include "Menus/MenuController.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
+#include "Screenshots/ScreenshotService.h"
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
 #include <chrono>
+#include <filesystem>
 #include <optional>
 
 namespace dewmorph {
@@ -24,6 +27,15 @@ namespace dewmorph {
 using Quiet = std::optional<std::chrono::local_seconds>;
 
 inline constexpr std::chrono::local_seconds untilTurnedOff = std::chrono::local_seconds::max();
+
+// A program that uses a microphone or a camera of the computer now.
+struct Capture {
+    std::string program;
+    bool hasMicrophone = false;
+    bool hasCamera = false;
+
+    bool operator==(const Capture &) const = default;
+};
 
 // What the menus ask for. They show it once the services tell that it is so.
 struct StatusActions {
@@ -47,6 +59,14 @@ struct StatusActions {
     std::function<void(bool on)> setNightShift;
     // The header does this one itself. What is here is told of it, to keep it.
     std::function<void(Quiet until)> setDoNotDisturb{};
+    // Of the whole screen, once the menus are gone. The header does this one too, with the others.
+    std::function<void()> takeScreenshot{};
+    // Calls `saved` with where it is and a small one, if it can be kept.
+    std::function<void(std::shared_ptr<const morphglass::Image> picture, ScreenshotService::Handler saved)>
+        saveScreenshot{};
+    std::function<void(const std::filesystem::path &file)> openScreenshot{};
+    // Where the user has put the controls, to keep it. The header does this one itself too.
+    std::function<void(const ControlPlaces &places)> placeControls{};
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
@@ -108,6 +128,9 @@ std::vector<MenuSection> soundMenu(
     const StatusActions &actions,
     std::shared_ptr<morphglass::View> volume
 );
+
+// "Discord is using the microphone".
+std::string captureText(const Capture &capture);
 
 // "Until 19:00", or "On" when it has no end.
 std::string quietText(std::chrono::local_seconds until, std::chrono::local_seconds now);

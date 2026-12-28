@@ -22,6 +22,7 @@ namespace dewmorph {
 
 class BatteryIcon;
 class BellIcon;
+class ControlsIcon;
 class SliderRow;
 class WiFiIcon;
 
@@ -90,6 +91,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void setDark(std::optional<bool> isDark);
 
     void setNightShift(std::optional<bool> isOn);
+
+    // Those that have a camera of the computer open. The sound tells of the others.
+    void setCameraPrograms(std::vector<std::string> programs);
+
+    // Where the user has the controls. Those that are not there are where the panel puts them.
+    void setControlPlaces(ControlPlaces places);
 
     // The icons that the programs add, the newest at the left. Those that would go under the island are not
     // there.
@@ -187,6 +194,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     std::vector<MenuSection> deviceSections(const std::string &path);
 
+    // After a change of who uses a camera or a microphone.
+    void updateCaptures();
+
     std::shared_ptr<ControlCenterController> makeControls();
 
     void showCenter(const std::shared_ptr<morphglass::View> &root, bool isInPlace);
@@ -208,6 +218,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     Quiet quiet_;
     std::optional<bool> isDark_;
     std::optional<bool> isNightShift_;
+    std::vector<std::string> cameraPrograms_;
+    std::vector<Capture> captures_;
+    ControlPlaces controlPlaces_;
     std::vector<TrayItem> tray_;
     // From left to right.
     std::vector<Item> icons_;
@@ -215,6 +228,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
     std::shared_ptr<morphglass::View> bluetoothIcon_;
+    std::shared_ptr<ControlsIcon> controlsIcon_;
     std::shared_ptr<BellIcon> bell_;
     std::optional<Menu> wanted_;
     std::optional<Menu> shown_;

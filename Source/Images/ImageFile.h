@@ -17,4 +17,9 @@ std::shared_ptr<const morphglass::Image> loadImage(const std::filesystem::path &
 // An icon of a single gray takes the color of what is beside it, since it may be black. The others stay.
 std::shared_ptr<const morphglass::Image> tinted(const std::shared_ptr<const morphglass::Image> &icon);
 
+// As large as this at its longest side, in points, each pixel the average of those it stands for: a picture
+// of the whole screen would lose most of them. One that is smaller stays as it is.
+std::shared_ptr<const morphglass::Image>
+shrunk(const std::shared_ptr<const morphglass::Image> &picture, double longestSide);
+
 } // namespace dewmorph

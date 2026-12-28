@@ -8,6 +8,7 @@
 #include "Island/IslandView.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Notifications/BannersView.h"
+#include "Screenshots/ThumbnailView.h"
 #include "Status/StatusBar.h"
 
 namespace dewmorph {
@@ -22,8 +23,8 @@ class BarController final : public morphglass::ViewController {
     // Of its view, where the island has room to open over the windows.
     static constexpr int panelHeight = 320;
 
-    // `moved` gets the frames where the island and the notifications are going to be, for the panel to take
-    // the pointer there.
+    // `moved` gets the frames where the island, the notifications and the thumbnail of a screenshot are going
+    // to be, for the panel to take the pointer there.
     BarController(
         IslandView::VolumeHandler setVolume,
         MediaActions media,
@@ -53,10 +54,23 @@ class BarController final : public morphglass::ViewController {
         return banners_;
     }
 
+    // Of the last screenshot, or null while there is none on the screen.
+    const std::shared_ptr<ThumbnailView> &thumbnail() const {
+        return thumbnail_;
+    }
+
     private:
     void layoutIsland();
 
     void tellMoved() const;
+
+    // As the menus and the thumbnail of a screenshot need it.
+    void updateHeight();
+
+    void takeScreenshot();
+
+    // `isSlow` when it leaves as it came.
+    void removeThumbnail(bool isSlow);
 
     IslandView::VolumeHandler setVolume_;
     MediaActions media_;
@@ -66,6 +80,12 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<IslandView> island_;
     std::shared_ptr<StatusBar> status_;
     std::shared_ptr<BannersView> banners_;
+    bool hasMenu_ = false;
+    // Once there is no menu.
+    bool wantsScreenshot_ = false;
+    std::shared_ptr<morphglass::Timer> screenshotTimer_;
+    std::shared_ptr<ThumbnailView> thumbnail_;
+    bool isThumbnailLeaving_ = false;
     lightmorph::Rect islandFrame_{};
 };
 

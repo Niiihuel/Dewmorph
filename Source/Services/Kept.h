@@ -7,6 +7,9 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace dewmorph {
 
@@ -16,5 +19,11 @@ std::filesystem::path keptFolder();
 int64_t kept(const char *name, const std::filesystem::path &folder = keptFolder());
 
 void keep(const char *name, int64_t value, const std::filesystem::path &folder = keptFolder());
+
+// All of them at once.
+void keep(
+    const std::vector<std::pair<std::string, int64_t>> &values,
+    const std::filesystem::path &folder = keptFolder()
+);
 
 } // namespace dewmorph

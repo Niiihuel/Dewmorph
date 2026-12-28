@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Morphglass/Views/View/View.h"
+#include <optional>
 
 namespace morphglass {
 class ImageView;
@@ -86,6 +87,25 @@ class BellIcon final : public morphglass::View {
 
     double pointSize_ = 0;
     std::shared_ptr<morphglass::ImageView> bell_;
+    std::shared_ptr<morphglass::View> dot_;
+};
+
+// The switches of the Control Center, and at their right a dot while there is something to know there.
+class ControlsIcon final : public morphglass::View {
+    public:
+    static std::shared_ptr<ControlsIcon> create(double pointSize);
+
+    void setDot(std::optional<morphglass::Color> color);
+
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    ControlsIcon() = default;
+
+    std::shared_ptr<morphglass::ImageView> switches_;
     std::shared_ptr<morphglass::View> dot_;
 };
 

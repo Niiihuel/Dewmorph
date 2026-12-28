@@ -532,6 +532,13 @@ const TrayRow *findRow(const std::vector<TrayRow> &rows, int id) {
 
 } // namespace
 
+std::string captureText(const Capture &capture) {
+    return capture.program + " is using " +
+           (!capture.hasCamera       ? "the microphone"
+            : !capture.hasMicrophone ? "the camera"
+                                     : "the camera and the microphone");
+}
+
 std::string quietText(std::chrono::local_seconds until, std::chrono::local_seconds now) {
     if (until == untilTurnedOff) {
         return "On";

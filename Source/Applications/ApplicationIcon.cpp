@@ -264,10 +264,10 @@ std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::
     return nullptr;
 }
 
-std::string applicationName(const std::string &identifier) {
+std::optional<std::string> installedName(const std::string &identifier) {
     // Some entries leave their keys empty, and would be taken for it.
     if (identifier.empty()) {
-        return "";
+        return {};
     }
     const std::vector<std::string> names{lowercase(identifier)};
     std::error_code error;
@@ -289,7 +289,11 @@ std::string applicationName(const std::string &identifier) {
             }
         }
     }
-    return identifier.substr(identifier.rfind('.') + 1);
+    return {};
+}
+
+std::string applicationName(const std::string &identifier) {
+    return installedName(identifier).value_or(identifier.substr(identifier.rfind('.') + 1));
 }
 
 } // namespace dewmorph

@@ -30,8 +30,14 @@ int64_t kept(const char *name, const std::filesystem::path &folder) {
 }
 
 void keep(const char *name, int64_t value, const std::filesystem::path &folder) {
+    keep({{name, value}}, folder);
+}
+
+void keep(const std::vector<std::pair<std::string, int64_t>> &values, const std::filesystem::path &folder) {
     g_autoptr(GKeyFile) file = readKept(folder);
-    g_key_file_set_int64(file, group, name, value);
+    for (const auto &[name, value] : values) {
+        g_key_file_set_int64(file, group, name.c_str(), value);
+    }
     std::error_code ignored;
     std::filesystem::create_directories(folder, ignored);
     g_autoptr(GError) error = nullptr;

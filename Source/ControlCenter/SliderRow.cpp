@@ -15,6 +15,8 @@ using namespace morphglass;
 constexpr double height = 24;
 constexpr double trackHeight = 4;
 constexpr double symbolSize = 13;
+constexpr double narrowest = 170;
+constexpr double narrowEnd = 18;
 
 } // namespace
 
@@ -77,7 +79,10 @@ void SliderRow::layoutSubviews() {
     const auto size = bounds().size;
     lowSymbol_->setCenter({low_.middle, size.height / 2});
     highSymbol_->setCenter({size.width - high_.middle, size.height / 2});
-    slider_->setFrame({low_.track, 0, size.width - low_.track - high_.track, size.height});
+    const bool isNarrow = size.width < narrowest;
+    highSymbol_->setHidden(isNarrow);
+    const double end = isNarrow ? narrowEnd : high_.track;
+    slider_->setFrame({low_.track, 0, size.width - low_.track - end, size.height});
 }
 
 } // namespace dewmorph

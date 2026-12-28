@@ -7,10 +7,12 @@
 // and PipeWireService. Copyright (c) 2026 Noctalia Authors, MIT: see Licenses/Noctalia.txt.
 
 #include "Audio/AudioService.h"
+#include "Applications/ApplicationIcon.h"
 #include "Services/ServiceLoop.h"
 #include <algorithm>
 #include <cstdio>
 #include <map>
+#include <set>
 #include <utility>
 #include <wp/wp.h>
 #include <pipewire/core.h>
@@ -116,6 +118,35 @@ class AudioService::Connection {
         wp_object_manager_request_object_features(nodes_, WP_TYPE_NODE, WP_PIPEWIRE_OBJECT_FEATURES_MINIMAL);
         g_signal_connect_swapped(nodes_, "objects-changed", G_CALLBACK(changed), this);
         wp_core_install_object_manager(core_, nodes_);
+        captures_ = wp_object_manager_new();
+        for (const char *mediaClass :
+             {"Audio/Source*", "Audio/Duplex", "Video/Source*", "Stream/Input/Audio", "Stream/Input/Video"}) {
+            wp_object_manager_add_interest(
+                captures_,
+                WP_TYPE_NODE,
+                WP_CONSTRAINT_TYPE_PW_GLOBAL_PROPERTY,
+                "media.class",
+                "#s",
+                mediaClass,
+                nullptr
+            );
+        }
+        wp_object_manager_add_interest(captures_, WP_TYPE_LINK, nullptr);
+        for (const GType type : {WP_TYPE_NODE, WP_TYPE_LINK}) {
+            wp_object_manager_request_object_features(captures_, type, WP_PIPEWIRE_OBJECT_FEATURES_MINIMAL);
+        }
+        g_signal_connect_swapped(captures_, "objects-changed", G_CALLBACK(changed), this);
+        g_signal_connect(
+            captures_,
+            "object-added",
+            G_CALLBACK(+[](WpObjectManager *, GObject *object, Connection *self) {
+                if (WP_IS_LINK(object)) {
+                    g_signal_connect_swapped(object, "state-changed", G_CALLBACK(changed), self);
+                }
+            }),
+            this
+        );
+        wp_core_install_object_manager(core_, captures_);
         load("libwireplumber-module-mixer-api", mixerLoaded);
         load("libwireplumber-module-default-nodes-api", defaultsLoaded);
         return true;
@@ -130,9 +161,11 @@ class AudioService::Connection {
                 g_clear_object(plugin);
             }
         }
-        if (nodes_) {
-            g_signal_handlers_disconnect_by_data(nodes_, this);
-            g_clear_object(&nodes_);
+        for (WpObjectManager **manager : {&nodes_, &captures_}) {
+            if (*manager) {
+                g_signal_handlers_disconnect_by_data(*manager, this);
+                g_clear_object(manager);
+            }
         }
         if (core_) {
             g_signal_handlers_disconnect_by_data(core_, this);
@@ -274,7 +307,54 @@ class AudioService::Connection {
                 same->muted = same->muted && stream.muted;
             }
         }
+        readCaptures(state);
         return state;
+    }
+
+    // From the links that something runs through, since a stream does not say what it is of.
+    void readCaptures(AudioState &state) {
+        std::set<std::string> listeners;
+        std::set<std::string> watchers;
+        g_autoptr(WpIterator) iterator =
+            wp_object_manager_new_filtered_iterator(captures_, WP_TYPE_LINK, nullptr);
+        g_auto(GValue) value = G_VALUE_INIT;
+        for (; wp_iterator_next(iterator, &value); g_value_unset(&value)) {
+            auto *link = static_cast<WpLink *>(g_value_get_object(&value));
+            if (wp_link_get_state(link, nullptr) != WP_LINK_STATE_ACTIVE) {
+                continue;
+            }
+            guint32 ids[4]{};
+            wp_link_get_linked_object_ids(link, &ids[0], &ids[1], &ids[2], &ids[3]);
+            const auto node = [this](guint32 id) {
+                return static_cast<WpPipewireObject *>(wp_object_manager_lookup(
+                    captures_, WP_TYPE_NODE, WP_CONSTRAINT_TYPE_G_PROPERTY, "bound-id", "=u", id, nullptr
+                ));
+            };
+            g_autoptr(WpPipewireObject) source = node(ids[0]);
+            g_autoptr(WpPipewireObject) stream = node(ids[2]);
+            if (!source || !stream || !isApplication(stream)) {
+                continue;
+            }
+            const std::string kind = property(stream, "media.class");
+            if (kind == "Stream/Input/Audio") {
+                listeners.insert(programName(stream));
+            } else if (kind == "Stream/Input/Video" && property(source, "media.role") == "Camera") {
+                // The others are of screens.
+                watchers.insert(programName(stream));
+            }
+        }
+        state.listeners.assign(listeners.begin(), listeners.end());
+        state.watchers.assign(watchers.begin(), watchers.end());
+    }
+
+    // As the menus have it: many programs give the name of what they are made with.
+    std::string programName(WpPipewireObject *node) {
+        const std::string program = property(node, "application.process.binary");
+        const auto [known, isNew] = programNames_.try_emplace(program);
+        if (isNew) {
+            known->second = installedName(program);
+        }
+        return known->second.value_or(describe(node).name);
     }
 
     bool readVolume(uint32_t node, AudioStream &stream) {
@@ -310,10 +390,12 @@ class AudioService::Connection {
     GCancellable *cancellable_ = nullptr;
     WpCore *core_ = nullptr;
     WpObjectManager *nodes_ = nullptr;
+    WpObjectManager *captures_ = nullptr;
     WpPlugin *mixer_ = nullptr;
     WpPlugin *defaults_ = nullptr;
     bool publishes_ = false;
     std::map<uint32_t, std::string> outputNames_;
+    std::map<std::string, std::optional<std::string>> programNames_;
     AudioState published_;
 };
 

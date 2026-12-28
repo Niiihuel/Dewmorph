@@ -15,6 +15,8 @@
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
+#include "Privacy/CameraService.h"
+#include "Screenshots/ScreenshotService.h"
 #include "Services/Kept.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
@@ -42,6 +44,8 @@ int main() {
     std::unique_ptr<dewmorph::MediaService> media;
     std::unique_ptr<dewmorph::CompositorService> compositor;
     std::unique_ptr<dewmorph::NightLight> nightLight;
+    std::unique_ptr<dewmorph::CameraService> cameras;
+    dewmorph::ScreenshotService screenshots;
     dewmorph::SessionService session;
     std::shared_ptr<BarController> bar;
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
@@ -109,9 +113,22 @@ int main() {
                  .choose = [&tray](uint32_t item, int row) { tray.choose(item, row); }},
             .setDark = [&appearance](bool isDark) { appearance.setDark(isDark); },
             .setNightShift = [&nightLight](bool on) { nightLight->setOn(on); },
-            .setDoNotDisturb = [](
-                                   const dewmorph::Quiet &quiet
-                               ) { dewmorph::keep(quietName, quiet ? quiet->time_since_epoch().count() : 0); }
+            .setDoNotDisturb =
+                [](const dewmorph::Quiet &quiet) {
+                    dewmorph::keep(quietName, quiet ? quiet->time_since_epoch().count() : 0);
+                },
+            .saveScreenshot = [&screenshots](
+                                  auto picture, auto saved
+                              ) { screenshots.save(std::move(picture), std::move(saved)); },
+            .openScreenshot = [&screenshots](const auto &file) { screenshots.open(file); },
+            .placeControls =
+                [](const dewmorph::ControlPlaces &places) {
+                    std::vector<std::pair<std::string, int64_t>> numbers;
+                    for (const auto &[control, place] : places) {
+                        numbers.emplace_back(dewmorph::keptName(control), dewmorph::numberOf(place));
+                    }
+                    dewmorph::keep(numbers);
+                }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -167,10 +184,20 @@ int main() {
         },
         dewmorph::kept(nightShiftName)
     );
+    cameras = std::make_unique<dewmorph::CameraService>([&bar](const auto &programs) {
+        bar->status()->setCameraPrograms(programs);
+    });
     const std::chrono::local_seconds quiet{std::chrono::seconds(dewmorph::kept(quietName))};
     if (quiet > morphglass::currentCalendarDate()) {
         bar->setDoNotDisturb(quiet);
     }
+    dewmorph::ControlPlaces places;
+    for (const dewmorph::Control control : dewmorph::allControls) {
+        if (const auto place = dewmorph::controlPlace(dewmorph::kept(dewmorph::keptName(control)))) {
+            places[control] = *place;
+        }
+    }
+    bar->status()->setControlPlaces(places);
     auto system = std::make_unique<dewmorph::SystemBus>(
         std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session, &brightness}
     );
@@ -181,6 +208,7 @@ int main() {
     // Before the bar they tell.
     sessionBus.reset();
     system.reset();
+    cameras.reset();
     nightLight.reset();
     compositor.reset();
     media.reset();

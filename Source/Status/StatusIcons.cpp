@@ -21,8 +21,9 @@ constexpr double wholeReach = 1;
 
 constexpr double dim = 0.3;
 
-// Of what there is to see, at the corner of the bell.
+// Of what there is to see, at the corner of the bell or beside the switches.
 constexpr double dotSide = 6;
+constexpr double dotGap = 5;
 
 const lightmorph::Rect body{0, 0, 22, 12};
 constexpr double bodyRadius = 3.8;
@@ -154,6 +155,40 @@ void BellIcon::layoutSubviews() {
     View::layoutSubviews();
     bell_->setFrame(bounds());
     dot_->setFrame({bounds().size.width - dotSide + 1, -1, dotSide, dotSide});
+}
+
+std::shared_ptr<ControlsIcon> ControlsIcon::create(double pointSize) {
+    std::shared_ptr<ControlsIcon> icon(new ControlsIcon());
+    icon->switches_ = std::make_shared<ImageView>(Image::systemNamed(
+        "switch.2", ImageSymbolConfiguration::withPointSize(pointSize, ImageSymbolWeight::Semibold)
+    ));
+    icon->dot_ = std::make_shared<View>();
+    icon->dot_->layer()->setCornerRadius(dotSide / 2);
+    icon->addSubview(icon->switches_);
+    icon->addSubview(icon->dot_);
+    icon->setDot({});
+    return icon;
+}
+
+void ControlsIcon::setDot(std::optional<Color> color) {
+    dot_->setHidden(!color);
+    if (color) {
+        dot_->setBackgroundColor(*color);
+    }
+}
+
+lightmorph::Size ControlsIcon::sizeThatFits(lightmorph::Size size) const {
+    auto fitting = switches_->sizeThatFits(size);
+    fitting.width = std::ceil(fitting.width) + (dot_->isHidden() ? 0 : dotGap + dotSide);
+    return fitting;
+}
+
+void ControlsIcon::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    const auto fitting = switches_->sizeThatFits(size);
+    switches_->setFrame({0, 0, std::ceil(fitting.width), size.height});
+    dot_->setFrame({size.width - dotSide, (size.height - dotSide) / 2, dotSide, dotSide});
 }
 
 std::shared_ptr<BatteryIcon> BatteryIcon::create() {

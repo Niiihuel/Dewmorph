@@ -47,11 +47,16 @@ struct AudioState {
     std::optional<AudioStream> output;
     std::vector<AudioStream> applications;
     std::vector<AudioOutput> outputs{};
+    // The names of the programs that hear a microphone, and of those that see a camera through PipeWire. What
+    // only hears an output, as a visualizer, is not one.
+    std::vector<std::string> listeners{};
+    std::vector<std::string> watchers{};
 
     bool operator==(const AudioState &) const = default;
 };
 
-// The volume of the default output and of each application, through WirePlumber's mixer as `wpctl` does it.
+// The volume of the default output and of each application, through WirePlumber's mixer as `wpctl` does it,
+// and who uses what comes in.
 // It works on a thread of its own, and comes back when PipeWire does.
 class AudioService final {
     public:

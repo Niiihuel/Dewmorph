@@ -17,6 +17,7 @@
 #include "Status/StatusIcons.h"
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <ranges>
 
 namespace dewmorph {
@@ -122,13 +123,8 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->addItem(Menu::Bluetooth, "Bluetooth", bar->bluetoothIcon_);
     bar->addItem(Menu::Battery, "Battery", bar->batteryIcon_);
     bar->addItem(Menu::WiFi, "Wi-Fi", bar->wifiIcon_);
-    bar->addItem(
-        Menu::ControlCenter,
-        "Control Center",
-        std::make_shared<ImageView>(Image::systemNamed(
-            "switch.2", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
-        ))
-    );
+    bar->controlsIcon_ = ControlsIcon::create(symbolSize);
+    bar->addItem(Menu::ControlCenter, "Control Center", bar->controlsIcon_);
     bar->bell_ = BellIcon::create(bellSize);
     bar->addItem(Menu::Notifications, "Notifications", bar->bell_);
     bar->addItem(Menu::Clock, "Clock", clock);
@@ -258,6 +254,46 @@ void StatusBar::setAudio(const AudioState &audio) {
         volume_->setValue(heardVolume(audio_.output));
         update();
     }
+    updateCaptures();
+}
+
+void StatusBar::setCameraPrograms(std::vector<std::string> programs) {
+    cameraPrograms_ = std::move(programs);
+    updateCaptures();
+}
+
+void StatusBar::updateCaptures() {
+    std::map<std::string, Capture> programs;
+    for (const auto &name : audio_.listeners) {
+        programs[name].hasMicrophone = true;
+    }
+    for (const auto &names : {cameraPrograms_, audio_.watchers}) {
+        for (const auto &name : names) {
+            programs[name].hasCamera = true;
+        }
+    }
+    std::vector<Capture> captures;
+    std::string told;
+    for (auto &[name, capture] : programs) {
+        capture.program = name;
+        captures.push_back(capture);
+        told += (told.empty() ? "" : ", ") + captureText(capture);
+    }
+    if (captures == captures_) {
+        return;
+    }
+    captures_ = std::move(captures);
+    // As on a Mac, that of the camera stands for both.
+    controlsIcon_->setDot(
+        captures_.empty()                                     ? std::nullopt
+        : std::ranges::any_of(captures_, &Capture::hasCamera) ? std::optional(Color::systemGreen())
+                                                              : std::optional(Color::systemOrange())
+    );
+    item(Menu::ControlCenter).button->setAccessibilityValue(told);
+    setNeedsLayout();
+    if (controls_) {
+        controls_->setCaptures(captures_);
+    }
 }
 
 void StatusBar::setMedia(const std::vector<MediaItem> &items) {
@@ -303,6 +339,13 @@ void StatusBar::setNightShift(std::optional<bool> isOn) {
     isNightShift_ = isOn;
     if (controls_) {
         controls_->setNightShift(isNightShift_);
+    }
+}
+
+void StatusBar::setControlPlaces(ControlPlaces places) {
+    controlPlaces_ = std::move(places);
+    if (controls_) {
+        controls_->setPlaces(controlPlaces_);
     }
 }
 
@@ -650,8 +693,13 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
         [this] { openDetails(Menu::Bluetooth); },
         [this] { openDetails(Menu::Sound); },
         [this] { openDetails(Menu::Focus); },
-        desktop_ != nullptr
+        desktop_ != nullptr,
+        [this](const ControlPlaces &places) {
+            controlPlaces_ = places;
+            actions_.placeControls(places);
+        }
     );
+    controls->setPlaces(controlPlaces_);
     controls->setNetwork(network_);
     controls->setBluetooth(bluetooth_);
     controls->setBrightness(brightness_);
@@ -660,6 +708,7 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
     controls->setDoNotDisturb(quiet_);
     controls->setDark(isDark_);
     controls->setNightShift(isNightShift_);
+    controls->setCaptures(captures_);
     return controls;
 }
 

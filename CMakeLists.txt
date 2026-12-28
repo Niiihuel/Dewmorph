@@ -49,6 +49,7 @@ add_library(DewmorphShell STATIC
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
     Source/ControlCenter/ControlCenterController.cpp
+    Source/ControlCenter/ControlGrid.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
     Source/Display/NightLight.cpp
@@ -66,6 +67,9 @@ add_library(DewmorphShell STATIC
     Source/Notifications/NotificationCard.cpp
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationService.cpp
+    Source/Privacy/CameraService.cpp
+    Source/Screenshots/ScreenshotService.cpp
+    Source/Screenshots/ThumbnailView.cpp
     Source/Services/DBus.cpp
     Source/Services/Kept.cpp
     Source/Services/ServiceLoop.cpp
