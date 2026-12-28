@@ -8,33 +8,248 @@
 #include "Scene/ImageContent.h"
 #include "Screenshots/ThumbnailView.h"
 #include <SDL3/SDL.h>
+#include "Images/Pixels.h"
+#include "Services/DBus.h"
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <format>
-#include <gio/gio.h>
+#include <vector>
 
 namespace dewmorph {
+namespace {
+using morphglass::Image;
+
+constexpr const char *shutter = "/usr/share/sounds/freedesktop/stereo/camera-shutter.oga";
+
+constexpr const char *portalName = "org.freedesktop.portal.Desktop";
+constexpr const char *portalPath = "/org/freedesktop/portal/desktop";
+
+// Of the shadow of a window in the pictures of a Mac, in points: how far it reaches at each side and below
+// its middle, how soft it is, and how dark.
+constexpr double shadowReach = 56;
+constexpr double shadowDrop = 18;
+constexpr double shadowSoftness = 18;
+constexpr double shadowAlpha = 0.5;
+
+// Of a rectangle with round corners that fills this one: how much of the pixel is in it.
+double coverage(size_t x, size_t y, size_t width, size_t height, double radius) {
+    const auto beyond = [radius](size_t at, size_t length) {
+        const double middle = static_cast<double>(at) + 0.5;
+        return std::max({radius - middle, middle - (static_cast<double>(length) - radius), 0.0});
+    };
+    const double distance = std::hypot(beyond(x, width), beyond(y, height));
+    return std::clamp(radius - distance + 0.5, 0.0, 1.0);
+}
+
+// The average of the `radius` values at each side, along rows or, with the width for a step, columns.
+void average(
+    std::vector<float> &values, size_t lines, size_t length, size_t step, size_t nextLine, size_t radius
+) {
+    std::vector<float> line(length);
+    for (size_t index = 0; index < lines; ++index) {
+        float *first = values.data() + index * nextLine;
+        for (size_t at = 0; at < length; ++at) {
+            line[at] = first[at * step];
+        }
+        double sum = 0;
+        for (size_t at = 0; at < std::min(radius, length); ++at) {
+            sum += line[at];
+        }
+        for (size_t at = 0; at < length; ++at) {
+            sum += at + radius < length ? line[at + radius] : 0;
+            sum -= at > radius ? line[at - radius - 1] : 0;
+            first[at * step] = static_cast<float>(sum / static_cast<double>(2 * radius + 1));
+        }
+    }
+}
+
+// Its pixels, each with its alpha apart as files have them, and not in its colors.
+std::vector<uint8_t> pixelsOf(const Image &picture) {
+    const auto size = picture.pixelSize();
+    std::vector<uint8_t> bytes;
+    picture.source()->rasterize(size_t(size.width), size_t(size.height), size, bytes);
+    for (size_t at = 0; !picture.source()->isOpaque() && at + 3 < bytes.size(); at += 4) {
+        const unsigned alpha = bytes[at + 3];
+        for (size_t channel = 0; channel < 3 && alpha > 0; ++channel) {
+            bytes[at + channel] =
+                static_cast<uint8_t>(std::min((bytes[at + channel] * 255U + alpha / 2) / alpha, 255U));
+        }
+    }
+    return bytes;
+}
+
+// The bytes of the PNG. None when there is no memory for it.
+std::vector<uint8_t> encode(const Image &picture) {
+    const auto size = picture.pixelSize();
+    std::vector<uint8_t> pixels = pixelsOf(picture);
+    std::vector<uint8_t> result;
+    if (pixels.empty()) {
+        return result;
+    }
+    SDL_Surface *surface = SDL_CreateSurfaceFrom(
+        static_cast<int>(size.width),
+        static_cast<int>(size.height),
+        picture.source()->isOpaque() ? SDL_PIXELFORMAT_XRGB8888 : SDL_PIXELFORMAT_ARGB8888,
+        pixels.data(),
+        static_cast<int>(size.width) * 4
+    );
+    SDL_IOStream *stream = SDL_IOFromDynamicMem();
+    if (surface && stream && SDL_SavePNG_IO(surface, stream, false)) {
+        const auto *bytes = static_cast<const uint8_t *>(SDL_GetPointerProperty(
+            SDL_GetIOProperties(stream), SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nullptr
+        ));
+        result.assign(bytes, bytes + SDL_GetIOSize(stream));
+    }
+    SDL_CloseIO(stream);
+    SDL_DestroySurface(surface);
+    return result;
+}
+
+// On the main thread. The shell gives it to the programs for as long as nothing else is copied.
+bool copy(std::vector<uint8_t> png) {
+    using Bytes = std::vector<uint8_t>;
+    const char *type = "image/png";
+    return SDL_SetClipboardData(
+        [](void *data, const char *, size_t *size) -> const void * {
+            const auto &bytes = *static_cast<const Bytes *>(data);
+            *size = bytes.size();
+            return bytes.data();
+        },
+        [](void *data) { delete static_cast<Bytes *>(data); },
+        new Bytes(std::move(png)),
+        &type,
+        1
+    );
+}
+
+void playShutter() {
+    char program[] = "pw-play";
+    std::string file = shutter;
+    char *arguments[]{program, file.data(), nullptr};
+    std::error_code error;
+    if (std::filesystem::exists(file, error)) {
+        g_spawn_async(
+            nullptr,
+            arguments,
+            nullptr,
+            static_cast<GSpawnFlags>(
+                G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL
+            ),
+            nullptr,
+            nullptr,
+            nullptr,
+            nullptr
+        );
+    }
+}
+
+} // namespace
 
 ScreenshotService::ScreenshotService() {
-    loop_.start([] { return true; }, [] {});
+    loop_.start([] { return true; }, [this] { g_clear_object(&bus_); });
 }
 
 ScreenshotService::~ScreenshotService() {
     loop_.stop();
 }
 
-void ScreenshotService::save(std::shared_ptr<const morphglass::Image> picture, Handler saved) {
-    // That of the kit has no seconds.
-    const auto time = std::chrono::current_zone()->to_local(
-        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())
-    );
-    loop_.perform([picture = std::move(picture), saved = std::move(saved), time] {
-        const auto file = screenshotFile(screenshotFolder(), time);
+void ScreenshotService::save(Screenshot screenshot, Handler saved) {
+    loop_.perform([screenshot = std::move(screenshot), saved = std::move(saved), time = screenshotTime()] {
+        playShutter();
+        const auto picture =
+            screenshot.cornerRadius
+                ? windowPicture(*screenshot.picture, *screenshot.cornerRadius, screenshot.hasShadow)
+                : screenshot.picture;
+        const auto file =
+            screenshot.goesToClipboard
+                ? std::filesystem::path()
+                : screenshotFile(screenshot.folder.empty() ? screenshotFolder() : screenshot.folder, time);
         performOnMainThread([saved, file, thumbnail = shrunk(picture, ThumbnailView::longestSide)] {
             saved(file, thumbnail);
         });
-        if (!writePicture(*picture, file)) {
-            performOnMainThread([saved, file] { saved(file, nullptr); });
+        if (!screenshot.goesToClipboard) {
+            if (!writePicture(*picture, file)) {
+                performOnMainThread([saved, file] { saved(file, nullptr); });
+            }
+            return;
         }
+        performOnMainThread([saved, png = encode(*picture)] {
+            if (png.empty() || !copy(png)) {
+                std::fprintf(stderr, "Dewmorph: the screenshot is not copied: %s\n", SDL_GetError());
+                saved({}, nullptr);
+            }
+        });
+    });
+}
+
+void ScreenshotService::chooseFolder(std::function<void(const std::filesystem::path &folder)> chosen) {
+    loop_.perform([this, chosen = std::move(chosen)] {
+        using Answer = std::function<void(std::filesystem::path)>;
+        const Answer answer = [chosen](std::filesystem::path folder) {
+            performOnMainThread([chosen, folder = std::move(folder)] { chosen(folder); });
+        };
+        // A dialog that was still open goes with its connection.
+        g_clear_object(&bus_);
+        bus_ = dbus::connect(G_BUS_TYPE_SESSION, nullptr);
+        if (!bus_) {
+            answer({});
+            return;
+        }
+        g_dbus_connection_signal_subscribe(
+            bus_,
+            portalName,
+            "org.freedesktop.portal.Request",
+            "Response",
+            nullptr,
+            nullptr,
+            G_DBUS_SIGNAL_FLAGS_NONE,
+            [](GDBusConnection *,
+               const char *,
+               const char *,
+               const char *,
+               const char *,
+               GVariant *parameters,
+               gpointer data) {
+                guint32 code = 1;
+                g_autoptr(GVariant) results = nullptr;
+                if (g_variant_is_of_type(parameters, G_VARIANT_TYPE("(ua{sv})"))) {
+                    g_variant_get(parameters, "(u@a{sv})", &code, &results);
+                }
+                g_autofree const char **uris = nullptr;
+                std::filesystem::path folder;
+                if (code == 0 && g_variant_lookup(results, "uris", "^a&s", &uris) && uris[0]) {
+                    g_autofree char *path = g_filename_from_uri(uris[0], nullptr, nullptr);
+                    folder = path ? path : "";
+                }
+                (*static_cast<Answer *>(data))(std::move(folder));
+            },
+            new Answer(answer),
+            [](gpointer data) { delete static_cast<Answer *>(data); }
+        );
+        GVariantBuilder options;
+        g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+        g_variant_builder_add(&options, "{sv}", "directory", g_variant_new_boolean(TRUE));
+        g_variant_builder_add(
+            &options,
+            "{sv}",
+            "current_folder",
+            g_variant_new_bytestring(screenshotFolder().parent_path().c_str())
+        );
+        dbus::call(
+            bus_,
+            {portalName, portalPath, "org.freedesktop.portal.FileChooser"},
+            "OpenFile",
+            g_variant_new("(ssa{sv})", "", "Save To", &options),
+            nullptr,
+            [answer](GVariant *reply) {
+                if (!reply) {
+                    std::fprintf(stderr, "Dewmorph: there is no dialog to choose a folder\n");
+                    answer({});
+                }
+            }
+        );
     });
 }
 
@@ -55,44 +270,92 @@ std::filesystem::path screenshotFolder() {
            "Screenshots";
 }
 
-std::filesystem::path screenshotFile(const std::filesystem::path &folder, std::chrono::local_seconds time) {
-    const std::string name = std::format("Screenshot {:%Y-%m-%d} at {:%H.%M.%S}", time, time);
-    auto file = folder / (name + ".png");
+std::chrono::local_seconds screenshotTime() {
+    // That of the kit has no seconds.
+    return std::chrono::current_zone()->to_local(
+        std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now())
+    );
+}
+
+std::filesystem::path screenshotFile(
+    const std::filesystem::path &folder,
+    std::chrono::local_seconds time,
+    const char *kind,
+    const char *extension
+) {
+    const std::string name = std::format("{} {:%Y-%m-%d} at {:%H.%M.%S}", kind, time, time);
+    auto file = folder / (name + extension);
     std::error_code error;
     for (int number = 2; std::filesystem::exists(file, error); ++number) {
-        file = folder / std::format("{} ({}).png", name, number);
+        file = folder / std::format("{} ({}){}", name, number, extension);
     }
     return file;
 }
 
-bool writePicture(const morphglass::Image &picture, const std::filesystem::path &file) {
+std::shared_ptr<const Image> windowPicture(const Image &picture, double cornerRadius, bool hasShadow) {
     const auto size = picture.pixelSize();
-    const int width = static_cast<int>(size.width);
-    const int height = static_cast<int>(size.height);
-    std::vector<uint8_t> bytes;
-    if (!picture.source()->rasterize(width, height, size, bytes)) {
+    const auto width = static_cast<size_t>(size.width);
+    const auto height = static_cast<size_t>(size.height);
+    std::vector<uint8_t> window;
+    if (!picture.source()->rasterize(width, height, size, window)) {
+        return nullptr;
+    }
+    const double scale = picture.scale();
+    const double radius = cornerRadius * scale;
+    const size_t margin = hasShadow ? static_cast<size_t>(std::lround(shadowReach * scale)) : 0;
+    const auto drop = static_cast<size_t>(hasShadow ? std::lround(shadowDrop * scale) : 0);
+    const size_t top = margin - drop;
+    const size_t wide = width + 2 * margin;
+    const size_t high = height + 2 * margin;
+    std::vector<uint8_t> result(wide * high * 4);
+    std::vector<float> shadow(hasShadow ? wide * high : 0);
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            const double part = radius > 0 ? coverage(x, y, width, height, radius) : 1;
+            const uint8_t *from = window.data() + 4 * (y * width + x);
+            uint8_t *to = result.data() + 4 * ((y + top) * wide + x + margin);
+            for (size_t channel = 0; channel < 4; ++channel) {
+                to[channel] = static_cast<uint8_t>(std::lround(from[channel] * part));
+            }
+            if (hasShadow) {
+                shadow[(y + margin) * wide + x + margin] = static_cast<float>(part);
+            }
+        }
+    }
+    if (hasShadow) {
+        // Three averages are very near to a Gaussian of this deviation.
+        const auto reach = static_cast<size_t>(std::lround(shadowSoftness * scale - 0.5));
+        for (int time = 0; time < 3; ++time) {
+            average(shadow, high, wide, 1, wide, reach);
+            average(shadow, wide, high, wide, 1, reach);
+        }
+        for (size_t at = 0; at < shadow.size(); ++at) {
+            uint8_t &alpha = result[4 * at + 3];
+            alpha = static_cast<uint8_t>(alpha + std::lround((255 - alpha) * shadowAlpha * shadow[at]));
+        }
+    }
+    std::vector<uint32_t> values(wide * high);
+    std::memcpy(values.data(), result.data(), result.size());
+    return Image::fromSource(std::make_shared<Pixels>(wide, high, std::move(values), false), scale);
+}
+
+bool writePicture(const Image &picture, const std::filesystem::path &file) {
+    const std::vector<uint8_t> png = encode(picture);
+    if (png.empty()) {
+        std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", SDL_GetError());
         return false;
     }
-    std::error_code error;
-    std::filesystem::create_directories(file.parent_path(), error);
-    // A disk can be full.
-    auto unfinished = file;
-    unfinished.replace_filename("." + file.filename().string() + ".part");
-    SDL_Surface *surface =
-        SDL_CreateSurfaceFrom(width, height, SDL_PIXELFORMAT_XRGB8888, bytes.data(), width * 4);
-    const bool isWritten = surface && SDL_SavePNG(surface, unfinished.c_str());
-    std::string reason = SDL_GetError();
-    SDL_DestroySurface(surface);
-    if (isWritten) {
-        std::filesystem::rename(unfinished, file, error);
-        if (!error) {
-            return true;
-        }
-        reason = error.message();
+    std::error_code ignored;
+    std::filesystem::create_directories(file.parent_path(), ignored);
+    g_autoptr(GError) error = nullptr;
+    // It writes another one and puts it in its place: a disk can be full.
+    if (!g_file_set_contents(
+            file.c_str(), reinterpret_cast<const char *>(png.data()), static_cast<gssize>(png.size()), &error
+        )) {
+        std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", error->message);
+        return false;
     }
-    std::filesystem::remove(unfinished, error);
-    std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", reason.c_str());
-    return false;
+    return true;
 }
 
 } // namespace dewmorph

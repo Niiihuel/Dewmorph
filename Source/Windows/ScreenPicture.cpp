@@ -6,11 +6,14 @@
 #include "Windows/ScreenPicture.h"
 #include "Images/Pixels.h"
 #include "Scene/ImageContent.h"
+#include "ImageCopyCapture.h"
+#include "ImageCaptureSource.h"
 #include "ScreenCopy.h"
+#include "ToplevelList.h"
 #include <algorithm>
 #include <cerrno>
-#include <chrono>
 #include <cstring>
+#include <map>
 #include <optional>
 #include <poll.h>
 #include <sys/mman.h>
@@ -23,8 +26,7 @@ namespace {
 using namespace morphglass;
 using Clock = std::chrono::steady_clock;
 
-// Longer than that, and the menu is late.
-constexpr std::chrono::milliseconds patience{120};
+constexpr std::chrono::milliseconds leastPatience{50};
 
 template <class Proxy, auto Destroy>
 using Owned = std::unique_ptr<Proxy, decltype([](Proxy *proxy) { Destroy(proxy); })>;
@@ -61,24 +63,31 @@ std::optional<Layout> layoutOf(uint32_t format) {
 }
 
 struct Globals {
+    bool isForWindow;
     wl_shm *memory = nullptr;
-    zwlr_screencopy_manager_v1 *manager = nullptr;
+    zwlr_screencopy_manager_v1 *screens = nullptr;
+    ext_foreign_toplevel_list_v1 *windows = nullptr;
+    ext_foreign_toplevel_image_capture_source_manager_v1 *sources = nullptr;
+    ext_image_copy_capture_manager_v1 *sessions = nullptr;
 };
 
 constexpr wl_registry_listener registryListener{
     .global =
         [](void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
             auto &globals = *static_cast<Globals *>(data);
-            if (std::strcmp(interface, wl_shm_interface.name) == 0) {
-                globals.memory =
-                    static_cast<wl_shm *>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
-            } else if (
-                std::strcmp(interface, zwlr_screencopy_manager_v1_interface.name) == 0 && version >= 3
-            ) {
-                globals.manager = static_cast<zwlr_screencopy_manager_v1 *>(
-                    wl_registry_bind(registry, name, &zwlr_screencopy_manager_v1_interface, 3)
-                );
+            const auto bind = [&]<class Proxy>(Proxy *&proxy, const wl_interface &wanted, uint32_t least) {
+                if (std::strcmp(interface, wanted.name) == 0 && version >= least) {
+                    proxy = static_cast<Proxy *>(wl_registry_bind(registry, name, &wanted, least));
+                }
+            };
+            bind(globals.memory, wl_shm_interface, 1);
+            if (!globals.isForWindow) {
+                bind(globals.screens, zwlr_screencopy_manager_v1_interface, 3);
+                return;
             }
+            bind(globals.windows, ext_foreign_toplevel_list_v1_interface, 1);
+            bind(globals.sources, ext_foreign_toplevel_image_capture_source_manager_v1_interface, 1);
+            bind(globals.sessions, ext_image_copy_capture_manager_v1_interface, 1);
         },
     .global_remove = [](void *, wl_registry *, uint32_t) {},
 };
@@ -122,6 +131,76 @@ constexpr zwlr_screencopy_frame_v1_listener frameListener{
                       zwlr_screencopy_frame_v1 *) { static_cast<Frame *>(data)->isDescribed = true; },
 };
 
+// Those that there are, by the name that the compositor has for each.
+using Handle = Owned<ext_foreign_toplevel_handle_v1, ext_foreign_toplevel_handle_v1_destroy>;
+using Handles = std::map<ext_foreign_toplevel_handle_v1 *, std::pair<Handle, std::string>>;
+
+constexpr ext_foreign_toplevel_handle_v1_listener handleListener{
+    .closed = [](void *, ext_foreign_toplevel_handle_v1 *) {},
+    .done = [](void *, ext_foreign_toplevel_handle_v1 *) {},
+    .title = [](void *, ext_foreign_toplevel_handle_v1 *, const char *) {},
+    .app_id = [](void *, ext_foreign_toplevel_handle_v1 *, const char *) {},
+    .identifier = [](
+                      void *data, ext_foreign_toplevel_handle_v1 *handle, const char *identifier
+                  ) { static_cast<Handles *>(data)->at(handle).second = identifier; },
+};
+
+constexpr ext_foreign_toplevel_list_v1_listener windowsListener{
+    .toplevel =
+        [](void *data, ext_foreign_toplevel_list_v1 *, ext_foreign_toplevel_handle_v1 *handle) {
+            static_cast<Handles *>(data)->try_emplace(handle, Handle(handle), "");
+            ext_foreign_toplevel_handle_v1_add_listener(handle, &handleListener, data);
+        },
+    .finished = [](void *, ext_foreign_toplevel_list_v1 *) {},
+};
+
+// What the pictures of a window have to be like, which changes with its size. It is told in any order.
+struct Session {
+    Frame wanted;
+    bool hasFormat = false;
+    bool isStopped = false;
+};
+
+constexpr ext_image_copy_capture_session_v1_listener sessionListener{
+    .buffer_size =
+        [](void *data, ext_image_copy_capture_session_v1 *, uint32_t width, uint32_t height) {
+            Frame &wanted = static_cast<Session *>(data)->wanted;
+            wanted.width = width;
+            wanted.height = height;
+        },
+    .shm_format =
+        [](void *data, ext_image_copy_capture_session_v1 *, uint32_t format) {
+            auto &session = *static_cast<Session *>(data);
+            // The first one that is known stays.
+            if (!session.hasFormat && layoutOf(format)) {
+                session.hasFormat = true;
+                session.wanted.format = format;
+            }
+        },
+    .dmabuf_device = [](void *, ext_image_copy_capture_session_v1 *, wl_array *) {},
+    .dmabuf_format = [](void *, ext_image_copy_capture_session_v1 *, uint32_t, wl_array *) {},
+    .done =
+        [](void *data, ext_image_copy_capture_session_v1 *) {
+            auto &session = *static_cast<Session *>(data);
+            Frame &wanted = session.wanted;
+            wanted.stride = session.hasFormat ? wanted.width * layoutOf(wanted.format)->bytes : 0;
+            wanted.isDescribed = true;
+        },
+    .stopped = [](void *data,
+                  ext_image_copy_capture_session_v1 *) { static_cast<Session *>(data)->isStopped = true; },
+};
+
+constexpr ext_image_copy_capture_frame_v1_listener windowFrameListener{
+    .transform = [](void *, ext_image_copy_capture_frame_v1 *, uint32_t) {},
+    .damage = [](void *, ext_image_copy_capture_frame_v1 *, int32_t, int32_t, int32_t, int32_t) {},
+    .presentation_time = [](void *, ext_image_copy_capture_frame_v1 *, uint32_t, uint32_t, uint32_t) {},
+    .ready = [](void *data,
+                ext_image_copy_capture_frame_v1 *) { static_cast<Frame *>(data)->isReady = true; },
+    .failed = [](void *data,
+                 ext_image_copy_capture_frame_v1 *,
+                 uint32_t) { static_cast<Frame *>(data)->hasFailed = true; },
+};
+
 // Runs the events of the queue, and no others, until `done` or the deadline.
 template <class Condition>
 bool wait(wl_display *display, wl_event_queue *queue, Clock::time_point deadline, Condition done) {
@@ -155,7 +234,7 @@ bool wait(wl_display *display, wl_event_queue *queue, Clock::time_point deadline
 // Memory that the compositor writes.
 class Buffer final {
     public:
-    Buffer(wl_shm *memory, const Frame &frame) : size_(size_t(frame.stride) * frame.height) {
+    Buffer(wl_shm *memory, const Frame &frame) : frame_(frame), size_(size_t(frame.stride) * frame.height) {
         const int file = memfd_create("dewmorph", MFD_CLOEXEC);
         if (file < 0) {
             return;
@@ -188,6 +267,11 @@ class Buffer final {
 
     Buffer &operator=(const Buffer &) = delete;
 
+    bool fits(const Frame &frame) const {
+        return frame.format == frame_.format && frame.width == frame_.width &&
+               frame.height == frame_.height && frame.stride == frame_.stride;
+    }
+
     wl_buffer *get() const {
         return buffer_.get();
     }
@@ -197,6 +281,7 @@ class Buffer final {
     }
 
     private:
+    Frame frame_;
     size_t size_;
     void *bytes_ = MAP_FAILED;
     Owned<wl_buffer, wl_buffer_destroy> buffer_;
@@ -204,96 +289,252 @@ class Buffer final {
 
 } // namespace
 
-std::shared_ptr<const Image> pictureOfScreen(SDL_Window *window, SDL_Rect part) {
+struct ScreenSource::Connection {
+    wl_display *display = nullptr;
+    wl_output *output = nullptr;
+    PictureSubject subject;
+
+    // The last ones go first, and the queue after all that is in it.
+    Owned<wl_event_queue, wl_event_queue_destroy> queue{};
+    Owned<void, wl_proxy_wrapper_destroy> wrapper{};
+    Owned<wl_registry, wl_registry_destroy> registry{};
+    Owned<wl_shm, wl_shm_destroy> memory{};
+    Owned<zwlr_screencopy_manager_v1, zwlr_screencopy_manager_v1_destroy> screens{};
+    Owned<ext_foreign_toplevel_list_v1, ext_foreign_toplevel_list_v1_destroy> windows{};
+    Owned<
+        ext_foreign_toplevel_image_capture_source_manager_v1,
+        ext_foreign_toplevel_image_capture_source_manager_v1_destroy>
+        sources{};
+    Owned<ext_image_copy_capture_manager_v1, ext_image_copy_capture_manager_v1_destroy> sessions{};
+    Handles handles{};
+    Owned<ext_image_capture_source_v1, ext_image_capture_source_v1_destroy> source{};
+    Owned<ext_image_copy_capture_session_v1, ext_image_copy_capture_session_v1_destroy> session{};
+    Session state{};
+
+    // The compositor writes one while the other is read.
+    std::unique_ptr<Buffer> written{};
+    Frame frame{};
+    std::unique_ptr<Buffer> taken{};
+    Frame picture{};
+    Owned<zwlr_screencopy_frame_v1, zwlr_screencopy_frame_v1_destroy> screenRequest{};
+    Owned<ext_image_copy_capture_frame_v1, ext_image_copy_capture_frame_v1_destroy> windowRequest{};
+
+    bool isPending() const {
+        return screenRequest || windowRequest;
+    }
+
+    template <class Condition> bool waitUntil(Clock::time_point deadline, Condition done) {
+        return wait(display, queue.get(), deadline, done);
+    }
+
+    // Until the compositor has answered to all that it was asked.
+    bool synchronize(Clock::time_point deadline) {
+        const Owned<wl_callback, wl_callback_destroy> callback(
+            wl_display_sync(static_cast<wl_display *>(wrapper.get()))
+        );
+        bool isDone = false;
+        static constexpr wl_callback_listener listener{.done = [](void *data, wl_callback *, uint32_t) {
+            *static_cast<bool *>(data) = true;
+        }};
+        wl_callback_add_listener(callback.get(), &listener, &isDone);
+        return waitUntil(deadline, [&] { return isDone; });
+    }
+
+    bool open(Clock::time_point deadline) {
+        // SDL's events stay for SDL.
+        queue.reset(wl_display_create_queue(display));
+        wrapper.reset(wl_proxy_create_wrapper(display));
+        wl_proxy_set_queue(static_cast<wl_proxy *>(wrapper.get()), queue.get());
+        registry.reset(wl_display_get_registry(static_cast<wl_display *>(wrapper.get())));
+        Globals globals{.isForWindow = !subject.window.empty()};
+        wl_registry_add_listener(registry.get(), &registryListener, &globals);
+        const bool hasAnswered = synchronize(deadline);
+        memory.reset(globals.memory);
+        screens.reset(globals.screens);
+        windows.reset(globals.windows);
+        sources.reset(globals.sources);
+        sessions.reset(globals.sessions);
+        if (!hasAnswered || !memory) {
+            return false;
+        }
+        if (subject.window.empty()) {
+            return screens != nullptr;
+        }
+        if (!windows || !sources || !sessions) {
+            return false;
+        }
+        ext_foreign_toplevel_list_v1_add_listener(windows.get(), &windowsListener, &handles);
+        // The first time it tells which there are, and the second one what they are called.
+        if (!synchronize(deadline) || !synchronize(deadline)) {
+            return false;
+        }
+        const auto wanted = std::ranges::find_if(handles, [this](const auto &each) {
+            return each.second.second == subject.window;
+        });
+        if (wanted == handles.end()) {
+            return false;
+        }
+        source.reset(
+            ext_foreign_toplevel_image_capture_source_manager_v1_create_source(sources.get(), wanted->first)
+        );
+        session.reset(ext_image_copy_capture_manager_v1_create_session(
+            sessions.get(),
+            source.get(),
+            subject.showsPointer ? EXT_IMAGE_COPY_CAPTURE_MANAGER_V1_OPTIONS_PAINT_CURSORS : 0
+        ));
+        ext_image_copy_capture_session_v1_add_listener(session.get(), &sessionListener, &state);
+        return true;
+    }
+
+    // Whether there is memory for what the compositor is going to write.
+    bool prepare(const Frame &wanted) {
+        const auto layout = layoutOf(wanted.format);
+        constexpr uint32_t largest = 16384;
+        if (!layout || wanted.width == 0 || wanted.height == 0 || wanted.width > largest ||
+            wanted.height > largest || wanted.stride < wanted.width * layout->bytes ||
+            wanted.stride > largest * 8) {
+            return false;
+        }
+        if (!written || !written->fits(wanted)) {
+            written = std::make_unique<Buffer>(memory.get(), wanted);
+        }
+        return written->get() != nullptr;
+    }
+
+    // Asks for a picture: the first one as it is, and the others once something has changed.
+    bool ask(Clock::time_point deadline) {
+        frame = {};
+        if (session) {
+            if (!waitUntil(deadline, [this] { return state.wanted.isDescribed || state.isStopped; }) ||
+                state.isStopped || !prepare(state.wanted)) {
+                return false;
+            }
+            frame = state.wanted;
+            windowRequest.reset(ext_image_copy_capture_session_v1_create_frame(session.get()));
+            auto *request = windowRequest.get();
+            ext_image_copy_capture_frame_v1_add_listener(request, &windowFrameListener, &frame);
+            ext_image_copy_capture_frame_v1_attach_buffer(request, written->get());
+            ext_image_copy_capture_frame_v1_damage_buffer(
+                request, 0, 0, static_cast<int32_t>(frame.width), static_cast<int32_t>(frame.height)
+            );
+            ext_image_copy_capture_frame_v1_capture(request);
+            return true;
+        }
+        const SDL_Rect &part = subject.part;
+        screenRequest.reset(zwlr_screencopy_manager_v1_capture_output_region(
+            screens.get(), subject.showsPointer, output, part.x, part.y, part.w, part.h
+        ));
+        zwlr_screencopy_frame_v1_add_listener(screenRequest.get(), &frameListener, &frame);
+        if (!waitUntil(deadline, [this] { return frame.isDescribed || frame.hasFailed; }) ||
+            frame.hasFailed || !prepare(frame)) {
+            screenRequest.reset();
+            return false;
+        }
+        (taken ? zwlr_screencopy_frame_v1_copy_with_damage
+               : zwlr_screencopy_frame_v1_copy)(screenRequest.get(), written->get());
+        return true;
+    }
+};
+
+ScreenSource::ScreenSource(SDL_Window *window, PictureSubject subject)
+    : connection_(std::make_unique<Connection>()) {
     const SDL_DisplayID screen = SDL_GetDisplayForWindow(window);
-    auto *display = static_cast<wl_display *>(SDL_GetPointerProperty(
-        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr
-    ));
-    auto *output = static_cast<wl_output *>(SDL_GetPointerProperty(
-        SDL_GetDisplayProperties(screen), SDL_PROP_DISPLAY_WAYLAND_WL_OUTPUT_POINTER, nullptr
-    ));
+    SDL_Rect whole{};
     // shortcut: a turned screen gives its picture unturned, and is left without one; turn it here when
     // someone has such a screen.
-    if (!display || !output ||
+    if (subject.window.empty() &&
         SDL_GetCurrentDisplayOrientation(screen) != SDL_GetNaturalDisplayOrientation(screen)) {
-        return nullptr;
+        return;
     }
     // Compositors fail when a part leaves the screen.
-    SDL_Rect whole{};
     if (!SDL_GetDisplayBounds(screen, &whole)) {
-        return nullptr;
+        return;
     }
     whole.x = whole.y = 0;
-    if (!SDL_GetRectIntersection(&whole, &part, &part)) {
-        return nullptr;
+    if (subject.window.empty() && !SDL_GetRectIntersection(&whole, &subject.part, &subject.part)) {
+        return;
     }
+    connection_->subject = std::move(subject);
+    connection_->output = static_cast<wl_output *>(SDL_GetPointerProperty(
+        SDL_GetDisplayProperties(screen), SDL_PROP_DISPLAY_WAYLAND_WL_OUTPUT_POINTER, nullptr
+    ));
+    if (connection_->output) {
+        connection_->display = static_cast<wl_display *>(SDL_GetPointerProperty(
+            SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr
+        ));
+    }
+}
+
+ScreenSource::~ScreenSource() = default;
+
+ScreenSource::Answer ScreenSource::take(std::chrono::milliseconds patience) {
+    Connection &own = *connection_;
     const auto deadline = Clock::now() + patience;
-    // SDL's events stay for SDL.
-    const Owned<wl_event_queue, wl_event_queue_destroy> queue(wl_display_create_queue(display));
-    const Owned<void, wl_proxy_wrapper_destroy> wrapper(wl_proxy_create_wrapper(display));
-    wl_proxy_set_queue(static_cast<wl_proxy *>(wrapper.get()), queue.get());
-    const Owned<wl_registry, wl_registry_destroy> registry(
-        wl_display_get_registry(static_cast<wl_display *>(wrapper.get()))
-    );
-    Globals globals;
-    wl_registry_add_listener(registry.get(), &registryListener, &globals);
-    const Owned<wl_callback, wl_callback_destroy> listed(
-        wl_display_sync(static_cast<wl_display *>(wrapper.get()))
-    );
-    bool isListed = false;
-    static constexpr wl_callback_listener listedListener{.done = [](void *data, wl_callback *, uint32_t) {
-        *static_cast<bool *>(data) = true;
-    }};
-    wl_callback_add_listener(listed.get(), &listedListener, &isListed);
-    const bool hasAnswered = wait(display, queue.get(), deadline, [&] { return isListed; });
-    const Owned<wl_shm, wl_shm_destroy> memory(globals.memory);
-    const Owned<zwlr_screencopy_manager_v1, zwlr_screencopy_manager_v1_destroy> manager(globals.manager);
-    if (!hasAnswered || !memory || !manager) {
-        return nullptr;
+    if (!own.display || (!own.queue && !own.open(deadline))) {
+        return Answer::Gone;
     }
+    // What a picture is going to be like is told at once, also to who does not wait for it.
+    if (!own.isPending() && !own.ask(std::max(deadline, Clock::now() + leastPatience))) {
+        return own.state.isStopped ? Answer::Gone : Answer::Late;
+    }
+    if (!own.waitUntil(deadline, [&] {
+            return own.frame.isReady || own.frame.hasFailed || own.state.isStopped;
+        })) {
+        return Answer::Late;
+    }
+    own.screenRequest.reset();
+    own.windowRequest.reset();
+    if (!own.frame.isReady) {
+        // A window that has another size is asked for again.
+        return own.state.isStopped ? Answer::Gone : Answer::Late;
+    }
+    std::swap(own.written, own.taken);
+    own.picture = own.frame;
+    return Answer::Taken;
+}
 
-    const Owned<zwlr_screencopy_frame_v1, zwlr_screencopy_frame_v1_destroy> request(
-        zwlr_screencopy_manager_v1_capture_output_region(
-            manager.get(), 0, output, part.x, part.y, part.w, part.h
-        )
-    );
-    Frame frame;
-    zwlr_screencopy_frame_v1_add_listener(request.get(), &frameListener, &frame);
-    if (!wait(display, queue.get(), deadline, [&] { return frame.isDescribed || frame.hasFailed; })) {
-        return nullptr;
-    }
-    const auto layout = layoutOf(frame.format);
-    constexpr uint32_t largest = 16384;
-    if (frame.hasFailed || !layout || frame.width == 0 || frame.height == 0 || frame.width > largest ||
-        frame.height > largest || frame.stride < frame.width * layout->bytes || frame.stride > largest * 8) {
-        return nullptr;
-    }
-    const Buffer buffer(memory.get(), frame);
-    if (!buffer.get()) {
-        return nullptr;
-    }
-    zwlr_screencopy_frame_v1_copy(request.get(), buffer.get());
-    if (!wait(display, queue.get(), deadline, [&] { return frame.isReady || frame.hasFailed; }) ||
-        frame.hasFailed) {
-        return nullptr;
-    }
+ScreenSource::Picture ScreenSource::picture() const {
+    const Frame &frame = connection_->picture;
+    const uint8_t *bytes = connection_->taken->bytes();
+    const auto stride = static_cast<ptrdiff_t>(frame.stride);
+    return {
+        .format = frame.format,
+        .width = frame.width,
+        .height = frame.height,
+        .firstRow = frame.isUpsideDown ? bytes + stride * (frame.height - 1) : bytes,
+        .stride = frame.isUpsideDown ? -stride : stride,
+        .bytesPerPixel = layoutOf(frame.format)->bytes
+    };
+}
 
-    std::vector<uint32_t> values(size_t(frame.width) * frame.height);
-    for (uint32_t y = 0; y < frame.height; ++y) {
-        const uint8_t *row =
-            buffer.bytes() + size_t(frame.isUpsideDown ? frame.height - 1 - y : y) * frame.stride;
-        uint32_t *to = values.data() + size_t(y) * frame.width;
-        for (uint32_t x = 0; x < frame.width; ++x) {
+std::shared_ptr<const Image> ScreenSource::image() const {
+    const Picture picture = this->picture();
+    const Layout layout = *layoutOf(picture.format);
+    const PictureSubject &subject = connection_->subject;
+    // The screen has nothing behind it.
+    const bool isOpaque = subject.window.empty() || (picture.format != WL_SHM_FORMAT_ARGB8888 &&
+                                                     picture.format != WL_SHM_FORMAT_ABGR8888);
+    std::vector<uint32_t> values(size_t(picture.width) * picture.height);
+    for (uint32_t y = 0; y < picture.height; ++y) {
+        const uint8_t *row = picture.firstRow + picture.stride * static_cast<ptrdiff_t>(y);
+        uint32_t *to = values.data() + size_t(y) * picture.width;
+        for (uint32_t x = 0; x < picture.width; ++x) {
             uint32_t value = 0;
-            std::memcpy(&value, row + size_t(x) * layout->bytes, layout->bytes);
-            to[x] = 0xff000000U | (value >> layout->red & 0xffU) << 16 |
-                    (value >> layout->green & 0xffU) << 8 | (value >> layout->blue & 0xffU);
+            std::memcpy(&value, row + size_t(x) * layout.bytes, layout.bytes);
+            to[x] = (isOpaque ? 0xff000000U : value & 0xff000000U) | (value >> layout.red & 0xffU) << 16 |
+                    (value >> layout.green & 0xffU) << 8 | (value >> layout.blue & 0xffU);
         }
     }
     return Image::fromSource(
-        std::make_shared<Pixels>(frame.width, frame.height, std::move(values), true),
-        static_cast<double>(frame.width) / part.w
+        std::make_shared<Pixels>(picture.width, picture.height, std::move(values), isOpaque),
+        static_cast<double>(picture.width) / subject.part.w
     );
+}
+
+std::shared_ptr<const Image>
+pictureOf(SDL_Window *window, PictureSubject subject, std::chrono::milliseconds patience) {
+    ScreenSource source(window, std::move(subject));
+    return source.take(patience) == ScreenSource::Answer::Taken ? source.image() : nullptr;
 }
 
 } // namespace dewmorph

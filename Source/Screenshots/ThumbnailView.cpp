@@ -8,6 +8,7 @@
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
+#include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Notifications/NotificationCard.h"
@@ -24,6 +25,8 @@ constexpr double margin = 16;
 constexpr double cornerRadius = 12;
 constexpr double border = 3;
 constexpr double duration = 5;
+// Of its width, for a drag to send it away.
+constexpr double farEnough = 0.25;
 
 } // namespace
 
@@ -71,6 +74,9 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
     const auto hover = std::make_shared<HoverGestureRecognizer>();
     hover->addTarget(view, &ThumbnailView::hover);
     view->addGestureRecognizer(hover);
+    const auto pan = std::make_shared<PanGestureRecognizer>();
+    pan->addTarget(view, &ThumbnailView::drag);
+    view->addGestureRecognizer(pan);
     return view;
 }
 
@@ -112,6 +118,22 @@ void ThumbnailView::endLater() {
         }
     });
     window()->eventDispatcher()->addTimer(timer_);
+}
+
+void ThumbnailView::drag(PanGestureRecognizer &gesture) {
+    // Its place does not move with it.
+    const double moved =
+        std::max(gesture.translationInView(superview()).value_or(lightmorph::Point{}).x, 0.0);
+    auto frame = corner_;
+    if (gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed) {
+        frame.origin.x += moved;
+        setFrame(frame);
+    } else if (gesture.state() == GestureState::Ended && moved > frame.size.width * farEnough) {
+        const auto end = end_;
+        end();
+    } else {
+        animateCards(*this, [&] { setFrame(frame); });
+    }
 }
 
 void ThumbnailView::hover(HoverGestureRecognizer &gesture) {

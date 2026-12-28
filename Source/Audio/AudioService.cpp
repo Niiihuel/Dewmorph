@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <wp/wp.h>
 #include <pipewire/core.h>
@@ -279,7 +280,11 @@ class AudioService::Connection {
             if (property(node, "media.class") == "Audio/Sink") {
                 outputNames_[id] = property(node, "node.name");
                 state.outputs.push_back(
-                    {id, describe(node).name, property(node, "device.icon-name"), isOutput}
+                    {id,
+                     describe(node).name,
+                     property(node, "device.icon-name"),
+                     isOutput,
+                     bluetoothAddress(outputNames_[id])}
                 );
             }
             if (!isOutput && (property(node, "media.class") == "Audio/Sink" || !isApplication(node))) {
@@ -308,7 +313,22 @@ class AudioService::Connection {
             }
         }
         readCaptures(state);
+        readInputs(state);
         return state;
+    }
+
+    void readInputs(AudioState &state) {
+        g_autoptr(WpIterator) iterator =
+            wp_object_manager_new_filtered_iterator(captures_, WP_TYPE_NODE, nullptr);
+        g_auto(GValue) value = G_VALUE_INIT;
+        for (; wp_iterator_next(iterator, &value); g_value_unset(&value)) {
+            auto *node = static_cast<WpPipewireObject *>(g_value_get_object(&value));
+            const std::string kind = property(node, "media.class");
+            if (kind.starts_with("Audio/Source") || kind == "Audio/Duplex") {
+                state.inputs.push_back({property(node, "node.name"), describe(node).name});
+            }
+        }
+        std::ranges::sort(state.inputs, {}, &AudioInput::name);
     }
 
     // From the links that something runs through, since a stream does not say what it is of.
@@ -409,6 +429,17 @@ void AudioService::setVolume(std::vector<uint32_t> nodes, double volume) {
 
 void AudioService::setOutput(uint32_t node) {
     connection_->setOutput(node);
+}
+
+std::string bluetoothAddress(const std::string &node) {
+    constexpr std::string_view prefix = "bluez_output.";
+    constexpr size_t length = 17;
+    if (!node.starts_with(prefix)) {
+        return "";
+    }
+    std::string address = node.substr(prefix.size(), length);
+    std::ranges::replace(address, '_', ':');
+    return address;
 }
 
 double heardVolume(const std::optional<AudioStream> &stream) {

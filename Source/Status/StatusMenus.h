@@ -7,13 +7,14 @@
 
 #include "Audio/AudioService.h"
 #include "Battery/BatteryService.h"
+#include "Audio/ReceiverService.h"
 #include "Bluetooth/BluetoothService.h"
-#include "ControlCenter/ControlGrid.h"
+#include "ControlCenter/ControlLayout.h"
 #include "Media/ItemPlayer.h"
 #include "Menus/MenuController.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
-#include "Screenshots/ScreenshotService.h"
+#include "Screenshots/CaptureOptions.h"
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
@@ -47,6 +48,8 @@ struct StatusActions {
     std::function<void(const std::string &network)> forget;
     std::function<void(bool on)> setBluetooth;
     std::function<void(const std::string &device, bool connected)> setConnected;
+    // Looks for the devices that are near, or no longer.
+    std::function<void(bool on)> search;
     std::function<void(SessionAction action)> session;
     std::function<void(WindowAction action)> window;
     std::function<void(double level)> setBrightness;
@@ -59,14 +62,11 @@ struct StatusActions {
     std::function<void(bool on)> setNightShift;
     // The header does this one itself. What is here is told of it, to keep it.
     std::function<void(Quiet until)> setDoNotDisturb{};
-    // Of the whole screen, once the menus are gone. The header does this one too, with the others.
+    // Opens what chooses it, once the menus are gone. The header does this one too, with what follows.
     std::function<void()> takeScreenshot{};
-    // Calls `saved` with where it is and a small one, if it can be kept.
-    std::function<void(std::shared_ptr<const morphglass::Image> picture, ScreenshotService::Handler saved)>
-        saveScreenshot{};
-    std::function<void(const std::filesystem::path &file)> openScreenshot{};
-    // Where the user has put the controls, to keep it. The header does this one itself too.
-    std::function<void(const ControlPlaces &places)> placeControls{};
+    CaptureActions capture{};
+    // Where the user has put the controls and the icons, to keep it. The header does this one itself too.
+    std::function<void(const ControlLayout &layout)> placeControls{};
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
@@ -122,10 +122,17 @@ std::vector<MenuSection> bluetoothMenu(
 std::vector<MenuSection>
 devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back);
 
-// `volume` is the slider of the sound.
+// Whether it is something to hear with.
+bool isHeard(const BluetoothDevice &device);
+
+// Where the sound goes, and where it could go: the Bluetooth devices, which call `connect`, and those of the
+// network. `volume` is the slider of the sound.
 std::vector<MenuSection> soundMenu(
     const std::vector<AudioOutput> &outputs,
-    const StatusActions &actions,
+    const BluetoothState &bluetooth,
+    const std::vector<Receiver> &receivers,
+    const std::function<void(uint32_t node)> &choose,
+    const std::function<void(const BluetoothDevice &device)> &connect,
     std::shared_ptr<morphglass::View> volume
 );
 

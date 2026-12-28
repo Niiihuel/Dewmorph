@@ -26,6 +26,7 @@
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Applications/ApplicationIcon.h"
 #include "Privacy/CameraService.h"
+#include "Screenshots/SoundTrack.h"
 #include "Services/Kept.h"
 #include "Status/Clock.h"
 #include "Status/StatusIcons.h"
@@ -40,6 +41,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
 #include <unistd.h>
 
 namespace {
@@ -48,10 +50,16 @@ using morphglass::testing::near;
 using morphglass::testing::require;
 using Stage = IslandView::Stage;
 
+// Of the icon of a program.
+StatusBar::Menu menuOf(uint32_t item) {
+    return static_cast<StatusBar::Menu>(static_cast<uint32_t>(StatusBar::Menu::Program) + item);
+}
+
 struct Desktop {
     morphglass::testing::ComponentScene scene;
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
+    bool isSearching = false;
     std::string asked;
     Quiet kept;
     // Whether a menu was, when a command was asked for.
@@ -62,10 +70,21 @@ struct Desktop {
     lightmorph::Rect thumbnailInput;
     ScreenshotService::Handler saved;
     ControlPlaces placed;
+    ControlLayout layout;
     bool captures = false;
     bool isTall = false;
     std::shared_ptr<const morphglass::Image> picture;
     std::vector<lightmorph::Rect> pictured;
+    std::vector<DesktopWindow> windows{
+        {.identifier = "front", .frame = {300, 200, 400, 300}, .cornerRadius = 10},
+        {.identifier = "back", .frame = {500, 300, 600, 400}, .cornerRadius = 10}
+    };
+    Pointer pointer = Pointer::Arrow;
+    CaptureOptions keptCapture;
+    std::function<void(const std::filesystem::path &folder)> chooseFolder;
+    std::optional<CaptureTarget> taken;
+    Screenshot screenshot;
+    lightmorph::Rect captureInput;
     std::shared_ptr<BarController> bar;
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
 
@@ -101,6 +120,7 @@ struct Desktop {
                 .setConnected = [this](
                                     const auto &device, bool connected
                                 ) { asked = (connected ? "connect " : "disconnect ") + device; },
+                .search = [this](bool on) { isSearching = on; },
                 .session =
                     [this](SessionAction action) {
                         asked = "session " + std::to_string(static_cast<int>(action));
@@ -156,18 +176,46 @@ struct Desktop {
                 .setDark = [this](bool isDark) { asked = isDark ? "dark" : "light"; },
                 .setNightShift = [this](bool on) { asked = on ? "night on" : "night off"; },
                 .setDoNotDisturb = [this](const Quiet &quiet) { kept = quiet; },
-                .saveScreenshot =
-                    [this](const auto &, auto handler) {
-                        asked = "screenshot";
-                        saved = std::move(handler);
-                    },
-                .openScreenshot = [this](const auto &file) { asked = "open " + file.string(); },
-                .placeControls = [this](const auto &places) { placed = places; }
+                .capture =
+                    {.findWindows = [this](const auto &found) { found(windows); },
+                     .point = [this](Pointer shown) { pointer = shown; },
+                     .keep = [this](const CaptureOptions &options) { keptCapture = options; },
+                     .chooseFolder =
+                         [this](auto chosen) {
+                             asked = "choose a folder";
+                             chooseFolder = std::move(chosen);
+                         },
+                     .picture =
+                         [this](const CaptureTarget &target, bool) {
+                             taken = target;
+                             wasOpen = bar->capture() != nullptr;
+                             return picture;
+                         },
+                     .save =
+                         [this](const Screenshot &one, auto handler) {
+                             asked = "screenshot";
+                             screenshot = one;
+                             saved = std::move(handler);
+                         },
+                     .record =
+                         [this](const CaptureTarget &target, const CaptureOptions &, auto handler) {
+                             asked = "record";
+                             taken = target;
+                             saved = std::move(handler);
+                         },
+                     .stop = [this] { asked = "stop"; },
+                     .open = [this](const auto &file) { asked = "open " + file.string(); }},
+                .placeControls =
+                    [this](const ControlLayout &changed) {
+                        layout = changed;
+                        placed = changed.panels[0];
+                    }
             },
-            [this](const std::vector<lightmorph::Rect> &taken) {
-                input = taken[0];
-                bannerInput = taken[1];
-                thumbnailInput = taken[2];
+            [this](const std::vector<lightmorph::Rect> &parts) {
+                input = parts[0];
+                bannerInput = parts[1];
+                thumbnailInput = parts[2];
+                captureInput = parts[3];
             },
             StatusBar::Room{
                 .capture = [this](bool on) { captures = on; },
@@ -1370,8 +1418,72 @@ void controls() {
             near(shown.front()->value(), 0.3),
         "The sound does not tell where it goes"
     );
+
+    // And where it could go.
+    require(desktop.isSearching, "The sound does not look for what is near");
+    BluetoothState near{.isPresent = true, .isOn = true};
+    near.devices = {
+        {.path = "/2",
+         .name = "Speaker",
+         .iconName = "audio-card",
+         .address = "38:18:4C:00:00:02",
+         .isPaired = false},
+        {.path = "/3", .name = "Phone", .iconName = "phone", .isPaired = false}
+    };
+    status.setBluetooth(near);
+    status.setReceivers({{.name = "Television", .protocol = Receiver::Protocol::Cast, .hasScreen = true}});
+    desktop.scene.advance(0.6);
+    require(
+        status.menu()->rows().contains("device /2") && !status.menu()->rows().contains("device /3") &&
+            !status.menu()->rows().at("Google Cast Television").isEnabled,
+        "The sound does not tell where it could go"
+    );
+    desktop.tap(status.menu()->cell("device /2"));
+    require(desktop.asked == "connect /2", "The speaker is not connected: " + desktop.asked);
+    desktop.audio.outputs.push_back({.node = 42, .name = "Speaker", .address = "38:18:4C:00:00:02"});
+    status.setAudio(desktop.audio);
+    require(desktop.asked == "output 42", "The speaker is not heard once it is there: " + desktop.asked);
+    desktop.asked.clear();
+    status.setAudio(desktop.audio);
+    require(desktop.asked.empty(), "The speaker is chosen again");
+    near.devices[0].hasFailed = true;
+    desktop.audio.outputs.pop_back();
+    status.setAudio(desktop.audio);
+    desktop.scene.advance(0.6);
+    desktop.tap(status.menu()->cell("device /2"));
+    status.setBluetooth(near);
+    desktop.audio.outputs.push_back({.node = 42, .name = "Speaker", .address = "38:18:4C:00:00:02"});
+    desktop.asked.clear();
+    status.setAudio(desktop.audio);
+    require(desktop.asked.empty(), "A speaker that could not be connected is chosen later");
     desktop.key(morphglass::Key::Escape);
     desktop.requireMenu({}, "after Escape");
+    require(!desktop.isSearching, "It looks for what is near without a menu");
+    near.devices[0].isConnected = true;
+    status.setBluetooth(near);
+    desktop.tap(status.icon(Menu::ControlCenter));
+    desktop.press(at(slider("Sound"), slider("Sound")->bounds().size.width + 56));
+    desktop.scene.advance(1.2);
+    require(!desktop.isSearching, "It cuts the sound of the speaker to look for others");
+    desktop.key(morphglass::Key::Escape);
+
+    // What they announce, as it was seen in a network.
+    const auto television =
+        receiverOf("_googlecast._tcp", "TV-11bd", {{"fn", "Living Room"}, {"ca", "264709"}});
+    const auto speaker = receiverOf("_raop._tcp", "0412@Kitchen", {{"ft", "0x4A7FCA00,0xBC354BD0"}});
+    const auto screen = receiverOf("_airplay._tcp", "[LG] TV", {{"features", "0x7F8AD0,0x38BCF46"}});
+    require(
+        television == Receiver{"Living Room", Receiver::Protocol::Cast, true} &&
+            speaker == Receiver{"Kitchen", Receiver::Protocol::AirPlay, false} &&
+            screen == Receiver{"[LG] TV", Receiver::Protocol::AirPlay, true} &&
+            receiverOf("_airplay._tcp", std::string("\xFF", 1) + std::string(500, 'a'), {}).name.size() < 80,
+        "What a television announces is not understood"
+    );
+    require(
+        bluetoothAddress("bluez_output.38_18_4C_00_00_02.1") == "38:18:4C:00:00:02" &&
+            bluetoothAddress("alsa_output.pci").empty(),
+        "The address of an output is not understood"
+    );
 }
 
 // The screen in use is found among those of all the graphics cards.
@@ -1582,7 +1694,7 @@ void editing() {
     require(isAt("Night Shift", 3, 5), "One that comes back is in another place");
 
     // What is kept may be of another version.
-    status.setControlPlaces({{Control::Sound, {3, 0, 1}}, {Control::WiFi, {1, 0, 2}}});
+    status.setControlLayout({.panels = {{{{Control::Sound, {3, 0, 1}}, {Control::WiFi, {1, 0, 2}}}}}});
     desktop.scene.advance(0.6);
     require(isAt("Wi-Fi", 1, 0), "A place is not taken from what was kept");
 }
@@ -1739,15 +1851,22 @@ void screenshots() {
     desktop.scene.advance(0.6);
     requireBeside("Sound");
 
-    // The picture is taken once there is no menu.
+    // What chooses it comes once there is no menu, for its glass not to have it behind.
     desktop.pictured.clear();
     desktop.scene.tap(desktop.scene.centerOf(tile()));
     desktop.scene.advance(0.1);
-    require(desktop.pictured.empty() && desktop.asked.empty(), "The controls are in the picture");
+    require(desktop.pictured.empty() && !desktop.bar->capture(), "The controls are behind the glass");
     desktop.scene.advance(1);
     require(
         !status.controls() && desktop.pictured.size() == 1 && desktop.pictured[0].size.width == 1512 &&
-            desktop.pictured[0].size.height >= 900 && desktop.asked == "screenshot" && !desktop.isTall,
+            desktop.pictured[0].size.height >= 900 && desktop.bar->capture() && desktop.isTall &&
+            desktop.captures && desktop.asked.empty(),
+        "The tile does not open what chooses it"
+    );
+    desktop.key(morphglass::Key::Return);
+    require(
+        !desktop.bar->capture() && desktop.asked == "screenshot" && !desktop.wasOpen && !desktop.isTall &&
+            !desktop.captures && desktop.taken->part.size.width == 0 && !desktop.screenshot.cornerRadius,
         "There is no picture of the whole screen: " + desktop.asked
     );
     const auto show = [&] {
@@ -1785,6 +1904,18 @@ void screenshots() {
     desktop.press(middle);
     desktop.scene.advance(1);
     require(desktop.asked == "open one.png" && !desktop.bar->thumbnail(), "A press does not open it");
+    // A drag to the edge sends it away, and a short one does not.
+    show();
+    desktop.asked.clear();
+    desktop.scene.drag(middle, {middle.x + 30, middle.y});
+    desktop.scene.advance(0.6);
+    require(
+        desktop.bar->thumbnail() && near(desktop.bar->thumbnail()->frame().origin.x, corner.origin.x, 0.5),
+        "It does not go back to its corner"
+    );
+    desktop.scene.drag(middle, {middle.x + 80, middle.y});
+    desktop.scene.advance(1);
+    require(!desktop.bar->thumbnail() && desktop.asked.empty(), "It cannot be dragged away");
     // One that cannot be kept is not there.
     show();
     desktop.saved("one.png", nullptr);
@@ -1828,6 +1959,682 @@ void screenshots() {
         small->pixelSize().width == 2 && small->pixelSize().height == 1 &&
             small->source()->rasterize(2, 1, {2, 1}, bytes) && bytes[0] == 0x18 && bytes[4] == 0,
         "A small one is not the average"
+    );
+}
+
+// What Shift-Command-5 and Shift-Command-4 show on a Mac.
+void choosing() {
+    using morphglass::Key;
+    using Menu = StatusBar::Menu;
+    Desktop desktop(1512, 900);
+    desktop.show();
+    desktop.picture = morphglass::Image::fromSource(
+        std::make_shared<Pixels>(4, 2, std::vector<uint32_t>(8, 0xff204060), true), 1
+    );
+    const auto open = [&](const char *word = "screenshot") {
+        desktop.asked.clear();
+        desktop.taken.reset();
+        desktop.bar->hear(word);
+        desktop.scene.advance(1);
+        require(desktop.bar->capture() && desktop.captures && desktop.isTall, "It does not open");
+    };
+    const auto capture = [&] { return desktop.bar->capture(); };
+    const auto button = [&](const std::string &name) -> std::shared_ptr<morphglass::View> {
+        for (const auto &each : morphglass::testing::all<morphglass::Button>(capture()->bar())) {
+            if (each->accessibilityLabel() == name) {
+                return each;
+            }
+        }
+        return nullptr;
+    };
+    const auto isPart = [&](double x, double y, double width, double height) {
+        const auto part = capture()->part();
+        return near(part.origin.x, x) && near(part.origin.y, y) && near(part.size.width, width) &&
+               near(part.size.height, height);
+    };
+    const auto requireGone = [&](const std::string &when) {
+        require(
+            !capture() && !desktop.isTall && !desktop.captures && desktop.captureInput.size.width == 0 &&
+                desktop.pointer == Pointer::Arrow,
+            "It stays " + when
+        );
+    };
+    const auto requireTaken = [&](CaptureMode mode, const std::string &when) {
+        requireGone(when);
+        require(
+            desktop.asked == "screenshot" && desktop.taken && desktop.taken->mode == mode && !desktop.wasOpen,
+            "Something else is taken " + when + ": " + desktop.asked
+        );
+    };
+
+    // Other words are of others, and a key that repeats opens one.
+    desktop.bar->hear("other");
+    desktop.scene.advance(1);
+    require(!capture() && !desktop.isTall, "It opens with any word");
+    desktop.bar->hear("screenshot");
+    desktop.bar->hear("screenshot");
+    desktop.scene.advance(1);
+    const auto isCapture = [](const auto &view) {
+        return std::dynamic_pointer_cast<CaptureView>(view) != nullptr;
+    };
+    require(std::ranges::count_if(desktop.bar->view()->subviews(), isCapture) == 1, "There are two");
+    const auto place = capture()->bar()->frame();
+    require(
+        near(place.origin.x * 2 + place.size.width, 1512, 1) &&
+            near(place.origin.y + place.size.height, 900 - 72) && near(place.size.height, 52),
+        "The bar is out of its place"
+    );
+    desktop.key(Key::Escape);
+    requireGone("after Escape");
+    require(desktop.asked.empty(), "It takes one after Escape");
+
+    // The screen, with a press anywhere.
+    open();
+    desktop.hover({700, 400});
+    require(desktop.pointer == Pointer::Camera, "The pointer is not a camera");
+    desktop.hover(desktop.scene.centerOf(button("Options")));
+    require(desktop.pointer == Pointer::Arrow, "The bar has another pointer");
+    desktop.press({700, 400});
+    desktop.scene.advance(0.6);
+    requireTaken(CaptureMode::Screen, "after a press on the screen");
+
+    // A window: that over the others, with its shadow unless Option is down.
+    open();
+    desktop.tap(button("Capture Selected Window"));
+    require(desktop.keptCapture.mode == CaptureMode::Window, "The mode is not kept");
+    require(button("Capture")->isHidden(), "There is a button for a window");
+    desktop.hover({600, 350});
+    require(capture()->windowUnder() && capture()->windowUnder()->identifier == "front", "Another is over");
+    desktop.hover({900, 600});
+    require(capture()->windowUnder()->identifier == "back", "It does not follow the pointer");
+    desktop.hover({50, 600});
+    require(!capture()->windowUnder(), "There is a window where there is none");
+    desktop.press({50, 600});
+    desktop.scene.advance(0.6);
+    require(capture() && !desktop.taken, "It takes what is not a window");
+    desktop.press({600, 350});
+    desktop.scene.advance(0.6);
+    requireTaken(CaptureMode::Window, "after a press on a window");
+    require(
+        desktop.taken->window == "front" && desktop.screenshot.cornerRadius == 10 &&
+            desktop.screenshot.hasShadow,
+        "It is not as the window is"
+    );
+    open();
+    for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
+        morphglass::PointerEvent press{.identifier = 1, .phase = phase, .location = {900, 600}};
+        press.timestamp = desktop.scene.time;
+        press.modifiers = static_cast<uint32_t>(morphglass::KeyModifierFlags::Alternate);
+        morphglass::testing::sendTouch(desktop.scene.scene, press);
+        desktop.scene.advance();
+    }
+    desktop.scene.advance(0.6);
+    requireTaken(CaptureMode::Window, "after a press with Option");
+    require(desktop.taken->window == "back" && !desktop.screenshot.hasShadow, "It has a shadow");
+
+    // A part, that is moved, made larger, drawn again, and there the next time.
+    open();
+    desktop.tap(button("Capture Selected Portion"));
+    require(isPart(378, 225, 756, 450), "It does not start in the middle");
+    desktop.hover({700, 400});
+    require(desktop.pointer == Pointer::Move, "It does not show that it moves");
+    desktop.hover({378, 225});
+    require(desktop.pointer == Pointer::Falling, "It does not show how it grows");
+    desktop.hover({1134, 400});
+    require(desktop.pointer == Pointer::LeftRight, "It does not show that a side moves");
+    desktop.scene.drag({700, 400}, {600, 380});
+    require(isPart(278, 205, 756, 450), "It does not move");
+    desktop.scene.drag({700, 400}, {-400, 380});
+    require(isPart(0, 185, 756, 450), "It leaves the screen");
+    desktop.scene.drag({756, 635}, {800, 700});
+    require(isPart(0, 185, 800, 515), "It does not grow");
+    desktop.scene.drag({800, 400}, {-100, 400});
+    require(isPart(0, 185, 20, 515), "It can be lost");
+    desktop.press({1200, 400});
+    require(isPart(0, 185, 20, 515), "A press beside it loses it");
+    desktop.scene.drag({900, 600}, {500, 300});
+    require(isPart(500, 300, 400, 300), "Another cannot be drawn");
+    desktop.key(Key::Return);
+    requireTaken(CaptureMode::Part, "after Return");
+    require(desktop.taken->part.origin.x == 500 && desktop.taken->part.size.width == 400, "Another part");
+    open();
+    require(isPart(500, 300, 400, 300), "The part is forgotten");
+
+    // Its menu does one thing and closes.
+    const auto choose = [&](const std::string &row) {
+        desktop.tap(button("Options"));
+        require(capture()->menu() != nullptr, "There are no options");
+        desktop.tap(capture()->menu()->cell(row));
+        desktop.scene.advance(0.4);
+    };
+    choose("Clipboard");
+    require(!capture()->menu() && desktop.keptCapture.goesToClipboard, "It does not choose the clipboard");
+    desktop.tap(button("Options"));
+    desktop.key(Key::Escape);
+    require(capture() && !capture()->menu(), "Escape closes more than the menu");
+    desktop.tap(button("Options"));
+    desktop.press({100, 400});
+    desktop.scene.advance(1);
+    require(
+        capture() && !capture()->menu() && isPart(500, 300, 400, 300) && !desktop.taken,
+        "A press beside the menu does more than close it"
+    );
+    desktop.tap(button("Capture Entire Screen"));
+    desktop.tap(button("Options"));
+    desktop.press({100, 400});
+    desktop.scene.advance(1);
+    require(capture() && !capture()->menu() && !desktop.taken, "A press beside the menu takes the screen");
+    desktop.tap(button("Capture Selected Portion"));
+    choose("5 Seconds");
+    require(desktop.keptCapture.delay == 5 && desktop.keptCapture.goesToClipboard, "It loses the others");
+    choose("Other Location…");
+    requireGone("under the dialog");
+    require(desktop.asked == "choose a folder", "There is no dialog");
+    desktop.chooseFolder("/elsewhere");
+    desktop.scene.advance(1);
+    require(
+        capture() && desktop.keptCapture.folder == "/elsewhere" && !desktop.keptCapture.goesToClipboard,
+        "It does not come back with the folder"
+    );
+
+    // While it waits the screen can be used, but for the bar.
+    desktop.key(Key::Return);
+    require(
+        capture() && capture()->isWaiting() && !desktop.captures && desktop.isTall &&
+            near(desktop.captureInput.size.width, place.size.width) && !desktop.taken,
+        "The screen cannot be used while it waits"
+    );
+    desktop.key(Key::Return);
+    desktop.scene.advance(3);
+    require(capture() && !desktop.taken, "It does not wait");
+    desktop.scene.advance(2);
+    requireTaken(CaptureMode::Part, "after five seconds");
+    require(desktop.screenshot.folder == "/elsewhere", "It goes to another folder");
+    open();
+    desktop.key(Key::Return);
+    desktop.tap(button("Close"));
+    desktop.scene.advance(6);
+    requireGone("after it is closed");
+    require(!desktop.taken, "It takes one that was cancelled");
+    open();
+    choose("None");
+    choose("Show Floating Thumbnail");
+    desktop.key(Key::Return);
+    desktop.saved("one.png", desktop.picture);
+    desktop.scene.advance(1);
+    require(!desktop.bar->thumbnail(), "There is a thumbnail that is not wanted");
+
+    // The bar goes where it is dragged, and not out of the screen.
+    open();
+    const auto start = capture()->bar()->frame();
+    const lightmorph::Point edge{start.origin.x + start.size.width / 2, start.origin.y + 3};
+    desktop.scene.drag(edge, {edge.x - 2000, edge.y - 200});
+    const auto end = capture()->bar()->frame();
+    require(
+        near(end.origin.x, 0, 1) && near(end.origin.y, start.origin.y - 200, 12), "The bar does not move"
+    );
+    choose("Show Floating Thumbnail");
+    desktop.key(Key::Escape);
+
+    // The cross takes what it draws, and the space bar changes it for a window.
+    open("screenshot-part");
+    require(!capture()->bar() && desktop.pointer == Pointer::Cross, "There is no cross");
+    desktop.press({300, 300});
+    require(capture() && !desktop.taken, "A press takes something");
+    desktop.scene.drag({200, 250}, {500, 450});
+    desktop.scene.advance(0.6);
+    requireTaken(CaptureMode::Part, "after it is drawn");
+    require(desktop.taken->part.origin.x == 200 && desktop.taken->part.size.height == 200, "Another part");
+    open("screenshot-part");
+    desktop.key(Key::Space);
+    desktop.press({600, 350});
+    desktop.scene.advance(0.6);
+    requireTaken(CaptureMode::Window, "after the space bar");
+    open();
+    require(isPart(500, 300, 400, 300), "The cross changes what the bar has");
+    desktop.key(Key::Escape);
+    desktop.asked.clear();
+    desktop.bar->hear("screenshot-screen");
+    desktop.scene.advance(0.6);
+    requireTaken(CaptureMode::Screen, "at once");
+
+    // A video, until the header's button ends it. There is only one.
+    StatusBar &status = desktop.status();
+    require(status.icon(Menu::Recording)->isHidden(), "There is a button to end nothing");
+    open();
+    desktop.tap(button("Record Entire Screen"));
+    desktop.key(Key::Return);
+    requireGone("in the video");
+    require(desktop.asked == "record" && !status.icon(Menu::Recording)->isHidden(), "Nothing is recorded");
+    open();
+    require(!button("Record Entire Screen") && button("Capture Entire Screen"), "It offers another video");
+    desktop.key(Key::Escape);
+    desktop.tap(status.icon(Menu::Recording));
+    require(desktop.asked == "stop" && !status.openMenu(), "The video does not end");
+    desktop.saved("one.mov", desktop.picture);
+    desktop.scene.advance(1);
+    require(
+        status.icon(Menu::Recording)->isHidden() && desktop.bar->thumbnail(), "The video has no thumbnail"
+    );
+}
+
+void captureOptions() {
+    namespace fs = std::filesystem;
+    const CaptureOptions options{
+        .mode = CaptureMode::Part,
+        .records = true,
+        .folder = "/a folder/ñ",
+        .goesToClipboard = true,
+        .delay = 10,
+        .showsThumbnail = false,
+        .remembersPart = false,
+        .showsPointer = true,
+        .microphone = "alsa_input.one",
+        .part = {10, 20, 300, 400}
+    };
+    const auto rows = [](const std::vector<MenuSection> &sections) {
+        std::string all;
+        std::set<std::string> names;
+        for (const auto &section : sections) {
+            all += section.title + ":";
+            for (const auto &row : section.rows) {
+                all += (row.hidesIcon ? " " : " *") + row.title;
+                require(names.insert(row.id).second, "Two rows have the name " + row.id);
+            }
+            all += "\n";
+        }
+        return all.substr(all.find("Screenshots") - 1);
+    };
+    const std::vector<AudioInput> inputs{{"alsa_input.one", "Microphone"}, {"alsa_input.two", "Headset"}};
+    // Whose folders are those of who runs this comes before.
+    const auto video = rows(captureMenu(options, inputs, [](const auto &) {}, [] {}));
+    require(
+        video == " Screenshots *ñ Other Location…\nTimer: None 5 Seconds *10 Seconds\n"
+                 "Microphone: None *Microphone Headset\nOptions: Show Floating Thumbnail Remember Last "
+                 "Selection\n",
+        "The menu of a video is another: " + video
+    );
+    const auto picture = rows(captureMenu({}, inputs, [](const auto &) {}, [] {}));
+    require(
+        picture == "*Screenshots Clipboard Other Location…\nTimer: *None 5 Seconds 10 Seconds\n"
+                   "Options: *Show Floating Thumbnail *Remember Last Selection Show Mouse Pointer\n",
+        "The menu of a picture is another: " + picture
+    );
+
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-capture-" + std::to_string(getpid()));
+    const auto first = keptCaptureOptions(folder);
+    keep("NightShift", 1, folder);
+    keep(options, folder);
+    const auto after = keptCaptureOptions(folder);
+    const bool isOther = kept("NightShift", folder) == 1;
+    fs::remove_all(folder);
+    require(
+        first.mode == CaptureMode::Screen && first.showsThumbnail && first.remembersPart &&
+            first.part.size.width == 0,
+        "What was never chosen is something else"
+    );
+    require(
+        after.mode == options.mode && after.records && after.folder == options.folder &&
+            after.goesToClipboard && after.delay == 10 && !after.showsThumbnail && !after.remembersPart &&
+            after.showsPointer && after.microphone == options.microphone && after.part.origin.y == 20 &&
+            after.part.size.height == 400 && isOther,
+        "The options are not kept"
+    );
+}
+
+// As Hyprland tells them, from the last to the first.
+// Everything in another place: the controls in the header, its icons in another order, and more panels.
+void movingAnywhere() {
+    using Menu = StatusBar::Menu;
+    using morphglass::Button;
+    Desktop desktop(1512, 900);
+    StatusBar &status = desktop.status();
+    status.setNetwork(wifi());
+    status.setBluetooth({.isPresent = true, .isOn = true});
+    status.setBattery({.isPresent = true, .level = 0.5});
+    status.setBrightness(0.5);
+    status.setAudio(desktop.audio);
+    status.setDark(false);
+    status.setNightShift(false);
+    status.setTray(
+        {{.number = 1, .name = "Chat", .id = "chat"}, {.number = 2, .name = "Sync", .id = "sync"}}
+    );
+    desktop.show();
+    const auto button = [&](const std::string &name) -> std::shared_ptr<Button> {
+        for (const auto &each : morphglass::testing::all<Button>(status.controls()->view())) {
+            if (each->accessibilityLabel() == name && each->alpha() > 0) {
+                return each;
+            }
+        }
+        return nullptr;
+    };
+    const auto press = [&](const std::string &name) {
+        desktop.tap(button(name));
+        desktop.scene.advance(0.8);
+    };
+    const auto isIn = [&](Menu menu) { return !status.icon(menu)->isHidden(); };
+    // As with a mouse, which is over what it presses.
+    const auto tapIcon = [&](Menu menu) {
+        desktop.hover(desktop.scene.centerOf(status.icon(menu)));
+        desktop.tap(status.icon(menu));
+        desktop.scene.advance(0.8);
+    };
+    const auto x = [&](Menu menu) { return desktop.scene.centerOf(status.icon(menu)).x; };
+    const auto order = [&](std::vector<Menu> menus) {
+        std::erase_if(menus, [&](Menu menu) { return !isIn(menu); });
+        return std::ranges::is_sorted(menus, {}, x) && !menus.empty();
+    };
+    const auto drag = [&](lightmorph::Point from, lightmorph::Point to) {
+        desktop.scene.drag(from, to);
+        desktop.scene.advance(1.2);
+    };
+    const auto tile = [&](const std::string &title) {
+        for (const auto &each :
+             morphglass::testing::all<morphglass::ControlTile>(status.controls()->view())) {
+            if (each->title() == title) {
+                return each;
+            }
+        }
+        throw std::runtime_error("There is no tile of " + title);
+    };
+    const std::vector first{
+        menuOf(2),
+        menuOf(1),
+        Menu::Bluetooth,
+        Menu::Battery,
+        Menu::WiFi,
+        Menu::ControlCenter,
+        Menu::Notifications,
+        Menu::Clock
+    };
+    const auto isAsAtFirst = [&] {
+        return order(first) && std::ranges::all_of(first, isIn) && !isIn(Menu::Dark) && !isIn(Menu::Sound) &&
+               !isIn(Menu::SecondPanel) && !isIn(Menu::AddPanel);
+    };
+    require(isAsAtFirst(), "The header is not as it should be at first");
+    drag(desktop.scene.centerOf(status.icon(Menu::Battery)), {x(Menu::Clock), 16});
+    desktop.key(morphglass::Key::Escape);
+    require(isAsAtFirst(), "The icons move without being edited");
+
+    // From the panel to between two icons. Its tile stays.
+    tapIcon(Menu::ControlCenter);
+    press("Edit Controls");
+    require(isIn(Menu::AddPanel) && button("Reset"), "There is nothing to add a panel with, or to go back");
+    drag(desktop.scene.centerOf(tile("Dark Mode")), {x(Menu::Battery) + 14, 16});
+    require(
+        isIn(Menu::Dark) &&
+            order({Menu::Bluetooth, Menu::Battery, Menu::Dark, Menu::WiFi, Menu::ControlCenter}),
+        "The control does not go to the header"
+    );
+    require(
+        tile("Dark Mode")->alpha() == 1 && button("Remove Dark Mode") && desktop.placed.empty(),
+        "It leaves the panel"
+    );
+    drag(desktop.scene.centerOf(tile("Night Shift")), {400, 16});
+    require(!isIn(Menu::NightShift) && button("Add Night Shift"), "It goes to the other side of the header");
+
+    // An icon to another place, with those of the programs, and what is not a control does not leave.
+    desktop.asked.clear();
+    tapIcon(Menu::Battery);
+    tapIcon(Menu::Dark);
+    require(
+        status.openMenu() == Menu::ControlCenter && button("Done") && desktop.asked.empty(),
+        "An icon is used while it is edited: " + desktop.asked
+    );
+    drag(desktop.scene.centerOf(status.icon(Menu::Battery)), {x(Menu::Clock) + 60, 16});
+    drag(desktop.scene.centerOf(status.icon(menuOf(2))), {x(Menu::WiFi) + 12, 16});
+    require(
+        order(
+            {menuOf(1),
+             Menu::Bluetooth,
+             Menu::Dark,
+             Menu::WiFi,
+             menuOf(2),
+             Menu::ControlCenter,
+             Menu::Notifications,
+             Menu::Clock,
+             Menu::Battery}
+        ),
+        "The icons are not where they are dragged to"
+    );
+    drag(desktop.scene.centerOf(status.icon(Menu::Clock)), {500, 500});
+    require(
+        isIn(Menu::Clock) && order({Menu::Notifications, Menu::Clock, Menu::Battery}), "The clock can be lost"
+    );
+    drag(desktop.scene.centerOf(status.icon(Menu::Bluetooth)), {500, 500});
+    require(!isIn(Menu::Bluetooth) && !button("Add Bluetooth"), "An icon does not leave the header");
+
+    // Another panel, that is empty until it is given something.
+    tapIcon(Menu::AddPanel);
+    require(
+        status.openMenu() == Menu::SecondPanel && isIn(Menu::SecondPanel) && button("Done") &&
+            button("Add Wi-Fi") && !button("Remove Wi-Fi"),
+        "There is no other panel"
+    );
+    press("Done");
+    require(!status.openMenu() && !isIn(Menu::SecondPanel), "An empty panel stays");
+    tapIcon(Menu::ControlCenter);
+    press("Edit Controls");
+    tapIcon(Menu::AddPanel);
+    press("Add Wi-Fi");
+    // From the header to the panel that is open.
+    drag(desktop.scene.centerOf(status.icon(Menu::Dark)), desktop.scene.centerOf(button("Done")));
+    require(!isIn(Menu::Dark) && button("Remove Dark Mode"), "An icon does not go to the panel");
+    // Escape is "Done" first.
+    desktop.key(morphglass::Key::Escape);
+    require(
+        status.openMenu() == Menu::SecondPanel && button("Edit Controls") && !isIn(Menu::AddPanel),
+        "Escape does not end the editing"
+    );
+    desktop.key(morphglass::Key::Escape);
+    desktop.requireMenu({}, "after another panel is closed");
+    require(isIn(Menu::SecondPanel), "The other panel does not stay");
+
+    // The next time, with a program that was not running then.
+    const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-" + std::to_string(getpid()));
+    keep(desktop.layout, folder);
+    const auto kept = keptControlLayout(folder);
+    std::filesystem::remove_all(folder);
+    require(kept.header == desktop.layout.header, "The order of the icons is not kept");
+    require(
+        !isEmptyPanel(kept.panels[1]) && !kept.panels[1].at(Control::WiFi).isRemoved &&
+            !kept.panels[1].at(Control::Dark).isRemoved && kept.panels[1].at(Control::Sound).isRemoved &&
+            isEmptyPanel(kept.panels[2]),
+        "The panels are not kept"
+    );
+    {
+        Desktop next(1512, 900);
+        next.status().setNetwork(wifi());
+        next.status().setBluetooth({.isPresent = true, .isOn = true});
+        next.status().setBattery({.isPresent = true, .level = 0.5});
+        next.status().setControlLayout(kept);
+        next.status().setTray({{.number = 7, .name = "New", .id = "new"}, {.number = 8, .id = "sync"}});
+        next.show();
+        const auto at = [&](Menu menu) { return next.scene.centerOf(next.status().icon(menu)).x; };
+        require(
+            at(menuOf(7)) < at(Menu::WiFi) && at(Menu::WiFi) < at(menuOf(8)) &&
+                at(menuOf(8)) < at(Menu::SecondPanel) && at(Menu::Clock) < at(Menu::Battery) &&
+                next.status().icon(Menu::Bluetooth)->isHidden(),
+            "The icons are in another place the next time"
+        );
+    }
+
+    // What they do in the header.
+    tapIcon(Menu::ControlCenter);
+    press("Edit Controls");
+    for (const char *title : {"Dark Mode", "Focus"}) {
+        drag(desktop.scene.centerOf(tile(title)), {x(Menu::WiFi) - 14, 16});
+    }
+    // The title of a slider is not a tile of the kit.
+    const auto sound = desktop.scene.centerOf(button("Remove Sound"));
+    drag({sound.x + 60, sound.y + 10}, {x(Menu::WiFi) - 14, 16});
+    require(isIn(Menu::Sound) && isIn(Menu::Focus) && isIn(Menu::Dark), "Not all of them go to the header");
+    press("Done");
+    desktop.key(morphglass::Key::Escape);
+    tapIcon(Menu::Dark);
+    require(desktop.asked == "dark" && !status.openMenu(), "It is not turned on: " + desktop.asked);
+    tapIcon(Menu::Sound);
+    desktop.requireMenu(Menu::Sound, "after the sound of the header is pressed");
+    require(status.showsVolume() && status.menu()->rows().contains("volume"), "It has no slider");
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Focus)));
+    desktop.requireMenu(Menu::Focus, "after the pointer goes to another control");
+    desktop.key(morphglass::Key::Escape);
+
+    // Back to the beginning, which asks first.
+    tapIcon(Menu::ControlCenter);
+    press("Edit Controls");
+    press("Remove Now Playing");
+    press("Reset");
+    require(isIn(Menu::SecondPanel) && button("Add Now Playing"), "It does not ask before it goes back");
+    press("Reset");
+    require(
+        button("Remove Now Playing") && desktop.layout == ControlLayout{} && button("Done"),
+        "The panel is not as at first"
+    );
+    press("Done");
+    require(isAsAtFirst(), "The header is not as at first");
+    desktop.key(morphglass::Key::Escape);
+    desktop.requireMenu({}, "at the end");
+
+    // A narrow screen, whose header is full.
+    {
+        Desktop narrow(900, 900);
+        StatusBar &full = narrow.status();
+        full.setNetwork(wifi());
+        full.setBluetooth({.isPresent = true, .isOn = true});
+        full.setBattery({.isPresent = true, .level = 0.5});
+        full.setDark(false);
+        narrow.show();
+        narrow.tap(full.icon(Menu::ControlCenter));
+        const auto dark = [&] {
+            for (const auto &each :
+                 morphglass::testing::all<morphglass::ControlTile>(full.controls()->view())) {
+                if (each->title() == "Dark Mode") {
+                    return narrow.scene.centerOf(each);
+                }
+            }
+            throw std::runtime_error("There is no Dark Mode");
+        };
+        for (const auto &each : morphglass::testing::all<Button>(full.controls()->view())) {
+            if (each->accessibilityLabel() == "Edit Controls") {
+                narrow.tap(each);
+                break;
+            }
+        }
+        narrow.scene.advance(0.8);
+        const auto before = dark();
+        narrow.scene.drag(before, {before.x, 16});
+        narrow.scene.advance(1.2);
+        require(
+            full.icon(Menu::Dark)->isHidden() && near(dark().x, before.x) && near(dark().y, before.y) &&
+                narrow.placed.empty(),
+            "A control is lost in a header without room"
+        );
+    }
+
+    require(
+        mergedHeader({{"a"}, {"gone"}, {"b", false}, {"last"}}, {{"b"}, {"a"}, {"new"}}) ==
+            std::vector<HeaderPlace>{{"b"}, {"last"}, {"a"}, {"gone"}, {"new"}},
+        "What does not run loses its place"
+    );
+}
+
+// A video lasts what it lasts, whatever its microphone does.
+void soundOfVideos() {
+    constexpr size_t part = SoundTrack::rate / 50;
+    const std::vector<uint32_t> heard(part, 7);
+    const auto sounds = [](const std::vector<uint32_t> &samples) { return std::ranges::count(samples, 7u); };
+    SoundTrack track;
+    size_t written = 0;
+    const auto next = [&](size_t length, std::span<const uint32_t> more) {
+        auto samples = track.next(length, more);
+        written += samples.size();
+        return samples;
+    };
+    require(sounds(next(0, heard)) == 0, "what is heard before the video is not in it");
+    require(next(part, heard) == heard, "what is heard is written as it comes");
+    require(next(part * 2, {}).empty(), "a microphone that is a bit late is waited for");
+    next(part * 2 + 100, heard);
+    require(written == part * 2, "and has no silence");
+    require(
+        next(SoundTrack::rate, {}).size() == SoundTrack::rate - part * 2, "one that stops leaves silence"
+    );
+    next(SoundTrack::rate + 480, {});
+    require(written == SoundTrack::rate + 480, "which goes with the pictures");
+    const std::vector<uint32_t> late(SoundTrack::rate, 7);
+    const auto back = next(SoundTrack::rate * 2, late);
+    require(written == SoundTrack::rate * 2 && back.back() == 7, "one that comes back is heard now");
+    next(SoundTrack::rate * 2, late);
+    require(written <= SoundTrack::rate * 2 + SoundTrack::patience, "and what it kept does not pile up");
+    require(
+        written + track.end(SoundTrack::rate * 3).size() == SoundTrack::rate * 3, "it ends with the video"
+    );
+}
+
+void windowsOfScreen() {
+    const std::string windows = R"([
+        {"stableId": "1a", "mapped": true, "hidden": false, "at": [10, 40], "size": [500, 400],
+         "workspace": {"id": 1, "name": "1"}, "floating": false, "pinned": false, "fullscreen": 0},
+        {"stableId": "2a", "mapped": true, "hidden": false, "at": [100, 100], "size": [200, 200],
+         "workspace": {"id": 1, "name": "1"}, "floating": true, "pinned": false, "fullscreen": 0},
+        {"stableId": "3a", "mapped": true, "hidden": false, "at": [520, 40], "size": [500, 400],
+         "workspace": {"id": 1, "name": "1"}, "floating": false, "pinned": false, "fullscreen": 0},
+        {"stableId": "4a", "mapped": true, "hidden": false, "at": [0, 0], "size": [500, 400],
+         "workspace": {"id": 2, "name": "2"}, "floating": true, "pinned": false, "fullscreen": 0},
+        {"stableId": "5a", "mapped": true, "hidden": true, "at": [0, 0], "size": [500, 400],
+         "workspace": {"id": 1, "name": "1"}, "floating": true, "pinned": false, "fullscreen": 0},
+        {"stableId": "6a", "mapped": true, "hidden": false, "at": [5, 5], "size": [50, 40],
+         "workspace": {"id": 2, "name": "2"}, "floating": true, "pinned": true, "fullscreen": 0}
+    ])";
+    const auto found = windowsOnScreen(
+        windows,
+        R"([{"activeWorkspace": {"id": 1, "name": "1"}, "specialWorkspace": {"id": 0, "name": ""}}])",
+        R"({"option": "decoration:rounding", "int": 12, "set": true})"
+    );
+    std::string order;
+    for (const auto &each : found) {
+        order += each.identifier + " ";
+    }
+    require(order == "6a 2a 3a 1a ", "The windows are others: " + order);
+    require(
+        found[1].frame.origin.x == 100 && found[1].frame.size.height == 200 && found[1].cornerRadius == 12,
+        "A window is somewhere else"
+    );
+    require(windowsOnScreen("", "", "").empty(), "There are windows when nothing answers");
+}
+
+// Its corners are cut, and its shadow is around it.
+void windowPictures() {
+    const auto window = morphglass::Image::fromSource(
+        std::make_shared<Pixels>(200, 150, std::vector<uint32_t>(30000, 0xff204060), true), 1
+    );
+    const auto at = [](const morphglass::Image &image, int x, int y) {
+        const auto size = image.pixelSize();
+        const int width = static_cast<int>(size.width);
+        std::vector<uint8_t> bytes;
+        require(
+            image.source()->rasterize(width, static_cast<int>(size.height), size, bytes), "It has no pixels"
+        );
+        const uint8_t *pixel = bytes.data() + (static_cast<size_t>(y) * width + x) * 4;
+        return std::array<int, 4>{pixel[0], pixel[1], pixel[2], pixel[3]};
+    };
+    const auto bare = windowPicture(*window, 10, false);
+    require(
+        bare->pixelSize().width == 200 && at(*bare, 0, 0)[3] == 0 && at(*bare, 199, 149)[3] == 0 &&
+            at(*bare, 20, 0)[3] == 255 && at(*bare, 20, 15) == std::array<int, 4>{0x60, 0x40, 0x20, 255},
+        "The corners are not cut"
+    );
+    const auto shaded = windowPicture(*window, 10, true);
+    // It is lower than the window.
+    constexpr int drop = 18;
+    const int margin = (static_cast<int>(shaded->pixelSize().width) - 200) / 2;
+    const int top = margin - drop;
+    const auto below = at(*shaded, margin + 100, top + 150 + 4);
+    require(
+        top > 0 && at(*shaded, 0, 0)[3] == 0 && below[3] > 40 && below[3] < 128 && below[0] == 0 &&
+            at(*shaded, margin + 100, top) == std::array<int, 4>{0x60, 0x40, 0x20, 255} &&
+            below[3] > at(*shaded, margin + 100, top - 4)[3],
+        "The shadow is not under the window"
     );
 }
 
@@ -2390,10 +3197,6 @@ void edges() {
     require(fades(40, 0), "At the end it does not fade only at the top");
 }
 
-StatusBar::Menu menuOf(uint32_t item) {
-    return static_cast<StatusBar::Menu>(static_cast<uint32_t>(StatusBar::Menu::Program) + item);
-}
-
 // The icons that programs add, and their menus.
 void tray() {
     using Menu = StatusBar::Menu;
@@ -2671,9 +3474,15 @@ int main() {
         controls();
         controlGrid();
         editing();
+        movingAnywhere();
         captures();
         cameras();
         screenshots();
+        choosing();
+        captureOptions();
+        soundOfVideos();
+        windowsOfScreen();
+        windowPictures();
         screens();
         notifications();
         center();

@@ -4,7 +4,6 @@
 //
 
 #include "ControlCenter/ControlCenterController.h"
-#include "Applications/ApplicationIcon.h"
 #include "ControlCenter/SliderRow.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
@@ -16,12 +15,12 @@
 #include "Morphglass/Views/ControlTile/ControlTile.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
-#include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Morphglass/VisualEffects/GlassEffect.h"
 #include "Notifications/NotificationCard.h"
 #include <algorithm>
 #include <cmath>
+#include <tuple>
 #include <utility>
 
 namespace dewmorph {
@@ -45,6 +44,8 @@ constexpr double outputsRoom = 34;
 // "Edit Controls", as on a Mac, and what is around it.
 constexpr lightmorph::Size editSize{94, 24};
 constexpr double editMargin = 12;
+constexpr lightmorph::Size resetSize{64, 24};
+constexpr double resetGap = 8;
 constexpr double badgeSide = 20;
 constexpr double badgeSymbol = 9;
 // From the corner of its tile to its middle.
@@ -205,9 +206,9 @@ ControlCenterController::ControlCenterController(
     const std::function<void()> &openSound,
     std::function<void()> openFocus,
     bool isGlass,
-    std::function<void(const ControlPlaces &)> placed
+    Editing editing
 )
-    : mediaActions_(std::make_shared<MediaActions>(actions.media)), placed_(std::move(placed)) {
+    : editing_(std::move(editing)) {
     // With what it opens, or a small one.
     const auto tile = [&](const char *symbol, const char *title, auto set, std::function<void()> open) {
         const auto tile =
@@ -252,11 +253,10 @@ ControlCenterController::ControlCenterController(
     captures_ = std::make_shared<View>();
 
     const auto media = std::make_shared<Card>(isGlass);
-    const double side = 2 * pitch - ControlTile::spacing;
-    media->install({side, side});
-    nowPlaying_ = NowPlayingView::create(nullptr, NowPlayingStyle::Tile);
-    nowPlaying_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
-    nowPlaying_->setFrame({0, 0, side, side});
+    static_assert(MediaTile::side == 2 * pitch - ControlTile::spacing);
+    media->install({MediaTile::side, MediaTile::side});
+    nowPlaying_ = MediaTile::create(std::make_shared<MediaActions>(actions.media));
+    nowPlaying_->setFrame({0, 0, MediaTile::side, MediaTile::side});
     media->contentView()->addSubview(nowPlaying_);
     media_ = media;
 
@@ -281,7 +281,7 @@ ControlCenterController::ControlCenterController(
         {Control::Sound, {"Sound", sound_, slider}},
         {Control::Screenshot, {"Screenshot", screenshot_, smallOrMedium, isGlass}}
     };
-    places_ = {
+    firstPlaces_ = {
         {Control::WiFi, {.width = 2}},
         {Control::Media, {.width = 2, .height = 2}},
         {Control::Bluetooth, {.width = 2}},
@@ -292,6 +292,7 @@ ControlCenterController::ControlCenterController(
         {Control::Sound, {.width = 4}},
         {Control::Screenshot, {}}
     };
+    places_ = firstPlaces_;
 
     slots_ = std::make_shared<View>();
     target_ = std::make_shared<View>();
@@ -309,24 +310,40 @@ ControlCenterController::ControlCenterController(
     };
     othersTitle_ = label("More Controls", FontWeight::Semibold, Color::secondaryLabel());
     othersTitle_->setAlpha(0);
-    const auto capsule = std::make_shared<Card>(isGlass);
-    capsule->install(editSize, editSize.height / 2);
-    editTitle_ = label("Edit Controls", FontWeight::Medium, Color::label());
-    editTitle_->setTextAlignment(TextAlignment::Center);
-    editTitle_->setFrame({0, 0, editSize.width, editSize.height});
-    capsule->contentView()->addSubview(editTitle_);
-    edit_ = std::make_shared<Button>();
-    edit_->setFrame({0, 0, editSize.width, editSize.height});
-    edit_->setAccessibilityLabel("Edit Controls");
-    edit_->addAction([this](const auto &) { setEditing(!isEditing_); }, ControlEvent::TouchUpInside);
-    capsule->contentView()->addSubview(edit_);
-    editCapsule_ = capsule;
+    const auto button = [&](lightmorph::Size size, const char *text, auto press) {
+        const auto capsule = std::make_shared<Card>(isGlass);
+        capsule->install(size, size.height / 2);
+        const auto title = label(text, FontWeight::Medium, Color::label());
+        title->setTextAlignment(TextAlignment::Center);
+        title->setFrame({0, 0, size.width, size.height});
+        capsule->contentView()->addSubview(title);
+        const auto button = std::make_shared<Button>();
+        button->setFrame({0, 0, size.width, size.height});
+        button->setAccessibilityLabel(text);
+        button->addAction([press](const auto &) { press(); }, ControlEvent::TouchUpInside);
+        capsule->contentView()->addSubview(button);
+        return std::tuple(capsule, title, button);
+    };
+    std::tie(editCapsule_, editTitle_, edit_) =
+        button(editSize, "Edit Controls", [this] { editing_.edit(!isEditing_); });
+    std::shared_ptr<Button> reset;
+    std::tie(resetCapsule_, resetTitle_, reset) = button(resetSize, "Reset", [this] {
+        // There is no way back from it.
+        if (!isResetting_) {
+            setResetting(true);
+            return;
+        }
+        setResetting(false);
+        editing_.reset();
+    });
+    resetCapsule_->setAlpha(0);
 }
 
 void ControlCenterController::viewDidLoad() {
     ViewController::viewDidLoad();
-    for (const std::shared_ptr<View> &each :
-         std::initializer_list<std::shared_ptr<View>>{slots_, captures_, othersTitle_, editCapsule_}) {
+    for (const std::shared_ptr<View> &each : std::initializer_list<std::shared_ptr<View>>{
+             slots_, captures_, othersTitle_, resetCapsule_, editCapsule_
+         }) {
         view()->addSubview(each);
     }
     for (const Control control : allControls) {
@@ -352,7 +369,18 @@ void ControlCenterController::viewDidLoad() {
     layoutTiles();
 }
 
+std::vector<KeyCommand> ControlCenterController::keyCommands() const {
+    auto commands = ViewController::keyCommands();
+    if (isEditing_) {
+        commands.push_back({.key = Key::Escape, .modifiers = 0, .handler = [edit = editing_.edit] {
+                                edit(false);
+                            }});
+    }
+    return commands;
+}
+
 void ControlCenterController::setPlaces(const ControlPlaces &places) {
+    places_ = firstPlaces_;
     for (auto [control, place] : places) {
         const Tile &tile = tiles_.at(control);
         auto &own = places_.at(control);
@@ -423,6 +451,7 @@ void ControlCenterController::layoutTiles() {
     for (const auto &[control, tile] : tiles_) {
         if (drag_ && drag_->control == control) {
             tile.badge->setAlpha(0);
+            tile.view->setAlpha(drag_->isInHeader ? 0 : 1);
             continue;
         }
         const bool isOther = others.contains(control);
@@ -488,9 +517,16 @@ void ControlCenterController::layoutTiles() {
     }
     layoutSlots(top);
     const double width = contentWidth + 2 * margin;
-    editCapsule_->setFrame(
-        {(width - editSize.width) / 2, bottom + editMargin, editSize.width, editSize.height}
+    const double left = (width - editSize.width - (isEditing_ ? resetSize.width + resetGap : 0)) / 2;
+    editCapsule_->setFrame({left, bottom + editMargin, editSize.width, editSize.height});
+    // From under the other one.
+    resetCapsule_->setFrame(
+        {left + editSize.width + (isEditing_ ? resetGap : -resetSize.width),
+         bottom + editMargin,
+         resetSize.width,
+         resetSize.height}
     );
+    resetCapsule_->setAlpha(isEditing_ ? 1 : 0);
     setPreferredContentSize({width, bottom + editSize.height + 2 * editMargin});
 }
 
@@ -536,8 +572,15 @@ void ControlCenterController::layoutSlots(double top) {
     target_->setAlpha(drag_ && drag_->to ? 1 : 0);
 }
 
+void ControlCenterController::setResetting(bool isResetting) {
+    isResetting_ = isResetting;
+    resetTitle_->setText(isResetting ? "Sure?" : "Reset");
+    resetTitle_->setTextColor(isResetting ? Color::systemRed() : Color::label());
+}
+
 void ControlCenterController::setEditing(bool isEditing) {
     isEditing_ = isEditing;
+    setResetting(false);
     pan_->setEnabled(isEditing);
     for (const auto &[control, tile] : tiles_) {
         tile.view->setUserInteractionEnabled(!isEditing);
@@ -558,7 +601,8 @@ void ControlCenterController::place(const ControlPlaces &places) {
             own[control] = place;
         }
     }
-    placed_(own);
+    setResetting(false);
+    editing_.placed(own);
     animateCards(*view(), [this] { layoutTiles(); });
 }
 
@@ -575,6 +619,12 @@ void ControlCenterController::add(Control control) {
     added.column = ControlPlace::none;
     places[control] = added;
     place(arrangeControls(places));
+}
+
+void ControlCenterController::put(Control control, lightmorph::Point point) {
+    if (view()->pointInside(point) && !arranged_.contains(control) && tiles_.at(control).isPresent) {
+        add(control);
+    }
 }
 
 void ControlCenterController::resize(Control control, int width) {
@@ -690,12 +740,15 @@ void ControlCenterController::drag(PanGestureRecognizer &gesture) {
     }
     const auto drag = *std::exchange(drag_, {});
     const auto &tile = tiles_.at(drag.control);
+    editing_.dropInHeader(state == GestureState::Ended);
     animateCards(*view(), [&] {
         tile.view->setTransform(lightmorph::Transform3D::identity);
         tile.view->layer()->setShadowOpacity(0);
     });
     view()->addSubview(tile.badge);
-    if (state == GestureState::Ended && drag.to && arranged_ != drag.places) {
+    if (drag.isInHeader) {
+        animateCards(*view(), [this] { layoutTiles(); });
+    } else if (state == GestureState::Ended && drag.to && arranged_ != drag.places) {
         place(arranged_);
     } else if (state == GestureState::Ended && !drag.to && drag.places.contains(drag.control)) {
         auto places = drag.places;
@@ -711,6 +764,15 @@ void ControlCenterController::follow(lightmorph::Point point) {
     const auto &tile = tiles_.at(control).view;
     const lightmorph::Point middle{point.x - drag_->grip.x, point.y - drag_->grip.y};
     tile->setCenter(middle);
+    const bool wasInHeader = std::exchange(drag_->isInHeader, editing_.dragToHeader(control, point));
+    if (drag_->isInHeader) {
+        if (!wasInHeader) {
+            drag_->to.reset();
+            arranged_ = drag_->places;
+            animateCards(*view(), [this] { layoutTiles(); });
+        }
+        return;
+    }
     auto to = places_.at(control);
     if (const auto from = drag_->places.find(control); from != drag_->places.end()) {
         to = from->second;
@@ -725,16 +787,21 @@ void ControlCenterController::follow(lightmorph::Point point) {
     to.row = cell(middle.y - top, to.height, rows_);
     // Out of the panel, or down with those that are not in the grid.
     const auto size = view()->bounds().size;
-    const bool isOut = point.x < 0 || point.y < 0 || point.x > size.width || point.y > size.height ||
+    const bool isOut = point.x < 0 || point.x > size.width || point.y > size.height ||
                        (othersTitle_->alpha() > 0 && middle.y > top + rows_ * pitch);
-    const auto wanted = isOut ? std::nullopt : std::optional(to);
-    if (wanted == drag_->to) {
+    auto wanted = isOut ? std::nullopt : std::optional(to);
+    if (point.y < 0 && !isOut) {
+        // The header has no room for it, so it goes back.
+        const auto from = drag_->places.find(control);
+        wanted = from == drag_->places.end() ? std::nullopt : std::optional(from->second);
+    }
+    if (wanted == drag_->to && !wasInHeader) {
         return;
     }
     drag_->to = wanted;
     arranged_ = drag_->places;
     if (wanted) {
-        arranged_ = moveControl(arranged_, control, to);
+        arranged_ = moveControl(arranged_, control, *wanted);
     } else {
         arranged_.erase(control);
     }
@@ -842,26 +909,7 @@ void ControlCenterController::setNightShift(std::optional<bool> isOn) {
 }
 
 void ControlCenterController::setMedia(const std::optional<MediaItem> &item) {
-    if (!item) {
-        player_.reset();
-        nowPlaying_->setPlayer(nullptr);
-        nowPlaying_->setTrackHandler({});
-        nowPlaying_->setNowPlaying(nullptr, "Not Playing", "");
-        return;
-    }
-    if (player_ && player_->item().player == item->player) {
-        player_->setItem(*item);
-    } else {
-        player_ = std::make_shared<ItemPlayer>(*item, mediaActions_);
-        nowPlaying_->setPlayer(player_);
-    }
-    nowPlaying_->setNowPlaying(
-        item->artwork ? item->artwork->image : applicationIcon(item->iconNames), item->title, item->artist
-    );
-    nowPlaying_->setTrackHandler(
-        item->canGoNext || item->canGoPrevious ? [player = player_](bool forward) { player->skip(forward); }
-                                               : std::function<void(bool)>()
-    );
+    nowPlaying_->setItem(item);
 }
 
 } // namespace dewmorph

@@ -1,8 +1,8 @@
 #!/usr/bin/python3
-"""system.py: a battery, a Wi-Fi, a Bluetooth and a session that are not real, for the tests. It says that it is UPower,
-power-profiles-daemon, NetworkManager, BlueZ and logind in the bus of DBUS_SYSTEM_BUS_ADDRESS, which must not be the computer's,
-does what it is asked, and writes it to the standard output. A line of the standard input such as `battery 15` or
-`plugged 0` changes the battery. The password of its networks is `password`. Needs PyGObject."""
+"""system.py: a battery, a Wi-Fi, a Bluetooth, a session and televisions that are not real, for the tests. It says that
+it is UPower, power-profiles-daemon, NetworkManager, BlueZ, logind and Avahi in the bus of DBUS_SYSTEM_BUS_ADDRESS, which
+must not be the computer's, does what it is asked, and writes it to the standard output. A line of the standard input such
+as `battery 15` or `plugged 0` changes the battery. The password of its networks is `password`. Needs PyGObject."""
 import os
 import sys
 
@@ -35,14 +35,31 @@ METHODS = {
 <method name="Update"><arg type="a{sa{sv}}" direction="in"/></method><method name="Delete"/><signal name="Updated"/>
 <method name="Update2"><arg type="a{sa{sv}}" direction="in"/><arg type="u" direction="in"/>
 <arg type="a{sv}" direction="in"/><arg type="a{sv}" direction="out"/></method>""",
-    "org.bluez.Device1": '<method name="Connect"/><method name="Disconnect"/>',
+    "org.bluez.Adapter1": '<method name="StartDiscovery"/><method name="StopDiscovery"/>',
+    "org.bluez.AgentManager1": """<method name="RegisterAgent"><arg type="o" direction="in"/>
+<arg type="s" direction="in"/></method>""",
+    "org.bluez.Device1": '<method name="Pair"/><method name="Connect"/><method name="Disconnect"/>',
+    "org.freedesktop.Avahi.Server": """<method name="ServiceBrowserNew"><arg type="i" direction="in"/>
+<arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="u" direction="in"/>
+<arg type="o" direction="out"/></method><method name="ResolveService"><arg type="i" direction="in"/>
+<arg type="i" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/><arg type="s" direction="in"/>
+<arg type="i" direction="in"/><arg type="u" direction="in"/>""" + "".join(
+        f'<arg type="{each}" direction="out"/>' for each in ("i", "i", "s", "s", "s", "s", "i", "s", "q", "aay", "u"))
+        + "</method>",
     f"{LOGIND}.Manager": "".join(f'<method name="{name}"><arg type="b" direction="in"/></method>'
                                  for name in ("Suspend", "Reboot", "PowerOff")),
     f"{LOGIND}.Session": '<method name="Lock"/><method name="Terminate"/>'
                         '<method name="SetBrightness"><arg type="s" direction="in"/><arg type="s" direction="in"/>'
                         '<arg type="u" direction="in"/></method>',
 }
+# What is announced in the network, by type and name.
+ANNOUNCED = {
+    ("_airplay._tcp", "[LG] webOS TV"): ["features=0x7F8AD0,0x38BCF46"],
+    ("_raop._tcp", "0412@Cocina"): ["ft=0x4A7FCA00,0xBC354BD0"],
+    ("_googlecast._tcp", "Google-TV-027e5f"): ["fn=Televisor del living", "ca=264709"],
+}
 objects, settings, tokens = {}, {}, {}
+agents = {}
 bus = Gio.DBusConnection.new_for_address_sync(
     address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 
@@ -123,6 +140,21 @@ def activate(setting, point, count=[0]):
     return path
 
 
+def pair(path, invocation):
+    """As BlueZ does it: it asks who wants it whether it may."""
+    def asked(_bus, result):
+        try:
+            bus.call_finish(result)
+        except GLib.Error as error:
+            invocation.return_dbus_error("org.bluez.Error.AuthenticationRejected", error.message)
+            return
+        change(path, "org.bluez.Device1", Paired=V("b", True))
+        invocation.return_value(None)
+    sender = invocation.get_sender()
+    bus.call(sender, agents[sender], "org.bluez.Agent1", "RequestAuthorization", V("(o)", (path,)), None,
+             Gio.DBusCallFlags.NONE, -1, None, asked)
+
+
 def call(_bus, _sender, path, interface, method, parameters, invocation):
     arguments = parameters.unpack()
     print(path.rsplit("/", 1)[-1], method, *arguments, flush=True)
@@ -153,6 +185,35 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
         del settings[path]
     elif method == "Disconnect" and interface == f"{NM}.Device":
         leave()
+    elif method in ("StartDiscovery", "StopDiscovery"):
+        def hear():
+            for each in [each for each in objects if "/dev_" in each]:
+                device = objects[each]["org.bluez.Device1"]
+                if method == "StartDiscovery" and not device["Paired"].get_boolean():
+                    change(each, "org.bluez.Device1", RSSI=V("n", -60))
+                elif "RSSI" in device:
+                    del device["RSSI"]
+                    bus.emit_signal(None, each, PROPERTIES, "PropertiesChanged",
+                                    V("(sa{sv}as)", ("org.bluez.Device1", {}, ["RSSI"])))
+        GLib.timeout_add(600, hear)
+    elif method == "RegisterAgent":
+        agents[_sender] = arguments[0]
+    elif method == "Pair":
+        pair(path, invocation)
+        return
+    elif method == "ServiceBrowserNew":
+        # It tells before it answers, as Avahi may.
+        for kind, name in ANNOUNCED:
+            if kind == arguments[2]:
+                for protocol in (0, 1):
+                    bus.emit_signal(None, "/Client1/ServiceBrowser1", "org.freedesktop.Avahi.ServiceBrowser", "ItemNew",
+                                    V("(iisssu)", (3, protocol, name, kind, "local", 0)))
+        reply = V("(o)", ("/Client1/ServiceBrowser1",))
+    elif method == "ResolveService":
+        interface_, protocol, name, kind, domain = arguments[:5]
+        texts = [text.encode() for text in ANNOUNCED[kind, name]]
+        reply = V("(iissssisqaayu)", (interface_, protocol, name, kind, domain, "tv.local", 0, "192.168.1.50", 7000,
+                                      texts, 0))
     elif method in ("Connect", "Disconnect"):
         def finish():
             if "Mouse" in objects[path][interface]["Alias"].get_string():
@@ -212,21 +273,24 @@ add(ADDRESSES, **{f"{NM}.IP4Config": {
 add(WIFI, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES)},
              f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0])}})
 
+add("/org/bluez", org_bluez_AgentManager1={})
 add(ADAPTER, org_bluez_Adapter1={"Powered": V("b", True), "PowerState": V("s", "on")})
 for index, (alias, icon, connected, battery, paired) in enumerate([
         ("Auriculares", "audio-headset", True, 80, True), ("Mouse", "input-mouse", False, 0, True),
-        ("Teclado", "input-keyboard", False, 45, True), ("Desconocido", "phone", False, 0, False)]):
-    device = {"Adapter": V("o", ADAPTER), "Alias": V("s", alias), "Icon": V("s", icon),
+        ("Teclado", "input-keyboard", False, 45, True), ("Desconocido", "phone", False, 0, False),
+        ("Parlante", "audio-card", False, 0, False)]):
+    device = {"Adapter": V("o", ADAPTER), "Alias": V("s", alias), "Name": V("s", alias), "Icon": V("s", icon),
               "Connected": V("b", connected), "Paired": V("b", paired), "Address": V("s", f"38:18:4C:00:00:0{index}")}
     interfaces = {"org_bluez_Device1": device}
     if battery:
         interfaces["org_bluez_Battery1"] = {"Percentage": V("y", battery)}
     add(f"{ADAPTER}/dev_{index}", **interfaces)
 
+add("/", org_freedesktop_Avahi_Server={})
 add(LOGIND_PATH, **{f"{LOGIND}.Manager": {}})
 add(f"{LOGIND_PATH}/session/auto", **{f"{LOGIND}.Session": {}})
 
-for name in (UPOWER, PROFILES, NM, "org.bluez", LOGIND):
+for name in (UPOWER, PROFILES, NM, "org.bluez", LOGIND, "org.freedesktop.Avahi"):
     Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, None,
                                    lambda *_: sys.exit("A name is taken"))
 GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.IO_IN, listen)

@@ -10,7 +10,9 @@
 #include <cstdlib>
 #include <gio/gio.h>
 #include <gio/gunixsocketaddress.h>
+#include <algorithm>
 #include <optional>
+#include <set>
 #include <string_view>
 #include <utility>
 #include <wp/wp.h>
@@ -68,6 +70,20 @@ std::string number(const Json &value) {
     return value && wp_spa_json_parse_int(value.get(), &result) ? std::to_string(result) : "";
 }
 
+// The two numbers of a list, or nothing.
+std::optional<std::pair<int, int>> pair(const Json &value) {
+    std::pair<int, int> result;
+    if (!value || !wp_spa_json_is_array(value.get())) {
+        return {};
+    }
+    g_autoptr(WpSpaJsonParser) parser = wp_spa_json_parser_new_array(value.get());
+    if (!wp_spa_json_parser_get_int(parser, &result.first) ||
+        !wp_spa_json_parser_get_int(parser, &result.second)) {
+        return {};
+    }
+    return result;
+}
+
 // Those of a list, or the values of an object, whose names come between them.
 template <typename Visit> void forEachObject(const Json &container, const Visit &visit) {
     g_autoptr(WpIterator) iterator = wp_spa_json_new_iterator(container.get());
@@ -87,6 +103,64 @@ Compositor currentCompositor() {
         return Compositor::Hyprland;
     }
     return variable("AQUA_SOCKET_PATH").empty() ? Compositor::Other : Compositor::AquaTide;
+}
+
+std::vector<DesktopWindow>
+windowsOnScreen(const std::string &windows, const std::string &screens, const std::string &rounding) {
+    const Json list(wp_spa_json_new_wrap_string(windows.c_str()));
+    const Json screenList(wp_spa_json_new_wrap_string(screens.c_str()));
+    const Json option(wp_spa_json_new_wrap_string(rounding.c_str()));
+    if (!wp_spa_json_is_array(list.get()) || !wp_spa_json_is_array(screenList.get())) {
+        return {};
+    }
+    std::set<std::string> shown;
+    // Over the others of their screen, when one is open.
+    std::set<std::string> special;
+    forEachObject(screenList, [&](const Json &screen) {
+        shown.insert(number(member(member(screen, "activeWorkspace"), "id")));
+        if (const auto id = number(member(member(screen, "specialWorkspace"), "id")); !id.empty()) {
+            special.insert(id);
+        }
+    });
+    const std::string radius = number(member(option, "int"));
+    std::vector<std::pair<int, DesktopWindow>> found;
+    forEachObject(list, [&](const Json &window) {
+        const std::string workspace = number(member(member(window, "workspace"), "id"));
+        const bool isSpecial = special.contains(workspace);
+        const bool isPinned = isTrue(member(window, "pinned"));
+        const auto origin = pair(member(window, "at"));
+        const auto size = pair(member(window, "size"));
+        if (!isTrue(member(window, "mapped")) || isTrue(member(window, "hidden")) || !origin || !size ||
+            size->first <= 0 || size->second <= 0 || !(isSpecial || isPinned || shown.contains(workspace))) {
+            return;
+        }
+        const std::string mode = number(member(window, "fullscreen"));
+        const bool isWhole = mode == "2" || mode == "3";
+        const int height = (isSpecial ? 4 : 0) + (isWhole                              ? 3
+                                                  : isPinned                           ? 2
+                                                  : isTrue(member(window, "floating")) ? 1
+                                                                                       : 0);
+        found.emplace_back(
+            height,
+            DesktopWindow{
+                .identifier = text(member(window, "stableId")),
+                .frame =
+                    {static_cast<double>(origin->first),
+                     static_cast<double>(origin->second),
+                     static_cast<double>(size->first),
+                     static_cast<double>(size->second)},
+                .cornerRadius = isWhole || radius.empty() ? 0 : std::stod(radius)
+            }
+        );
+    });
+    // It has the last ones over the others.
+    std::ranges::reverse(found);
+    std::ranges::stable_sort(found, std::ranges::greater(), &std::pair<int, DesktopWindow>::first);
+    std::vector<DesktopWindow> result;
+    for (auto &[height, window] : found) {
+        result.push_back(std::move(window));
+    }
+    return result;
 }
 
 void WindowList::read(const char *event) {
@@ -203,9 +277,12 @@ std::vector<std::string> WindowList::requestsToFocus(const std::string &applicat
 class CompositorService::Connection {
     public:
     // Hyprland has a socket for what happens and another one for what it is asked.
-    Connection(Compositor compositor, std::string events, std::string requests, Handler changed)
+    Connection(
+        Compositor compositor, std::string events, std::string requests, Handler changed, WordHandler told
+    )
         : compositor_(compositor), events_(std::move(events)), requests_(std::move(requests)),
-          handler_(std::make_shared<Handler>(std::move(changed))), windows_(compositor) {
+          handler_(std::make_shared<Handler>(std::move(changed))),
+          wordHandler_(std::make_shared<WordHandler>(std::move(told))), windows_(compositor) {
         loop_.start([this] { return open(); }, [this] { close(); });
     }
 
@@ -230,6 +307,20 @@ class CompositorService::Connection {
             },
             keyboardInMilliseconds
         );
+    }
+
+    void findWindows(std::function<void(std::vector<DesktopWindow>)> found) {
+        loop_.perform([this, found = std::move(found)] {
+            const auto windows = ask("j/clients");
+            const auto screens = ask("j/monitors");
+            const auto rounding = ask("j/getoption decoration:rounding");
+            performOnMainThread(
+                [found,
+                 all = windowsOnScreen(windows.value_or(""), screens.value_or(""), rounding.value_or(""))] {
+                    found(all);
+                }
+            );
+        });
     }
 
     void commandLater(std::string request) {
@@ -320,6 +411,15 @@ class CompositorService::Connection {
         } else {
             // Others tell of titles and workspaces.
             const std::string_view event(line);
+            constexpr std::string_view word = "custom>>dewmorph:";
+            if (event.starts_with(word)) {
+                performOnMainThread([handler = std::weak_ptr(self.wordHandler_),
+                                     said = std::string(event.substr(word.size()))] {
+                    if (const auto told = handler.lock()) {
+                        (*told)(said);
+                    }
+                });
+            }
             for (const char *each : {"activewindowv2>>", "openwindow>>", "closewindow>>", "fullscreen>>"}) {
                 if (event.starts_with(each)) {
                     self.askForWindows();
@@ -378,6 +478,7 @@ class CompositorService::Connection {
     const std::string requests_;
     // Of the main thread, which gets nothing more once this is gone.
     const std::shared_ptr<Handler> handler_;
+    const std::shared_ptr<WordHandler> wordHandler_;
     ServiceLoop loop_;
 
     // Of the thread.
@@ -390,17 +491,22 @@ class CompositorService::Connection {
     ApplicationState published_;
 };
 
-CompositorService::CompositorService(Handler changed) {
+CompositorService::CompositorService(Handler changed, WordHandler told) {
     const Compositor compositor = currentCompositor();
     if (compositor == Compositor::Hyprland) {
         const std::string folder =
             variable("XDG_RUNTIME_DIR") + "/hypr/" + variable("HYPRLAND_INSTANCE_SIGNATURE");
         connection_ = std::make_unique<Connection>(
-            compositor, folder + "/.socket2.sock", folder + "/.socket.sock", std::move(changed)
+            compositor,
+            folder + "/.socket2.sock",
+            folder + "/.socket.sock",
+            std::move(changed),
+            std::move(told)
         );
     } else if (compositor == Compositor::AquaTide) {
         const std::string path = variable("AQUA_SOCKET_PATH");
-        connection_ = std::make_unique<Connection>(compositor, path, path, std::move(changed));
+        connection_ =
+            std::make_unique<Connection>(compositor, path, path, std::move(changed), std::move(told));
     }
 }
 
@@ -415,6 +521,14 @@ void CompositorService::perform(WindowAction action) {
 void CompositorService::focus(std::string application) {
     if (connection_) {
         connection_->focus(std::move(application));
+    }
+}
+
+void CompositorService::findWindows(std::function<void(std::vector<DesktopWindow>)> found) {
+    if (currentCompositor() == Compositor::Hyprland) {
+        connection_->findWindows(std::move(found));
+    } else {
+        found({});
     }
 }
 

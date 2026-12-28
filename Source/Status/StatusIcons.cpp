@@ -246,6 +246,23 @@ void BatteryIcon::setLevel(double level, bool isPluggedIn, bool savesPower) {
     bolt_->setHidden(!isPluggedIn);
 }
 
+std::shared_ptr<View> makeStopIcon(double side) {
+    const auto icon = ShapeView::create(Shape::circle(), std::nullopt);
+    icon->setStroke(Color::white());
+    StrokeStyle line;
+    line.lineWidth = 1.5;
+    line.isInside = true;
+    icon->setStrokeStyle(line);
+    icon->setBounds({0, 0, side, side});
+    const auto square = std::make_shared<View>();
+    square->setBackgroundColor(Color::white());
+    square->layer()->setCornerRadius(1);
+    const double inner = side * 0.4;
+    square->setFrame({(side - inner) / 2, (side - inner) / 2, inner, inner});
+    icon->addSubview(square);
+    return icon;
+}
+
 std::shared_ptr<View> makeHyprlandLogo(double height) {
     const auto logo = ShapeView::create(
         Shape::custom(

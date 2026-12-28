@@ -15,7 +15,8 @@ A press on anything else in the header opens its menu in a popover of Liquid Gla
 At the right are the clock, whose menu is a calendar and which writes the date as the region of `LC_TIME` does, and Bluetooth, the battery and Wi-Fi, each while the computer has it:
 
 - Wi-Fi turns on and off and lists the networks. A press on one takes the popover to a page of its own, where it is joined, left or forgotten and tells its security, its band and its addresses. A new one asks there for its password, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
-- Bluetooth turns on and off, and connects the devices that are already paired. The button at the end of each opens its page, with its battery and its address.
+- Bluetooth turns on and off, and connects the devices that are already paired. The button at the end of each opens its page, with its battery and its address. While its menu is open it looks for those that are near, and a press pairs one and connects it. A keyboard that asks for a code to be typed cannot be paired yet.
+- The sound chooses its output. After those of the computer come the Bluetooth ones that are paired or near, which are connected at a press and heard as soon as they are there, and the televisions and speakers of the network that announce AirPlay or Google Cast. These are found, but nothing sends them the sound yet, so they cannot be pressed. It does not look for Bluetooth ones while one is connected, whose sound would be cut.
 - The Control Center has Wi-Fi, Bluetooth, what plays, Focus, Dark Mode, Night Shift, a screenshot, the light of the screen and the volume in one panel, laid out as in macOS 26, each on a glass of its own. They can be put in another order, as below. The disc of a tile turns it on or off, and the rest of it takes the place of the panel with what it is about, as on a Mac: the networks, the devices, how long Do Not Disturb lasts, or, for the sound, the outputs to choose from. Dark Mode is the setting of the desktop that the other programs follow, with the theme of the older ones when it has a pair, as `adw-gtk3` and `adw-gtk3-dark`. Night Shift makes the screens warmer until it is turned off, where the compositor has wlr-gamma-control and no other program does the same. Do Not Disturb and Night Shift are as they were when the header starts again. What the computer does not have is not there.
 - While a program uses a microphone or a camera there is a dot beside the icon of the Control Center, orange or, with a camera, green, and the panel tells which programs over its tiles, one beside the other. PipeWire tells of the microphones, and not of what only hears what sounds, as a visualizer. The kernel tells who opens a camera, and PipeWire who sees one through it. The recording of the screen is not told of.
 - The battery tells its level, the time left and where the power comes from, and chooses the energy mode. Its page tells how much it still holds of what it did when it was new.
@@ -24,9 +25,27 @@ Between them and the island are the icons that the programs add, as Discord or O
 
 The notifications of the programs come at the right under the header, on glass, and stay for five seconds, for the time they ask for, or while the pointer is on them. Those of one program lie in a pile, and those that are urgent wait for an answer. A press on one tells its program and goes to its window, and its buttons are under its text. After that they are kept in the notification center, the last hundred, until they are opened or cleared. The bell in the header, which has a dot while there are any, opens it: a column at the edge of the screen without a panel behind it, with a pile for each program, which a press opens and "Show Less" closes. With Do Not Disturb, in the Control Center, only the urgent ones come: the others go to the notification center at once, and the bell is a moon. All of this is only in memory. Dewmorph does this as `org.freedesktop.Notifications`, which one program has at a time: when there is another one already, as mako or dunst, it waits for that one to end.
 
-"Edit Controls", at the foot of the Control Center, is as that of macOS 26: the free places of its grid are seen as circles, and a control is dragged to any of them while the others make room. The button at the corner of each takes it away, as a drag out of the panel does, and those that are not in the grid wait under it to be put back. A press of the other button of the mouse, also without editing, chooses its size, of the two or three that it has. The places are kept with the rest. There is one Control Center, and nothing goes from it to the header.
+"Edit Controls", at the foot of the Control Center, is as that of macOS 26: the free places of its grid are seen as circles, and a control is dragged to any of them while the others make room. The button at the corner of each takes it away, as a drag out of the panel does, and those that are not in the grid wait under it to be put back. A press of the other button of the mouse, also without editing, chooses its size, of the two or three that it has.
 
-The button with a camera in the Control Center closes it and takes a picture of the whole screen, without the pointer. It goes to `Screenshots` in the folder of pictures, with its date and time, and is seen small at the corner of the screen for five seconds, or while the pointer is on it. A press there opens it in the application for pictures. There is no choice of a part or a window, and nothing records a video.
+Meanwhile the icons at the right of the header are dragged too, those of the programs with them, and the order that they are left in is kept. A control that is dragged from the panel to the header has an icon there as well: Dark Mode, Night Shift and the screenshot do what they do at a press, and the others open their menu. A drag down takes a control away from the header, or puts it in the panel that is open if that one does not have it. The clock, the battery, the bell and the icons of the programs only change places. The "+" that appears in the header opens another Control Center, up to four, with an icon of its own and all the controls to choose from; one that is left empty is gone. "Reset", beside "Done", asks for a second press and puts everything back as it was at first. Escape is "Done" while there is something being edited.
+
+The button with a camera in the Control Center opens the bar of Shift-Command-5 of a Mac at the bottom of the screen, on glass, which can be dragged away. It takes a picture or a video of the whole screen, of a window or of a part of it:
+
+- The screen is taken with a press anywhere, Return or the button of the bar.
+- A window is tinted under the pointer, and a press takes it alone, also what others cover of it, with its corners and a shadow around it. With Alt it has no shadow. Only Hyprland tells of the windows: in others this is not offered.
+- A part is moved from its inside, made larger from its circles and its sides, and drawn again from outside of it. It is there the next time.
+- A video has the pointer, and goes on until the square in a ring in the header is pressed. A microphone that stops or is unplugged leaves silence in it. `ffmpeg` writes it, in H.264 with the processor: without it only pictures are offered. There is one at a time.
+- "Options" has the folder or the clipboard where they go, a timer of 5 or 10 seconds, in which the screen can be used, the microphone of the videos, and whether there is a thumbnail, the part is remembered and the pointer is in the pictures. All of it is kept.
+
+They go to `Screenshots` in the folder of pictures until another place is chosen, with their date and time, and are seen small at the corner of the screen for five seconds, or while the pointer is there. A press opens them in the application of the user for it, and a drag to the edge sends them away. Escape leaves without taking anything.
+
+The keys are for Hyprland to tell, in its configuration. The names after `dewmorph:` are all that there are:
+
+```lua
+hl.bind("SUPER + SHIFT + 3", hl.dsp.event("dewmorph:screenshot-screen")) -- the whole screen, at once
+hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cross that draws a part; the space bar changes it for a window
+hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
+```
 
 A program cannot see what is behind its own window, so as a menu opens the shell takes a picture of that part of the screen for the glass to bend (`Source/Windows/ScreenPicture.cpp`). That one stays in memory while there is a menu and goes nowhere else. It needs a compositor with `wlr-screencopy`, as Sway, Hyprland and niri; with others the menus are of the system's thick material. What moves behind an open menu does not move in its glass.
 
@@ -40,7 +59,7 @@ cmake --build .build/release
 .build/release/dewmorph
 ```
 
-The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown.
+The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown. The televisions and speakers of the network need Avahi running. The videos of the screen need `ffmpeg`, and the choice of a folder for them a portal of the desktop with a file dialog, as `xdg-desktop-portal-gtk`.
 
 It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; aqua-tide does too, and in others the header has neither of the two menus. The screen is locked by what listens to logind for it, as `hypridle` with `hyprlock`; without it Lock Screen does nothing.
 
@@ -60,7 +79,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Windows` | The panels of the desktop, over the layer shell, and what the compositor tells of the windows |
 | `Source/Bar` | The header |
 | `Source/Island` | The island and what it shows |
-| `Source/Audio` | The volume of the output and of each application, and who uses a microphone, through WirePlumber |
+| `Source/Audio` | The volume of the output and of each application, and who uses a microphone, through WirePlumber, and the receivers of the network, through Avahi |
 | `Source/Media` | What plays in any application, through MPRIS, and its artwork |
 | `Source/Status` | What is at both ends of the header, and what their menus have |
 | `Source/Menus` | What a menu shows in its popover, with the kit's list |
@@ -68,12 +87,12 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Battery` | The battery and the energy modes, through UPower and power-profiles-daemon |
 | `Source/Session` | To sleep, restart, shut down, lock and log out, through logind |
 | `Source/Network` | The Wi-Fi, through NetworkManager |
-| `Source/Bluetooth` | The paired devices, through BlueZ |
-| `Source/ControlCenter` | The controls of the Control Center |
+| `Source/Bluetooth` | The devices that are paired and those that are near, through BlueZ |
+| `Source/ControlCenter` | The controls of the Control Center, and where each of them and of the icons is |
 | `Source/Display` | The light of the screen, from the kernel and through logind, and its colors at night |
 | `Source/Appearance` | Whether the desktop is dark, and its theme of icons, from its settings |
 | `Source/Privacy` | Who has a camera open, from the kernel |
-| `Source/Screenshots` | The pictures of the screen that are kept, and the small one at the corner |
+| `Source/Screenshots` | The pictures and the videos of the screen: what chooses them, keeps them and shows them small at the corner |
 | `Source/Services` | The threads where the services listen, D-Bus, and what is kept from one time to the next |
 | `Source/Applications` | The icons and the names of installed applications |
 | `Source/Images` | Pictures from files and from memory |

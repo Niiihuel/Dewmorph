@@ -111,6 +111,18 @@ std::string stateOf(const BluetoothDevice &device) {
                                 : "";
 }
 
+MenuRow deviceRow(const BluetoothDevice &device, std::function<void()> action) {
+    return {
+        .id = "device " + device.path,
+        .title = device.name,
+        .detail = device.battery ? "Battery " + std::to_string(*device.battery) + "%" : stateOf(device),
+        .symbol = deviceSymbol(device.iconName),
+        .mark = device.isConnecting ? Mark::Progress : Mark::None,
+        .isOn = device.isConnected,
+        .action = std::move(action)
+    };
+}
+
 std::string percent(double part) {
     return std::to_string(std::lround(part * 100)) + "%";
 }
@@ -412,20 +424,29 @@ std::vector<MenuSection> bluetoothMenu(
     if (!state.isOn) {
         return sections;
     }
-    sections.push_back({.title = state.devices.empty() ? "No Paired Devices" : "Devices"});
+    MenuSection paired{.title = "Devices"};
+    MenuSection near{.title = "Nearby Devices"};
     for (const BluetoothDevice &device : state.devices) {
-        sections.back().rows.push_back(
-            {.id = "device " + device.path,
-             .title = device.name,
-             .detail = device.battery ? "Battery " + std::to_string(*device.battery) + "%" : stateOf(device),
-             .symbol = deviceSymbol(device.iconName),
-             .mark = device.isConnecting ? Mark::Progress : Mark::None,
-             .isOn = device.isConnected,
-             .action = [set = actions.setConnected,
-                        path = device.path,
-                        on = !device.isConnected] { set(path, on); },
-             .details = [open, path = device.path] { open(path); }}
+        auto row =
+            deviceRow(device, [set = actions.setConnected, path = device.path, on = !device.isConnected] {
+                set(path, on);
+            });
+        if (device.isPaired) {
+            row.details = [open, path = device.path] { open(path); };
+        }
+        (device.isPaired ? paired : near).rows.push_back(std::move(row));
+    }
+    if (paired.rows.empty()) {
+        paired.title = "No Paired Devices";
+    }
+    if (near.rows.empty() && state.isSearching) {
+        near.rows.push_back(
+            {.id = "searching", .title = "Searching…", .mark = Mark::Progress, .isEnabled = false}
         );
+    }
+    sections.push_back(std::move(paired));
+    if (!near.rows.empty()) {
+        sections.push_back(std::move(near));
     }
     return sections;
 }
@@ -455,9 +476,16 @@ devicePage(const BluetoothDevice &device, const StatusActions &actions, std::fun
     return sections;
 }
 
+bool isHeard(const BluetoothDevice &device) {
+    return device.iconName.starts_with("audio") && !device.iconName.starts_with("audio-input");
+}
+
 std::vector<MenuSection> soundMenu(
     const std::vector<AudioOutput> &outputs,
-    const StatusActions &actions,
+    const BluetoothState &bluetooth,
+    const std::vector<Receiver> &receivers,
+    const std::function<void(uint32_t node)> &choose,
+    const std::function<void(const BluetoothDevice &device)> &connect,
     std::shared_ptr<morphglass::View> volume
 ) {
     std::vector<MenuSection> sections{
@@ -473,7 +501,28 @@ std::vector<MenuSection> soundMenu(
              .title = output.name,
              .symbol = deviceSymbol(output.iconName.empty() ? "audio" : output.iconName),
              .isOn = output.isDefault,
-             .action = [set = actions.setOutput, node = output.node] { set(node); }}
+             .action = [choose, node = output.node] { choose(node); }}
+        );
+    }
+    for (const BluetoothDevice &device : bluetooth.devices) {
+        // One that is connected is an output.
+        if (bluetooth.isOn && isHeard(device) && !device.isConnected) {
+            sections.back().rows.push_back(deviceRow(device, [connect, device] { connect(device); }));
+        }
+    }
+    if (receivers.empty()) {
+        return sections;
+    }
+    sections.push_back({.title = "On This Network"});
+    for (const Receiver &receiver : receivers) {
+        const char *protocol = receiver.protocol == Receiver::Protocol::Cast ? "Google Cast" : "AirPlay";
+        // shortcut: they are found, but nothing sends them the sound yet; enable them when something does.
+        sections.back().rows.push_back(
+            {.id = std::string(protocol) + " " + receiver.name,
+             .title = receiver.name,
+             .detail = protocol,
+             .symbol = receiver.hasScreen ? "airplay.video" : "airplay.audio",
+             .isEnabled = false}
         );
     }
     return sections;

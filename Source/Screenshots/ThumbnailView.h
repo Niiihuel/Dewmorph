@@ -10,13 +10,14 @@
 
 namespace morphglass {
 class HoverGestureRecognizer;
+class PanGestureRecognizer;
 class Timer;
 } // namespace morphglass
 
 namespace dewmorph {
 
 // The screenshot that was just taken, small, in the corner of the screen for a moment, as on a Mac. A press
-// opens it, and it stays while the pointer is on it.
+// opens it, a drag to the edge sends it away, and it stays while the pointer is on it.
 class ThumbnailView final : public morphglass::View {
     public:
     static constexpr double longestSide = 180;
@@ -43,6 +44,8 @@ class ThumbnailView final : public morphglass::View {
     ThumbnailView() = default;
 
     void hover(morphglass::HoverGestureRecognizer &gesture);
+
+    void drag(morphglass::PanGestureRecognizer &gesture);
 
     void endLater();
 

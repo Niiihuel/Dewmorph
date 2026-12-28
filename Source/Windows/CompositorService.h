@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Scene/ImageContent.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -35,6 +36,21 @@ struct ApplicationState {
 
 // What can be asked for the window in use. To quit closes all the windows of its application.
 enum class WindowAction : uint8_t { Quit, Close, Minimize, Zoom, FullScreen };
+
+// A window that is on the screen.
+struct DesktopWindow {
+    // In ext-foreign-toplevel-list, to take its picture.
+    std::string identifier{};
+    // In points, from the corner that all the screens are placed from.
+    lightmorph::Rect frame{};
+    // Of its corners, which the compositor cuts.
+    double cornerRadius = 0;
+};
+
+// Those that can be seen, the first over the others, from what Hyprland answers to `j/clients`, `j/monitors`
+// and `j/getoption decoration:rounding`.
+std::vector<DesktopWindow>
+windowsOnScreen(const std::string &windows, const std::string &screens, const std::string &rounding);
 
 // The windows, from what the compositor writes.
 class WindowList final {
@@ -78,7 +94,10 @@ class CompositorService final {
     // Called on the main thread.
     using Handler = std::function<void(const ApplicationState &)>;
 
-    explicit CompositorService(Handler changed);
+    // Too, with the word that a key of the user's says: in Hyprland, `hl.dsp.event("dewmorph:word")`.
+    using WordHandler = std::function<void(const std::string &word)>;
+
+    explicit CompositorService(Handler changed, WordHandler told);
 
     ~CompositorService();
 
@@ -89,6 +108,10 @@ class CompositorService final {
     void perform(WindowAction action);
 
     void focus(std::string application);
+
+    // On the main thread, with none where the compositor does not tell where they are.
+    // shortcut: only in Hyprland; aqua-tide needs to tell of the place of its windows first.
+    void findWindows(std::function<void(std::vector<DesktopWindow>)> found);
 
     // aqua-tide locks the screen itself, and does it before the computer sleeps too. False in another
     // compositor, where something else listens to logind for it, as hypridle.

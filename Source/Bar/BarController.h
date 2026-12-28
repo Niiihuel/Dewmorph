@@ -8,6 +8,7 @@
 #include "Island/IslandView.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Notifications/BannersView.h"
+#include "Screenshots/CaptureView.h"
 #include "Screenshots/ThumbnailView.h"
 #include "Status/StatusBar.h"
 
@@ -23,8 +24,8 @@ class BarController final : public morphglass::ViewController {
     // Of its view, where the island has room to open over the windows.
     static constexpr int panelHeight = 320;
 
-    // `moved` gets the frames where the island, the notifications and the thumbnail of a screenshot are going
-    // to be, for the panel to take the pointer there.
+    // `moved` gets the frames where the island, the notifications, the thumbnail of a screenshot and the bar
+    // that waits to take one are going to be, for the panel to take the pointer there.
     BarController(
         IslandView::VolumeHandler setVolume,
         MediaActions media,
@@ -42,6 +43,15 @@ class BarController final : public morphglass::ViewController {
     // Once its view is loaded. The menus ask for it too.
     void setDoNotDisturb(const Quiet &quiet);
 
+    // As the user left them.
+    void setCaptureOptions(CaptureOptions options) {
+        captureOptions_ = std::move(options);
+    }
+
+    // What a key of the user's asks for: `screenshot` for the bar, `screenshot-screen` for all of the screen
+    // at once, and `screenshot-part` for the cross.
+    void hear(const std::string &word);
+
     const std::shared_ptr<IslandView> &island() const {
         return island_;
     }
@@ -54,6 +64,11 @@ class BarController final : public morphglass::ViewController {
         return banners_;
     }
 
+    // Null while nothing is being chosen to be taken.
+    const std::shared_ptr<CaptureView> &capture() const {
+        return capture_;
+    }
+
     // Of the last screenshot, or null while there is none on the screen.
     const std::shared_ptr<ThumbnailView> &thumbnail() const {
         return thumbnail_;
@@ -64,10 +79,22 @@ class BarController final : public morphglass::ViewController {
 
     void tellMoved() const;
 
-    // As the menus and the thumbnail of a screenshot need it.
+    // As the menus and what is about a screenshot need it.
     void updateHeight();
 
-    void takeScreenshot();
+    // Once the screen is without what is gone from here.
+    void performLater(std::function<void()> work);
+
+    void openCapture(CaptureView::Kind kind);
+
+    void closeCapture();
+
+    void take(const CaptureTarget &target, bool records);
+
+    // Of a picture or of a video, in the corner, or nothing when it could not be kept.
+    void showThumbnail(
+        const std::filesystem::path &file, const std::shared_ptr<const morphglass::Image> &thumbnail
+    );
 
     // `isSlow` when it leaves as it came.
     void removeThumbnail(bool isSlow);
@@ -82,8 +109,11 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<BannersView> banners_;
     bool hasMenu_ = false;
     // Once there is no menu.
-    bool wantsScreenshot_ = false;
-    std::shared_ptr<morphglass::Timer> screenshotTimer_;
+    std::optional<CaptureView::Kind> wantedCapture_;
+    std::shared_ptr<morphglass::Timer> laterTimer_;
+    CaptureOptions captureOptions_;
+    std::shared_ptr<CaptureView> capture_;
+    bool isRecording_ = false;
     std::shared_ptr<ThumbnailView> thumbnail_;
     bool isThumbnailLeaving_ = false;
     lightmorph::Rect islandFrame_{};

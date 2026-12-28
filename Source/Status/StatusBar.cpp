@@ -7,6 +7,7 @@
 #include "ControlCenter/SliderRow.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
+#include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -28,24 +29,26 @@ using namespace morphglass;
 constexpr double symbolSize = 15;
 constexpr double bluetoothSize = 14;
 constexpr double bellSize = 13;
+constexpr double stopSize = 15;
 constexpr double logoHeight = 17;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
+constexpr double controlSize = 13;
 constexpr double titleSize = 13;
 // A longer name of an application ends in an ellipsis.
 constexpr double widestTitle = 240;
-// Between the first and the last one and the edges of the screen.
-constexpr double edge = 8;
-
-// At each side of the middle, for the island at rest and with what plays.
-constexpr double islandRoom = 100;
-
 constexpr const char *desktopGroup = "Desktop";
 constexpr double tallestScreen = 10000;
 constexpr double detailsFade = 0.2;
+// Of the icon of what is off.
+constexpr double offAlpha = 0.4;
 
-bool isLeading(StatusBar::Menu menu) {
-    return menu <= StatusBar::Menu::Window;
+std::shared_ptr<ImageView> makeSymbol(const char *name, double size) {
+    const auto symbol = std::make_shared<ImageView>();
+    symbol->setImage(
+        Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Semibold))
+    );
+    return symbol;
 }
 
 // The compositor's, or a drop where it has none.
@@ -53,13 +56,7 @@ std::shared_ptr<View> makeLogo() {
     if (currentCompositor() == Compositor::Hyprland) {
         return makeHyprlandLogo(logoHeight);
     }
-    const auto drop = std::make_shared<ImageView>();
-    drop->setImage(
-        Image::systemNamed(
-            "drop.halffull", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
-        )
-    );
-    return drop;
+    return makeSymbol("drop.halffull", symbolSize);
 }
 
 std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
@@ -68,6 +65,17 @@ std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
     title->setTextColor(Color::white());
     title->setText(std::move(text));
     return title;
+}
+
+std::vector<MenuSection> contentMenu(const char *title, std::shared_ptr<View> content) {
+    using Kind = MenuRow::Kind;
+    return {
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Title, .id = "title", .title = title},
+             {.kind = Kind::View, .id = "content", .view = std::move(content)}
+         }}
+    };
 }
 
 } // namespace
@@ -93,14 +101,8 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->presenter_ = presenter;
     // shortcut: white over any wallpaper, as the island; choose by what is behind when the shell draws the
     // wallpaper too.
-    const auto bluetooth = std::make_shared<ImageView>();
-    bluetooth->setImage(
-        Image::systemNamed(
-            "bluetooth", ImageSymbolConfiguration::withPointSize(bluetoothSize, ImageSymbolWeight::Semibold)
-        )
-    );
     bar->setTintColor(Color::white());
-    bar->bluetoothIcon_ = bluetooth;
+    bar->bluetoothIcon_ = makeSymbol("bluetooth", bluetoothSize);
     bar->batteryIcon_ = BatteryIcon::create();
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
     bar->applicationTitle_ = makeTitle("", FontWeight::Bold);
@@ -117,82 +119,168 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
             self->setNeedsLayout();
         }
     );
-    bar->addItem(Menu::System, "System", makeLogo());
-    bar->addItem(Menu::Application, "Application", bar->applicationTitle_);
-    bar->addItem(Menu::Window, "Window", makeTitle("Window", FontWeight::Medium));
-    bar->addItem(Menu::Bluetooth, "Bluetooth", bar->bluetoothIcon_);
-    bar->addItem(Menu::Battery, "Battery", bar->batteryIcon_);
-    bar->addItem(Menu::WiFi, "Wi-Fi", bar->wifiIcon_);
+    bar->soundIcon_ = makeSymbol("speaker.wave.3.fill", controlSize);
     bar->controlsIcon_ = ControlsIcon::create(symbolSize);
-    bar->addItem(Menu::ControlCenter, "Control Center", bar->controlsIcon_);
     bar->bell_ = BellIcon::create(bellSize);
-    bar->addItem(Menu::Notifications, "Notifications", bar->bell_);
-    bar->addItem(Menu::Clock, "Clock", clock);
-    bar->setItem(Menu::System, true, "");
-    bar->setItem(Menu::ControlCenter, true, "");
-    bar->setItem(Menu::Notifications, true, "");
-    bar->setItem(Menu::Clock, true, "");
+    bar->pan_ = std::make_shared<PanGestureRecognizer>();
+    bar->pan_->addTarget(bar, &StatusBar::drag);
+    bar->pan_->setEnabled(false);
+    bar->addGestureRecognizer(bar->pan_);
+    bar->anchor_ = std::make_shared<View>();
+    bar->anchor_->setUserInteractionEnabled(false);
+    bar->addSubview(bar->anchor_);
+    const auto add = [&](Menu menu, const char *name, const char *title, const auto &icon) {
+        bar->addItem(menu, name, title, icon);
+    };
+    const auto addControl = [&](Menu menu, const char *name, const char *title, const char *symbol) {
+        add(menu, name, title, makeSymbol(symbol, controlSize));
+    };
+    add(Menu::System, "system", "System", makeLogo());
+    add(Menu::Application, "application", "Application", bar->applicationTitle_);
+    add(Menu::Window, "window", "Window", makeTitle("Window", FontWeight::Medium));
+    add(Menu::Recording, "recording", "Stop Recording", makeStopIcon(stopSize));
+    addControl(Menu::Media, "media", "Now Playing", "music.note");
+    addControl(Menu::Screenshot, "screenshot", "Screenshot", "camera.fill");
+    addControl(Menu::Display, "display", "Display", "sun.max.fill");
+    add(Menu::Sound, "sound", "Sound", bar->soundIcon_);
+    addControl(Menu::Focus, "focus", "Focus", "moon.fill");
+    addControl(Menu::NightShift, "night-shift", "Night Shift", "sun.horizon.fill");
+    addControl(Menu::Dark, "dark-mode", "Dark Mode", "circle.righthalf.filled");
+    add(Menu::Bluetooth, "bluetooth", "Bluetooth", bar->bluetoothIcon_);
+    add(Menu::Battery, "battery", "Battery", bar->batteryIcon_);
+    add(Menu::WiFi, "wifi", "Wi-Fi", bar->wifiIcon_);
+    addControl(Menu::AddPanel, "add", "Add a Control Center", "plus.circle");
+    addControl(Menu::FourthPanel, "controls-4", "Control Center 4", "house.fill");
+    addControl(Menu::ThirdPanel, "controls-3", "Control Center 3", "heart.fill");
+    addControl(Menu::SecondPanel, "controls-2", "Control Center 2", "star.fill");
+    add(Menu::ControlCenter, "controls", "Control Center", bar->controlsIcon_);
+    add(Menu::Notifications, "notifications", "Notifications", bar->bell_);
+    add(Menu::Clock, "clock", "Clock", clock);
+    bar->applyHeader({});
+    for (const auto menu :
+         {Menu::System,
+          Menu::Media,
+          Menu::Screenshot,
+          Menu::ControlCenter,
+          Menu::Notifications,
+          Menu::Clock}) {
+        bar->setItem(menu, true, "");
+    }
+    bar->setDoNotDisturb({});
     return bar;
 }
 
 // shortcut: the icons are views over an empty button; make them its image once the kit has a battery and
 // symbols that show a value.
-void StatusBar::addItem(Menu menu, const char *name, std::shared_ptr<View> icon) {
+void StatusBar::addItem(Menu menu, std::string name, const char *title, std::shared_ptr<View> icon) {
     const auto button = std::make_shared<Button>();
     ButtonConfiguration configuration;
     configuration.cornerRadius = ButtonConfiguration::capsule;
     button->setConfiguration(configuration);
-    button->setConfigurationUpdateHandler([](const std::shared_ptr<Button> &button) {
+    button->setConfigurationUpdateHandler([this, menu](const std::shared_ptr<Button> &button) {
         auto configuration = *button->configuration();
-        configuration.backgroundColor =
-            button->isSelected() ? Color::white().withAlphaComponent(0.22) : Color::clear();
+        // Those that can be dragged are seen to be so.
+        configuration.backgroundColor = button->isSelected() ? Color::white().withAlphaComponent(0.22)
+                                        : isEditing_ && !isLeading(menu)
+                                            ? Color::white().withAlphaComponent(0.12)
+                                            : Color::clear();
         button->setConfiguration(configuration);
     });
     icon->setUserInteractionEnabled(false);
     button->addSubview(icon);
     button->setHidden(true);
-    button->setAccessibilityLabel(name);
+    button->setAccessibilityLabel(title);
     const auto hover = std::make_shared<HoverGestureRecognizer>();
     hover->addTarget(std::static_pointer_cast<StatusBar>(shared_from_this()), &StatusBar::hover);
     button->addGestureRecognizer(hover);
     // With the press, as a Mac does.
     button->addAction(
         [this, menu](const auto &) {
-            if (const TrayItem *item = program(menu); item && item->rows.empty()) {
-                actions_.tray.open(item->number);
-                return;
+            if (!isEditing_) {
+                press(menu);
             }
-            open(wanted_ == menu ? std::nullopt : std::optional(menu));
         },
         ControlEvent::TouchDown
     );
+    button->addAction(
+        [this, menu](const auto &) {
+            if (isEditing_) {
+                pressWhileEditing(menu);
+            }
+        },
+        ControlEvent::TouchUpInside
+    );
     addSubview(button);
-    const auto place =
-        menu < Menu::Program ? icons_.end() : std::ranges::find_if_not(icons_, isLeading, &Item::menu);
-    icons_.insert(place, {menu, button, std::move(icon)});
+    icons_.push_back({menu, std::move(name), button, std::move(icon)});
+}
+
+void StatusBar::press(Menu menu) {
+    if (const TrayItem *item = program(menu); item && item->rows.empty()) {
+        actions_.tray.open(item->number);
+        return;
+    }
+    switch (menu) {
+        case Menu::Recording:
+            actions_.capture.stop();
+            break;
+        case Menu::Screenshot:
+            actions_.takeScreenshot();
+            break;
+        case Menu::Dark:
+            actions_.setDark(!isDark_.value_or(false));
+            break;
+        case Menu::NightShift:
+            actions_.setNightShift(!isNightShift_.value_or(false));
+            break;
+        default:
+            open(wanted_ == menu ? std::nullopt : std::optional(menu));
+    }
+}
+
+bool StatusBar::hasMenu(Menu menu) const {
+    switch (menu) {
+        case Menu::Recording:
+        case Menu::Screenshot:
+        case Menu::Dark:
+        case Menu::NightShift:
+        case Menu::AddPanel:
+        // They are not one, and wait for a press.
+        case Menu::Notifications:
+            return false;
+        default:
+            const TrayItem *item = program(menu);
+            return !item || !item->rows.empty();
+    }
 }
 
 void StatusBar::hover(HoverGestureRecognizer &gesture) {
     const auto over = std::ranges::find(icons_, gesture.view(), &Item::button);
-    // From menu to menu. The notifications are not one, and wait for a press.
-    if (gesture.state() == GestureState::Began && wanted_ && over != icons_.end() &&
-        wanted_ != Menu::Notifications && over->menu != Menu::Notifications) {
-        const TrayItem *item = program(over->menu);
-        if (!item || !item->rows.empty()) {
-            open(over->menu);
-        }
+    if (over == icons_.end()) {
+        return;
+    }
+    if (gesture.state() == GestureState::Began) {
+        hovered_ = over->menu;
+    } else if (gesture.state() != GestureState::Changed && hovered_ == over->menu) {
+        // The next one may have it already.
+        hovered_.reset();
+    }
+    // From menu to menu.
+    if (gesture.state() == GestureState::Began && !isEditing_ && wanted_ && wanted_ != Menu::Notifications &&
+        hasMenu(over->menu)) {
+        open(over->menu);
     }
 }
 
-const StatusBar::Item &StatusBar::item(Menu menu) const {
+StatusBar::Item &StatusBar::item(Menu menu) {
     return *std::ranges::find(icons_, menu, &Item::menu);
 }
 
 void StatusBar::setItem(Menu menu, bool isPresent, std::string value) {
-    const auto &button = item(menu).button;
-    button->setAccessibilityValue(std::move(value));
-    if (button->isHidden() == isPresent) {
-        button->setHidden(!isPresent);
+    Item &own = item(menu);
+    own.button->setAccessibilityValue(std::move(value));
+    if (own.isPresent != isPresent) {
+        own.isPresent = isPresent;
+        own.button->setHidden(!own.isShown());
         setNeedsLayout();
     }
     if (!isPresent && (wanted_ == menu || listed_ == menu)) {
@@ -231,15 +319,33 @@ void StatusBar::setNetwork(NetworkState state) {
 
 void StatusBar::setBluetooth(BluetoothState state) {
     bluetooth_ = std::move(state);
-    bluetoothIcon_->setAlpha(bluetooth_.isOn ? 1 : 0.4);
+    bluetoothIcon_->setAlpha(bluetooth_.isOn ? 1 : offAlpha);
     setItem(Menu::Bluetooth, bluetooth_.isPresent, bluetooth_.isOn ? "On" : "Off");
     if (controls_) {
         controls_->setBluetooth(bluetooth_);
+    }
+    const auto awaited = std::ranges::find(bluetooth_.devices, awaited_, &BluetoothDevice::address);
+    if (awaited != bluetooth_.devices.end() && awaited->hasFailed) {
+        awaited_.clear();
+    }
+    if (listed_ == Menu::Sound) {
+        update();
+    }
+}
+
+void StatusBar::setReceivers(std::vector<Receiver> receivers) {
+    receivers_ = std::move(receivers);
+    if (listed_ == Menu::Sound) {
+        update();
     }
 }
 
 void StatusBar::setBrightness(std::optional<double> level) {
     brightness_ = level;
+    if (slider_ && listed_ == Menu::Display) {
+        slider_->setValue(level.value_or(0));
+    }
+    setItem(Menu::Display, level.has_value(), "");
     if (controls_) {
         controls_->setBrightness(brightness_);
     }
@@ -247,19 +353,32 @@ void StatusBar::setBrightness(std::optional<double> level) {
 
 void StatusBar::setAudio(const AudioState &audio) {
     audio_ = audio;
+    if (const auto output = std::ranges::find(audio_.outputs, awaited_, &AudioOutput::address);
+        !awaited_.empty() && output != audio_.outputs.end()) {
+        awaited_.clear();
+        actions_.setOutput(output->node);
+    }
     if (controls_) {
         controls_->setOutput(audio_.output);
     }
-    if (listed_ == Menu::Sound) {
-        volume_->setValue(heardVolume(audio_.output));
-        update();
+    const double volume = heardVolume(audio_.output);
+    if (slider_ && listed_ == Menu::Sound) {
+        slider_->setValue(volume);
     }
+    soundIcon_->setImage(
+        makeSymbol(volume > 0 ? "speaker.wave.3.fill" : "speaker.slash.fill", controlSize)->image()
+    );
+    setItem(Menu::Sound, audio_.output.has_value(), std::to_string(std::lround(volume * 100)) + "%");
     updateCaptures();
 }
 
 void StatusBar::setCameraPrograms(std::vector<std::string> programs) {
     cameraPrograms_ = std::move(programs);
     updateCaptures();
+}
+
+void StatusBar::setRecording(bool isRecording) {
+    setItem(Menu::Recording, isRecording, "");
 }
 
 void StatusBar::updateCaptures() {
@@ -291,7 +410,7 @@ void StatusBar::updateCaptures() {
     );
     item(Menu::ControlCenter).button->setAccessibilityValue(told);
     setNeedsLayout();
-    if (controls_) {
+    if (controls_ && panelOf(shown_) == 0) {
         controls_->setCaptures(captures_);
     }
 }
@@ -300,6 +419,9 @@ void StatusBar::setMedia(const std::vector<MediaItem> &items) {
     media_ = items.empty() ? std::nullopt : std::optional(items.front());
     if (controls_) {
         controls_->setMedia(media_);
+    }
+    if (mediaTile_) {
+        mediaTile_->setItem(media_);
     }
 }
 
@@ -323,13 +445,13 @@ void StatusBar::setDoNotDisturb(const Quiet &quiet) {
     if (controls_) {
         controls_->setDoNotDisturb(quiet_);
     }
-    if (listed_ == Menu::Focus) {
-        update();
-    }
+    item(Menu::Focus).icon->setAlpha(quiet ? 1 : offAlpha);
+    setItem(Menu::Focus, true, quiet ? "On" : "Off");
 }
 
 void StatusBar::setDark(std::optional<bool> isDark) {
     isDark_ = isDark;
+    setItem(Menu::Dark, isDark.has_value(), isDark.value_or(false) ? "On" : "Off");
     if (controls_) {
         controls_->setDark(isDark_);
     }
@@ -337,15 +459,10 @@ void StatusBar::setDark(std::optional<bool> isDark) {
 
 void StatusBar::setNightShift(std::optional<bool> isOn) {
     isNightShift_ = isOn;
+    item(Menu::NightShift).icon->setAlpha(isOn.value_or(false) ? 1 : offAlpha);
+    setItem(Menu::NightShift, isOn.has_value(), isOn.value_or(false) ? "On" : "Off");
     if (controls_) {
         controls_->setNightShift(isNightShift_);
-    }
-}
-
-void StatusBar::setControlPlaces(ControlPlaces places) {
-    controlPlaces_ = std::move(places);
-    if (controls_) {
-        controls_->setPlaces(controlPlaces_);
     }
 }
 
@@ -357,6 +474,9 @@ void StatusBar::setTray(std::vector<TrayItem> items) {
             open({});
         }
     }
+    if (drag_ && drag_->menu >= Menu::Program && !program(drag_->menu)) {
+        drag_.reset();
+    }
     std::erase_if(icons_, [this](const Item &each) {
         const bool isGone = each.menu >= Menu::Program && !program(each.menu);
         if (isGone) {
@@ -367,19 +487,15 @@ void StatusBar::setTray(std::vector<TrayItem> items) {
     for (const TrayItem &each : tray_) {
         const auto menu = static_cast<Menu>(static_cast<uint32_t>(Menu::Program) + each.number);
         if (std::ranges::find(icons_, menu, &Item::menu) == icons_.end()) {
-            addItem(menu, "", std::make_shared<ImageView>());
+            const auto header = drag_ ? headerNow() : layout_.header;
+            addItem(menu, "program " + each.id, "", std::make_shared<ImageView>());
+            item(menu).isPresent = true;
+            applyHeader(header);
         }
         const Item &shown = item(menu);
         shown.button->setAccessibilityLabel(each.name);
         std::static_pointer_cast<ImageView>(shown.icon)
-            ->setImage(
-                each.icon
-                    ? each.icon
-                    : Image::systemNamed(
-                          "square.grid.2x2.fill",
-                          ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
-                      )
-            );
+            ->setImage(each.icon ? each.icon : makeSymbol("square.grid.2x2.fill", symbolSize)->image());
     }
     setNeedsLayout();
     if (program(listed_)) {
@@ -438,16 +554,30 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
             return networkMenu(network_, actions_, [this](const std::string &network) {
                 openPage([this, network] { return networkSections(network, false); });
             });
-        case Menu::ControlCenter:
-        case Menu::Notifications:
-            break;
         case Menu::Clock:
             return clockMenu();
         case Menu::Sound:
-            return soundMenu(audio_.outputs, actions_, volume_);
+            return soundMenu(
+                audio_.outputs,
+                bluetooth_,
+                receivers_,
+                [this](uint32_t node) {
+                    awaited_.clear();
+                    actions_.setOutput(node);
+                },
+                [this](const BluetoothDevice &device) {
+                    awaited_ = device.address;
+                    actions_.setConnected(device.path, true);
+                },
+                slider_
+            );
+        case Menu::Display:
+            return contentMenu("Display", slider_);
+        case Menu::Media:
+            return contentMenu("Now Playing", mediaTile_);
         case Menu::Focus:
             return focusMenu(quiet_, currentCalendarDate(), actions_);
-        case Menu::Program:
+        default:
             break;
     }
     if (const TrayItem *item = program(menu)) {
@@ -526,15 +656,25 @@ void StatusBar::closePage(size_t index) {
     }
 }
 
-void StatusBar::openDetails(Menu menu) {
+void StatusBar::makeContent(Menu menu) {
     if (menu == Menu::Sound) {
-        volume_ = SliderRow::volume([this](double volume) {
+        slider_ = SliderRow::volume([this](double volume) {
             if (audio_.output) {
                 actions_.setVolume(audio_.output->nodes, volume);
             }
         });
-        volume_->setValue(heardVolume(audio_.output));
+        slider_->setValue(heardVolume(audio_.output));
+    } else if (menu == Menu::Display) {
+        slider_ = SliderRow::brightness(actions_.setBrightness);
+        slider_->setValue(brightness_.value_or(0));
+    } else if (menu == Menu::Media) {
+        mediaTile_ = MediaTile::create(std::make_shared<MediaActions>(actions_.media));
+        mediaTile_->setItem(media_);
     }
+}
+
+void StatusBar::openDetails(Menu menu) {
+    makeContent(menu);
     const auto details = std::make_shared<MenuController>();
     details->setSections(sectionsOf(menu));
     navigation_->setViewControllers({details});
@@ -552,7 +692,16 @@ void StatusBar::openDetails(Menu menu) {
     refresh();
 }
 
+void StatusBar::searchNear() {
+    // To look for others cuts the sound of the one that is heard.
+    const bool isHearing = std::ranges::any_of(bluetooth_.devices, [](const BluetoothDevice &device) {
+        return device.isConnected && isHeard(device);
+    });
+    actions_.search(listed_ == Menu::Bluetooth || (listed_ == Menu::Sound && !isHearing));
+}
+
 void StatusBar::refresh() {
+    searchNear();
     if (listed_ == Menu::WiFi && network_.isOn) {
         actions_.scan();
     } else if (const TrayItem *item = program(listed_)) {
@@ -571,6 +720,10 @@ void StatusBar::open(std::optional<Menu> menu) {
         room_.grow(true);
     }
     wanted_ = menu;
+    if (!panelOf(menu)) {
+        setEditing(false);
+    }
+    updatePanels();
     for (const auto &item : icons_) {
         item.button->setSelected(item.menu == menu);
     }
@@ -592,8 +745,10 @@ void StatusBar::follow() {
                     bar->menu_.reset();
                     bar->controls_.reset();
                     bar->pages_.clear();
-                    bar->volume_.reset();
+                    bar->slider_.reset();
+                    bar->mediaTile_.reset();
                     bar->listed_.reset();
+                    bar->searchNear();
                     bar->shown_.reset();
                     bar->follow();
                 }
@@ -633,9 +788,12 @@ void StatusBar::follow() {
         return;
     }
     shown_ = wanted_;
-    if (shown_ == Menu::ControlCenter) {
-        controls_ = makeControls();
+    // One that has just come has no place yet.
+    layoutIfNeeded();
+    if (const auto panel = panelOf(shown_)) {
+        controls_ = makeControls(*panel);
     } else {
+        makeContent(*shown_);
         menu_ = std::make_shared<MenuController>();
         listed_ = shown_;
         update();
@@ -645,7 +803,7 @@ void StatusBar::follow() {
     navigation_->setViewControllers({controls_ ? std::shared_ptr<ViewController>(controls_) : menu_});
     navigation_->setModalPresentationStyle(PresentationStyle::Popover);
     const auto popover = navigation_->popoverPresentationController();
-    popover->setSourceView(icon(*shown_));
+    popover->setSourceView(isEditing_ ? anchor_ : icon(*shown_));
     popover->setPanelAlignment(
         isLeading(*shown_) ? PopoverPanelAlignment::Leading : PopoverPanelAlignment::Trailing
     );
@@ -686,7 +844,7 @@ void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
     center_->enter(isInPlace);
 }
 
-std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
+std::shared_ptr<ControlCenterController> StatusBar::makeControls(size_t panel) {
     const auto controls = std::make_shared<ControlCenterController>(
         actions_,
         [this] { openDetails(Menu::WiFi); },
@@ -694,12 +852,19 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
         [this] { openDetails(Menu::Sound); },
         [this] { openDetails(Menu::Focus); },
         desktop_ != nullptr,
-        [this](const ControlPlaces &places) {
-            controlPlaces_ = places;
-            actions_.placeControls(places);
+        ControlCenterController::Editing{
+            .placed = [this, panel](const ControlPlaces &places) { place(panel, places); },
+            .edit = [this](bool isEditing) { setEditing(isEditing); },
+            .reset = [this] { resetLayout(); },
+            .dragToHeader =
+                [this](Control control, lightmorph::Point point) {
+                    const auto here = controls_->view()->convertPointToView(point, shared_from_this());
+                    return here && dragControl(control, *here);
+                },
+            .dropInHeader = [this](bool stays) { endDrag(stays); }
         }
     );
-    controls->setPlaces(controlPlaces_);
+    controls->setPlaces(layout_.panels[panel]);
     controls->setNetwork(network_);
     controls->setBluetooth(bluetooth_);
     controls->setBrightness(brightness_);
@@ -708,7 +873,15 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls() {
     controls->setDoNotDisturb(quiet_);
     controls->setDark(isDark_);
     controls->setNightShift(isNightShift_);
-    controls->setCaptures(captures_);
+    if (!panel) {
+        controls->setCaptures(captures_);
+    }
+    if (isEditing_) {
+        anchor_->setFrame(anchorOf(icon(menuOfPanel(panel))->frame()));
+        // What it is edited with comes with its view.
+        controls->view();
+        View::performWithoutAnimation([&] { controls->setEditing(true); });
+    }
     return controls;
 }
 
@@ -735,7 +908,7 @@ void StatusBar::takeDesktop() {
 }
 
 std::shared_ptr<View> StatusBar::icon(Menu menu) const {
-    return item(menu).button;
+    return std::ranges::find(icons_, menu, &Item::menu)->button;
 }
 
 std::shared_ptr<View> StatusBar::hitTest(lightmorph::Point point) {
@@ -743,29 +916,46 @@ std::shared_ptr<View> StatusBar::hitTest(lightmorph::Point point) {
     return hit.get() == this ? nullptr : hit;
 }
 
+double StatusBar::widthOf(const Item &item) const {
+    const auto fitting = item.icon->sizeThatFits({widestTitle, itemHeight});
+    return std::min(std::ceil(fitting.width), widestTitle) + 2 * itemPadding;
+}
+
 void StatusBar::layoutSubviews() {
     View::layoutSubviews();
     double left = edge;
     double right = bounds().size.width - edge;
     const auto place = [&](const Item &item) {
-        const bool isProgram = item.menu >= Menu::Program;
-        if (item.button->isHidden() && !isProgram) {
+        if (!item.isShown()) {
             return;
         }
-        const auto fitting = item.icon->sizeThatFits({widestTitle, itemHeight});
-        const double content = std::min(std::ceil(fitting.width), widestTitle);
-        const double width = content + 2 * itemPadding;
-        const double x = isLeading(item.menu) ? left : right - width;
-        if (isProgram) {
-            const bool fits = x >= bounds().size.width / 2 + islandRoom;
+        const double width = widthOf(item);
+        const bool isDragged = drag_ && drag_->menu == item.menu;
+        lightmorph::Point origin{
+            isLeading(item.menu) ? left : right - width, (bounds().size.height - itemHeight) / 2
+        };
+        if (!isDragged && (item.menu >= Menu::Program || controlOf(item.menu))) {
+            const bool fits = origin.x >= bounds().size.width / 2 + islandRoom;
             item.button->setHidden(!fits);
             if (!fits) {
                 return;
             }
         }
-        (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -width;
-        item.button->setFrame({x, (bounds().size.height - itemHeight) / 2, width, itemHeight});
-        item.icon->setFrame({itemPadding, (itemHeight - fitting.height) / 2, content, fitting.height});
+        if (!isDragged || !drag_->isOut) {
+            (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -width;
+        }
+        const auto set = [&] {
+            const double height = item.icon->sizeThatFits({widestTitle, itemHeight}).height;
+            item.button->setFrame({origin.x, origin.y, width, itemHeight});
+            item.icon->setFrame({itemPadding, (itemHeight - height) / 2, width - 2 * itemPadding, height});
+        };
+        if (isDragged) {
+            origin.x = drag_->point.x - width / 2;
+            origin.y = drag_->isOut ? drag_->point.y - itemHeight / 2 : origin.y;
+            View::performWithoutAnimation(set);
+        } else {
+            set();
+        }
     };
     for (const Item &item : icons_) {
         if (isLeading(item.menu)) {

@@ -29,12 +29,25 @@ int64_t kept(const char *name, const std::filesystem::path &folder) {
     return g_key_file_get_int64(file, group, name, nullptr);
 }
 
+std::string keptText(const char *name, const std::filesystem::path &folder) {
+    g_autoptr(GKeyFile) file = readKept(folder);
+    g_autofree char *text = g_key_file_get_string(file, group, name, nullptr);
+    return text ? text : "";
+}
+
 void keep(const char *name, int64_t value, const std::filesystem::path &folder) {
     keep({{name, value}}, folder);
 }
 
-void keep(const std::vector<std::pair<std::string, int64_t>> &values, const std::filesystem::path &folder) {
+void keep(
+    const std::vector<std::pair<std::string, int64_t>> &values,
+    const std::filesystem::path &folder,
+    const std::vector<std::pair<std::string, std::string>> &texts
+) {
     g_autoptr(GKeyFile) file = readKept(folder);
+    for (const auto &[name, text] : texts) {
+        g_key_file_set_string(file, group, name.c_str(), text.c_str());
+    }
     for (const auto &[name, value] : values) {
         g_key_file_set_int64(file, group, name.c_str(), value);
     }

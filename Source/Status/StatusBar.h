@@ -6,6 +6,7 @@
 #pragma once
 
 #include "ControlCenter/ControlCenterController.h"
+#include "ControlCenter/ControlLayout.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Images/Image.h"
 #include "Notifications/NotificationCenter.h"
@@ -14,8 +15,10 @@
 namespace morphglass {
 class Button;
 class HoverGestureRecognizer;
+class ImageView;
 class Label;
 class NavigationController;
+class PanGestureRecognizer;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -27,24 +30,39 @@ class SliderRow;
 class WiFiIcon;
 
 // What the header has at its ends, each of which opens its menu in a popover: the menus of the system and of
-// the application in use at the left, and the icons and the clock at the right. What is between them goes
-// through.
+// the application in use at the left, and the icons and the clock at the right, which are dragged to another
+// place while the controls are edited. What is between them goes through.
 class StatusBar final : public morphglass::View, public morphglass::PopoverPresentationController::Delegate {
     public:
+    // From left to right, as they are at first.
     enum class Menu : uint32_t {
         System,
         Application,
         Window,
+        // While there is a video of the screen. Not a menu: it ends it.
+        Recording,
+        // Controls that are here once the user brings them. The sound and Do Not Disturb open from the
+        // Control Center too.
+        Media,
+        Screenshot,
+        Display,
+        Sound,
+        Focus,
+        NightShift,
+        Dark,
         Bluetooth,
         Battery,
         WiFi,
+        // While the controls are edited: it makes another Control Center.
+        AddPanel,
+        // Those that the user has made.
+        FourthPanel,
+        ThirdPanel,
+        SecondPanel,
         ControlCenter,
         // Not in a popover: a column of its own at the edge of the screen.
         Notifications,
         Clock,
-        // Only from the controls.
-        Sound,
-        Focus,
         // Those of the programs are this one and its number.
         Program
     };
@@ -79,6 +97,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setAudio(const AudioState &audio);
 
+    void setReceivers(std::vector<Receiver> receivers);
+
     // What plays goes first.
     void setMedia(const std::vector<MediaItem> &items);
 
@@ -95,8 +115,15 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Those that have a camera of the computer open. The sound tells of the others.
     void setCameraPrograms(std::vector<std::string> programs);
 
-    // Where the user has the controls. Those that are not there are where the panel puts them.
-    void setControlPlaces(ControlPlaces places);
+    // Whether there is a video of the screen going on.
+    void setRecording(bool isRecording);
+
+    const AudioState &audio() const {
+        return audio_;
+    }
+
+    // Where the user has the controls and the icons.
+    void setControlLayout(ControlLayout layout);
 
     // The icons that the programs add, the newest at the left. Those that would go under the island are not
     // there.
@@ -124,6 +151,11 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void open(std::optional<Menu> menu);
 
+    // Whether what is open has the slider of the sound.
+    bool showsVolume() const {
+        return panelOf(wanted_) || wanted_ == Menu::Sound;
+    }
+
     std::shared_ptr<morphglass::View> icon(Menu menu) const;
 
     std::shared_ptr<morphglass::View> hitTest(lightmorph::Point point) override;
@@ -132,25 +164,107 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void layoutSubviews() override;
 
     private:
+    // Between the first and the last one and the edges of the screen.
+    static constexpr double edge = 8;
+    // At each side of the middle, for the island at rest and with what plays.
+    static constexpr double islandRoom = 100;
+
+    // What a panel that opens from the icon is in line with.
+    static lightmorph::Rect anchorOf(lightmorph::Rect icon) {
+        return {icon.origin.x + icon.size.width, icon.origin.y, 0, icon.size.height};
+    }
+
     // An icon or a title in its button, with a capsule behind it while its menu is open.
     struct Item {
         Menu menu;
+        // For its place to be kept.
+        std::string name;
         std::shared_ptr<morphglass::Button> button;
         std::shared_ptr<morphglass::View> icon;
+        // Whether the computer has it, and whether the user does.
+        bool isPresent = false;
+        bool isIn = true;
+
+        bool isShown() const {
+            return isPresent && isIn;
+        }
+    };
+
+    // The one that is under the pointer, while it is dragged.
+    struct Drag {
+        Menu menu;
+        lightmorph::Point point;
+        // From the panel, which has the pointer.
+        bool isFromPanel = false;
+        // The icons, before.
+        std::vector<HeaderPlace> before;
+        // Whether it is under the header, where a control is taken away.
+        bool isOut = false;
     };
 
     StatusBar() = default;
+
+    // Which Control Center it is, if it is one.
+    static std::optional<size_t> panelOf(std::optional<Menu> menu);
+
+    static Menu menuOfPanel(size_t panel);
+
+    static Menu menuOf(Control control);
+
+    // Of an icon that the user can take away.
+    static std::optional<Control> controlOf(Menu menu);
+
+    static bool isLeading(Menu menu);
 
     // Null when it is not one of a program, or that one is gone.
     const TrayItem *program(std::optional<Menu> menu) const;
 
     void openProgramPage(uint32_t number, int row);
 
-    void addItem(Menu menu, const char *name, std::shared_ptr<morphglass::View> icon);
+    // `name` is of its place, and `title` what it is called.
+    void addItem(Menu menu, std::string name, const char *title, std::shared_ptr<morphglass::View> icon);
 
-    const Item &item(Menu menu) const;
+    Item &item(Menu menu);
+
+    double widthOf(const Item &item) const;
+
+    // Whether a press opens a menu, which the pointer goes to from another one.
+    bool hasMenu(Menu menu) const;
+
+    void press(Menu menu);
 
     void hover(morphglass::HoverGestureRecognizer &gesture);
+
+    void setEditing(bool isEditing);
+
+    void pressWhileEditing(Menu menu);
+
+    // After a change of which ones there are.
+    void updatePanels();
+
+    // Told of a change that the user makes to a panel.
+    void place(size_t panel, const ControlPlaces &places);
+
+    void resetLayout();
+
+    // The icons at the right, as they are.
+    std::vector<HeaderPlace> headerNow() const;
+
+    // The ones that are not in it go where they are at first.
+    void applyHeader(const std::vector<HeaderPlace> &header);
+
+    void drag(morphglass::PanGestureRecognizer &gesture);
+
+    // From the panel, to a point of this view. Whether it is here now.
+    bool dragControl(Control control, lightmorph::Point point);
+
+    void beginDrag(Menu menu, bool isFromPanel);
+
+    void moveDrag(lightmorph::Point point);
+
+    void endDrag(bool stays);
+
+    void moveIcons();
 
     void setItem(Menu menu, bool isPresent, std::string value);
 
@@ -169,9 +283,11 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // when it has.
     void follow();
 
-    // A press elsewhere, or Escape.
+    // A press elsewhere, or Escape. The icons are pressed to edit them too.
     bool popoverPresentationControllerShouldDismiss(morphglass::PopoverPresentationController &) override {
-        open({});
+        if (!isEditing_ || !hovered_) {
+            open({});
+        }
         return false;
     }
 
@@ -189,6 +305,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Asks for what may have changed since it was last seen.
     void refresh();
 
+    // Only while there is a menu that shows them.
+    void searchNear();
+
     // Of the network's page, or of the one that asks before it is forgotten.
     std::optional<std::vector<MenuSection>> networkSections(const std::string &name, bool isForgetting);
 
@@ -197,7 +316,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // After a change of who uses a camera or a microphone.
     void updateCaptures();
 
-    std::shared_ptr<ControlCenterController> makeControls();
+    // What the menu has besides rows.
+    void makeContent(Menu menu);
+
+    std::shared_ptr<ControlCenterController> makeControls(size_t panel);
 
     void showCenter(const std::shared_ptr<morphglass::View> &root, bool isInPlace);
 
@@ -213,6 +335,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     BluetoothState bluetooth_;
     std::optional<double> brightness_;
     AudioState audio_;
+    std::vector<Receiver> receivers_;
+    // The address of the Bluetooth device that the sound goes to as soon as it is an output.
+    std::string awaited_;
     std::optional<MediaItem> media_;
     std::vector<Notification> notifications_;
     Quiet quiet_;
@@ -220,14 +345,22 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::optional<bool> isNightShift_;
     std::vector<std::string> cameraPrograms_;
     std::vector<Capture> captures_;
-    ControlPlaces controlPlaces_;
+    ControlLayout layout_;
     std::vector<TrayItem> tray_;
     // From left to right.
     std::vector<Item> icons_;
+    bool isEditing_ = false;
+    // The one that the pointer is over.
+    std::optional<Menu> hovered_;
+    std::optional<Drag> drag_;
+    std::shared_ptr<morphglass::PanGestureRecognizer> pan_;
+    // Where the panel opened from. It stays there while the icons move.
+    std::shared_ptr<morphglass::View> anchor_;
     std::shared_ptr<morphglass::Label> applicationTitle_;
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
     std::shared_ptr<morphglass::View> bluetoothIcon_;
+    std::shared_ptr<morphglass::ImageView> soundIcon_;
     std::shared_ptr<ControlsIcon> controlsIcon_;
     std::shared_ptr<BellIcon> bell_;
     std::optional<Menu> wanted_;
@@ -240,8 +373,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::vector<Page> pages_;
     std::shared_ptr<ControlCenterController> controls_;
     std::shared_ptr<NotificationCenter> center_;
-    // While the menu is the sound's.
-    std::shared_ptr<SliderRow> volume_;
+    // While the menu is that of the sound or of the screen.
+    std::shared_ptr<SliderRow> slider_;
+    std::shared_ptr<MediaTile> mediaTile_;
     // While there is a menu, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;
 };

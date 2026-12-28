@@ -7,7 +7,7 @@
 
 #include "Audio/AudioService.h"
 #include "ControlCenter/ControlGrid.h"
-#include "Media/ItemPlayer.h"
+#include "ControlCenter/MediaTile.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Menus/ContextMenuInteraction/ContextMenuInteraction.h"
 #include "Status/StatusMenus.h"
@@ -16,7 +16,6 @@ namespace morphglass {
 class Button;
 class ControlTile;
 class Label;
-class NowPlayingView;
 class PanGestureRecognizer;
 } // namespace morphglass
 
@@ -30,9 +29,23 @@ class ControlCenterController final : public morphglass::ViewController,
     // Around its tiles, whose corners it follows.
     static constexpr double cornerRadius = 40;
 
+    // What the editing of the controls does out of the panel.
+    struct Editing {
+        // Told of the places after each change that the user makes to them.
+        std::function<void(const ControlPlaces &)> placed;
+        // At "Edit Controls" and "Done", which wait for setEditing().
+        std::function<void(bool isEditing)> edit;
+        // Takes everything to where it was at first.
+        std::function<void()> reset;
+        // Whether the header has a control that is dragged to this point of the panel's view, which is then
+        // seen there.
+        std::function<bool(Control control, lightmorph::Point point)> dragToHeader;
+        // The end of it, and whether it stays there if that is where it is.
+        std::function<void(bool stays)> dropInHeader;
+    };
+
     // The others open what each tile is about. The tiles are of glass, or cards where there is nothing behind
-    // the panel for it to show: the screen cannot be seen there, nor its picture kept. `placed` is told of
-    // the places after each change that the user makes to them.
+    // the panel for it to show: the screen cannot be seen there, nor its picture kept.
     ControlCenterController(
         const StatusActions &actions,
         std::function<void()> openWiFi,
@@ -40,7 +53,7 @@ class ControlCenterController final : public morphglass::ViewController,
         const std::function<void()> &openSound,
         std::function<void()> openFocus,
         bool isGlass,
-        std::function<void(const ControlPlaces &)> placed
+        Editing editing
     );
 
     // Those that the user has given. The others are for the panel to choose.
@@ -70,10 +83,16 @@ class ControlCenterController final : public morphglass::ViewController,
     // The controls do nothing while they are edited.
     void setEditing(bool isEditing);
 
+    // Puts it where there is room, if it is not in the grid, when it comes to this point of the view.
+    void put(Control control, lightmorph::Point point);
+
     // Its size and "Remove", at a press of the other button.
     std::shared_ptr<morphglass::ContextMenuConfiguration> configurationForMenuAtLocation(
         morphglass::ContextMenuInteraction &interaction, lightmorph::Point location
     ) override;
+
+    // Escape is "Done" while they are edited, and closes the panel after that.
+    std::vector<morphglass::KeyCommand> keyCommands() const override;
 
     protected:
     void viewDidLoad() override;
@@ -101,6 +120,8 @@ class ControlCenterController final : public morphglass::ViewController,
 
     void layoutSlots(double top);
 
+    void setResetting(bool isResetting);
+
     // Takes them as the user's own.
     void place(const ControlPlaces &places);
 
@@ -116,8 +137,10 @@ class ControlCenterController final : public morphglass::ViewController,
 
     void follow(lightmorph::Point point);
 
-    const std::function<void(const ControlPlaces &)> placed_;
+    const Editing editing_;
     std::map<Control, Tile> tiles_;
+    // Where they are until the user moves them.
+    ControlPlaces firstPlaces_;
     ControlPlaces places_;
     // Those that are in the grid now.
     ControlPlaces arranged_;
@@ -133,6 +156,8 @@ class ControlCenterController final : public morphglass::ViewController,
         ControlPlaces places;
         // Where it is going to be, or nothing out of the grid.
         std::optional<ControlPlace> to;
+        // Its tile stays where it was then.
+        bool isInHeader = false;
     };
 
     std::optional<Drag> drag_;
@@ -145,8 +170,10 @@ class ControlCenterController final : public morphglass::ViewController,
     std::shared_ptr<morphglass::View> editCapsule_;
     std::shared_ptr<morphglass::Label> editTitle_;
     std::shared_ptr<morphglass::Button> edit_;
-    const std::shared_ptr<const MediaActions> mediaActions_;
-    std::shared_ptr<ItemPlayer> player_;
+    std::shared_ptr<morphglass::View> resetCapsule_;
+    std::shared_ptr<morphglass::Label> resetTitle_;
+    // After a first press of "Reset", which a second one confirms.
+    bool isResetting_ = false;
     std::vector<uint32_t> outputNodes_;
     std::shared_ptr<morphglass::ControlTile> wifi_;
     std::shared_ptr<morphglass::ControlTile> bluetooth_;
@@ -157,7 +184,7 @@ class ControlCenterController final : public morphglass::ViewController,
     // One beside the other.
     std::shared_ptr<morphglass::View> captures_;
     std::shared_ptr<morphglass::View> media_;
-    std::shared_ptr<morphglass::NowPlayingView> nowPlaying_;
+    std::shared_ptr<MediaTile> nowPlaying_;
     std::shared_ptr<SliderTile> display_;
     std::shared_ptr<SliderTile> sound_;
 };

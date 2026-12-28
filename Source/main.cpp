@@ -7,6 +7,7 @@
 #include "Audio/AudioService.h"
 #include "Bar/BarController.h"
 #include "Battery/BatteryService.h"
+#include "Audio/ReceiverService.h"
 #include "Bluetooth/BluetoothService.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
@@ -16,6 +17,8 @@
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
 #include "Privacy/CameraService.h"
+#include "Screenshots/CaptureOptions.h"
+#include "Screenshots/ScreenRecorder.h"
 #include "Screenshots/ScreenshotService.h"
 #include "Services/Kept.h"
 #include "Services/SystemBus.h"
@@ -23,6 +26,7 @@
 #include "Tray/TrayService.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
+#include "Windows/PointerImage.h"
 #include "Windows/ScreenPicture.h"
 
 namespace {
@@ -30,6 +34,26 @@ namespace {
 // What is kept from one time to the next.
 constexpr const char *quietName = "DoNotDisturbUntil";
 constexpr const char *nightShiftName = "NightShift";
+
+SDL_Rect pixels(const lightmorph::Rect &rect) {
+    return {
+        static_cast<int>(rect.origin.x),
+        static_cast<int>(rect.origin.y),
+        static_cast<int>(rect.size.width),
+        static_cast<int>(rect.size.height)
+    };
+}
+
+// Larger than any screen, for all of it.
+constexpr SDL_Rect wholeScreen{0, 0, 1 << 16, 1 << 16};
+
+dewmorph::PictureSubject subjectOf(const dewmorph::CaptureTarget &target, bool showsPointer) {
+    return {
+        .part = target.part.size.width > 0 ? pixels(target.part) : wholeScreen,
+        .window = target.window,
+        .showsPointer = showsPointer
+    };
+}
 
 } // namespace
 
@@ -46,11 +70,13 @@ int main() {
     std::unique_ptr<dewmorph::NightLight> nightLight;
     std::unique_ptr<dewmorph::CameraService> cameras;
     dewmorph::ScreenshotService screenshots;
+    std::unique_ptr<dewmorph::ScreenRecorder> recorder;
     dewmorph::SessionService session;
     std::shared_ptr<BarController> bar;
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
+    dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
     dewmorph::BrightnessService brightness([&bar](const auto &level) {
         bar->status()->setBrightness(level);
     });
@@ -69,6 +95,50 @@ int main() {
         .seek = [&media](const auto &player, double time) { media->seek(player, time); },
         .setVolume = {}
     };
+    dewmorph::CaptureActions captureActions{
+        .findWindows =
+            [&compositor, &panel](const auto &found) {
+                SDL_Rect screen{};
+                SDL_GetDisplayBounds(SDL_GetDisplayForWindow(panel->window()), &screen);
+                compositor->findWindows([found, screen](std::vector<dewmorph::DesktopWindow> windows) {
+                    for (auto &window : windows) {
+                        window.frame.origin.x -= screen.x;
+                        window.frame.origin.y -= screen.y;
+                    }
+                    found(std::move(windows));
+                });
+            },
+        .point = dewmorph::showPointer,
+        .keep = [](const dewmorph::CaptureOptions &options) { dewmorph::keep(options); },
+        .chooseFolder = [&screenshots](auto chosen) { screenshots.chooseFolder(std::move(chosen)); },
+        .picture =
+            [&panel](const dewmorph::CaptureTarget &target, bool showsPointer) {
+                return dewmorph::pictureOf(
+                    panel->window(), subjectOf(target, showsPointer), std::chrono::seconds(1)
+                );
+            },
+        .save = [&screenshots](
+                    auto screenshot, auto saved
+                ) { screenshots.save(std::move(screenshot), std::move(saved)); },
+        .record =
+            [&panel, &recorder](const auto &target, const auto &options, auto ended) {
+                recorder = std::make_unique<dewmorph::ScreenRecorder>(
+                    panel->window(),
+                    subjectOf(target, true),
+                    options.folder,
+                    options.microphone,
+                    std::move(ended)
+                );
+            },
+        .stop = [&recorder] { recorder->stop(); },
+        .open = [&screenshots](const auto &file) { screenshots.open(file); }
+    };
+    if (dewmorph::currentCompositor() != dewmorph::Compositor::Hyprland) {
+        captureActions.findWindows = nullptr;
+    }
+    if (!dewmorph::ScreenRecorder::isAvailable()) {
+        captureActions.record = nullptr;
+    }
     bar = std::make_shared<BarController>(
         setVolume,
         mediaActions,
@@ -83,6 +153,7 @@ int main() {
             .setConnected = [&bluetooth](
                                 const auto &device, bool connected
                             ) { bluetooth.setConnected(device, connected); },
+            .search = [&bluetooth](bool on) { bluetooth.search(on); },
             .session =
                 [&compositor, &session](dewmorph::SessionAction action) {
                     using Action = dewmorph::SessionAction;
@@ -117,18 +188,8 @@ int main() {
                 [](const dewmorph::Quiet &quiet) {
                     dewmorph::keep(quietName, quiet ? quiet->time_since_epoch().count() : 0);
                 },
-            .saveScreenshot = [&screenshots](
-                                  auto picture, auto saved
-                              ) { screenshots.save(std::move(picture), std::move(saved)); },
-            .openScreenshot = [&screenshots](const auto &file) { screenshots.open(file); },
-            .placeControls =
-                [](const dewmorph::ControlPlaces &places) {
-                    std::vector<std::pair<std::string, int64_t>> numbers;
-                    for (const auto &[control, place] : places) {
-                        numbers.emplace_back(dewmorph::keptName(control), dewmorph::numberOf(place));
-                    }
-                    dewmorph::keep(numbers);
-                }
+            .capture = std::move(captureActions),
+            .placeControls = [](const dewmorph::ControlLayout &layout) { dewmorph::keep(layout); }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -145,16 +206,9 @@ int main() {
         dewmorph::StatusBar::Room{
             .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
             .grow = [&panel](bool tall) { panel->setTall(tall); },
-            .picture =
-                [&panel](lightmorph::Rect part) {
-                    return dewmorph::pictureOfScreen(
-                        panel->window(),
-                        {static_cast<int>(part.origin.x),
-                         static_cast<int>(part.origin.y),
-                         static_cast<int>(part.size.width),
-                         static_cast<int>(part.size.height)}
-                    );
-                }
+            .picture = [&panel](
+                           lightmorph::Rect part
+                       ) { return dewmorph::pictureOf(panel->window(), {.part = pixels(part)}); }
         }
     );
     morphglass::SDLHost::Options options;
@@ -164,17 +218,17 @@ int main() {
         return 1;
     }
     audio = std::make_unique<dewmorph::AudioService>([&bar](const dewmorph::AudioState &state) {
-        using Menu = dewmorph::StatusBar::Menu;
         bar->status()->setAudio(state);
-        bar->island()->setAudio(state, bar->status()->openMenu() == Menu::ControlCenter);
+        bar->island()->setAudio(state, bar->status()->showsVolume());
     });
     media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
         bar->island()->setMedia(items);
         bar->status()->setMedia(items);
     });
-    compositor = std::make_unique<dewmorph::CompositorService>([&bar](const auto &application) {
-        bar->status()->setApplication(application);
-    });
+    compositor = std::make_unique<dewmorph::CompositorService>(
+        [&bar](const auto &application) { bar->status()->setApplication(application); },
+        [&bar](const std::string &word) { bar->hear(word); }
+    );
     nightLight = std::make_unique<dewmorph::NightLight>(
         [&bar](const auto &isOn) {
             bar->status()->setNightShift(isOn);
@@ -191,21 +245,17 @@ int main() {
     if (quiet > morphglass::currentCalendarDate()) {
         bar->setDoNotDisturb(quiet);
     }
-    dewmorph::ControlPlaces places;
-    for (const dewmorph::Control control : dewmorph::allControls) {
-        if (const auto place = dewmorph::controlPlace(dewmorph::kept(dewmorph::keptName(control)))) {
-            places[control] = *place;
-        }
-    }
-    bar->status()->setControlPlaces(places);
-    auto system = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&battery, &network, &bluetooth, &session, &brightness}
-    );
+    bar->status()->setControlLayout(dewmorph::keptControlLayout());
+    bar->setCaptureOptions(dewmorph::keptCaptureOptions());
+    auto system = std::make_unique<dewmorph::SystemBus>(std::vector<dewmorph::SystemService *>{
+        &battery, &network, &bluetooth, &receivers, &session, &brightness
+    });
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
         std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance}, G_BUS_TYPE_SESSION
     );
     host->run();
-    // Before the bar they tell.
+    // Before the bar they tell. A video that was going on is kept.
+    recorder.reset();
     sessionBus.reset();
     system.reset();
     cameras.reset();

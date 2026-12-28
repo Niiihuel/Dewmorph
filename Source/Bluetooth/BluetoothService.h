@@ -28,6 +28,8 @@ struct BluetoothDevice {
     std::string address{};
     // From 0 to 100.
     std::optional<int> battery{};
+    // The others are only near, and are paired when they are connected.
+    bool isPaired = true;
 
     bool operator==(const BluetoothDevice &) const = default;
 };
@@ -36,13 +38,15 @@ struct BluetoothState {
     // Whether the computer has it.
     bool isPresent = false;
     bool isOn = false;
-    // The ones that are paired, by name.
+    // Whether it looks for those that are near.
+    bool isSearching = false;
+    // The ones that are paired, by name, and then those that are near.
     std::vector<BluetoothDevice> devices{};
 
     bool operator==(const BluetoothState &) const = default;
 };
 
-// The devices that were paired with the computer, through BlueZ.
+// The devices that were paired with the computer and those that can be, through BlueZ.
 class BluetoothService final : public SystemService {
     public:
     // Called on the main thread.
@@ -54,6 +58,10 @@ class BluetoothService final : public SystemService {
 
     void setOn(bool on);
 
+    // It takes from the radio what the sound of a device needs, so only while somebody looks.
+    void search(bool on);
+
+    // One that is not paired is paired first.
     void setConnected(std::string device, bool connected);
 
     protected:
@@ -66,10 +74,17 @@ class BluetoothService final : public SystemService {
 
     void read();
 
+    void pair(const std::string &device);
+
+    void connect(const std::string &device, bool connected);
+
+    void finish(const std::string &device, bool hasFailed);
+
     const std::shared_ptr<Handler> handler_;
     BluetoothState state_;
     std::set<std::string> connecting_;
     std::set<std::string> failed_;
+    bool isSearchWanted_ = false;
     std::unique_ptr<Connection> connection_;
 };
 

@@ -384,6 +384,7 @@ void TrayService::read(Entry &entry, GVariant *properties) {
         name = dbus::text(dbus::Value(g_variant_get_child_value(tip.get(), 2)).get());
     }
     entry.item.name = dbus::cut((name.empty() ? text("Id") : name).c_str(), longestText);
+    entry.item.id = dbus::cut(text("Id").c_str(), longestText);
     const auto isOnlyMenu = property("ItemIsMenu");
     entry.item.canOpen = isOnlyMenu && !dbus::isTrue(isOnlyMenu.get());
 

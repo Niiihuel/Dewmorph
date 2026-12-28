@@ -33,6 +33,8 @@ struct TrayItem {
     // Its own while Dewmorph runs: a program that comes again has another.
     uint32_t number = 0;
     std::string name{};
+    // What the program calls it, which is the same the next time. Others may have the same one.
+    std::string id{};
     // Null when it cannot be read.
     std::shared_ptr<const morphglass::Image> icon{};
     // Whether it says that it does something besides its menu.

@@ -38,8 +38,22 @@ struct AudioOutput {
     // Of the icon naming specification, such as `audio-headphones`.
     std::string iconName{};
     bool isDefault = false;
+    // Of a Bluetooth one, as BlueZ writes it.
+    std::string address{};
 
     bool operator==(const AudioOutput &) const = default;
+};
+
+// The address in the name of a Bluetooth output, such as `bluez_output.38_18_4C_00_00_00.1`. Empty in others.
+std::string bluetoothAddress(const std::string &node);
+
+// What can be heard: a microphone, and not what sounds in an output.
+struct AudioInput {
+    // Its name in PipeWire, which is the same the next time.
+    std::string node{};
+    std::string name{};
+
+    bool operator==(const AudioInput &) const = default;
 };
 
 struct AudioState {
@@ -51,6 +65,7 @@ struct AudioState {
     // only hears an output, as a visualizer, is not one.
     std::vector<std::string> listeners{};
     std::vector<std::string> watchers{};
+    std::vector<AudioInput> inputs{};
 
     bool operator==(const AudioState &) const = default;
 };

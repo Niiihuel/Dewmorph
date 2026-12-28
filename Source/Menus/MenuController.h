@@ -94,6 +94,8 @@ class MenuController final : public morphglass::ViewController, public morphglas
     // Of what lies on the glass, which it lets through, as the kit's tiles.
     static constexpr float cardAlpha = 0.5F;
 
+    explicit MenuController(double width = MenuController::width) : width_(width) {}
+
     // The rows that were there and still are stay as they are, but for what changed in them.
     void setSections(const std::vector<MenuSection> &sections);
 
@@ -147,6 +149,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     void
     didSelectItemAtIndexPath(morphglass::CollectionView &list, const morphglass::IndexPath &path) override;
 
+    const double width_;
     std::map<std::string, MenuRow> rows_;
     // Whether it goes back to another one.
     bool isPage_ = false;

@@ -13,8 +13,8 @@ namespace dewmorph {
 namespace {
 
 constexpr double tallestScreen = 10000;
-// For the menu that asked for it to be gone from the screen too.
-constexpr double screenshotDelay = 0.1;
+// The compositor has a frame without what is gone from the panel by then.
+constexpr double laterDelay = 0.1;
 
 } // namespace
 
@@ -37,10 +37,8 @@ void BarController::viewDidLoad() {
         updateHeight();
         if (!isTall) {
             banners_->setHeld(false);
-            if (std::exchange(wantsScreenshot_, false)) {
-                screenshotTimer_ =
-                    morphglass::Timer::create(screenshotDelay, false, [this](auto &) { takeScreenshot(); });
-                view()->window()->eventDispatcher()->addTimer(screenshotTimer_);
+            if (const auto kind = std::exchange(wantedCapture_, {})) {
+                openCapture(*kind);
             }
         }
     };
@@ -50,16 +48,32 @@ void BarController::viewDidLoad() {
         setDoNotDisturb(quiet);
         keep(quiet);
     };
-    statusActions_.takeScreenshot = [this] {
-        wantsScreenshot_ = true;
-        status_->open({});
-    };
+    statusActions_.takeScreenshot = [this] { hear("screenshot"); };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
     );
     view()->addSubview(status_);
     // The popovers have their own.
-    addKeyCommand({.key = morphglass::Key::Escape, .modifiers = 0, .handler = [this] { status_->open({}); }});
+    const auto addKey = [this](morphglass::Key key, std::function<void()> handler) {
+        addKeyCommand({.key = key, .modifiers = 0, .handler = std::move(handler)});
+    };
+    addKey(morphglass::Key::Escape, [this] {
+        if (capture_ && !capture_->isWaiting()) {
+            capture_->cancel();
+        } else {
+            status_->open({});
+        }
+    });
+    addKey(morphglass::Key::Return, [this] {
+        if (capture_) {
+            capture_->take();
+        }
+    });
+    addKey(morphglass::Key::Space, [this] {
+        if (capture_) {
+            capture_->changeCross();
+        }
+    });
 }
 
 void BarController::viewDidLayoutSubviews() {
@@ -76,36 +90,168 @@ void BarController::viewDidLayoutSubviews() {
         thumbnail_->enter(view()->bounds().size);
         tellMoved();
     }
+    if (capture_ && view()->bounds().size.height > panelHeight) {
+        capture_->enter(view()->bounds().size);
+    }
 }
 
 void BarController::updateHeight() {
-    room_.grow(hasMenu_ || thumbnail_);
+    room_.grow(hasMenu_ || thumbnail_ || capture_);
+}
+
+void BarController::performLater(std::function<void()> work) {
+    laterTimer_ = morphglass::Timer::create(laterDelay, false, [this, work = std::move(work)](auto &) {
+        // It goes with its timer.
+        const auto now = work;
+        laterTimer_.reset();
+        now();
+    });
+    view()->window()->eventDispatcher()->addTimer(laterTimer_);
+}
+
+void BarController::hear(const std::string &word) {
+    using Kind = CaptureView::Kind;
+    const auto kind = word == "screenshot"        ? std::optional(Kind::Bar)
+                      : word == "screenshot-part" ? std::optional(Kind::Cross)
+                                                  : std::nullopt;
+    // A key that repeats asks for it again before it is there.
+    if (capture_ || laterTimer_ || !(kind || word == "screenshot-screen")) {
+        return;
+    }
+    if (!kind) {
+        // With the menu that is open, as on a Mac.
+        take({}, false);
+    } else if (hasMenu_) {
+        wantedCapture_ = kind;
+        status_->open({});
+    } else {
+        openCapture(*kind);
+    }
+}
+
+void BarController::openCapture(CaptureView::Kind kind) {
+    removeThumbnail(false);
+    performLater([this, kind] {
+        const auto &actions = statusActions_.capture;
+        const lightmorph::Rect whole{0, 0, view()->bounds().size.width, tallestScreen};
+        capture_ = CaptureView::create(
+            kind,
+            captureOptions_,
+            actions,
+            actions.record && !isRecording_,
+            status_->audio().inputs,
+            kind == CaptureView::Kind::Bar ? room_.picture(whole) : nullptr,
+            std::static_pointer_cast<ViewController>(shared_from_this()),
+            {.changed =
+                 [this](const CaptureOptions &options) {
+                     captureOptions_ = options;
+                     statusActions_.capture.keep(options);
+                 },
+             .chooseFolder =
+                 [this] {
+                     closeCapture();
+                     statusActions_.capture.chooseFolder([this](const std::filesystem::path &folder) {
+                         if (!folder.empty()) {
+                             captureOptions_.folder = folder;
+                             captureOptions_.goesToClipboard = false;
+                             statusActions_.capture.keep(captureOptions_);
+                         }
+                         hear("screenshot");
+                     });
+                 },
+             .end =
+                 [this](const std::optional<CaptureTarget> &target) {
+                     const bool records = capture_->options().records;
+                     closeCapture();
+                     if (target) {
+                         take(*target, records);
+                     }
+                 },
+             .moved =
+                 [this] {
+                     // The rest of the screen is the user's again, for what is going to be taken.
+                     if (!hasMenu_) {
+                         room_.capture(false);
+                     }
+                     tellMoved();
+                 }}
+        );
+        view()->addSubview(capture_);
+        room_.capture(true);
+        updateHeight();
+        view()->setNeedsLayout();
+    });
+}
+
+void BarController::closeCapture() {
+    // A menu that was opened while it waited has them.
+    if (!hasMenu_) {
+        room_.capture(false);
+    }
+    statusActions_.capture.point(Pointer::Arrow);
+    capture_->removeFromSuperview();
+    capture_.reset();
+    updateHeight();
+    tellMoved();
+}
+
+void BarController::take(const CaptureTarget &target, bool records) {
+    removeThumbnail(false);
+    performLater([this, target, records] {
+        const auto &actions = statusActions_.capture;
+        if (records) {
+            isRecording_ = true;
+            status_->setRecording(true);
+            actions.record(target, captureOptions_, [this](const auto &file, const auto &thumbnail) {
+                isRecording_ = false;
+                status_->setRecording(false);
+                showThumbnail(file, thumbnail);
+            });
+            return;
+        }
+        const auto picture = actions.picture(target, captureOptions_.showsPointer);
+        if (!picture) {
+            std::fprintf(stderr, "Dewmorph: the compositor gives no picture of the screen\n");
+            return;
+        }
+        const bool isWindow = target.mode == CaptureMode::Window;
+        actions.save(
+            {.picture = picture,
+             .cornerRadius = isWindow ? std::optional(target.cornerRadius) : std::nullopt,
+             .hasShadow = isWindow && target.hasShadow,
+             .folder = captureOptions_.folder,
+             .goesToClipboard = captureOptions_.goesToClipboard},
+            [this](const auto &file, const auto &thumbnail) { showThumbnail(file, thumbnail); }
+        );
+    });
 }
 
 // shortcut: a menu that opens while the thumbnail is there has it behind its glass, in that corner; clear it
 // from the picture as the notifications are if one ever reaches there.
-void BarController::takeScreenshot() {
-    removeThumbnail(false);
-    const auto picture = room_.picture({0, 0, view()->bounds().size.width, tallestScreen});
-    if (!picture) {
-        std::fprintf(stderr, "Dewmorph: the compositor gives no picture of the screen\n");
+void BarController::showThumbnail(
+    const std::filesystem::path &file, const std::shared_ptr<const morphglass::Image> &thumbnail
+) {
+    if (!thumbnail) {
+        removeThumbnail(true);
         return;
     }
-    statusActions_.saveScreenshot(picture, [this](const auto &file, const auto &thumbnail) {
-        if (!thumbnail) {
-            removeThumbnail(true);
-            return;
-        }
-        removeThumbnail(false);
-        thumbnail_ = ThumbnailView::create(
-            thumbnail,
-            [this, file] { statusActions_.openScreenshot(file); },
-            [this] { removeThumbnail(true); }
-        );
-        view()->addSubview(thumbnail_);
-        updateHeight();
-        view()->setNeedsLayout();
-    });
+    removeThumbnail(false);
+    if (!captureOptions_.showsThumbnail || capture_) {
+        return;
+    }
+    thumbnail_ = ThumbnailView::create(
+        thumbnail,
+        [this, file] {
+            // One that was copied is nowhere.
+            if (!file.empty()) {
+                statusActions_.capture.open(file);
+            }
+        },
+        [this] { removeThumbnail(true); }
+    );
+    view()->addSubview(thumbnail_);
+    updateHeight();
+    view()->setNeedsLayout();
 }
 
 void BarController::removeThumbnail(bool isSlow) {
@@ -147,7 +293,12 @@ void BarController::layoutIsland() {
 }
 
 void BarController::tellMoved() const {
-    moved_({islandFrame_, banners_->takenRect(), thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{}});
+    moved_(
+        {islandFrame_,
+         banners_->takenRect(),
+         thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{},
+         capture_ ? capture_->takenRect() : lightmorph::Rect{}}
+    );
 }
 
 } // namespace dewmorph

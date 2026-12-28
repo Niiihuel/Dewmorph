@@ -25,12 +25,18 @@ set(layerShell "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-layer-shell-unstable-v
 set(screenCopy "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-screencopy-unstable-v1.xml")
 set(gammaControl "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-gamma-control-unstable-v1.xml")
 set(xdgShell "${waylandProtocols}/stable/xdg-shell/xdg-shell.xml")
+set(copyCapture "${waylandProtocols}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml")
+set(captureSource "${waylandProtocols}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml")
+set(toplevelList "${waylandProtocols}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml")
 set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
 file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
     OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.c"
         "${protocols}/ScreenCopy.h" "${protocols}/ScreenCopy.c"
         "${protocols}/GammaControl.h" "${protocols}/GammaControl.c"
+        "${protocols}/ImageCopyCapture.h" "${protocols}/ImageCopyCapture.c"
+        "${protocols}/ImageCaptureSource.h" "${protocols}/ImageCaptureSource.c"
+        "${protocols}/ToplevelList.h" "${protocols}/ToplevelList.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
     COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
@@ -38,18 +44,28 @@ add_custom_command(
     COMMAND "${WAYLAND_SCANNER}" private-code "${screenCopy}" "${protocols}/ScreenCopy.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${gammaControl}" "${protocols}/GammaControl.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${gammaControl}" "${protocols}/GammaControl.c"
-    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${copyCapture}" "${protocols}/ImageCopyCapture.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${copyCapture}" "${protocols}/ImageCopyCapture.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${captureSource}" "${protocols}/ImageCaptureSource.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${captureSource}" "${protocols}/ImageCaptureSource.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${toplevelList}" "${protocols}/ToplevelList.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${toplevelList}" "${protocols}/ToplevelList.c"
+    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}" "${copyCapture}" "${captureSource}"
+        "${toplevelList}"
     VERBATIM)
 
 add_library(DewmorphShell STATIC
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
     Source/Audio/AudioService.cpp
+    Source/Audio/ReceiverService.cpp
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
     Source/ControlCenter/ControlCenterController.cpp
     Source/ControlCenter/ControlGrid.cpp
+    Source/ControlCenter/ControlLayout.cpp
+    Source/ControlCenter/MediaTile.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
     Source/Display/NightLight.cpp
@@ -68,6 +84,10 @@ add_library(DewmorphShell STATIC
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationService.cpp
     Source/Privacy/CameraService.cpp
+    Source/Screenshots/CaptureBar.cpp
+    Source/Screenshots/CaptureOptions.cpp
+    Source/Screenshots/CaptureView.cpp
+    Source/Screenshots/ScreenRecorder.cpp
     Source/Screenshots/ScreenshotService.cpp
     Source/Screenshots/ThumbnailView.cpp
     Source/Services/DBus.cpp
@@ -77,11 +97,13 @@ add_library(DewmorphShell STATIC
     Source/Session/SessionService.cpp
     Source/Status/Clock.cpp
     Source/Status/StatusBar.cpp
+    Source/Status/StatusBarEditing.cpp
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Tray/TrayService.cpp
     Source/Windows/CompositorService.cpp
     Source/Windows/LayerWindow.cpp
+    Source/Windows/PointerImage.cpp
     Source/Windows/ScreenPicture.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
@@ -89,7 +111,13 @@ add_library(DewmorphShell STATIC
     "${protocols}/ScreenCopy.h"
     "${protocols}/ScreenCopy.c"
     "${protocols}/GammaControl.h"
-    "${protocols}/GammaControl.c")
+    "${protocols}/GammaControl.c"
+    "${protocols}/ImageCopyCapture.h"
+    "${protocols}/ImageCopyCapture.c"
+    "${protocols}/ImageCaptureSource.h"
+    "${protocols}/ImageCaptureSource.c"
+    "${protocols}/ToplevelList.h"
+    "${protocols}/ToplevelList.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
     PRIVATE PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)

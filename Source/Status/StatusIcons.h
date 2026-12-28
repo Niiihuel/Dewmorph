@@ -109,6 +109,9 @@ class ControlsIcon final : public morphglass::View {
     std::shared_ptr<morphglass::View> dot_;
 };
 
+// What ends a video of the screen: a square in a ring.
+std::shared_ptr<morphglass::View> makeStopIcon(double side);
+
 // The logo of Hyprland, for when it is the compositor. It is a trademark of Hyprland Development, whose
 // policy asks for its official artwork, as it is but for its color: https://hypr.land/trademark-usage.
 std::shared_ptr<morphglass::View> makeHyprlandLogo(double height);

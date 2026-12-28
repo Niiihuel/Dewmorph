@@ -495,7 +495,7 @@ void MenuController::resize() {
     list_->layoutIfNeeded();
     // The list has its new size at the end of the animation, and its layout at once.
     const double height = list_->collectionViewLayout()->collectionViewContentSize().height;
-    setPreferredContentSize({width, std::min(height, maximumHeight)});
+    setPreferredContentSize({width_, std::min(height, maximumHeight)});
     updateFade();
 }
 
@@ -529,7 +529,7 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
     const bool isShown = root->window() != nullptr;
     if (!isShown) {
         // The room that it measures its rows in.
-        root->setFrame({0, 0, width, maximumHeight});
+        root->setFrame({0, 0, width_, maximumHeight});
         root->layoutIfNeeded();
     }
     if (isShown) {
