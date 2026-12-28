@@ -72,7 +72,7 @@ class ControlCenterController::SliderTile final : public Card {
         tile->install({contentWidth, tileSide});
         const auto label = std::make_shared<Label>();
         label->setFont(Font::systemFont(titleSize, FontWeight::Semibold));
-        label->setTextColor(Color::white());
+        label->setTextColor(Color::label());
         label->setText(title);
         const auto size = label->sizeThatFits({contentWidth, tileSide});
         label->setFrame({sliderTitle.x, sliderTitle.y, size.width, size.height});
@@ -93,12 +93,12 @@ class ControlCenterController::SliderTile final : public Card {
             add({0, 0, contentWidth, sliderMiddle - outputsSide / 2}, title);
             const auto outputs =
                 add({outputsLeft, sliderMiddle - outputsSide / 2, outputsSide, outputsSide}, "Output");
-            outputs->setBackgroundColor(Color::white().withAlphaComponent(0.22));
+            outputs->setBackgroundColor(Color::label().withAlphaComponent(0.22));
             outputs->layer()->setCornerRadius(outputsSide / 2);
             const auto symbol = std::make_shared<ImageView>(
                 Image::systemNamed("airplay.audio", ImageSymbolConfiguration::withPointSize(outputsSymbol))
             );
-            symbol->setTintColor(Color::white());
+            symbol->setTintColor(Color::label());
             symbol->setContentGravity(lightmorph::ContentGravity::Center);
             symbol->setFrame({0, 0, outputsSide, outputsSide});
             outputs->addSubview(symbol);
@@ -125,6 +125,8 @@ ControlCenterController::ControlCenterController(
         const auto tile = ControlTile::create(symbol, title, ControlTileSize::Medium);
         // The panel is of glass already.
         tile->setShowsGlass(false);
+        // The kit has them dark, as a Mac does. Here they are as the other menus.
+        tile->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
         tile->addAction(
             [set = std::move(set)](const auto &control) {
                 set(static_cast<const ControlTile &>(*control).isOn());
@@ -141,6 +143,7 @@ ControlCenterController::ControlCenterController(
     const double side = 2 * pitch - ControlTile::spacing;
     media->install({side, side});
     nowPlaying_ = NowPlayingView::create(nullptr, NowPlayingStyle::Tile);
+    nowPlaying_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
     nowPlaying_->setFrame({0, 0, side, side});
     media->addSubview(nowPlaying_);
     media_ = media;

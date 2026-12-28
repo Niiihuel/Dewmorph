@@ -460,10 +460,6 @@ void StatusBar::follow() {
     popover->setCornerRadius(
         controls_ ? ControlCenterController::cornerRadius : MenuController::cornerRadius
     );
-    if (controls_) {
-        // As a Mac has it, whatever its appearance.
-        popover->presentedView()->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
-    }
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
     presenter->present(navigation_, true, [self](bool) {
         if (const auto bar = self()) {

@@ -35,7 +35,7 @@ SliderRow::create(const char *name, const End &low, const End &high, std::functi
         const auto symbol = std::make_shared<ImageView>(
             Image::systemNamed(end.symbol, ImageSymbolConfiguration::withPointSize(symbolSize))
         );
-        symbol->setTintColor(Color::white());
+        symbol->setTintColor(Color::label());
         const auto size = symbol->sizeThatFits({});
         symbol->setBounds({0, 0, size.width, size.height});
         row->addSubview(symbol);
@@ -46,8 +46,8 @@ SliderRow::create(const char *name, const End &low, const End &high, std::functi
     const auto slider = std::make_shared<Slider>();
     slider->setSliderStyle(SliderStyle::Thumbless);
     slider->setThumblessTrack(trackHeight, 1.5);
-    slider->setMinimumTrackTintColor(Color::white());
-    slider->setMaximumTrackTintColor(Color::white().withAlphaComponent(0.15));
+    slider->setMinimumTrackTintColor(Color::label());
+    slider->setMaximumTrackTintColor(Color::label().withAlphaComponent(0.15));
     slider->setAccessibilityLabel(name);
     slider->addAction(
         [changed = std::move(changed), weak = std::weak_ptr(slider)](const auto &) {
