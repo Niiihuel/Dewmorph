@@ -4,6 +4,7 @@
 //
 
 #include "Media/Artwork.h"
+#include "Images/ImageFile.h"
 #include "Scene/ImageContent.h"
 #include <algorithm>
 #include <array>
@@ -69,10 +70,7 @@ std::shared_ptr<const Image> load(const std::string &address, const std::stop_to
         g_autofree char *name = g_filename_from_uri(address.c_str(), nullptr, nullptr);
         path = name ? name : "";
     }
-    std::error_code error;
-    // Not a pipe or a device, which may never end.
-    return path.is_absolute() && std::filesystem::is_regular_file(path, error) ? Image::fromFile(path)
-                                                                               : nullptr;
+    return path.is_absolute() ? loadImage(path) : nullptr;
 }
 
 // The mean of some of its pixels, where the vivid ones count the most, as bright as text.

@@ -15,6 +15,7 @@ find_package(PkgConfig REQUIRED)
 find_package(CURL 7.85 REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+pkg_check_modules(RSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
 pkg_check_modules(WIREPLUMBER REQUIRED IMPORTED_TARGET wireplumber-0.5)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
@@ -45,6 +46,7 @@ add_library(DewmorphShell STATIC
     Source/ControlCenter/ControlCenterController.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
+    Source/Images/ImageFile.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
     Source/Island/RevealView.cpp
@@ -77,7 +79,7 @@ add_library(DewmorphShell STATIC
     "${protocols}/ScreenCopy.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
+    PRIVATE PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 
 add_executable(Dewmorph Source/main.cpp)

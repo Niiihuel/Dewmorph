@@ -19,7 +19,7 @@ At the right are the clock, whose menu is a calendar and which writes the date a
 - The Control Center has Wi-Fi, Bluetooth, what plays, Do Not Disturb, the light of the screen and the volume in one panel, laid out as in macOS 26. The disc of a tile turns it on or off, and the rest of it takes the place of the panel with what it is about, as on a Mac: the networks, the devices, or, for the sound, the outputs to choose from. What the computer does not have is not there.
 - The battery tells its level, the time left and where the power comes from, and chooses the energy mode. Its page tells how much it still holds of what it did when it was new.
 
-Between them and the island are the icons that the programs add, as Discord or OBS, the newest at the left. A press opens the menu of the program with its marks, and a row with others in it goes to a page of its own. "Open", over the rest, does what a press on the icon does in other desktops, for the programs that say that they do something then. Icons of a single gray are drawn in white, as the others, and those that would go under the island are not shown. Dewmorph does this as `org.kde.StatusNotifierWatcher`, which one program has at a time, as the notifications. The icons that are only an SVG are not drawn yet: that of the application takes their place, or a generic one, and neither are the pictures inside the menus.
+Between them and the island are the icons that the programs add, as Discord or OBS, the newest at the left. A press opens the menu of the program with its marks, and a row with others in it goes to a page of its own. "Open", over the rest, does what a press on the icon does in other desktops, for the programs that say that they do something then. Icons of a single gray are drawn in white, as the others, and those that would go under the island are not shown. Dewmorph does this as `org.kde.StatusNotifierWatcher`, which one program has at a time, as the notifications. The pictures inside the menus are not drawn.
 
 The notifications of the programs come at the right under the header, on glass, and stay for five seconds, for the time they ask for, or while the pointer is on them. Those of one program lie in a pile, and those that are urgent wait for an answer. A press on one tells its program and goes to its window, and its buttons are under its text. After that they are kept in the notification center, the last hundred, until they are opened or cleared. The bell in the header, which has a dot while there are any, opens it: a column at the edge of the screen without a panel behind it, with a pile for each program, which a press opens and "Show Less" closes. With Do Not Disturb, in the Control Center, only the urgent ones come: the others go to the notification center at once, and the bell is a moon. All of this is only in memory. Dewmorph does this as `org.freedesktop.Notifications`, which one program has at a time: when there is another one already, as mako or dunst, it waits for that one to end.
 
@@ -27,7 +27,7 @@ A program cannot see what is behind its own window, so as a menu opens the shell
 
 ## Build and run
 
-It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, GLib (GIO), libcurl 7.85, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
+It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, GLib (GIO), librsvg, libcurl 7.85, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
 
 ```sh
 cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release
@@ -68,6 +68,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Display` | The light of the screen, from the kernel and through logind |
 | `Source/Services` | The threads where the services listen, and D-Bus |
 | `Source/Applications` | The icons and the names of installed applications |
+| `Source/Images` | Pictures from files and from memory |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 
 What any application could use goes in Morphglass; what only a desktop needs goes here. [Noctalia](https://github.com/noctalia-dev/noctalia) (MIT) is the reference for how a shell is put together, and how `Source/Audio`, `Source/Media`, `Source/Network`, `Source/Bluetooth` and `Source/Battery` talk to the system comes from it.

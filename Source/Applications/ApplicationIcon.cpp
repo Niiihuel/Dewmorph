@@ -4,6 +4,7 @@
 //
 
 #include "Applications/ApplicationIcon.h"
+#include "Images/ImageFile.h"
 #include <algorithm>
 #include <cstdlib>
 #include <filesystem>
@@ -68,41 +69,39 @@ std::optional<Entry> readEntry(const fs::path &path, const std::vector<std::stri
 
 } // namespace
 
-// shortcut: only bitmaps of the theme every application installs in, no SVG and none of the user's theme;
-// look them up as the icon theme specification says once something here draws an SVG, which most of those
-// are.
+// shortcut: only the theme every application installs in, and none of the user's; look them up as the icon
+// theme specification says when a program names an icon that it does not bring.
 std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, const std::string &folder) {
-    std::error_code error;
-    const auto read = [&](const fs::path &path) {
-        return fs::is_regular_file(path, error) ? morphglass::Image::fromFile(path) : nullptr;
-    };
     if (name.starts_with('/')) {
-        return read(name);
+        return loadImage(name);
     }
     // An application names itself, and it must not name a file elsewhere.
     if (name.empty() || name.find('/') != std::string::npos) {
         return nullptr;
     }
-    const std::string file = name + ".png";
+    const auto readIn = [&](const fs::path &place) {
+        const auto image = loadImage(place / (name + ".png"));
+        return image ? image : loadImage(place / (name + ".svg"));
+    };
     const auto readTheme = [&](const fs::path &theme, std::initializer_list<const char *> sizes) {
         std::shared_ptr<const morphglass::Image> image;
         for (const char *size : sizes) {
             for (const char *kind : {"apps", "status"}) {
-                image = image ? image : read(theme / size / kind / file);
+                image = image ? image : readIn(theme / size / kind);
             }
         }
         return image;
     };
     // The smallest one that is sharp at twice the size it is shown, and then those that are not.
     const auto readSharp = [&](const fs::path &theme) {
-        return readTheme(theme, {"64x64", "128x128", "256x256", "512x512", "48x48"});
+        return readTheme(theme, {"64x64", "128x128", "256x256", "512x512", "scalable", "symbolic", "48x48"});
     };
     const auto readSmall = [&](const fs::path &theme) {
         return readTheme(theme, {"32x32", "24x24", "22x22", "16x16"});
     };
     if (!folder.empty()) {
         const fs::path own(folder);
-        for (const auto &image : {read(own / file), readSharp(own / "hicolor"), readSmall(own / "hicolor")}) {
+        for (const auto &image : {readIn(own), readSharp(own / "hicolor"), readSmall(own / "hicolor")}) {
             if (image) {
                 return image;
             }
@@ -112,7 +111,7 @@ std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, cons
         if (const auto image = readSharp(data / "icons/hicolor")) {
             return image;
         }
-        if (const auto image = read(data / "pixmaps" / file)) {
+        if (const auto image = readIn(data / "pixmaps")) {
             return image;
         }
     }

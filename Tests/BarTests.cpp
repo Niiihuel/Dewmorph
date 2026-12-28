@@ -5,6 +5,7 @@
 
 #include "Bar/BarController.h"
 #include "Display/BrightnessService.h"
+#include "Images/ImageFile.h"
 #include "Images/Pixels.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Application.h"
@@ -1933,6 +1934,35 @@ void traySent() {
     );
 }
 
+// The pictures of files, and the icons that programs bring.
+void pictures() {
+    const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-" + std::to_string(getpid()));
+    std::filesystem::create_directories(folder / "hicolor/scalable/status");
+    const auto write = [&](const char *name, const char *text) {
+        std::ofstream(folder / name) << text;
+        return folder / name;
+    };
+    const char *half = R"(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">)"
+                       R"(<rect width="10" height="5" fill="#ff0000" fill-opacity="0.5"/></svg>)";
+    const auto image = loadImage(write("red.icon.svg", half));
+    std::vector<uint8_t> pixels;
+    require(
+        image && image->pixelSize() == lightmorph::Size{72, 72} &&
+            image->source()->rasterize(72, 72, {72, 72}, pixels) && pixels[0] == 0 &&
+            near(pixels[2], 128, 1) && near(pixels[3], 128, 1) && pixels[4 * 72 * 71 + 3] == 0,
+        "An SVG is not drawn as it is"
+    );
+    write("hicolor/scalable/status/waiting.svg", half);
+    const bool isFound = themeIcon("red.icon", folder) && themeIcon("waiting", folder) &&
+                         themeIcon(folder / "red.icon.svg") && !themeIcon("../red.icon", folder) &&
+                         !themeIcon("red", folder);
+    const bool isRefused = !loadImage(write("broken.svg", "<svg")) && !loadImage(write("empty.svg", "")) &&
+                           !loadImage(folder) && !loadImage(folder / "none.svg");
+    std::filesystem::remove_all(folder);
+    require(isFound, "The icons that a program brings are not found");
+    require(isRefused, "What is not a picture is read");
+}
+
 void messages() {
     require(
         plainText("<b>Tom</b> &amp; <a href=\"x>y\">J</a><br/>1 < 2 <c> &x; <") ==
@@ -2000,6 +2030,7 @@ int main() {
         quiet();
         edges();
         messages();
+        pictures();
         tray();
         traySent();
     } catch (const std::exception &error) {
