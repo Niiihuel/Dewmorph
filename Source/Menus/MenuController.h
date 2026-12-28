@@ -6,74 +6,83 @@
 #pragma once
 
 #include "Morphglass/Controllers/ViewController.h"
-#include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/CollectionView/CollectionView.h"
+#include "Morphglass/Views/CollectionViewDiffableDataSource/CollectionViewDiffableDataSource.h"
 #include <functional>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace morphglass {
-class BlurEffect;
-class GradientView;
+class ListContentConfiguration;
+class Switch;
+class TextField;
 } // namespace morphglass
 
 namespace dewmorph {
 
-// A line of a menu.
-struct MenuItem {
+// A row of a menu.
+struct MenuRow {
     enum class Kind : uint8_t {
-        // The name of the menu, with a switch when it has an action, or with `detail`.
+        // The name of the menu, with `value` at its end or with a switch when it has an action.
         Title,
-        // Small text over other lines.
-        Header,
-        Line,
+        // The name of a page, which goes back to the one before.
+        Back,
         // Something to press.
-        Row,
+        Choice,
+        // What a page does, in the color of the buttons. With `enter` it takes what the password has.
+        Button,
         // `title` is what it asks for, and Return enters it.
         Password
     };
 
     enum class Mark : uint8_t { None, Check, Lock, Progress };
 
-    Kind kind = Kind::Row;
+    Kind kind = Kind::Choice;
     // Tells it from the others of its menu while they change, so it must be unique there.
     std::string id{};
     std::string title{};
-    // At the other side of a title, and under the title of a row.
+    // Under the title.
     std::string detail{};
-    // In a circle at the start of a row, which is colored while it is on. Wi-Fi has its strength instead.
+    std::string value{};
+    // In a circle at the start, which is colored while it is on. Wi-Fi has its strength instead.
     std::string symbol{};
     std::optional<int> strength{};
     Mark mark = Mark::None;
+    // Whether it opens a page of its own.
+    bool isPage = false;
     bool isOn = false;
     bool isEnabled = true;
     std::function<void()> action{};
     std::function<void(const std::string &)> enter{};
 };
 
-// What an icon of the header opens, in a popover: its measures are those of the kit's list of outputs.
-class MenuController final : public morphglass::ViewController, public morphglass::ScrollViewDelegate {
+struct MenuSection {
+    // Over its rows, and unique in the menu. The first one may have none.
+    std::string title;
+    std::vector<MenuRow> rows{};
+};
+
+// What an icon of the header opens, in a popover: a list of the kit. In a navigation controller it is one of
+// the pages, and the popover goes to the size of the one that is seen.
+class MenuController final : public morphglass::ViewController, public morphglass::CollectionViewDelegate {
     public:
     // The kit's list of outputs on a Mac.
     static constexpr double width = 280;
-    // A context menu's, in the kit. Beyond it the lines are scrolled.
+    // A context menu's, in the kit. Beyond it the rows are scrolled.
     static constexpr double maximumHeight = 520;
 
-    // Its text and its symbols are made for a popover of glass, or for one of the material.
-    explicit MenuController(bool isOnGlass) : isOnGlass_(isOnGlass) {}
+    // The rows that were there and still are stay as they are, but for what changed in them.
+    void setSections(const std::vector<MenuSection> &sections);
 
-    // For where there is no glass.
-    static const std::shared_ptr<const morphglass::BlurEffect> &material();
-
-    // The lines that were there and still are stay as they are, but for what changed in them.
-    void setItems(std::vector<MenuItem> items);
-
-    const std::vector<MenuItem> &items() const {
-        return items_;
+    // By their id.
+    const std::map<std::string, MenuRow> &rows() const {
+        return rows_;
     }
 
-    // Of the item, or null.
-    std::shared_ptr<morphglass::View> line(const std::string &id) const;
+    // Of the row, or null while it is not on the screen.
+    std::shared_ptr<morphglass::CollectionViewCell> cell(const std::string &id) const;
 
     protected:
     void viewDidLoad() override;
@@ -83,27 +92,40 @@ class MenuController final : public morphglass::ViewController, public morphglas
     void viewDidAppear(bool animated) override;
 
     private:
-    class Line;
-    class TextLine;
-    class RowLine;
-    class PasswordLine;
+    class Cell;
+    class PasswordField;
+    // A section is known by its title.
+    using DataSource = morphglass::CollectionViewDiffableDataSource<std::string, std::string>;
 
-    std::shared_ptr<Line> make(MenuItem::Kind kind) const;
+    void configure(Cell &cell, const MenuRow &row);
 
-    void scrollViewDidScroll(morphglass::ScrollView &) override {
-        fadeEdges();
-    }
+    std::shared_ptr<morphglass::Switch> makeSwitch(const MenuRow &row);
 
-    // The lines go out softly at the edge that has more of them beyond.
-    void fadeEdges();
+    std::shared_ptr<morphglass::View> makeField(const MenuRow &row);
 
-    bool isOnGlass_;
-    std::vector<MenuItem> items_;
-    std::vector<std::shared_ptr<Line>> lines_;
-    std::shared_ptr<morphglass::ScrollView> scroll_;
-    // Has the lines, and not the scroll indicator, for the mask.
-    std::shared_ptr<morphglass::View> content_;
-    std::shared_ptr<morphglass::GradientView> fade_;
+    // With what is written, if anything is.
+    void enterPassword();
+
+    // As tall as its rows.
+    void resize();
+
+    const MenuRow *rowAt(const morphglass::IndexPath &path) const;
+
+    bool
+    shouldHighlightItemAtIndexPath(morphglass::CollectionView &, const morphglass::IndexPath &path) override;
+
+    bool
+    shouldSelectItemAtIndexPath(morphglass::CollectionView &, const morphglass::IndexPath &path) override;
+
+    void
+    didSelectItemAtIndexPath(morphglass::CollectionView &list, const morphglass::IndexPath &path) override;
+
+    std::map<std::string, MenuRow> rows_;
+    std::shared_ptr<morphglass::CollectionView> list_;
+    std::shared_ptr<DataSource> data_;
+    // They outlive the cells that show them: what is written, and the movement of the switch.
+    std::shared_ptr<morphglass::Switch> switch_;
+    std::shared_ptr<PasswordField> field_;
 };
 
 } // namespace dewmorph

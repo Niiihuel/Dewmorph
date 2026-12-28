@@ -5,7 +5,10 @@
 
 #include "Bar/BarController.h"
 #include "Menus/MenuController.h"
+#include "Morphglass/Application/Application.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Status/StatusIcons.h"
@@ -79,6 +82,14 @@ struct Desktop {
                     }
             }
         );
+        // As the kit's host has them, also for what is not in a window yet.
+        auto traits = scene.scene->traitCollection();
+        traits.userInterfaceIdiom = morphglass::UserInterfaceIdiom::Mac;
+        traits.horizontalSizeClass = morphglass::UserInterfaceSizeClass::Regular;
+        traits.preferredContentSizeCategory = morphglass::ContentSizeCategory::Large;
+        traits.displayScale = 1;
+        morphglass::Application::setBaseFallbackTraitCollection(traits);
+        scene.scene->setTraitCollection(traits);
         scene.window->setRootViewController(bar);
         scene.advance();
     }
@@ -461,28 +472,37 @@ void icons() {
 
     desktop.tap(status.icon(Menu::Battery));
     desktop.requireMenu(Menu::Battery, "after its icon is pressed");
-    const auto &items = status.menu()->items();
-    require(items[0].detail == "64%" && items[2].title == "4:12 remaining", "The battery is not told");
-    desktop.tap(status.menu()->line("mode power-saver"));
+    const auto row = [&](const std::string &id) { return status.menu()->rows().at(id); };
+    require(
+        row("title").value == "64%" && row("title").detail.ends_with("\n4:12 remaining"),
+        "The battery is not told"
+    );
+    desktop.tap(status.menu()->cell("mode power-saver"));
     require(desktop.asked == "mode power-saver", "The mode is not chosen: " + desktop.asked);
-    require(status.menu()->items()[5].mark == MenuItem::Mark::None, "It is checked before it is so");
+    require(row("mode power-saver").mark == MenuRow::Mark::None, "It is checked before it is so");
     battery.mode = "power-saver";
     status.setBattery(battery);
-    require(status.menu()->items()[5].mark == MenuItem::Mark::Check, "It is not checked once it is so");
+    desktop.scene.advance(0.5);
+    const auto isChecked = [&](const std::string &id) {
+        const auto cell =
+            std::static_pointer_cast<morphglass::CollectionViewListCell>(status.menu()->cell(id));
+        return !cell->accessories().empty();
+    };
+    require(isChecked("mode power-saver") && !isChecked("mode balanced"), "It is not checked once it is so");
 
     // Over another icon it goes there, and with nothing open it does not.
     desktop.hover(desktop.scene.centerOf(status.icon(Menu::Bluetooth)));
     desktop.requireMenu(Menu::Bluetooth, "after the pointer goes to another icon");
-    desktop.tap(status.menu()->line("device /1"));
+    desktop.tap(status.menu()->cell("device /1"));
     require(desktop.asked == "disconnect /1", "The device stays: " + desktop.asked);
-    desktop.tap(status.menu()->line("device /2"));
+    desktop.tap(status.menu()->cell("device /2"));
     require(desktop.asked == "connect /2", "The device does not come: " + desktop.asked);
     desktop.tap(morphglass::testing::all<morphglass::Switch>(status.menu()->view()).front());
     require(desktop.asked == "bluetooth off", "It does not turn off: " + desktop.asked);
     bluetooth.isOn = false;
     bluetooth.devices.clear();
     status.setBluetooth(bluetooth);
-    require(status.menu()->items().size() == 1, "Something is left once it is off");
+    require(status.menu()->rows().size() == 1, "Something is left once it is off");
     desktop.tap(status.icon(Menu::Bluetooth));
     desktop.requireMenu({}, "after its icon is pressed again");
     desktop.hover(desktop.scene.centerOf(status.icon(Menu::Battery)));
@@ -499,7 +519,7 @@ void icons() {
     }
     desktop.scene.advance(1.2);
     desktop.requireMenu(Menu::WiFi, "after the pointer crosses the icons");
-    require(status.menu()->items().front().title == "Wi-Fi", "It has another menu");
+    require(row("title").title == "Wi-Fi", "It has another menu");
     desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::WiFi)));
     desktop.scene.advance(0.1);
     desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::WiFi)));
@@ -540,7 +560,7 @@ void glass() {
             );
         };
         const auto requireSurface = [&](const std::string &when) {
-            const auto popover = status.menu()->popoverPresentationController();
+            const auto popover = status.menu()->navigationController()->popoverPresentationController();
             require(
                 (popover->backgroundEffect() == nullptr) == isSeen &&
                     popover->backdropGroupName().has_value() == isSeen && (source() != nullptr) == isSeen,
@@ -576,52 +596,137 @@ void networks() {
     status.setNetwork(state);
     desktop.scene.advance();
     const auto open = [&] { desktop.tap(status.icon(StatusBar::Menu::WiFi)); };
-    const auto line = [&](const std::string &id) { return status.menu()->line(id); };
+    const auto cell = [&](const std::string &id) { return status.menu()->cell(id); };
     open();
     desktop.requireMenu(StatusBar::Menu::WiFi, "after its icon is pressed");
     require(desktop.asked == "scan", "It does not look for networks");
-    desktop.tap(line("network work"));
+    // Each network has a page with what can be done, and the popover goes to its size.
+    const auto height = [&] { return status.menu()->view()->bounds().size.height; };
+    const double whole = height();
+    desktop.asked.clear();
+    desktop.scene.tap(desktop.scene.centerOf(cell("network work")));
+    require(height() <= whole, "The popover grows before it goes to the page");
+    desktop.scene.advance(0.1);
+    const double between = height();
+    desktop.scene.advance(0.8);
+    const double page = height();
+    require(cell("back") && !cell("network home") && page < whole / 2, "The network has no page of its own");
+    require(between < whole - 1 && between > page + 1, "The popover jumps to the size of the page");
+    require(desktop.asked.empty(), "It joins before it is asked to");
+    desktop.requireMenu(StatusBar::Menu::WiFi, "with the page of a network");
+    desktop.tap(cell("join"));
     require(desktop.asked == "join work ", "A known network is not joined: " + desktop.asked);
-    desktop.tap(line("network coffee"));
+    const auto back = [&] {
+        desktop.tap(cell("back"));
+        desktop.scene.advance(0.4);
+        require(cell("network home") && near(height(), whole, 1), "It does not go back to the networks");
+    };
+    const auto visit = [&](const std::string &network) {
+        desktop.tap(cell("network " + network));
+        desktop.scene.advance(0.4);
+    };
+    back();
+    visit("coffee");
+    desktop.tap(cell("join"));
     require(desktop.asked == "join coffee ", "An open network is not joined: " + desktop.asked);
-    desktop.asked.clear();
-    desktop.tap(line("network company"));
-    require(desktop.asked.empty(), "It joins what it cannot");
-    desktop.tap(line("network home"));
+    back();
+    visit("company");
+    require(!cell("back"), "It opens what it cannot join");
+    visit("home");
+    desktop.tap(cell("leave"));
     require(desktop.asked == "leave", "It does not leave: " + desktop.asked);
+    back();
+    // Presses that come while the pages move leave one of them, whole.
+    desktop.scene.tap(desktop.scene.centerOf(cell("network work")));
+    desktop.scene.advance(0.05);
+    if (cell("back")) {
+        desktop.scene.tap(desktop.scene.centerOf(cell("back")));
+    }
+    desktop.scene.advance(1);
+    if (cell("back")) {
+        back();
+    }
 
-    // A password is asked for, kept while the networks change, and given with Return.
+    // A row that changes keeps its circle and its text in their places.
+    const auto places = [&] {
+        const auto row = std::static_pointer_cast<morphglass::CollectionViewListCell>(cell("network work"));
+        const auto circle = row->accessories().front().view;
+        const auto text = row->contentViewIfLoaded();
+        const auto size = circle->bounds().size;
+        const auto middle = *circle->convertPointToView({size.width / 2, size.height / 2}, row);
+        require(
+            near(middle.y, row->bounds().size.height / 2, 1), "The circle is not in the middle of its row"
+        );
+        return std::pair(middle.x, text->convertPointToView({}, row)->x);
+    };
+    const auto before = places();
+    state.networks[1].isJoining = true;
+    status.setNetwork(state);
+    desktop.scene.advance(0.6);
+    require(cell("network work")->bounds().size.height > 40, "It does not tell that it is connecting");
+    const auto after = places();
+    require(
+        near(after.first, before.first, 0.5) && near(after.second, before.second, 0.5),
+        "The row moves when it changes: " + std::to_string(after.first) + ", " +
+            std::to_string(after.second) + " from " + std::to_string(before.first) + ", " +
+            std::to_string(before.second)
+    );
+    state = wifi();
+    status.setNetwork(state);
+    desktop.scene.advance(0.6);
+
+    // A password is asked for, kept while the networks change, and given with Return or with the button.
     desktop.asked.clear();
-    desktop.tap(line("network secret"));
-    require(desktop.asked.empty() && line("password secret"), "It does not ask for the password");
-    const auto field = morphglass::testing::all<morphglass::TextField>(status.menu()->view()).front();
-    require(field->isSecureTextEntry() && field->isFirstResponder(), "The password cannot be written");
+    visit("secret");
+    require(cell("password") != nullptr, "It does not ask for the password");
+    const auto field = [&] {
+        return morphglass::testing::all<morphglass::TextField>(status.menu()->view()).front();
+    };
+    const auto first = field();
+    require(first->isSecureTextEntry() && first->isFirstResponder(), "The password cannot be written");
     desktop.key(morphglass::Key::Return);
-    require(desktop.asked.empty() && line("password secret"), "It joins without a password");
-    field->setText("12345678");
+    desktop.tap(cell("join"));
+    require(desktop.asked.empty(), "It joins without a password");
+    first->setText("12345678");
     std::ranges::reverse(state.networks);
     status.setNetwork(state);
     desktop.scene.advance(0.5);
     require(
-        morphglass::testing::all<morphglass::TextField>(status.menu()->view()).front() == field &&
-            field->text() == "12345678" && field->isFirstResponder(),
+        field() == first && first->text() == "12345678" && first->isFirstResponder(),
         "The password is lost when the networks change"
     );
     desktop.key(morphglass::Key::Return);
-    require(desktop.asked == "join secret 12345678", "The password is not given: " + desktop.asked);
-    require(!line("password secret"), "The password stays");
-
-    // One that was wrong is asked for again.
-    state = wifi();
-    state.networks[1].hasFailed = true;
-    status.setNetwork(state);
+    require(desktop.asked == "join secret 12345678", "Return does not give the password: " + desktop.asked);
     desktop.asked.clear();
-    desktop.tap(line("network work"));
-    require(desktop.asked.empty() && line("password work"), "It does not ask for another password");
+    desktop.tap(cell("join"));
+    require(desktop.asked == "join secret 12345678", "The button does not: " + desktop.asked);
+
+    // The page tells how it goes, and asks again for one that was wrong.
+    state = wifi();
+    state.networks.back().isJoining = true;
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    require(!cell("password") && !status.menu()->rows().at("join").isEnabled, "It does not wait");
+    state.networks.back().isJoining = false;
+    state.networks.back().hasFailed = true;
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    require(cell("password") && field()->text().empty(), "It does not ask for another password");
+    require(field()->isFirstResponder(), "The other password cannot be written");
     desktop.key(morphglass::Key::Escape);
     desktop.requireMenu({}, "after Escape in the password");
     open();
-    require(!line("password work"), "It remembers what it asked for");
+    require(!cell("back"), "It remembers the page that was open");
+
+    // With the Wi-Fi off there is no page.
+    visit("work");
+    state.isOn = false;
+    status.setNetwork(state);
+    desktop.scene.advance(0.8);
+    require(!cell("back") && status.menu()->rows().size() == 1, "There are networks while it is off");
+    state.isOn = true;
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
 
     // More than fit are scrolled.
     for (int index = 0; index < 40; ++index) {
@@ -631,33 +736,20 @@ void networks() {
     desktop.scene.advance(0.5);
     desktop.requireMenu(StatusBar::Menu::WiFi, "with many networks");
     const auto scroll = morphglass::testing::all<morphglass::ScrollView>(status.menu()->view()).front();
-    const auto content = scroll->subviews().front();
     const double beyond = scroll->contentSize().height - scroll->bounds().size.height;
     require(near(scroll->bounds().size.height, 520, 1), "A long menu does not stop growing");
-    require(beyond > 100 && content->mask(), "What is cut does not fade");
+    require(beyond > 100, "There is nothing to scroll");
 
-    // The password that is asked for is seen, also in the last line.
-    const std::string last = status.menu()->items().back().title;
-    scroll->setContentOffset({0, beyond});
-    state.networks.back().isSecured = true;
-    const std::string secured = state.networks.back().name;
-    status.setNetwork(state);
-    desktop.scene.advance(0.5);
-    const auto isSeen = [&](const std::string &id) {
-        const auto view = line(id);
-        const double y = view->convertPointToView({}, scroll)->y - scroll->contentOffset().y;
-        return y >= 0 && y + view->bounds().size.height <= scroll->bounds().size.height;
-    };
-    require(last == secured && isSeen("network " + secured), "The last network is not at the end");
-    desktop.tap(line("network " + secured));
-    desktop.scene.advance(0.8);
-    require(isSeen("password " + secured), "The password is out of sight");
-    desktop.tap(line("network " + secured));
-    state.isOn = false;
-    status.setNetwork(state);
-    desktop.scene.advance(0.5);
-    require(status.menu()->items().size() == 1, "There are networks while it is off");
-    require(!content->mask(), "It fades what is whole");
+    // The list stays where it was while a page is open.
+    scroll->setContentOffset({0, scroll->contentSize().height - scroll->bounds().size.height});
+    desktop.scene.advance(1);
+    const double end = scroll->contentOffset().y;
+    const std::string last = "network " + state.networks.back().name;
+    require(cell(last) != nullptr, "The last network is not at the end");
+    desktop.tap(cell(last));
+    desktop.tap(cell("back"));
+    desktop.scene.advance(0.4);
+    require(end > 100 && near(scroll->contentOffset().y, end, 1), "The list moves while a page is open");
 }
 
 } // namespace

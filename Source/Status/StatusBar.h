@@ -9,6 +9,12 @@
 #include "Morphglass/Images/Image.h"
 #include "Status/StatusMenus.h"
 
+namespace morphglass {
+class Button;
+class HoverGestureRecognizer;
+class NavigationController;
+} // namespace morphglass
+
 namespace dewmorph {
 
 class BatteryIcon;
@@ -40,9 +46,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setBluetooth(BluetoothState state);
 
-    // What there is on the screen, which may be on its way out, or null.
+    // The page that there is on the screen, which may be on its way out, or null.
     const std::shared_ptr<MenuController> &menu() const {
-        return menu_;
+        return page_ ? page_ : menu_;
     }
 
     // The one that is asked for.
@@ -60,11 +66,20 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void layoutSubviews() override;
 
     private:
-    class Item;
+    // An icon in its button, with a capsule behind it while its menu is open.
+    struct Item {
+        Menu menu;
+        std::shared_ptr<morphglass::Button> button;
+        std::shared_ptr<morphglass::View> icon;
+    };
 
     StatusBar() = default;
 
     void addItem(Menu menu, const char *name, std::shared_ptr<morphglass::View> icon);
+
+    const Item &item(Menu menu) const;
+
+    void hover(morphglass::HoverGestureRecognizer &gesture);
 
     void setItem(Menu menu, bool isPresent, std::string value);
 
@@ -81,7 +96,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         return false;
     }
 
-    std::vector<MenuItem> itemsOf(Menu menu);
+    std::vector<MenuSection> sectionsOf(Menu menu);
+
+    // The popover goes from the networks to what can be done with one, and back.
+    void openNetwork(const std::string &name);
+
+    void closeNetwork();
 
     // Puts what the screen shows now behind the glass of the menus.
     void takeDesktop();
@@ -93,16 +113,19 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     NetworkState network_;
     BluetoothState bluetooth_;
     // From left to right.
-    std::vector<std::shared_ptr<Item>> icons_;
+    std::vector<Item> icons_;
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
     std::shared_ptr<morphglass::View> bluetoothIcon_;
     std::optional<Menu> wanted_;
     std::optional<Menu> shown_;
+    // What the popover shows: the menu, and over it the page of a network, if one is open.
+    std::shared_ptr<morphglass::NavigationController> navigation_;
     std::shared_ptr<MenuController> menu_;
+    std::shared_ptr<MenuController> page_;
+    std::string pageNetwork_;
     // While there is a menu, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;
-    std::string askingFor_;
 };
 
 } // namespace dewmorph

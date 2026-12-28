@@ -8,7 +8,7 @@ While something plays, the island has its artwork and a waveform in the color of
 
 At the right are Bluetooth, the battery and Wi-Fi, each while the computer has it. A press opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another icon goes to that one, and a press elsewhere or Escape closes it:
 
-- Wi-Fi turns on and off, joins and leaves networks, and asks for the password of a new one, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
+- Wi-Fi turns on and off and lists the networks. A press on one takes the popover to a page of its own, where it is joined or left and a new one asks for its password, which is saved once it works. The networks of companies, which ask for a user too, are only joined when they are known.
 - Bluetooth turns on and off, and connects the devices that are already paired.
 - The battery tells its level, the time left and where the power comes from, and chooses the energy mode.
 
@@ -47,7 +47,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Audio` | The volume of the output and of each application, through WirePlumber |
 | `Source/Media` | What plays in any application, through MPRIS, and its artwork |
 | `Source/Status` | The icons at the right and what their menus have |
-| `Source/Menus` | What a menu shows in its popover |
+| `Source/Menus` | What a menu shows in its popover, with the kit's list |
 | `Source/Battery` | The battery and the energy modes, through UPower and power-profiles-daemon |
 | `Source/Network` | The Wi-Fi, through NetworkManager |
 | `Source/Bluetooth` | The paired devices, through BlueZ |

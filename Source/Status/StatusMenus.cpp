@@ -11,16 +11,8 @@
 namespace dewmorph {
 namespace {
 
-using Kind = MenuItem::Kind;
-using Mark = MenuItem::Mark;
-
-MenuItem line(const char *id) {
-    return {.kind = Kind::Line, .id = id};
-}
-
-MenuItem header(const char *id, std::string title) {
-    return {.kind = Kind::Header, .id = id, .title = std::move(title)};
-}
+using Kind = MenuRow::Kind;
+using Mark = MenuRow::Mark;
 
 std::string timeText(int minutes) {
     const std::string rest = std::to_string(minutes % 60);
@@ -55,120 +47,147 @@ std::string shown(const std::string &name) {
     return valid;
 }
 
+std::string stateOf(const WiFiNetwork &network) {
+    return network.isJoining   ? "Connecting…"
+           : network.hasFailed ? "Could not connect"
+           : network.isJoined  ? "Connected"
+                               : "";
+}
+
 } // namespace
 
-std::vector<MenuItem> batteryMenu(const BatteryState &state, const StatusActions &actions) {
-    std::vector<MenuItem> items{
-        {.kind = Kind::Title,
-         .id = "title",
-         .title = "Battery",
-         .detail = std::to_string(std::lround(state.level * 100)) + "%"},
-        header("source", state.isPluggedIn ? "Power Source: Power Adapter" : "Power Source: Battery")
+std::vector<MenuSection> batteryMenu(const BatteryState &state, const StatusActions &actions) {
+    MenuRow title{
+        .kind = Kind::Title,
+        .id = "title",
+        .title = "Battery",
+        .detail = state.isPluggedIn ? "Power Source: Power Adapter" : "Power Source: Battery",
+        .value = std::to_string(std::lround(state.level * 100)) + "%"
     };
     if (state.isFull) {
-        items.push_back(header("state", "Fully Charged"));
+        title.detail += "\nFully Charged";
     } else if (state.isCharging) {
-        items.push_back(
-            header("state", state.minutesLeft ? timeText(state.minutesLeft) + " until full" : "Charging")
-        );
+        title.detail += "\n" + (state.minutesLeft ? timeText(state.minutesLeft) + " until full" : "Charging");
     } else if (state.isPluggedIn) {
-        items.push_back(header("state", "Not Charging"));
+        title.detail += "\nNot Charging";
     } else if (state.minutesLeft) {
-        items.push_back(header("state", timeText(state.minutesLeft) + " remaining"));
+        title.detail += "\n" + timeText(state.minutesLeft) + " remaining";
     }
+    std::vector<MenuSection> sections{{.title = "", .rows = {std::move(title)}}};
     if (!state.modes.empty()) {
-        items.push_back(line("modes line"));
-        items.push_back(header("modes", "Energy Mode"));
+        sections.push_back({.title = "Energy Mode"});
     }
     for (const std::string &mode : state.modes) {
-        items.push_back(
+        sections.back().rows.push_back(
             {.id = "mode " + mode,
              .title = modeName(mode),
              .mark = mode == state.mode ? Mark::Check : Mark::None,
              .action = [set = actions.setPowerMode, mode] { set(mode); }}
         );
     }
-    return items;
+    return sections;
 }
 
-std::vector<MenuItem> networkMenu(
+std::vector<MenuSection> networkMenu(
     const NetworkState &state,
     const StatusActions &actions,
-    const std::string &asking,
-    const std::function<void(const std::string &network)> &ask
+    const std::function<void(const std::string &network)> &open
 ) {
-    std::vector<MenuItem> items{
-        {.kind = Kind::Title,
-         .id = "title",
-         .title = "Wi-Fi",
-         .isOn = state.isOn,
-         .action = [set = actions.setWiFi, on = !state.isOn] { set(on); }}
+    std::vector<MenuSection> sections{
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Title,
+              .id = "title",
+              .title = "Wi-Fi",
+              .isOn = state.isOn,
+              .action = [set = actions.setWiFi, on = !state.isOn] { set(on); }}
+         }}
     };
     if (!state.isOn) {
-        return items;
+        return sections;
     }
     const auto add = [&](const WiFiNetwork &network) {
-        const bool needsPassword = network.isSecured && (!network.isKnown || network.hasFailed);
-        MenuItem item{
-            .id = "network " + network.name,
-            .title = shown(network.name),
-            .detail = network.isJoining   ? "Connecting…"
-                      : network.hasFailed ? "Could not connect"
-                      : network.isJoined  ? "Connected"
-                                          : "",
-            .strength = network.strength,
-            .mark = network.isJoining   ? Mark::Progress
-                    : network.isSecured ? Mark::Lock
-                                        : Mark::None,
-            .isOn = network.isJoined,
-            .isEnabled = network.canJoin
-        };
-        if (network.isJoined) {
-            item.action = actions.leave;
-        } else if (needsPassword) {
-            item.action = [ask, name = network.name == asking ? "" : network.name] { ask(name); };
-        } else if (!network.isJoining) {
-            item.action = [join = actions.join, name = network.name] { join(name, ""); };
-        }
-        items.push_back(std::move(item));
-        if (needsPassword && network.name == asking) {
-            items.push_back(
-                {.kind = Kind::Password,
-                 .id = "password " + network.name,
-                 .title = "Password",
-                 .enter = [join = actions.join, ask, name = network.name](const std::string &password) {
-                     ask("");
-                     join(name, password);
-                 }}
-            );
-        }
+        sections.back().rows.push_back(
+            {.id = "network " + network.name,
+             .title = shown(network.name),
+             .detail = stateOf(network),
+             .strength = network.strength,
+             .mark = network.isJoining   ? Mark::Progress
+                     : network.isSecured ? Mark::Lock
+                                         : Mark::None,
+             .isPage = network.canJoin,
+             .isOn = network.isJoined,
+             .isEnabled = network.canJoin,
+             .action = [open, name = network.name] { open(name); }}
+        );
     };
     for (const bool known : {true, false}) {
         const auto isShown = [&](const WiFiNetwork &network) { return network.isKnown == known; };
         if (std::ranges::any_of(state.networks, isShown)) {
-            items.push_back(line(known ? "known line" : "others line"));
-            items.push_back(known ? header("known", "Known Networks") : header("others", "Other Networks"));
+            sections.push_back({.title = known ? "Known Networks" : "Other Networks"});
             std::ranges::for_each(state.networks | std::views::filter(isShown), add);
         }
     }
-    return items;
+    return sections;
 }
 
-std::vector<MenuItem> bluetoothMenu(const BluetoothState &state, const StatusActions &actions) {
-    std::vector<MenuItem> items{
-        {.kind = Kind::Title,
-         .id = "title",
-         .title = "Bluetooth",
-         .isOn = state.isOn,
-         .action = [set = actions.setBluetooth, on = !state.isOn] { set(on); }}
+std::vector<MenuSection>
+networkPage(const WiFiNetwork &network, const StatusActions &actions, std::function<void()> back) {
+    std::vector<MenuSection> sections{
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Back, .id = "back", .title = shown(network.name), .action = std::move(back)}
+         }}
+    };
+    // What it says over them, if anything, is how it is.
+    if (const std::string state = stateOf(network); !state.empty() && !network.isJoining) {
+        sections.push_back({.title = state});
+    }
+    auto &rows = sections.back().rows;
+    if (network.isJoining) {
+        rows.push_back(
+            {.kind = Kind::Button,
+             .id = "join",
+             .title = stateOf(network),
+             .mark = Mark::Progress,
+             .isEnabled = false}
+        );
+    } else if (network.isJoined) {
+        rows.push_back({.kind = Kind::Button, .id = "leave", .title = "Disconnect", .action = actions.leave});
+    } else if (network.isSecured && (!network.isKnown || network.hasFailed)) {
+        const auto enter = [join = actions.join, name = network.name](const std::string &password) {
+            join(name, password);
+        };
+        rows.push_back({.kind = Kind::Password, .id = "password", .title = "Password", .enter = enter});
+        rows.push_back({.kind = Kind::Button, .id = "join", .title = "Connect", .enter = enter});
+    } else {
+        rows.push_back(
+            {.kind = Kind::Button,
+             .id = "join",
+             .title = "Connect",
+             .action = [join = actions.join, name = network.name] { join(name, ""); }}
+        );
+    }
+    return sections;
+}
+
+std::vector<MenuSection> bluetoothMenu(const BluetoothState &state, const StatusActions &actions) {
+    std::vector<MenuSection> sections{
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Title,
+              .id = "title",
+              .title = "Bluetooth",
+              .isOn = state.isOn,
+              .action = [set = actions.setBluetooth, on = !state.isOn] { set(on); }}
+         }}
     };
     if (!state.isOn) {
-        return items;
+        return sections;
     }
-    items.push_back(line("devices line"));
-    items.push_back(header("devices", state.devices.empty() ? "No Paired Devices" : "Devices"));
+    sections.push_back({.title = state.devices.empty() ? "No Paired Devices" : "Devices"});
     for (const BluetoothDevice &device : state.devices) {
-        items.push_back(
+        sections.back().rows.push_back(
             {.id = "device " + device.path,
              .title = device.name,
              .detail = device.isConnecting  ? "Connecting…"
@@ -183,7 +202,7 @@ std::vector<MenuItem> bluetoothMenu(const BluetoothState &state, const StatusAct
              }}
         );
     }
-    return items;
+    return sections;
 }
 
 } // namespace dewmorph

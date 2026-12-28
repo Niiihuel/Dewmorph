@@ -23,16 +23,19 @@ struct StatusActions {
     std::function<void(const std::string &device, bool connected)> setConnected;
 };
 
-std::vector<MenuItem> batteryMenu(const BatteryState &state, const StatusActions &actions);
+std::vector<MenuSection> batteryMenu(const BatteryState &state, const StatusActions &actions);
 
-// `asking` is the network whose password it asks for, or empty. A network that needs one calls `ask`.
-std::vector<MenuItem> networkMenu(
+// A network calls `open`, for its page.
+std::vector<MenuSection> networkMenu(
     const NetworkState &state,
     const StatusActions &actions,
-    const std::string &asking,
-    const std::function<void(const std::string &network)> &ask
+    const std::function<void(const std::string &network)> &open
 );
 
-std::vector<MenuItem> bluetoothMenu(const BluetoothState &state, const StatusActions &actions);
+// What can be done with a network.
+std::vector<MenuSection>
+networkPage(const WiFiNetwork &network, const StatusActions &actions, std::function<void()> back);
+
+std::vector<MenuSection> bluetoothMenu(const BluetoothState &state, const StatusActions &actions);
 
 } // namespace dewmorph
