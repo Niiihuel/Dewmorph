@@ -19,7 +19,7 @@ constexpr double symbolSize = 13;
 } // namespace
 
 std::shared_ptr<SliderRow> SliderRow::brightness(std::function<void(double)> changed) {
-    return create("Display", {"sun.min", 23, 36}, {"sun.max.fill", 23.5, 37}, std::move(changed));
+    return create("Display", {"sun.min.fill", 23, 36}, {"sun.max.fill", 23.5, 37}, std::move(changed));
 }
 
 std::shared_ptr<SliderRow> SliderRow::volume(std::function<void(double)> changed) {
