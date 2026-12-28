@@ -507,6 +507,10 @@ void pages() {
             value("Signal") == "Strong" && value("IP Address") == "192.168.1.34" && !cell("Router"),
         "The network does not tell what it is like"
     );
+    const auto isOnCard = [&](const std::string &id) {
+        return cell(id)->backgroundConfiguration()->backgroundColor != morphglass::Color::clear();
+    };
+    require(isOnCard("leave") && isOnCard("Security") && !isOnCard("back"), "What a page tells has no card");
     press("back");
     press("network secret");
     require(cell("password") && !cell("Signal") && !cell("forget"), "Something is beside the password");

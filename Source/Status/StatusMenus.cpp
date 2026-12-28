@@ -92,9 +92,13 @@ std::vector<MenuSection> confirmationPage(
 ) {
     return {
         {.title = "",
+         .rows =
+             {
+                 backRow(std::move(title), std::move(back)),
+                 {.id = "warning", .detail = std::move(warning)},
+             }},
+        {.title = "",
          .rows = {
-             backRow(std::move(title), std::move(back)),
-             {.id = "warning", .detail = std::move(warning)},
              {.kind = Kind::Button, .id = "confirm", .title = std::move(button), .action = std::move(action)}
          }}
     };
@@ -156,16 +160,16 @@ std::vector<MenuSection> systemMenu(
 }
 
 std::vector<MenuSection> computerPage(const Computer &computer, std::function<void()> back) {
-    std::vector<MenuSection> sections{{.title = "", .rows = {backRow(computer.name, std::move(back))}}};
+    std::vector<MenuSection> sections{
+        {.title = "", .rows = {backRow(computer.name, std::move(back))}}, {.title = ""}
+    };
     for (const auto &[title, detail] :
          {std::pair("Processor", computer.processor),
           std::pair("Memory", computer.memory),
           std::pair("System", computer.system),
           std::pair("Kernel", computer.kernel)}) {
         // Not every processor tells its name.
-        if (!detail.empty()) {
-            sections.back().rows.push_back({.id = title, .title = title, .detail = detail});
-        }
+        addProperty(sections.back().rows, title, detail);
     }
     return sections;
 }
@@ -257,13 +261,16 @@ std::vector<MenuSection> batteryPage(const BatteryState &state, std::function<vo
     if (state.health <= 0) {
         return {};
     }
-    std::vector<MenuRow> rows{backRow("Battery Health", std::move(back))};
+    std::vector<MenuRow> rows;
     addProperty(rows, "Maximum Capacity", percent(state.health));
     addProperty(rows, "Full Charge", measure(state.fullCharge, "Wh"));
     addProperty(rows, "When New", measure(state.designCharge, "Wh"));
     addProperty(rows, "Cycle Count", state.cycles ? std::to_string(state.cycles) : "");
     addProperty(rows, state.isPluggedIn ? "Charging With" : "Power in Use", measure(state.power, "W"));
-    return {{.title = "", .rows = std::move(rows)}};
+    return {
+        {.title = "", .rows = {backRow("Battery Health", std::move(back))}},
+        {.title = "", .rows = std::move(rows)}
+    };
 }
 
 std::vector<MenuSection> networkMenu(
@@ -317,9 +324,7 @@ std::vector<MenuSection> networkPage(
 ) {
     std::vector<MenuSection> sections{{.title = "", .rows = {backRow(shown(network.name), std::move(back))}}};
     // What it says over them, if anything, is how it is.
-    if (const std::string state = stateOf(network); !state.empty() && !network.isJoining) {
-        sections.push_back({.title = state});
-    }
+    sections.push_back({.title = network.isJoining ? "" : stateOf(network)});
     auto &rows = sections.back().rows;
     if (network.isJoining) {
         rows.push_back(
@@ -428,9 +433,7 @@ std::vector<MenuSection> bluetoothMenu(
 std::vector<MenuSection>
 devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back) {
     std::vector<MenuSection> sections{{.title = "", .rows = {backRow(device.name, std::move(back))}}};
-    if (const std::string state = stateOf(device); !state.empty() && !device.isConnecting) {
-        sections.push_back({.title = state});
-    }
+    sections.push_back({.title = device.isConnecting ? "" : stateOf(device)});
     sections.back().rows.push_back(
         {.kind = Kind::Button,
          .id = "connect",

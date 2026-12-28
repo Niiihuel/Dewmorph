@@ -23,7 +23,7 @@ using Kind = MenuRow::Kind;
 using Mark = MenuRow::Mark;
 
 constexpr double margin = 8;
-constexpr double rowRadius = 10;
+constexpr double rowRadius = MenuController::cornerRadius - margin;
 constexpr double circleSide = 28;
 constexpr double circleSymbol = 14;
 constexpr double textAfterCircle = 10;
@@ -38,6 +38,7 @@ constexpr double iconSymbol = 13;
 constexpr double iconWidth = 18;
 constexpr double textAfterIcon = 8;
 constexpr double lineMargin = 5;
+constexpr double cardRowMargin = 7;
 // A context menu's room for the corners, in the kit.
 constexpr double indicatorInset = 24;
 
@@ -138,13 +139,29 @@ class MenuController::Cell final : public CollectionViewListCell {
         isHovered_ = false;
     }
 
+    // The list rounds its cards as those of a phone.
+    void applyLayoutAttributes(const CollectionViewLayoutAttributes &attributes) override {
+        auto own = attributes;
+        if (attributes.cornerRadius() > 0) {
+            const auto list = std::make_shared<ListLayoutAttributes>(*attributes.listAttributes());
+            list->cornerRadius = rowRadius;
+            own.setListAttributes(list);
+            own.setCornerRadius(rowRadius);
+        }
+        CollectionViewListCell::applyLayoutAttributes(own);
+    }
+
     void updateConfiguration(const CellConfigurationState &state) override {
         CollectionViewListCell::updateConfiguration(state);
         auto background = BackgroundConfiguration::clear();
-        background.cornerRadius = rowRadius;
-        background.backgroundColor = state.isHighlighted || (isHovered_ && canBeHovered)
-                                         ? Color::tertiarySystemFill()
-                                         : Color::clear();
+        const bool isFilled = state.isHighlighted || (isHovered_ && canBeHovered);
+        if (state.isInSidebar) {
+            background.cornerRadius = rowRadius;
+            background.backgroundColor = isFilled ? Color::tertiarySystemFill() : Color::clear();
+        } else {
+            background.backgroundColor = (isFilled ? Color::systemGray4() : Color::systemGroupedBackground())
+                                             .withAlphaComponent(cardAlpha);
+        }
         setBackgroundConfiguration(background);
     }
 
@@ -189,12 +206,17 @@ void MenuController::viewDidLoad() {
     };
     list_ = std::make_shared<CollectionView>(std::make_shared<CollectionViewCompositionalLayout>(
         [self](size_t index, const CollectionLayoutEnvironment &environment) {
-            CollectionLayoutListConfiguration list(CollectionLayoutListAppearance::Sidebar);
-            list.backgroundColor = Color::clear();
             const auto menu = self();
+            const bool isPage = menu && menu->isPage_;
+            const bool isCard = isPage && index > 0;
+            CollectionLayoutListConfiguration list(
+                isCard ? CollectionLayoutListAppearance::InsetGrouped
+                       : CollectionLayoutListAppearance::Sidebar
+            );
+            list.backgroundColor = Color::clear();
             if (menu && hasTitle(menu->data_->sectionIdentifierForIndex(index))) {
                 list.headerMode = CollectionLayoutListHeaderMode::Supplementary;
-            } else if (index > 0) {
+            } else if (index > 0 && !isCard) {
                 list.headerMode = CollectionLayoutListHeaderMode::Supplementary;
                 list.headerTopPadding = 0;
             } else {
@@ -202,12 +224,14 @@ void MenuController::viewDidLoad() {
             }
             const auto section = CollectionLayoutSection::list(list, environment);
             const auto next = menu ? menu->data_->sectionIdentifierForIndex(index + 1) : std::nullopt;
-            if (next && !hasTitle(next)) {
-                // The line has its own room.
-                auto insets = section->contentInsets();
+            auto insets = section->contentInsets();
+            if (next && (isPage || !hasTitle(next))) {
+                // The line and the cards have their own room.
                 insets.bottom = 0;
-                section->setContentInsets(insets);
+            } else if (isCard) {
+                insets.bottom = margin;
             }
+            section->setContentInsets(insets);
             return section;
         }
     ));
@@ -277,16 +301,18 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     if (row.kind == Kind::Password) {
         cell.setAccessories({});
         HostingConfiguration field(makeField(row));
-        field.verticalMargin = 4;
+        field.verticalMargin = cardRowMargin;
         field.minimumHeight = 0;
         cell.setContentConfiguration(std::make_shared<HostingConfiguration>(field));
         return;
     }
     const bool isCommand = !row.icon.empty();
     const bool isProperty = row.kind == Kind::Property;
+    const bool isInCard = isPage_ && row.kind != Kind::Back && !row.title.empty();
     // The kit's own for a cell has the least height of a row.
-    auto content = isCommand || isProperty ? ListContentConfiguration() : cell.defaultContentConfiguration();
-    content.directionalLayoutMargins = {4, 0, 4, 0};
+    auto content = isCommand || isInCard ? ListContentConfiguration() : cell.defaultContentConfiguration();
+    const double vertical = isInCard ? cardRowMargin : 4;
+    content.directionalLayoutMargins = {vertical, 0, vertical, 0};
     if (!row.title.empty()) {
         content.text = row.title;
     }
@@ -312,6 +338,7 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     if (row.kind == Kind::Title || row.kind == Kind::Back) {
         content.textProperties.font = Font::preferredFont(FontTextStyle::Headline);
     } else if (row.kind == Kind::Button) {
+        content.textProperties.font = Font::systemFont(commandText);
         content.textProperties.color = Color::tintColor();
     }
     if (!row.isEnabled) {
@@ -406,8 +433,7 @@ std::shared_ptr<View> MenuController::makeField(const MenuRow &row) {
     if (!field_ || field_->row != row.id) {
         field_ = std::make_shared<PasswordField>(row.id);
         field_->setSecureTextEntry(true);
-        field_->setBorderStyle(TextFieldBorderStyle::RoundedRect);
-        field_->setFont(Font::preferredFont(FontTextStyle::Body, traitCollection()));
+        field_->setFont(Font::systemFont(commandText));
         field_->setPlaceholder(row.title);
         field_->addAction(
             [weak = weak_from_this()](const auto &) {
@@ -464,6 +490,8 @@ void MenuController::resize() {
 
 void MenuController::setSections(const std::vector<MenuSection> &sections) {
     const auto root = view();
+    isPage_ =
+        !sections.empty() && !sections[0].rows.empty() && sections[0].rows[0].kind == MenuRow::Kind::Back;
     DataSource::Snapshot snapshot;
     std::vector<std::string> changed;
     for (size_t index = 0; index < sections.size(); ++index) {

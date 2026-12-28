@@ -361,7 +361,7 @@ void StatusBar::openDetails(Menu menu) {
         // The controls were still on their way in.
         return;
     }
-    navigation_->popoverPresentationController()->setCornerRadius({});
+    navigation_->popoverPresentationController()->setCornerRadius(MenuController::cornerRadius);
     menu_ = details;
     listed_ = menu;
     controls_.reset();
@@ -457,8 +457,10 @@ void StatusBar::follow() {
     }
     // As near to the edges of the screen as the first icon and the last.
     popover->setPopoverLayoutMargins({0, edge, edge, edge});
+    popover->setCornerRadius(
+        controls_ ? ControlCenterController::cornerRadius : MenuController::cornerRadius
+    );
     if (controls_) {
-        popover->setCornerRadius(ControlCenterController::cornerRadius);
         // As a Mac has it, whatever its appearance.
         popover->presentedView()->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     }

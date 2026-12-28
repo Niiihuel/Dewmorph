@@ -68,8 +68,10 @@ struct MenuRow {
     std::shared_ptr<morphglass::View> view{};
 };
 
+// After a first one with a row to go back, each is on a card.
 struct MenuSection {
-    // Over its rows, and unique in the menu. Without one there is a line before them, but for the first.
+    // Over its rows, and unique in the menu. Without one there is a line before them, but for the first and
+    // the cards.
     std::string title;
     std::vector<MenuRow> rows{};
 };
@@ -82,6 +84,10 @@ class MenuController final : public morphglass::ViewController, public morphglas
     static constexpr double width = 308;
     // A context menu's, in the kit. Beyond it the rows are scrolled.
     static constexpr double maximumHeight = 520;
+    // Of the popover, whose curve follows that of the cards and the rows in it.
+    static constexpr double cornerRadius = 24;
+    // Of what lies on the glass, which it lets through, as the kit's tiles.
+    static constexpr float cardAlpha = 0.5F;
 
     // The rows that were there and still are stay as they are, but for what changed in them.
     void setSections(const std::vector<MenuSection> &sections);
@@ -131,6 +137,8 @@ class MenuController final : public morphglass::ViewController, public morphglas
     didSelectItemAtIndexPath(morphglass::CollectionView &list, const morphglass::IndexPath &path) override;
 
     std::map<std::string, MenuRow> rows_;
+    // Whether it goes back to another one.
+    bool isPage_ = false;
     std::shared_ptr<morphglass::CollectionView> list_;
     std::shared_ptr<DataSource> data_;
     // They outlive the cells that show them: what is written, and the movement of the switch.

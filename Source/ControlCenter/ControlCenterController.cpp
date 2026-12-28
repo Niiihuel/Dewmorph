@@ -24,8 +24,6 @@ constexpr double pitch = tileSide + ControlTile::spacing;
 constexpr double contentWidth = 4 * pitch - ControlTile::spacing;
 constexpr double margin = 8;
 constexpr double tileCornerRadius = 32;
-// As the kit's tiles without glass.
-constexpr float cardAlpha = 0.5F;
 
 constexpr lightmorph::Point sliderTitle{16, 11};
 constexpr double titleSize = 12;
@@ -59,7 +57,7 @@ class Card : public View {
     void setHighlighted(bool highlighted) {
         setBackgroundColor((highlighted ? Color::secondarySystemGroupedBackground()
                                         : Color::systemGroupedBackground())
-                               .withAlphaComponent(cardAlpha));
+                               .withAlphaComponent(MenuController::cardAlpha));
     }
 };
 
