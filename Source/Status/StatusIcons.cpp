@@ -28,6 +28,28 @@ constexpr double chargeRadius = 2;
 const lightmorph::Rect terminal{23, 4, 1.4, 4};
 constexpr double lowLevel = 0.2;
 
+// hyprland_short.svg, in absolute points: where it starts, its curves, and the box that they take.
+constexpr double logoStart[]{681.6, 325.1};
+constexpr double logoCurves[][6]{
+    {675.5, 316.4, 669.8, 308.2, 664.2, 299.9}, {656.1, 288.2, 645.3, 273.2, 632.7, 255.9},
+    {603.9, 216.1, 559.0, 154.9, 528.6, 104.6}, {528.6, 230.5, 528.6, 230.5, 528.6, 230.5},
+    {559.9, 275.4, 590.3, 315.9, 606.5, 339.5}, {642.0, 391.3, 683.2, 446.5, 707.6, 501.7},
+    {780.9, 667.7, 677.7, 830.0, 498.5, 832.0}, {495.3, 832.0, 495.3, 832.0, 495.3, 832.0},
+    {494.8, 832.0, 494.4, 831.9, 493.9, 831.9}, {493.5, 831.9, 493.0, 832.0, 492.6, 832.0},
+    {489.4, 832.0, 489.4, 832.0, 489.4, 832.0}, {310.1, 830.0, 207.0, 667.7, 280.3, 501.7},
+    {304.7, 446.5, 345.8, 391.3, 381.4, 339.5}, {397.6, 315.9, 427.9, 275.4, 459.2, 230.5},
+    {459.2, 104.6, 459.2, 104.6, 459.2, 104.6}, {428.9, 154.9, 383.9, 216.1, 355.2, 255.9},
+    {342.6, 273.2, 331.7, 288.2, 323.7, 299.9}, {318.0, 308.2, 312.3, 316.4, 306.3, 325.1},
+    {273.4, 372.3, 239.5, 421.1, 216.3, 473.4}, {193.8, 524.3, 184.0, 576.3, 187.0, 628.0},
+    {190.0, 678.0, 205.6, 726.3, 232.1, 767.4}, {258.3, 808.1, 295.1, 841.9, 338.6, 865.0},
+    {383.5, 888.9, 434.0, 901.3, 488.6, 901.9}, {489.9, 901.9, 491.2, 901.9, 492.6, 901.9},
+    {493.0, 901.9, 493.5, 901.9, 493.9, 901.9}, {494.4, 901.9, 494.8, 901.9, 495.3, 901.9},
+    {496.6, 901.9, 497.9, 901.9, 499.2, 901.9}, {553.8, 901.3, 604.3, 888.9, 649.2, 865.0},
+    {692.7, 841.9, 729.5, 808.1, 755.7, 767.4}, {782.2, 726.3, 797.8, 678.0, 800.8, 628.0},
+    {803.8, 576.3, 794.0, 524.3, 771.5, 473.4}, {748.3, 421.1, 714.4, 372.3, 681.6, 325.1},
+};
+const lightmorph::Rect logoBox{184, 104.6, 619.8, 797.3};
+
 std::shared_ptr<ImageView> makeSymbol(const char *name, double pointSize, ImageSymbolWeight weight) {
     const auto view = std::make_shared<ImageView>();
     view->setImage(Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(pointSize, weight)));
@@ -146,6 +168,35 @@ void BatteryIcon::setLevel(double level, bool isPluggedIn, bool savesPower) {
                                             : Color::white()
     );
     bolt_->setHidden(!isPluggedIn);
+}
+
+std::shared_ptr<View> makeHyprlandLogo(double height) {
+    const auto logo = ShapeView::create(
+        Shape::custom(
+            "Hyprland",
+            [](lightmorph::Rect rect, const std::vector<double> &) {
+                const double scale = rect.size.height / logoBox.size.height;
+                const double left = rect.origin.x + (rect.size.width - logoBox.size.width * scale) / 2;
+                const auto point = [&](const double *at) {
+                    return lightmorph::path::Vec2(
+                        left + (at[0] - logoBox.origin.x) * scale,
+                        rect.origin.y + (at[1] - logoBox.origin.y) * scale
+                    );
+                };
+                lightmorph::Path path;
+                path.moveToPoint(point(logoStart));
+                for (const auto &curve : logoCurves) {
+                    path.addCurveToPoint(point(curve + 4), point(curve), point(curve + 2));
+                }
+                path.closeSubpath();
+                return path;
+            }
+        ),
+        Color::white()
+    );
+    logo->setUserInteractionEnabled(false);
+    logo->setBounds({0, 0, height * logoBox.size.width / logoBox.size.height, height});
+    return logo;
 }
 
 } // namespace dewmorph

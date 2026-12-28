@@ -14,6 +14,11 @@
 
 namespace dewmorph {
 
+enum class Compositor : uint8_t { Other, AquaTide, Hyprland };
+
+// The one that this runs in, as it tells its programs.
+Compositor currentCompositor();
+
 // The application in use.
 struct ApplicationState {
     // As people call it. None is in use without one.
@@ -21,6 +26,9 @@ struct ApplicationState {
     // Of its window in use.
     bool isZoomed = false;
     bool isFullScreen = false;
+    // shortcut: not in Hyprland, which has nothing to bring a window back with; send them to a special
+    // workspace once the shell has a dock.
+    bool canMinimize = false;
 
     bool operator==(const ApplicationState &) const = default;
 };
@@ -28,7 +36,7 @@ struct ApplicationState {
 // What can be asked for the window in use. To quit closes all the windows of its application.
 enum class WindowAction : uint8_t { Quit, Close, Minimize, Zoom, FullScreen };
 
-// The windows, from the events that aqua-tide writes, one in each line.
+// The windows, from what the compositor writes.
 class WindowList final {
     public:
     struct Window {
@@ -38,7 +46,13 @@ class WindowList final {
         bool isFullScreen = false;
     };
 
+    explicit WindowList(Compositor compositor) : compositor_(compositor) {}
+
+    // An event of aqua-tide, which is a line.
     void read(const char *event);
+
+    // What Hyprland answers to `j/clients` and `j/activewindow`.
+    void read(const char *windows, const char *focused);
 
     // Null when no window is in use.
     const Window *focused() const;
@@ -47,13 +61,15 @@ class WindowList final {
     std::vector<std::string> requests(WindowAction action) const;
 
     private:
-    std::map<int, Window> windows_;
-    int focused_ = 0;
+    Compositor compositor_;
+    // By its number in aqua-tide, or its address in Hyprland.
+    std::map<std::string, Window> windows_;
+    std::string focused_;
 };
 
 // What the compositor tells of the windows, on a thread of its own.
-// shortcut: only aqua-tide, through its socket; add niri's socket and wlr-foreign-toplevel-management when
-// the shell is used in other compositors, where the header does not name the application for now.
+// shortcut: only Hyprland, with its configuration in Lua, and aqua-tide; add wlr-foreign-toplevel-management
+// when the shell is used in others, where the header does not name the application for now.
 class CompositorService final {
     public:
     // Called on the main thread.
@@ -69,8 +85,8 @@ class CompositorService final {
 
     void perform(WindowAction action);
 
-    // It locks the screen itself, and does it before the computer sleeps too. False when it is another
-    // compositor, which does not.
+    // aqua-tide locks the screen itself, and does it before the computer sleeps too. False in another
+    // compositor, where something else listens to logind for it, as hypridle.
     bool lock();
 
     bool sleep();
@@ -78,7 +94,7 @@ class CompositorService final {
     private:
     class Connection;
 
-    // None in another compositor.
+    // None in others.
     std::unique_ptr<Connection> connection_;
 };
 

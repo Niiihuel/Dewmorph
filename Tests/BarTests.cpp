@@ -782,7 +782,7 @@ void clocks() {
 
 // The windows, from what aqua-tide writes, and what it is asked for.
 void windows() {
-    WindowList list;
+    WindowList list(Compositor::AquaTide);
     using Requests = std::vector<std::string>;
     require(!list.focused() && list.requests(WindowAction::Quit).empty(), "There is a window before any");
     list.read(R"({"event":"windows","data":{
@@ -832,6 +832,60 @@ void windows() {
     require(applicationName("").empty(), "What does not say its name has one");
 }
 
+// The same in Hyprland, which answers with all of them.
+void hyprland() {
+    WindowList list(Compositor::Hyprland);
+    using Requests = std::vector<std::string>;
+    const auto windows = [](const char *mode) {
+        return std::string(
+                   R"([{"address":"0x5581a0","mapped":true,"at":[0,38],"workspace":{"id":1,"name":"1"},
+            "class":"kitty","title":"a \"b\" [{c","pid":10,"fullscreen":)"
+               ) +
+               mode + R"(,"fullscreenClient":0,"grouped":[],"focusHistoryID":0},
+            {"address":"0x5581b0","class":"","title":"","fullscreen":0},
+            {"address":"0x5581c0","class":"kitty","title":"","fullscreen":0}])";
+    };
+    list.read(windows("0").c_str(), "{}");
+    require(!list.focused(), "A window is in use on an empty workspace");
+    const char *active = R"({"address":"0x5581a0","class":"kitty","workspace":{"id":1,"name":"1"}})";
+    for (const auto &[mode, isZoomed, isFullScreen] :
+         {std::tuple("0", false, false),
+          std::tuple("1", true, false),
+          std::tuple("2", false, true),
+          std::tuple("3", false, true)}) {
+        list.read(windows(mode).c_str(), active);
+        require(
+            list.focused() && list.focused()->application == "kitty" &&
+                list.focused()->isZoomed == isZoomed && list.focused()->isFullScreen == isFullScreen,
+            std::string("The window in use is not read in the mode ") + mode
+        );
+    }
+    require(
+        list.requests(WindowAction::Quit) ==
+            Requests{
+                R"(dispatch hl.dsp.window.close({ window = "address:0x5581a0" }))",
+                R"(dispatch hl.dsp.window.close({ window = "address:0x5581c0" }))"
+            },
+        "To quit does not close the windows of the application, and only them"
+    );
+    const auto cover = [](const std::string &mode) {
+        return Requests{
+            R"(dispatch hl.dsp.window.fullscreen({ window = "address:0x5581a0", mode = ")" + mode +
+            R"(", action = "toggle" }))"
+        };
+    };
+    require(
+        list.requests(WindowAction::Zoom) == cover("maximized") &&
+            list.requests(WindowAction::FullScreen) == cover("fullscreen") &&
+            list.requests(WindowAction::Minimize).empty(),
+        "Hyprland is asked for something else"
+    );
+    list.read("unknown request", active);
+    require(list.focused(), "What cannot be read takes the windows away");
+    list.read("[]", "{}");
+    require(!list.focused(), "Windows that are gone stay");
+}
+
 // The menus at the left, and the clock.
 void commands() {
     Desktop desktop(1512, 900);
@@ -844,7 +898,7 @@ void commands() {
             status.icon(Menu::Application)->isHidden() && status.icon(Menu::Window)->isHidden(),
         "There is an application before any is in use"
     );
-    ApplicationState application{.name = "Notes"};
+    ApplicationState application{.name = "Notes", .canMinimize = true};
     status.setApplication(application);
     status.setBattery({.isPresent = true, .level = 0.5});
     desktop.scene.advance();
@@ -905,6 +959,11 @@ void commands() {
     );
     desktop.tap(cell("Minimize"));
     requireAsked(window(WindowAction::Minimize));
+    application.canMinimize = false;
+    status.setApplication(application);
+    desktop.tap(status.icon(Menu::Window));
+    require(!cell("Minimize") && cell("Zoom"), "It minimizes what cannot come back");
+    desktop.key(morphglass::Key::Escape);
     desktop.tap(status.icon(Menu::Application));
     require(status.menu()->rows().at("Quit").title == "Quit Notes", "It does not tell what it quits");
     desktop.tap(cell("Quit"));
@@ -941,6 +1000,7 @@ int main() {
         networks();
         clocks();
         windows();
+        hyprland();
         commands();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';

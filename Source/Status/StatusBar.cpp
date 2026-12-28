@@ -25,6 +25,7 @@ using namespace morphglass;
 // As in the menu bar of a Mac.
 constexpr double symbolSize = 15;
 constexpr double bluetoothSize = 14;
+constexpr double logoHeight = 17;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
 constexpr double titleSize = 13;
@@ -39,6 +40,20 @@ constexpr double desktopMargin = 64;
 
 bool isLeading(StatusBar::Menu menu) {
     return menu <= StatusBar::Menu::Window;
+}
+
+// The compositor's, or a drop where it has none.
+std::shared_ptr<View> makeLogo() {
+    if (currentCompositor() == Compositor::Hyprland) {
+        return makeHyprlandLogo(logoHeight);
+    }
+    const auto drop = std::make_shared<ImageView>();
+    drop->setImage(
+        Image::systemNamed(
+            "drop.halffull", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
+        )
+    );
+    return drop;
 }
 
 std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
@@ -78,12 +93,6 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->bluetoothIcon_ = bluetooth;
     bar->batteryIcon_ = BatteryIcon::create();
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
-    const auto logo = std::make_shared<ImageView>();
-    logo->setImage(
-        Image::systemNamed(
-            "drop.halffull", ImageSymbolConfiguration::withPointSize(symbolSize, ImageSymbolWeight::Semibold)
-        )
-    );
     bar->applicationTitle_ = makeTitle("", FontWeight::Bold);
     const auto time = makeTitle("", FontWeight::Medium);
     const auto clock = TimelineView::create(
@@ -94,7 +103,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
             self->setNeedsLayout();
         }
     );
-    bar->addItem(Menu::System, "System", logo);
+    bar->addItem(Menu::System, "System", makeLogo());
     bar->addItem(Menu::Application, "Application", bar->applicationTitle_);
     bar->addItem(Menu::Window, "Window", makeTitle("Window", FontWeight::Medium));
     bar->addItem(Menu::Bluetooth, "Bluetooth", bar->bluetoothIcon_);

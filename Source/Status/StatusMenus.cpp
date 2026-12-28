@@ -160,12 +160,14 @@ std::vector<MenuSection> windowMenu(const ApplicationState &state, const StatusA
     MenuRow full =
         windowRow("Full Screen", "arrow.up.left.and.arrow.down.right", WindowAction::FullScreen, actions);
     full.title = state.isFullScreen ? "Exit Full Screen" : "Enter Full Screen";
+    std::vector<MenuRow> rows;
+    if (state.canMinimize) {
+        rows.push_back(windowRow("Minimize", "minus", WindowAction::Minimize, actions));
+    }
+    rows.push_back(std::move(zoom));
+    rows.push_back(std::move(full));
     return {
-        {.title = "",
-         .rows =
-             {windowRow("Minimize", "minus", WindowAction::Minimize, actions),
-              std::move(zoom),
-              std::move(full)}},
+        {.title = "", .rows = std::move(rows)},
         {.title = "", .rows = {windowRow("Close Window", "xmark", WindowAction::Close, actions)}}
     };
 }

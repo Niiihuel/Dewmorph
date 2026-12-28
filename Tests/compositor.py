@@ -1,51 +1,62 @@
 #!/usr/bin/python3
-"""compositor.py: the socket of an aqua-tide that is not real, for the tests, in AQUA_SOCKET_PATH. It tells of some windows,
-does what it is asked with them, and writes it to the standard output."""
+"""compositor.py: the sockets of a compositor that is not real, for the tests: of aqua-tide in AQUA_SOCKET_PATH, or of
+Hyprland in the folder of HYPRLAND_INSTANCE_SIGNATURE. It tells of some windows, does what it is asked with them, and
+writes it to the standard output."""
 import json
 import os
+import re
 import socketserver
 import threading
 
-windows = {number: {"id": number, "title": 'A "title" of {many', "app-id": application, "maximized": False,
-                    "fullscreened": False, "minimized": False, "pid": 1}
-           for number, application in ((7, "kitty"), (8, "org.example.Notes"), (9, "kitty"))}
+windows = {number: {"class": name, "title": 'A "title" of [{many', "zoomed": False, "full": False, "minimized": False}
+           for number, name in ((7, "kitty"), (8, "org.example.Notes"), (9, "kitty"))}
 focused = 7
 listeners, lock = [], threading.Lock()
+hyprland = "HYPRLAND_INSTANCE_SIGNATURE" in os.environ
 
 
-def tell(event, data):
+def describe(number):
+    window = windows[number]
+    if hyprland:
+        return {"address": f"0x{number:x}", "mapped": True, "workspace": {"id": 1, "name": "1"}, "class": window["class"],
+                "title": window["title"], "fullscreen": 2 if window["full"] else int(window["zoomed"])}
+    return {"id": number, "app-id": window["class"], "title": window["title"], "maximized": window["zoomed"],
+            "fullscreened": window["full"], "minimized": window["minimized"]}
+
+
+def tell(line):
     for listener in listeners:
-        listener.write(json.dumps({"event": event, "data": data}).encode() + b"\n")
+        listener.write(line.encode() + b"\n")
         listener.flush()
 
 
-def leave(number):
+def event(name, data):
+    tell(json.dumps({"event": name, "data": data}))
+
+
+def do(action, number):
+    """What both can do, and what each tells of it."""
     global focused
-    focused = next((each for each, window in windows.items() if each != number and not window["minimized"]), None)
-    tell("focused-window-changed", {"id": focused})
+    window = windows[number]
+    if action in ("zoomed", "full"):
+        window[action] = not window[action]
+        tell(f"fullscreen>>{int(window[action])}") if hyprland else event("window-changed", describe(number))
+        return
+    if action == "close":
+        del windows[number]
+        tell(f"closewindow>>{number:x}") if hyprland else event("window-closed", {"id": number})
+    elif action == "minimize":
+        window["minimized"] = True
+        event("window-changed", describe(number))
+    focused = next((each for each, other in windows.items() if each != number and not other["minimized"]), None)
+    if hyprland:
+        tell(f"activewindow>>{windows[focused]['class']},A title" if focused else "activewindow>>,")
+        tell(f"activewindowv2>>{focused:x}" if focused else "activewindowv2>>")
+    else:
+        event("focused-window-changed", {"id": focused})
 
 
-def do(request):
-    if "action-on" in request:
-        window = windows[request["action-on"]["window"]]
-        key = {"maximize-window-to-edges": "maximized", "fullscreen-window": "fullscreened"}[request["action-on"]["action"]]
-        window[key] = not window[key]
-        tell("window-changed", window)
-    elif isinstance(request["action"], dict):
-        (action, arguments), = request["action"].items()
-        number = arguments["window-id"]
-        if action == "close-window":
-            del windows[number]
-            tell("window-closed", {"id": number})
-        elif action == "minimize-window":
-            windows[number]["minimized"] = True
-            tell("window-changed", windows[number])
-        else:
-            raise KeyError(action)
-        leave(number)
-
-
-class Client(socketserver.StreamRequestHandler):
+class AquaTide(socketserver.StreamRequestHandler):
     def handle(self):
         for line in self.rfile:
             request = json.loads(line)
@@ -53,16 +64,50 @@ class Client(socketserver.StreamRequestHandler):
             with lock:
                 if request == "subscribe":
                     listeners.append(self.wfile)
-                    tell("windows", windows)
-                    tell("focused-window-changed", {"id": focused})
+                    event("windows", {each: describe(each) for each in windows})
+                    event("focused-window-changed", {"id": focused})
                     continue
-                try:
-                    do(request)
-                    answer = "noop"
-                except (KeyError, TypeError) as error:
-                    answer = {"error": str(error)}
-            self.wfile.write(json.dumps(answer, separators=(",", ":")).encode() + b"\n")
+                if "action-on" in request:
+                    asked = request["action-on"]
+                    do({"maximize-window-to-edges": "zoomed", "fullscreen-window": "full"}[asked["action"]],
+                       asked["window"])
+                elif isinstance(request["action"], dict):
+                    (action, arguments), = request["action"].items()
+                    do({"close-window": "close", "minimize-window": "minimize"}[action], arguments["window-id"])
+            self.wfile.write(b'"noop"\n')
 
 
-socketserver.ThreadingUnixStreamServer.daemon_threads = True
-socketserver.ThreadingUnixStreamServer(os.environ["AQUA_SOCKET_PATH"], Client).serve_forever()
+class HyprlandEvents(socketserver.StreamRequestHandler):
+    def handle(self):
+        listeners.append(self.wfile)
+        self.rfile.read()
+
+
+class HyprlandRequests(socketserver.BaseRequestHandler):
+    def handle(self):
+        request = self.request.recv(8192).decode()
+        with lock:
+            answer = "unknown request"
+            if request == "j/clients":
+                answer = json.dumps([describe(each) for each in windows], indent=4)
+            elif request == "j/activewindow":
+                answer = json.dumps(describe(focused) if focused else {})
+            elif asked := re.fullmatch(r'dispatch hl\.dsp\.window\.(close|fullscreen)\(\{ window = "address:0x(\w+)"'
+                                       r'(?:, mode = "(maximized|fullscreen)", action = "toggle")? \}\)', request):
+                print(request, flush=True)
+                do({None: "close", "maximized": "zoomed", "fullscreen": "full"}[asked[3]], int(asked[2], 16))
+                answer = "ok"
+            else:
+                print("unknown:", request, flush=True)
+        self.request.sendall(answer.encode())
+
+
+Server = socketserver.ThreadingUnixStreamServer
+Server.daemon_threads = True
+if hyprland:
+    folder = f"{os.environ['XDG_RUNTIME_DIR']}/hypr/{os.environ['HYPRLAND_INSTANCE_SIGNATURE']}"
+    os.makedirs(folder)
+    threading.Thread(target=Server(f"{folder}/.socket.sock", HyprlandRequests).serve_forever, daemon=True).start()
+    Server(f"{folder}/.socket2.sock", HyprlandEvents).serve_forever()
+else:
+    Server(os.environ["AQUA_SOCKET_PATH"], AquaTide).serve_forever()

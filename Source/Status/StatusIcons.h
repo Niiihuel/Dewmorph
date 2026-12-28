@@ -67,4 +67,8 @@ class BatteryIcon final : public morphglass::View {
     std::shared_ptr<morphglass::View> bolt_;
 };
 
+// The logo of Hyprland, for when it is the compositor. It is a trademark of Hyprland Development, whose
+// policy asks for its official artwork, as it is but for its color: https://hypr.land/trademark-usage.
+std::shared_ptr<morphglass::View> makeHyprlandLogo(double height);
+
 } // namespace dewmorph

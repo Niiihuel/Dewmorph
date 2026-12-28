@@ -8,9 +8,9 @@ While something plays, the island has its artwork and a waveform in the color of
 
 A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:
 
-- The drop, with what the computer is, and to sleep, restart, shut down, lock the screen and log out. What closes the applications asks first, on a page of its own.
+- The logo of the compositor, Hyprland, or a drop in others, with what the computer is, and to sleep, restart, shut down, lock the screen and log out. What closes the applications asks first, on a page of its own.
 - The name of the application in use, to quit it, which closes all its windows.
-- Window, to minimize the one in use, zoom it, take it to the full screen and close it.
+- Window, to zoom the one in use, take it to the full screen and close it, and to minimize it where the compositor can.
 
 At the right are the clock, whose menu is a calendar and which writes the date as the region of `LC_TIME` does, and Bluetooth, the battery and Wi-Fi, each while the computer has it:
 
@@ -30,9 +30,9 @@ cmake --build .build/release
 .build/release/dewmorph
 ```
 
-The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the drop logind; without one of the first four, what it stands for is not shown.
+The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo logind; without one of the first four, what it stands for is not shown.
 
-It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. The application in use and its window are only told by aqua-tide, through the socket in `AQUA_SOCKET_PATH`, which locks the screen too; in others the header has neither of the two menus, and what locks the screen has to listen to logind.
+It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; aqua-tide does too, and in others the header has neither of the two menus. The screen is locked by what listens to logind for it, as `hypridle` with `hyprlock`; without it Lock Screen does nothing.
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
 
@@ -66,4 +66,4 @@ What any application could use goes in Morphglass; what only a desktop needs goe
 
 ## License
 
-[MIT](LICENSE). What comes from Noctalia is under [its own MIT license](Licenses/Noctalia.txt).
+[MIT](LICENSE). Hyprland and its logo are trademarks of Hyprland Development, which has nothing to do with this project: the header shows the logo to tell which compositor it runs in, under [its policy](https://hypr.land/trademark-usage). What comes from Noctalia is under [its own MIT license](Licenses/Noctalia.txt).

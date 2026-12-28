@@ -24,7 +24,7 @@ if [ -n "${DEWMORPH_TOOLS:-}" ]; then
     export PATH="$DEWMORPH_TOOLS/usr/bin:$PATH"
     tools=(env LD_LIBRARY_PATH="$DEWMORPH_TOOLS/usr/lib")
 fi
-unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK AQUA_SOCKET_PATH DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
+unset DISPLAY WAYLAND_DISPLAY WAYLAND_SOCKET SWAYSOCK AQUA_SOCKET_PATH HYPRLAND_INSTANCE_SIGNATURE DBUS_SESSION_BUS_ADDRESS PIPEWIRE_REMOTE PIPEWIRE_RUNTIME_DIR
 export XDG_RUNTIME_DIR=$run
 
 mkdir -p "$run/config/pipewire/pipewire.conf.d" "$run/config/wireplumber/wireplumber.conf.d"
@@ -54,7 +54,7 @@ dbus-daemon --config-file="$run/bus.conf" --nofork > "$log-dbus.log" 2>&1 & pids
 for _ in $(seq 50); do [ -S "$run/bus" ] && break; sleep 0.1; done
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$run/bus DBUS_SYSTEM_BUS_ADDRESS=unix:path=$run/bus
 python3 "$root/Tests/system.py" < /dev/null > /dev/null 2> "$log-system.log" & pids+=($!)
-export AQUA_SOCKET_PATH=$run/aqua
+export HYPRLAND_INSTANCE_SIGNATURE=tests
 python3 "$root/Tests/compositor.py" > /dev/null 2> "$log-compositor.log" & pids+=($!)
 
 cat > "$run/sway.conf" <<CONF
