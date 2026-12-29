@@ -191,6 +191,7 @@ void AuthorizationView::showFace(bool isKnown) {
     }
     isMarking_ = isKnown;
     if (isKnown) {
+        scan_->setTintColor(Color::systemGreen());
         setChecking(false);
         field_->setEnabled(false);
         allow_->setEnabled(false);

@@ -344,6 +344,7 @@ void LockView::showFace(FaceAnswer answer, std::function<void()> then) {
         }
     };
     if (answer == FaceAnswer::Known) {
+        scan_->setTintColor(Color::systemGreen());
         scan_->setState(FaceScanState::Recognized, true, [then = std::move(then)](bool isFinished) {
             if (isFinished) {
                 then();
