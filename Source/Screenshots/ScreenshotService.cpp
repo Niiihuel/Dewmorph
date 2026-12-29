@@ -65,48 +65,6 @@ void average(
     }
 }
 
-// Its pixels, each with its alpha apart as files have them, and not in its colors.
-std::vector<uint8_t> pixelsOf(const Image &picture) {
-    const auto size = picture.pixelSize();
-    std::vector<uint8_t> bytes;
-    picture.source()->rasterize(size_t(size.width), size_t(size.height), size, bytes);
-    for (size_t at = 0; !picture.source()->isOpaque() && at + 3 < bytes.size(); at += 4) {
-        const unsigned alpha = bytes[at + 3];
-        for (size_t channel = 0; channel < 3 && alpha > 0; ++channel) {
-            bytes[at + channel] =
-                static_cast<uint8_t>(std::min((bytes[at + channel] * 255U + alpha / 2) / alpha, 255U));
-        }
-    }
-    return bytes;
-}
-
-// The bytes of the PNG. None when there is no memory for it.
-std::vector<uint8_t> encode(const Image &picture) {
-    const auto size = picture.pixelSize();
-    std::vector<uint8_t> pixels = pixelsOf(picture);
-    std::vector<uint8_t> result;
-    if (pixels.empty()) {
-        return result;
-    }
-    SDL_Surface *surface = SDL_CreateSurfaceFrom(
-        static_cast<int>(size.width),
-        static_cast<int>(size.height),
-        picture.source()->isOpaque() ? SDL_PIXELFORMAT_XRGB8888 : SDL_PIXELFORMAT_ARGB8888,
-        pixels.data(),
-        static_cast<int>(size.width) * 4
-    );
-    SDL_IOStream *stream = SDL_IOFromDynamicMem();
-    if (surface && stream && SDL_SavePNG_IO(surface, stream, false)) {
-        const auto *bytes = static_cast<const uint8_t *>(SDL_GetPointerProperty(
-            SDL_GetIOProperties(stream), SDL_PROP_IOSTREAM_DYNAMIC_MEMORY_POINTER, nullptr
-        ));
-        result.assign(bytes, bytes + SDL_GetIOSize(stream));
-    }
-    SDL_CloseIO(stream);
-    SDL_DestroySurface(surface);
-    return result;
-}
-
 // Through a program: a compositor takes nothing to paste from one without the keyboard, as the shell is by
 // then, but for a protocol that SDL does not have. It stays there when the shell ends, too.
 void copy(const std::vector<uint8_t> &png) {
@@ -283,13 +241,15 @@ void ScreenshotService::open(const std::filesystem::path &file) {
     });
 }
 
-void ScreenshotService::load(
-    const std::filesystem::path &file,
-    double scale,
-    std::function<void(const std::shared_ptr<const Image> &picture)> loaded
-) {
-    loop_.perform([file, scale, loaded = std::move(loaded)] {
-        performOnMainThread([loaded, picture = Image::fromFile(file, scale)] { loaded(picture); });
+void ScreenshotService::edit(const std::filesystem::path &file) {
+    loop_.perform([file] {
+        g_autoptr(GError) error = nullptr;
+        g_autoptr(GSubprocess) editor = g_subprocess_new(
+            G_SUBPROCESS_FLAGS_NONE, &error, "/proc/self/exe", "markup", file.c_str(), nullptr
+        );
+        if (!editor) {
+            std::fprintf(stderr, "Dewmorph: the screenshot cannot be drawn on: %s\n", error->message);
+        }
     });
 }
 

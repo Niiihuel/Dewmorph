@@ -5,6 +5,7 @@
 
 #include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
+#include "Screenshots/MarkupView.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
 #include "Images/ImageFile.h"
@@ -68,8 +69,59 @@ StatusBar::Menu menuOf(uint32_t item) {
     return static_cast<StatusBar::Menu>(static_cast<uint32_t>(StatusBar::Menu::Program) + item);
 }
 
-struct Desktop {
+// Someone at a computer.
+struct Hands {
     morphglass::testing::ComponentScene scene;
+
+    explicit Hands(lightmorph::Size size) : scene(size) {
+        // As the kit's host has them, also for what is not in a window yet.
+        auto traits = scene.scene->traitCollection();
+        traits.userInterfaceIdiom = morphglass::UserInterfaceIdiom::Mac;
+        traits.horizontalSizeClass = morphglass::UserInterfaceSizeClass::Regular;
+        traits.preferredContentSizeCategory = morphglass::ContentSizeCategory::Large;
+        traits.displayScale = 1;
+        morphglass::Application::setBaseFallbackTraitCollection(traits);
+        scene.scene->setTraitCollection(traits);
+    }
+
+    void hover(lightmorph::Point point, bool exited = false) {
+        scene.scene->dispatchHover({point, exited, 0, scene.time});
+        scene.advance(0.8);
+    }
+
+    void tap(const std::shared_ptr<morphglass::View> &view) {
+        require(view != nullptr, "There is nothing to press");
+        scene.tap(scene.centerOf(view));
+        scene.advance(0.6);
+    }
+
+    void key(morphglass::Key key) {
+        morphglass::KeyEvent event;
+        event.key = key;
+        event.pressed = true;
+        scene.scene->dispatchKey(event);
+        event.pressed = false;
+        scene.scene->dispatchKey(event);
+        scene.advance(0.6);
+    }
+
+    // For a bar, which looks at it between the two.
+    void press(lightmorph::Point point) {
+        morphglass::PointerEvent press;
+        press.identifier = 1;
+        press.kind = morphglass::PointerKind::Mouse;
+        press.location = point;
+        for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
+            press.phase = phase;
+            press.buttons = phase == morphglass::PointerPhase::Began ? 1 : 0;
+            press.timestamp = scene.time;
+            morphglass::testing::sendTouch(scene.scene, press);
+            scene.advance();
+        }
+    }
+};
+
+struct Desktop : Hands {
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
     bool isSearching = false;
@@ -89,9 +141,6 @@ struct Desktop {
     bool isTall = false;
     std::shared_ptr<const morphglass::Image> picture;
     std::vector<lightmorph::Rect> pictured;
-    Markup drawn;
-    std::vector<Signature> signatures;
-    bool hasMail = false;
     std::vector<DesktopWindow> windows{
         {.identifier = "front", .frame = {300, 200, 400, 300}, .cornerRadius = 10},
         {.identifier = "back", .frame = {500, 300, 600, 400}, .cornerRadius = 10}
@@ -106,7 +155,7 @@ struct Desktop {
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
 
     explicit Desktop(double width = 1512, double height = BarController::panelHeight)
-        : scene({width, height}) {
+        : Hands({width, height}) {
         bar = std::make_shared<BarController>(
             [this](const auto &nodes, double volume) {
                 changedNodes = nodes;
@@ -222,24 +271,7 @@ struct Desktop {
                          },
                      .stop = [this] { asked = "stop"; },
                      .open = [this](const auto &file) { asked = "open " + file.string(); },
-                     .load =
-                         [this](const auto &file, double, auto loaded) {
-                             asked = "load " + file.string();
-                             loaded(picture);
-                         },
-                     .draw =
-                         [this](const auto &file, const auto &, auto markup) {
-                             asked = "draw " + file.string();
-                             drawn = std::move(markup);
-                         },
-                     .share =
-                         [this](const auto &file, const auto &, auto markup, auto sharing) {
-                             asked = std::to_string(static_cast<int>(sharing)) + " " + file.string();
-                             drawn = std::move(markup);
-                         },
-                     .canMail = [this] { return hasMail; },
-                     .signatures = [this] { return signatures; },
-                     .keepSignatures = [this](const auto &kept) { signatures = kept; },
+                     .edit = [this](const auto &file) { asked = "edit " + file.string(); },
                      .showInFolder = [this](const auto &file) { asked = "show " + file.string(); },
                      .remove = [this](const auto &file) { asked = "remove " + file.string(); }},
                 .placeControls =
@@ -266,14 +298,6 @@ struct Desktop {
                     }
             }
         );
-        // As the kit's host has them, also for what is not in a window yet.
-        auto traits = scene.scene->traitCollection();
-        traits.userInterfaceIdiom = morphglass::UserInterfaceIdiom::Mac;
-        traits.horizontalSizeClass = morphglass::UserInterfaceSizeClass::Regular;
-        traits.preferredContentSizeCategory = morphglass::ContentSizeCategory::Large;
-        traits.displayScale = 1;
-        morphglass::Application::setBaseFallbackTraitCollection(traits);
-        scene.scene->setTraitCollection(traits);
         scene.window->setRootViewController(bar);
         scene.advance();
     }
@@ -287,29 +311,8 @@ struct Desktop {
         scene.advance(seconds);
     }
 
-    void hover(lightmorph::Point point, bool exited = false) {
-        scene.scene->dispatchHover({point, exited, 0, scene.time});
-        scene.advance(0.8);
-    }
-
     StatusBar &status() const {
         return *bar->status();
-    }
-
-    void tap(const std::shared_ptr<morphglass::View> &view) {
-        require(view != nullptr, "There is nothing to press");
-        scene.tap(scene.centerOf(view));
-        scene.advance(0.6);
-    }
-
-    void key(morphglass::Key key) {
-        morphglass::KeyEvent event;
-        event.key = key;
-        event.pressed = true;
-        scene.scene->dispatchKey(event);
-        event.pressed = false;
-        scene.scene->dispatchKey(event);
-        scene.advance(0.6);
     }
 
     void requireMenu(std::optional<StatusBar::Menu> menu, const std::string &when) const {
@@ -331,21 +334,6 @@ struct Desktop {
                     std::to_string(origin.y) + ", " + std::to_string(frame.width) + " x " +
                     std::to_string(frame.height)
             );
-        }
-    }
-
-    // For a bar, which looks at it between the two.
-    void press(lightmorph::Point point) {
-        morphglass::PointerEvent press;
-        press.identifier = 1;
-        press.kind = morphglass::PointerKind::Mouse;
-        press.location = point;
-        for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
-            press.phase = phase;
-            press.buttons = phase == morphglass::PointerPhase::Began ? 1 : 0;
-            press.timestamp = scene.time;
-            morphglass::testing::sendTouch(scene.scene, press);
-            scene.advance();
         }
     }
 
@@ -2225,26 +2213,20 @@ void screenshots() {
     desktop.press(middle);
     desktop.scene.advance(1);
     require(
-        desktop.asked == "load one.png" && !desktop.bar->thumbnail() && desktop.bar->markup() &&
-            desktop.captures && desktop.isTall,
+        desktop.asked == "edit one.png" && !desktop.bar->thumbnail() && !desktop.captures && !desktop.isTall,
         "A press does not open it"
     );
-    desktop.key(morphglass::Key::Escape);
-    require(!desktop.bar->markup() && !desktop.captures && !desktop.isTall, "It stays after Escape");
     // A video is of another application.
     desktop.saved("one.mp4", desktop.picture);
     desktop.scene.advance(1);
     desktop.press(middle);
     desktop.scene.advance(1);
-    require(desktop.asked == "open one.mp4" && !desktop.bar->markup(), "A video does not open");
+    require(desktop.asked == "open one.mp4", "A video does not open");
     // Its tools, at its foot.
-    for (int index = 0; const char *asked : {"load one.png", "show one.png", "remove one.png"}) {
+    for (int index = 0; const char *asked : {"edit one.png", "show one.png", "remove one.png"}) {
         show();
         desktop.press({corner.origin.x + 33 + 60 * index++, corner.origin.y + corner.size.height - 15});
         desktop.scene.advance(1);
-        if (desktop.bar->markup()) {
-            desktop.key(morphglass::Key::Escape);
-        }
         require(
             desktop.asked == asked && !desktop.bar->thumbnail(),
             std::string("A tool does not ") + asked + ", but " + desktop.asked
@@ -3985,35 +3967,140 @@ void messages() {
 } // namespace
 
 // What is drawn on a screenshot, with each of the tools, and what is left of it in the file.
-void drawing() {
-    using Kind = Annotation::Kind;
-    using morphglass::Key;
-    Desktop desktop(1512, 900);
-    desktop.picture = morphglass::Image::fromSource(
-        std::make_shared<Pixels>(400, 200, std::vector<uint32_t>(400 * 200, 0xffffffff), true), 1
-    );
-    const auto open = [&] {
-        desktop.bar->hear("screenshot-screen");
-        desktop.scene.advance(1);
-        desktop.saved("one.png", desktop.picture);
-        desktop.scene.advance(1);
-        desktop.press({1400, 800});
-        desktop.scene.advance(1);
-        require(desktop.bar->markup() != nullptr, "The markup does not open");
-        desktop.asked.clear();
-    };
-    const auto marks = [&] { return desktop.bar->markup()->marks(); };
-    const auto button = [&](const std::string &name) -> std::shared_ptr<morphglass::Button> {
-        for (const auto &each : morphglass::testing::all<morphglass::Button>(desktop.scene.window)) {
+// The window that draws on a screenshot.
+struct Editor : Hands {
+    std::shared_ptr<const morphglass::Image> picture;
+    std::shared_ptr<MarkupView> markup;
+    std::string asked;
+    Markup drawn;
+    std::vector<Signature> signatures;
+    bool hasMail = false;
+    Pointer pointer = Pointer::Arrow;
+
+    explicit Editor(lightmorph::Size size = {1512, 900}, uint32_t width = 400, uint32_t height = 200)
+        : Hands(size),
+          picture(
+              morphglass::Image::fromSource(
+                  std::make_shared<Pixels>(
+                      width, height, std::vector<uint32_t>(size_t{width} * height, 0xffffffff), true
+                  ),
+                  1
+              )
+          ) {}
+
+    void open() {
+        const auto leave = [this](const char *what) {
+            asked = what;
+            markup.reset();
+        };
+        const auto controller = MarkupView::makeController(
+            picture,
+            {.point = [this](Pointer shown) { pointer = shown; },
+             .done =
+                 [this, leave](Markup result) {
+                     drawn = std::move(result);
+                     leave("done");
+                 },
+             .remove = [leave] { leave("remove"); },
+             .close = [leave] { leave("close"); },
+             .share =
+                 [this](Markup result, Sharing sharing) {
+                     drawn = std::move(result);
+                     asked = "share " + std::to_string(static_cast<int>(sharing));
+                 },
+             .canMail = [this] { return hasMail; },
+             .signatures = [this] { return signatures; },
+             .keepSignatures = [this](const auto &kept) { signatures = kept; }}
+        );
+        scene.window->setRootViewController(controller);
+        markup = std::static_pointer_cast<MarkupView>(controller->view());
+        asked.clear();
+        scene.advance(0.5);
+    }
+
+    std::shared_ptr<morphglass::Button> button(const std::string &name) const {
+        for (const auto &each : morphglass::testing::all<morphglass::Button>(scene.window)) {
             if (each->accessibilityLabel() == name && !each->isHidden()) {
                 return each;
             }
         }
         return nullptr;
-    };
+    }
+};
+
+// The compositor gives the window any size: all of it is always there, and the bar moves it.
+void drawingInAnyWindow() {
+    for (const lightmorph::Size size : {lightmorph::Size{1040, 700}, {690, 860}, MarkupView::smallest}) {
+        const std::string when = " with " + std::to_string(std::lround(size.width));
+        Editor editor(size, 1440, 900);
+        editor.open();
+        const auto &view = editor.markup;
+        const auto canvas = view->canvas()->frame();
+        require(
+            canvas.origin.x >= 0 && canvas.origin.x + canvas.size.width <= size.width &&
+                canvas.origin.y + canvas.size.height <= size.height && canvas.size.width > 380 &&
+                near(canvas.size.width / canvas.size.height, 1.6, 0.01),
+            "The picture is not whole" + when
+        );
+        // With something to revert and a frame to crop to, which have a button each.
+        editor.scene.drag(
+            {canvas.origin.x + 20, canvas.origin.y + 20}, {canvas.origin.x + 120, canvas.origin.y + 60}
+        );
+        editor.tap(editor.button("Crop"));
+        std::vector<lightmorph::Rect> taken;
+        for (const auto &each : morphglass::testing::all<morphglass::Button>(view)) {
+            const auto origin = *each->convertPointToView({}, view);
+            const auto extent = each->bounds().size;
+            if (each->isHidden()) {
+                continue;
+            }
+            require(
+                origin.x >= 0 && origin.x + extent.width <= size.width &&
+                    origin.y + extent.height <= view->canvas()->frame().origin.y,
+                each->accessibilityLabel() + " is out of its place" + when
+            );
+            for (const auto &other : taken) {
+                require(
+                    origin.x >= other.origin.x + other.size.width ||
+                        other.origin.x >= origin.x + extent.width ||
+                        origin.y >= other.origin.y + other.size.height ||
+                        other.origin.y >= origin.y + extent.height,
+                    each->accessibilityLabel() + " is over another one" + when
+                );
+            }
+            taken.push_back({origin.x, origin.y, extent.width, extent.height});
+            require(
+                !each->isEnabled() ||
+                    !view->isGrip({origin.x + extent.width / 2, origin.y + extent.height / 2}),
+                each->accessibilityLabel() + " moves the window" + when
+            );
+        }
+        require(taken.size() == 18, "There are " + std::to_string(taken.size()) + " buttons" + when);
+        require(
+            view->isGrip({size.width / 2, 2}) && !view->isGrip({size.width / 2, size.height / 2}),
+            "It is not moved from its bar" + when
+        );
+        editor.tap(editor.button("Line Style"));
+        require(!view->isGrip({size.width / 2, 2}), "It moves with a menu open" + when);
+    }
+    const auto large = MarkupView::windowSize({1440, 900}, {1440, 860});
+    require(
+        large.width < 1440 && large.height < 860 && large.width > 1040, "It opens larger than the screen"
+    );
+    const auto little = MarkupView::windowSize({30, 20}, {1440, 860});
+    require(little.width == 1040 && little.height == 400, "It opens without room for its tools");
+}
+
+void drawing() {
+    using Kind = Annotation::Kind;
+    using morphglass::Key;
+    Editor desktop;
+    const auto open = [&] { desktop.open(); };
+    const auto marks = [&] { return desktop.markup->marks(); };
+    const auto button = [&](const std::string &name) { return desktop.button(name); };
     // In points of the picture, which is as large as it is.
     const auto at = [&](double x, double y) {
-        const auto origin = *desktop.bar->markup()->canvas()->convertPointToView({}, desktop.bar->view());
+        const auto origin = *desktop.markup->canvas()->convertPointToView({}, desktop.markup);
         return lightmorph::Point{origin.x + x, origin.y + y};
     };
     const auto drag = [&](double fromX, double fromY, double toX, double toY) {
@@ -4027,11 +4114,11 @@ void drawing() {
         require(!button(choice), std::string("The menu stays after ") + choice);
     };
     const auto type = [&](const char *text) {
-        morphglass::testing::all<morphglass::TextField>(desktop.bar->markup()).front()->insertText(text);
+        morphglass::testing::all<morphglass::TextField>(desktop.markup).front()->insertText(text);
     };
 
     open();
-    require(near(desktop.bar->markup()->canvas()->bounds().size.width, 400), "It is not as large as it is");
+    require(near(desktop.markup->canvas()->bounds().size.width, 400), "It is not as large as it is");
     desktop.hover(at(200, 100));
     require(desktop.pointer == Pointer::Cross, "The pointer is not for drawing");
     require(!button("Revert"), "There is something to revert");
@@ -4063,8 +4150,8 @@ void drawing() {
     drag(20, 150, 30, 160);
     drag(30, 150, 20, 160);
     require(marks().size() == 3, "A letter by hand is taken for a handle");
-    desktop.bar->markup()->undo();
-    desktop.bar->markup()->undo();
+    desktop.markup->undo();
+    desktop.markup->undo();
 
     // A shape comes to the middle, and is moved from there.
     choose("Shapes", "Rectangle");
@@ -4132,7 +4219,7 @@ void drawing() {
     // A text: with nothing it is none, a drag moves it, and a press on the chosen one writes it again.
     desktop.tap(button("Text"));
     desktop.key(Key::Escape);
-    require(desktop.bar->markup() && marks().size() == 3, "There is a text with nothing");
+    require(desktop.markup && marks().size() == 3, "There is a text with nothing");
     desktop.tap(button("Text"));
     type("Hi");
     desktop.key(Key::Delete);
@@ -4150,12 +4237,10 @@ void drawing() {
     desktop.press(at(corner.x + 44, corner.y + 24));
     type("!");
     desktop.key(Key::Return);
-    require(
-        desktop.bar->markup() && marks().size() == 4 && marks()[3].text.size() == 3, "It is not written again"
-    );
-    desktop.bar->markup()->undo();
+    require(desktop.markup && marks().size() == 4 && marks()[3].text.size() == 3, "It is not written again");
+    desktop.markup->undo();
     require(marks()[3].text == "Hi", "It is not undone");
-    desktop.bar->markup()->redo();
+    desktop.markup->redo();
     require(marks()[3].text.size() == 3, "It is not done again");
     desktop.tap(button("Revert"));
     require(marks().empty() && !button("Revert"), "It does not go back to the picture");
@@ -4236,12 +4321,12 @@ void drawing() {
     desktop.scene.advance(0.5);
 
     // It turns with what is drawn, and to the other side with Option.
-    const auto canvasSize = [&] { return desktop.bar->markup()->canvas()->bounds().size; };
-    const auto before = desktop.bar->markup()->markup();
+    const auto canvasSize = [&] { return desktop.markup->canvas()->bounds().size; };
+    const auto before = desktop.markup->markup();
     const auto turner = desktop.scene.centerOf(button("Rotate Left"));
     desktop.tap(button("Rotate Left"));
     require(
-        desktop.bar->markup()->markup().turns == 1 && near(canvasSize().width, 200) &&
+        desktop.markup->markup().turns == 1 && near(canvasSize().width, 200) &&
             near(canvasSize().height, 400) && near(boxOf(marks()[1]).size.width, 100) &&
             near(boxOf(marks()[1]).size.height, 60) && marks()[3].turns == 1,
         "It does not turn"
@@ -4262,7 +4347,7 @@ void drawing() {
         desktop.scene.advance();
     }
     require(
-        desktop.bar->markup()->markup().turns == 0 && near(canvasSize().width, 400) &&
+        desktop.markup->markup().turns == 0 && near(canvasSize().width, 400) &&
             near(boxOf(marks()[1]).origin.x, boxOf(before.marks[1]).origin.x) &&
             near(marks()[3].points[0].x, before.marks[3].points[0].x),
         "It does not turn back"
@@ -4275,15 +4360,15 @@ void drawing() {
     );
     drag(0, 0, 40, 20);
     drag(200, 100, 190, 90);
-    require(!desktop.bar->markup()->markup().crop, "It is cropped before it is asked for");
+    require(!desktop.markup->markup().crop, "It is cropped before it is asked for");
     desktop.key(Key::Escape);
-    require(!button("Crop to the Frame") && !desktop.bar->markup()->markup().crop, "The frame does not go");
+    require(!button("Crop to the Frame") && !desktop.markup->markup().crop, "The frame does not go");
     desktop.tap(button("Crop"));
     // The half of a handle that is out of the picture works too.
     drag(-3, -3, 40, 20);
     drag(200, 100, 190, 90);
     desktop.tap(button("Crop to the Frame"));
-    const auto crop = desktop.bar->markup()->markup().crop;
+    const auto crop = desktop.markup->markup().crop;
     require(
         crop && near(crop->origin.x, 30) && near(crop->origin.y, 10) && near(crop->size.width, 360) &&
             near(crop->size.height, 180) && near(canvasSize().width, 360) && !button("Crop to the Frame"),
@@ -4293,7 +4378,7 @@ void drawing() {
     desktop.press(at(moved.origin.x - 30 + 30, moved.origin.y - 10 + 50));
     desktop.key(Key::Delete);
     require(marks().size() == 3, "What is under the pointer is another one after the crop");
-    desktop.bar->markup()->undo();
+    desktop.markup->undo();
 
     // To something else, as it is by now.
     const auto share = [&](const char *name) {
@@ -4310,41 +4395,35 @@ void drawing() {
         desktop.scene.advance(0.7);
         return false;
     };
-    require(share("Copy") && desktop.asked == "0 one.png" && desktop.drawn.crop, "It is not copied");
+    require(share("Copy") && desktop.asked == "share 0" && desktop.drawn.crop, "It is not copied");
     require(!share("Mail"), "It offers to mail with nothing for it");
     desktop.hasMail = true;
-    require(share("Mail") && desktop.asked == "2 one.png" && desktop.bar->markup(), "It is not mailed");
+    require(share("Mail") && desktop.asked == "share 2" && desktop.markup, "It is not mailed");
     desktop.asked.clear();
 
-    // Neither a key nor another word loses it.
+    // A key does not lose it.
     desktop.key(Key::Escape);
-    desktop.bar->hear("screenshot");
-    desktop.scene.advance(1);
-    require(desktop.bar->markup() && !desktop.bar->capture(), "What is drawn is lost");
+    require(desktop.markup && marks().size() == 4, "What is drawn is lost");
     desktop.tap(button("Done"));
-    require(
-        desktop.asked == "draw one.png" && desktop.drawn.marks.size() == 4 && !desktop.bar->markup() &&
-            !desktop.captures && !desktop.isTall,
-        "It is not kept"
-    );
+    require(desktop.asked == "done" && desktop.drawn.marks.size() == 4 && !desktop.markup, "It is not kept");
     open();
     desktop.key(Key::Return);
-    require(desktop.asked.empty() && !desktop.bar->markup(), "It is written with nothing on it");
+    require(desktop.asked == "done" && desktop.drawn == Markup{}, "There is something on it");
     open();
     drag(20, 20, 120, 60);
-    desktop.bar->markup()->finish();
+    const auto leaving = desktop.markup;
+    leaving->finish();
     desktop.asked.clear();
-    desktop.bar->markup()->finish();
-    desktop.bar->markup()->cancel();
-    desktop.scene.advance(1);
-    require(desktop.asked.empty() && !desktop.bar->markup(), "It is kept twice");
+    leaving->finish();
+    leaving->cancel();
+    require(desktop.asked.empty(), "It is kept twice");
     open();
     drag(20, 20, 120, 60);
     desktop.tap(button("Close"));
-    require(desktop.asked.empty() && !desktop.bar->markup(), "It is kept after it is closed");
+    require(desktop.asked == "close" && !desktop.markup, "It does not close");
     open();
     desktop.tap(button("Delete"));
-    require(desktop.asked == "remove one.png" && !desktop.bar->markup(), "It is not deleted");
+    require(desktop.asked == "remove" && !desktop.markup, "It is not deleted");
 
     // What a press takes.
     const Annotation oval{.kind = Kind::Oval, .points = {{0, 0}, {100, 50}}, .size = 2};
@@ -4564,6 +4643,7 @@ int main() {
         screenshots();
         choosing();
         drawing();
+        drawingInAnyWindow();
         sketches();
         captureOptions();
         finding();

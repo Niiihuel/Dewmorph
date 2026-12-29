@@ -5,10 +5,13 @@
 
 #include "Windows/BareWindow.h"
 #include <cstdio>
+#include <cstring>
+#include <wayland-client.h>
 
 namespace dewmorph {
 
-std::unique_ptr<BareWindow> BareWindow::create(const char *name, int height, bool isTransparent) {
+std::unique_ptr<BareWindow>
+BareWindow::create(const char *name, int height, bool isTransparent, bool isOrdinary) {
     const auto fail = [](const char *what) {
         std::fprintf(stderr, "Dewmorph: %s\n", what);
         return nullptr;
@@ -34,7 +37,9 @@ std::unique_ptr<BareWindow> BareWindow::create(const char *name, int height, boo
         SDL_WINDOW_VULKAN | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN |
             (isTransparent ? SDL_WINDOW_TRANSPARENT : 0)
     );
-    SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_WAYLAND_SURFACE_ROLE_CUSTOM_BOOLEAN, true);
+    SDL_SetBooleanProperty(
+        properties, SDL_PROP_WINDOW_CREATE_WAYLAND_SURFACE_ROLE_CUSTOM_BOOLEAN, !isOrdinary
+    );
     bare->window_ = SDL_CreateWindowWithProperties(properties);
     SDL_DestroyProperties(properties);
     if (!bare->window_) {
@@ -56,8 +61,12 @@ BareWindow::~BareWindow() {
 }
 
 wl_surface *BareWindow::surface() const {
+    return surfaceOf(window_);
+}
+
+wl_surface *surfaceOf(SDL_Window *window) {
     return static_cast<wl_surface *>(SDL_GetPointerProperty(
-        SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr
+        SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr
     ));
 }
 
@@ -65,6 +74,24 @@ wl_display *displayOf(SDL_Window *window) {
     return static_cast<wl_display *>(SDL_GetPointerProperty(
         SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr
     ));
+}
+
+int countScreens() {
+    wl_display *display = wl_display_connect(nullptr);
+    if (!display) {
+        return -1;
+    }
+    int count = 0;
+    static constexpr wl_registry_listener globals{
+        .global = [](
+                      void *count, wl_registry *, uint32_t, const char *interface, uint32_t
+                  ) { *static_cast<int *>(count) += std::strcmp(interface, wl_output_interface.name) == 0; },
+        .global_remove = [](void *, wl_registry *, uint32_t) {},
+    };
+    wl_registry_add_listener(wl_display_get_registry(display), &globals, &count);
+    const bool isThere = wl_display_roundtrip(display) >= 0;
+    wl_display_disconnect(display);
+    return isThere ? count : -1;
 }
 
 } // namespace dewmorph

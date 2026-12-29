@@ -14,11 +14,12 @@ struct wl_surface;
 namespace dewmorph {
 
 // A window of SDL on Wayland without a role, for a protocol of the desktop to give it one: a panel, or the
-// lock of the screen. It is hidden until it has something to show.
+// lock of the screen. Or an ordinary one. It is hidden until it has something to show.
 class BareWindow final {
     public:
     // Null when there is no Wayland, which is reported.
-    static std::unique_ptr<BareWindow> create(const char *name, int height, bool isTransparent);
+    static std::unique_ptr<BareWindow>
+    create(const char *name, int height, bool isTransparent, bool isOrdinary = false);
 
     ~BareWindow();
 
@@ -41,5 +42,10 @@ class BareWindow final {
 
 // The connection of a window. What listens on it is told on the main thread.
 wl_display *displayOf(SDL_Window *window);
+
+wl_surface *surfaceOf(SDL_Window *window);
+
+// How many screens the compositor has, which may be none with the lid closed, or -1 without a compositor.
+int countScreens();
 
 } // namespace dewmorph

@@ -55,13 +55,8 @@ class ScreenshotService final {
     // In the application that the user has for pictures or videos, once it is there.
     void open(const std::filesystem::path &file);
 
-    // The picture that is there by then, with these pixels for each point, on the main thread. Null when
-    // there is none.
-    void load(
-        const std::filesystem::path &file,
-        double scale,
-        std::function<void(const std::shared_ptr<const morphglass::Image> &picture)> loaded
-    );
+    // In a window of its own, with what this program runs for it.
+    void edit(const std::filesystem::path &file);
 
     // The picture in its place with what was drawn on it, which is also what is pasted from then on.
     void

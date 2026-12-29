@@ -6,7 +6,9 @@
 #pragma once
 
 #include "Morphglass/Images/Image.h"
+#include <cstdint>
 #include <filesystem>
+#include <vector>
 
 namespace dewmorph {
 
@@ -17,6 +19,9 @@ inline constexpr int usualVectorSide = 72;
 // none, and when it is a pipe or a device, which may never end.
 std::shared_ptr<const morphglass::Image>
 loadImage(const std::filesystem::path &path, int vectorSide = usualVectorSide);
+
+// The bytes of its PNG. None when there is no memory for it.
+std::vector<uint8_t> encode(const morphglass::Image &picture);
 
 // An icon of a single gray takes the color of what is beside it, since it may be black. The others stay.
 std::shared_ptr<const morphglass::Image> tinted(const std::shared_ptr<const morphglass::Image> &icon);

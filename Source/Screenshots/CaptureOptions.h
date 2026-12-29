@@ -72,28 +72,8 @@ struct CaptureActions {
         record{};
     std::function<void()> stop{};
     std::function<void(const std::filesystem::path &file)> open{};
-    // To draw on a picture, and what was drawn.
-    std::function<void(
-        const std::filesystem::path &file,
-        double scale,
-        std::function<void(const std::shared_ptr<const morphglass::Image> &picture)> loaded
-    )>
-        load{};
-    std::function<void(
-        const std::filesystem::path &file, std::shared_ptr<const morphglass::Image> picture, Markup markup
-    )>
-        draw{};
-    // The picture with it, while the file stays as it is.
-    std::function<void(
-        const std::filesystem::path &file,
-        std::shared_ptr<const morphglass::Image> picture,
-        Markup markup,
-        Sharing sharing
-    )>
-        share{};
-    std::function<bool()> canMail{};
-    std::function<std::vector<Signature>()> signatures{};
-    std::function<void(const std::vector<Signature> &signatures)> keepSignatures{};
+    // Opens a picture in a window, to draw on it.
+    std::function<void(const std::filesystem::path &file)> edit{};
     std::function<void(const std::filesystem::path &file)> showInFolder{};
     std::function<void(const std::filesystem::path &file)> remove{};
 };

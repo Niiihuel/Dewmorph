@@ -20,20 +20,19 @@ class Canvas;
 class HoverGestureRecognizer;
 class TextField;
 class ViewController;
-class VisualEffectView;
 } // namespace morphglass
 
 namespace dewmorph {
 
-// A screenshot to draw on, over the rest of the screen, as what a Mac opens from the thumbnail of one: the
-// picture under a bar with the tools. A line by hand, a highlighter, arrows and shapes, a loupe, texts,
-// signatures, turns and a crop. A shape and a text come in the middle, and all that is drawn can be chosen,
-// moved, made larger and changed.
+// A screenshot to draw on, as what a Mac opens from the thumbnail of one, which fills a window: the picture
+// under a bar with the tools, which take more rows where there is no room for them in one. A line by hand,
+// a highlighter, arrows and shapes, a loupe, texts, signatures, turns and a crop. A shape and a text come in
+// the middle, and all that is drawn can be chosen, moved, made larger and changed.
 class MarkupView final : public morphglass::View {
     public:
     struct Handlers {
         std::function<void(Pointer pointer)> point;
-        // Each of these three takes this away.
+        // Each of these three closes the window.
         std::function<void(Markup markup)> done;
         std::function<void()> remove;
         std::function<void()> close;
@@ -44,22 +43,18 @@ class MarkupView final : public morphglass::View {
         std::function<void(const std::vector<Signature> &signatures)> keepSignatures;
     };
 
-    // `screen` is what the screen shows, for the glass, and `edge` its right edge as it was without the
-    // thumbnail. Both can be null. They go behind all that `presenter` has.
-    static std::shared_ptr<MarkupView> create(
-        std::shared_ptr<const morphglass::Image> picture,
-        const std::shared_ptr<const morphglass::Image> &screen,
-        const std::shared_ptr<const morphglass::Image> &edge,
-        const std::shared_ptr<morphglass::ViewController> &presenter,
-        Handlers handlers
-    );
+    // The least that the window can have.
+    static constexpr lightmorph::Size smallest{440, 400};
 
-    ~MarkupView() override;
+    // The controller of a window, with one of these as its view and the keys for it.
+    static std::shared_ptr<morphglass::ViewController>
+    makeController(std::shared_ptr<const morphglass::Image> picture, Handlers handlers);
 
-    // In a view of this size. The first time it grows from the thumbnail, which was there.
-    void enter(lightmorph::Size room, lightmorph::Rect thumbnail);
+    // Of a window for a picture, on a screen of this size.
+    static lightmorph::Size windowSize(lightmorph::Size picture, lightmorph::Size screen);
 
-    void leave(std::function<void()> completion);
+    // Whether the window is moved from there: from its bar, where there is no button.
+    bool isGrip(lightmorph::Point point);
 
     // Ends the text that is written, lets go of what is chosen or, when nothing is drawn, leaves: what is
     // drawn is not lost with a key.
@@ -86,6 +81,8 @@ class MarkupView final : public morphglass::View {
         return canvas_;
     }
 
+    void layoutSubviews() override;
+
     void touchesBegan(const morphglass::Touches &touches, const morphglass::Event &event) override;
 
     void touchesMoved(const morphglass::Touches &touches, const morphglass::Event &event) override;
@@ -110,6 +107,12 @@ class MarkupView final : public morphglass::View {
     class Formatter;
 
     MarkupView() = default;
+
+    static std::shared_ptr<MarkupView> create(
+        std::shared_ptr<const morphglass::Image> picture,
+        const std::shared_ptr<morphglass::ViewController> &presenter,
+        Handlers handlers
+    );
 
     // A line by hand, and the shape that it was taken for.
     struct Guess {
@@ -186,7 +189,7 @@ class MarkupView final : public morphglass::View {
     // The bar and the picture, with what is chosen and drawn now.
     void update();
 
-    void layoutPanel();
+    void layoutContent();
 
     // What the bar changes: the text that is written, what is chosen, or what the tool draws.
     Annotation::Kind current() const {
@@ -253,15 +256,14 @@ class MarkupView final : public morphglass::View {
     int shownTurns_ = 0;
     std::weak_ptr<morphglass::ViewController> presenter_;
     Handlers handlers_;
-    std::shared_ptr<morphglass::View> source_;
-    std::shared_ptr<morphglass::VisualEffectView> panel_;
+    // The tools at the left, each group after its line, and how high the rows of them are.
+    std::vector<std::shared_ptr<morphglass::View>> groups_;
+    double top_ = 0;
     std::shared_ptr<morphglass::Canvas> canvas_;
     // Over it, and out of its sides.
     std::shared_ptr<morphglass::Canvas> handles_;
     // Points of the screen for each one of the picture.
     double zoom_ = 1;
-    lightmorph::Size panelSize_{};
-    std::optional<double> panelTop_;
     std::vector<std::shared_ptr<morphglass::Button>> tools_;
     std::vector<std::pair<Annotation::Kind, std::shared_ptr<morphglass::Button>>> kinds_;
     // Those with a menu: the shapes, how thick lines are, their color and that of what is in them.
@@ -317,7 +319,6 @@ class MarkupView final : public morphglass::View {
     std::shared_ptr<morphglass::TextField> field_;
     lightmorph::Point fieldPoint_{};
     int fieldTurns_ = 0;
-    bool isIn_ = false;
 };
 
 } // namespace dewmorph

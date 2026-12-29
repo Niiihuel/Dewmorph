@@ -11,9 +11,7 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/Canvas/Canvas.h"
-#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/TextField/TextField.h"
-#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Notifications/NotificationCard.h"
 #include "Screenshots/ShapeRecognizer.h"
@@ -33,8 +31,6 @@ using lightmorph::Size;
 using lightmorph::path::Vec2;
 using Kind = Annotation::Kind;
 
-constexpr const char *screenGroup = "Markup";
-
 // Measured on what macOS opens from the thumbnail of a screenshot, in points.
 constexpr double barHeight = 44;
 constexpr double closeCenter = 26;
@@ -43,23 +39,23 @@ constexpr double pitch = 48;
 // More, for one with an arrow at its side.
 constexpr double arrowRoom = 8;
 constexpr double lineHeight = 22.6;
-constexpr double narrowest = 960;
+// How much lower each row is than the one before it.
+constexpr double rowHeight = 40;
 constexpr Size toolSize{36, 32};
 constexpr double toolRadius = 9;
 constexpr double symbolSize = 15;
 constexpr double iconLine = 1.4;
 
-constexpr double cornerRadius = 18;
 constexpr double margin = 10;
-// Of the screen, at most.
+// With all the tools in a row.
+constexpr double usualWidth = 1040;
+// Of the screen, at most, when it opens.
 constexpr double most = 0.86;
 constexpr Size choiceSize{40, 36};
 constexpr double menuInset = 10;
 constexpr double menuGap = 6;
 constexpr double menuRadius = 20;
 
-constexpr double fade = 0.15;
-constexpr double smallest = 0.9;
 constexpr float dim = 0.56F;
 constexpr float offAlpha = 0.2F;
 constexpr float chosenAlpha = 0.1F;
@@ -82,7 +78,7 @@ constexpr const char *emptyText = "Text";
 
 // What asks whether a line by hand was a shape, measured on the same: under its tool.
 constexpr Size guessSize{31, 105};
-constexpr double guessTop = 50;
+constexpr double guessGap = 6;
 constexpr double guessRadius = 11;
 constexpr double guessCell = 27;
 constexpr double guessClose = 16;
@@ -389,11 +385,7 @@ class MarkupView::Formatter final : public TextFormattingViewControllerDelegate 
 };
 
 std::shared_ptr<MarkupView> MarkupView::create(
-    std::shared_ptr<const Image> picture,
-    const std::shared_ptr<const Image> &screen,
-    const std::shared_ptr<const Image> &edge,
-    const std::shared_ptr<ViewController> &presenter,
-    Handlers handlers
+    std::shared_ptr<const Image> picture, const std::shared_ptr<ViewController> &presenter, Handlers handlers
 ) {
     std::shared_ptr<MarkupView> view(new MarkupView());
     auto *self = view.get();
@@ -405,19 +397,7 @@ std::shared_ptr<MarkupView> MarkupView::create(
     view->handlers_ = std::move(handlers);
     view->color_ = palette()[0].color;
     view->highlight_ = palette()[2].color;
-    if (screen) {
-        view->source_ = makeBackdrop(screenGroup, screen);
-        if (edge) {
-            const auto over = std::make_shared<ImageView>(edge);
-            const Size size = edge->size();
-            over->setFrame({screen->size().width - size.width, 0, size.width, size.height});
-            std::static_pointer_cast<BackdropSourceView>(view->source_)->contentView()->addSubview(over);
-        }
-        presenter->view()->insertSubview(view->source_, 0);
-    }
-    view->panel_ = makeGlass(screen ? std::optional<std::string>(screenGroup) : std::nullopt);
-    view->panel_->setContinuousCornerRadius(cornerRadius);
-    view->addSubview(view->panel_);
+    view->setBackgroundColor(Color::systemBackground());
     view->canvas_ = Canvas::create([self](GraphicsContext &context, Size) {
         const Rect part = self->part();
         const Size whole = self->picture_->size();
@@ -428,22 +408,48 @@ std::shared_ptr<MarkupView> MarkupView::create(
     });
     view->canvas_->setClipsToBounds(true);
     view->canvas_->setAccessibilityLabel("Screenshot");
-    view->panel_->contentView()->addSubview(view->canvas_);
+    view->addSubview(view->canvas_);
     view->handles_ = Canvas::create([self](GraphicsContext &context, Size) { self->drawHandles(context); });
     view->handles_->setUserInteractionEnabled(false);
-    view->panel_->contentView()->addSubview(view->handles_);
+    view->addSubview(view->handles_);
     view->addTools();
     const auto hover = std::make_shared<HoverGestureRecognizer>();
     hover->addTarget(view, &MarkupView::hover);
     view->addGestureRecognizer(hover);
-    view->setAlpha(0);
     return view;
 }
 
-MarkupView::~MarkupView() {
-    if (source_) {
-        source_->removeFromSuperview();
-    }
+std::shared_ptr<ViewController>
+MarkupView::makeController(std::shared_ptr<const Image> picture, Handlers handlers) {
+    const auto controller = std::make_shared<ViewController>();
+    const auto view = create(std::move(picture), controller, std::move(handlers));
+    controller->setView(view);
+    const auto addKey = [&](KeyCommand key, void (MarkupView::*act)()) {
+        key.handler = [weak = std::weak_ptr(view), act] {
+            if (const auto view = weak.lock()) {
+                (view.get()->*act)();
+            }
+        };
+        controller->addKeyCommand(std::move(key));
+    };
+    addKey({.key = Key::Escape, .modifiers = 0}, &MarkupView::cancel);
+    addKey({.key = Key::Return, .modifiers = 0}, &MarkupView::finish);
+    addKey({.key = Key::Delete, .modifiers = 0}, &MarkupView::removeChosen);
+    addKey({.key = Key::ForwardDelete, .modifiers = 0}, &MarkupView::removeChosen);
+    addKey({.input = "z", .modifiers = KeyCommand::Primary}, &MarkupView::undo);
+    addKey({.input = "z", .modifiers = KeyCommand::Primary | InputModifier::Shift}, &MarkupView::redo);
+    return controller;
+}
+
+Size MarkupView::windowSize(Size picture, Size screen) {
+    const Size room{screen.width * most, screen.height * most};
+    const double zoom = std::min(
+        {1.0, (room.width - 2 * margin) / picture.width, (room.height - barHeight - margin) / picture.height}
+    );
+    return {
+        std::round(std::min(std::max(picture.width * zoom + 2 * margin, usualWidth), room.width)),
+        std::round(std::max(picture.height * zoom + barHeight + margin, smallest.height))
+    };
 }
 
 std::shared_ptr<Button> MarkupView::makeTool(const char *label, Rect frame, Drawing drawing, bool isBlue) {
@@ -493,7 +499,15 @@ std::shared_ptr<Button> MarkupView::add(const char *label, double middle, double
         {middle - width / 2, (barHeight - toolSize.height) / 2, width, toolSize.height},
         std::move(drawing)
     );
-    panel_->contentView()->addSubview(button);
+    if (groups_.empty()) {
+        addSubview(button);
+    } else {
+        const auto &group = groups_.back();
+        const double start = group->frame().origin.x;
+        button->setCenter({middle - start, barHeight / 2});
+        group->addSubview(button);
+        group->setFrame({start, 0, middle + width / 2 - start, barHeight});
+    }
     tools_.push_back(button);
     return button;
 }
@@ -505,12 +519,20 @@ void MarkupView::addKind(const char *label, Kind kind, double middle, Drawing dr
 }
 
 void MarkupView::addTools() {
-    const auto &content = panel_->contentView();
-    const auto addLine = [&](double x) {
+    const auto addGroup = [&](double x) {
+        const auto group = std::make_shared<View>();
+        group->setFrame({x, 0, 0, barHeight});
+        addSubview(group);
+        if (!groups_.empty()) {
+            // Up to this one.
+            const double start = groups_.back()->frame().origin.x;
+            groups_.back()->setFrame({start, 0, x - start, barHeight});
+        }
+        groups_.push_back(group);
         const auto line = std::make_shared<View>();
         line->setBackgroundColor(Color::separator());
-        line->setFrame({x, (barHeight - lineHeight) / 2, 1, lineHeight});
-        content->addSubview(line);
+        line->setFrame({0, (barHeight - lineHeight) / 2, 1, lineHeight});
+        group->addSubview(line);
     };
     // With the press, as the menus of the header.
     const auto addMenu = [&](const char *label, double middle, auto drawing, std::function<void()> open) {
@@ -534,6 +556,7 @@ void MarkupView::addTools() {
             ControlEvent::TouchUpInside
         );
     double middle = firstTool;
+    addGroup(middle - toolSize.width / 2);
     addKind(
         "Sketch",
         Kind::Pen,
@@ -564,7 +587,7 @@ void MarkupView::addTools() {
     middle += arrowRoom / 2;
     sign_ = addMenu("Sign", middle, drawSign, [this] { openSignatures(); });
     middle += pitch * 0.8;
-    addLine(middle);
+    addGroup(middle);
     middle += pitch * 0.8;
     sizes_ = addMenu("Line Style", middle, drawWeights, [this] { openSizes(); });
     middle += pitch + arrowRoom;
@@ -584,7 +607,7 @@ void MarkupView::addTools() {
     middle += pitch + arrowRoom;
     letters_ = addMenu("Text Style", middle, drawLetters, [this] { openLetters(); });
     middle += pitch * 0.8;
-    addLine(middle);
+    addGroup(middle);
     middle += pitch * 0.6;
     const auto turner = add("Rotate Left", middle, toolSize.width, drawTurn);
     turner->addAction(
@@ -596,12 +619,18 @@ void MarkupView::addTools() {
     middle += pitch;
     addKind("Crop", Kind::Crop, middle, drawCrop);
     middle += pitch * 0.6;
-    addLine(middle);
+    addGroup(middle);
     middle += pitch * 0.6;
     undo_ = add("Undo", middle, toolSize.width, symbol("arrow.uturn.backward"));
     undo_->addAction([this](const auto &) { undo(); }, ControlEvent::TouchUpInside);
 
-    remove_ = add("Delete", 0, toolSize.width, symbol("trash"));
+    const auto addAtRight = [&](const char *label, const char *name) {
+        const auto button = makeTool(label, {0, 0, toolSize.width, toolSize.height}, symbol(name));
+        addSubview(button);
+        tools_.push_back(button);
+        return button;
+    };
+    remove_ = addAtRight("Delete", "trash");
     remove_->addAction(
         [remove = handlers_.remove](const auto &) {
             const auto now = remove;
@@ -609,12 +638,12 @@ void MarkupView::addTools() {
         },
         ControlEvent::TouchUpInside
     );
-    share_ = add("Share", 0, toolSize.width, symbol("square.and.arrow.up"));
+    share_ = addAtRight("Share", "square.and.arrow.up");
     share_->addAction([this](const auto &) { openSharing(); }, ControlEvent::TouchDown);
     cropNow_ = makeCapsule("Crop", toolRadius, Color::secondarySystemFill());
     cropNow_->setAccessibilityLabel("Crop to the Frame");
     cropNow_->addAction([this](const auto &) { cropNow(); }, ControlEvent::TouchUpInside);
-    content->addSubview(cropNow_);
+    addSubview(cropNow_);
     revert_ = makeCapsule("Revert", toolRadius, Color::clear());
     revert_->addAction(
         [this](const auto &) {
@@ -627,14 +656,14 @@ void MarkupView::addTools() {
         },
         ControlEvent::TouchUpInside
     );
-    content->addSubview(revert_);
+    addSubview(revert_);
     finish_ = makeCapsule("Done", toolRadius, Color::systemBlue());
     auto look = *finish_->configuration();
     look.foregroundColor = Color::white();
     look.contentInsets = {0, 14, 0, 14};
     finish_->setConfiguration(look);
     finish_->addAction([this](const auto &) { finish(); }, ControlEvent::TouchUpInside);
-    content->addSubview(finish_);
+    addSubview(finish_);
 }
 
 void MarkupView::openShapes() {
@@ -745,11 +774,6 @@ void MarkupView::present(const std::shared_ptr<ViewController> &menu, const std:
     popover->setAdaptsToSheet(false);
     // Down from the bar.
     popover->setPermittedArrowDirections(PopoverArrowDirection::Up);
-    if (source_) {
-        popover->setBackdropGroupName(screenGroup);
-    } else {
-        popover->setBackgroundEffect(BlurEffect::effectWithStyle(BlurEffectStyle::SystemThickMaterial));
-    }
     popover->setCornerRadius(menuRadius);
     menu_ = menu;
     presenter->present(menu, true);
@@ -945,8 +969,6 @@ void MarkupView::cropNow() {
     kind_.reset();
     if (next.crop != part()) {
         commit(std::move(next));
-        panelSize_ = {};
-        panelTop_.reset();
     }
     update();
 }
@@ -1038,6 +1060,17 @@ void MarkupView::update() {
     for (const auto &tool : tools_) {
         tool->setNeedsUpdateConfiguration();
     }
+    if (guess_) {
+        const Annotation *mark = selected_ ? &state_.marks[*selected_] : nullptr;
+        if (mark && (*mark == guess_->own || *mark == guess_->shape)) {
+            guessOwn_->setSelected(*mark == guess_->own);
+            guessShape_->setSelected(*mark == guess_->shape);
+        } else {
+            guess_.reset();
+            guessPanel_->removeFromSuperview();
+        }
+    }
+    layoutContent();
     if (field_) {
         field_->setTextColor(color_);
         field_->setTintColor(color_);
@@ -1051,101 +1084,84 @@ void MarkupView::update() {
              textHeight() * zoom_}
         );
     }
-    if (guess_) {
-        const Annotation *mark = selected_ ? &state_.marks[*selected_] : nullptr;
-        if (mark && (*mark == guess_->own || *mark == guess_->shape)) {
-            guessOwn_->setSelected(*mark == guess_->own);
-            guessShape_->setSelected(*mark == guess_->shape);
-        } else {
-            guess_.reset();
-            guessPanel_->removeFromSuperview();
-        }
-    }
-    layoutPanel();
     canvas_->setNeedsDisplay();
     handles_->setNeedsDisplay();
 }
 
-void MarkupView::layoutPanel() {
-    const auto room = bounds().size;
-    const auto whole = part().size;
-    zoom_ = std::min(
-        {1.0,
-         (room.width * most - 2 * margin) / whole.width,
-         (room.height * most - barHeight - margin) / whole.height}
-    );
-    const Size drawn{whole.width * zoom_, whole.height * zoom_};
-    // It does not get smaller with a turn, nor goes up for one if there is room below, or the button would go
-    // from under the pointer.
-    panelSize_ = {
-        std::max({drawn.width + 2 * margin, narrowest, panelSize_.width}),
-        std::max(barHeight + drawn.height + margin, panelSize_.height)
-    };
-    const Size size = panelSize_;
-    panel_->setBounds({0, 0, size.width, size.height});
-    const double middle = (room.height - size.height) / 2;
-    panelTop_ =
-        std::min(panelTop_.value_or(middle), room.height - (1 - most) / 2 * room.height - size.height);
-    panel_->setCenter({room.width / 2, *panelTop_ + size.height / 2});
-    canvas_->setFrame(
-        {(size.width - drawn.width) / 2,
-         barHeight + (size.height - margin - barHeight - drawn.height) / 2,
-         drawn.width,
-         drawn.height}
-    );
-    const Rect inside = canvas_->frame();
-    handles_->setFrame(
-        {inside.origin.x - bleed,
-         inside.origin.y - bleed,
-         inside.size.width + 2 * bleed,
-         inside.size.height + 2 * bleed}
-    );
+void MarkupView::layoutSubviews() {
+    View::layoutSubviews();
+    update();
+}
+
+void MarkupView::layoutContent() {
+    const Size size = bounds().size;
     double right = size.width - margin;
+    // With all of them, for the tools not to change of row with each thing that is done.
+    double least = right;
     for (const auto &button : {finish_, cropNow_, revert_, share_, remove_}) {
         const double width = button == remove_ || button == share_
                                  ? toolSize.width
                                  : std::ceil(button->sizeThatFits({200, toolSize.height}).width);
         button->setFrame({right - width, (barHeight - toolSize.height) / 2, width, toolSize.height});
         right -= button->isHidden() ? 0 : width + menuGap;
+        least -= width + menuGap;
     }
-}
-
-void MarkupView::enter(Size room, Rect thumbnail) {
-    setFrame({0, 0, room.width, room.height});
-    panelSize_ = {};
-    panelTop_.reset();
-    if (std::exchange(isIn_, true)) {
-        layoutPanel();
-        return;
+    double start = firstTool - toolSize.width / 2;
+    double row = 0;
+    double length = start;
+    for (const auto &group : groups_) {
+        length += group->bounds().size.width;
     }
-    View::performWithoutAnimation([&] {
-        update();
-        const Rect whole = panel_->frame();
-        const bool isThere = thumbnail.size.width > 0;
-        const double scale = isThere ? thumbnail.size.width / whole.size.width : smallest;
-        const auto offset = [&](double start, double length, double from, double fromLength) {
-            return isThere ? from + fromLength / 2 - start - length / 2 : 0;
-        };
-        panel_->setTransform(
-            lightmorph::concat(
-                lightmorph::Transform3D::scale(scale, scale),
-                lightmorph::Transform3D::translation(
-                    offset(whole.origin.x, whole.size.width, thumbnail.origin.x, thumbnail.size.width),
-                    offset(whole.origin.y, whole.size.height, thumbnail.origin.y, thumbnail.size.height)
-                )
-            )
+    if (length > least) {
+        start = closeCenter - toolSize.width / 2;
+        row = rowHeight;
+    }
+    double x = start;
+    for (const auto &group : groups_) {
+        const double width = group->bounds().size.width;
+        if (x > start && x + width > size.width - margin) {
+            x = start;
+            row += rowHeight;
+        }
+        // The first one of a row has no line before it.
+        const auto line = group->subviews()[0];
+        line->setHidden(x == start);
+        x -= line->isHidden() ? group->subviews()[1]->frame().origin.x : 0;
+        group->setFrame({x, row, width, barHeight});
+        x += width;
+    }
+    top_ = row + barHeight;
+    if (guess_) {
+        guessPanel_->setFrame(
+            {start + (toolSize.width - guessSize.width) / 2,
+             top_ + guessGap,
+             guessSize.width,
+             guessSize.height}
         );
-    });
-    View::animate(fade, [this] { setAlpha(1); });
-    animateCards(*this, [this] { panel_->setTransform({}); });
+    }
+
+    const Size whole = part().size;
+    const Size room{size.width - 2 * margin, size.height - top_ - margin};
+    // The window may not have its size yet.
+    zoom_ = std::max(std::min({1.0, room.width / whole.width, room.height / whole.height}), 0.01);
+    const Size drawn{whole.width * zoom_, whole.height * zoom_};
+    const Rect inside{
+        (size.width - drawn.width) / 2, top_ + (room.height - drawn.height) / 2, drawn.width, drawn.height
+    };
+    canvas_->setFrame(inside);
+    handles_->setFrame(
+        {inside.origin.x - bleed,
+         inside.origin.y - bleed,
+         inside.size.width + 2 * bleed,
+         inside.size.height + 2 * bleed}
+    );
 }
 
-void MarkupView::leave(std::function<void()> completion) {
-    setUserInteractionEnabled(false);
-    handlers_.point(Pointer::Arrow);
-    View::animate(
-        fade, [this] { setAlpha(0); }, [completion = std::move(completion)](bool) { completion(); }
-    );
+bool MarkupView::isGrip(Point point) {
+    const Point corner = canvas_->frame().origin;
+    return point.y < top_ && menu_.expired() &&
+           !handleAt(placeOf({point.x - corner.x, point.y - corner.y})) &&
+           !std::dynamic_pointer_cast<Control>(hitTest(point));
 }
 
 void MarkupView::cancel() {
@@ -1171,6 +1187,7 @@ void MarkupView::finish() {
     endText();
     // It is as it is seen.
     cropNow();
+    setUserInteractionEnabled(false);
     const auto done = handlers_.done;
     done(state_);
 }
@@ -1244,9 +1261,8 @@ void MarkupView::show(Guess guess) {
     if (guessPanel_) {
         guessPanel_->removeFromSuperview();
     }
-    const auto panel = makeGlass(source_ ? std::optional<std::string>(screenGroup) : std::nullopt);
+    const auto panel = makeGlass(std::nullopt);
     panel->setContinuousCornerRadius(guessRadius);
-    panel->setFrame({firstTool - guessSize.width / 2, guessTop, guessSize.width, guessSize.height});
     const auto addCell = [&](const char *label, double middle, Drawing drawing, std::function<void()> act) {
         const auto cell = makeTool(
             label,
@@ -1273,7 +1289,7 @@ void MarkupView::show(Guess guess) {
     guessShape_ = addCell("Shape", guessShape, miniature(guess.shape), choose(&Guess::shape));
     guess_ = std::move(guess);
     guessPanel_ = panel;
-    panel_->contentView()->addSubview(panel);
+    addSubview(panel);
     update();
 }
 

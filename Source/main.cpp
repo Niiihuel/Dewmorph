@@ -21,6 +21,7 @@
 #include "Notifications/NotificationService.h"
 #include "Privacy/CameraService.h"
 #include "Screenshots/CaptureOptions.h"
+#include "Screenshots/MarkupWindow.h"
 #include "Screenshots/ScreenRecorder.h"
 #include "Screenshots/ScreenshotService.h"
 #include "Services/ActionService.h"
@@ -68,6 +69,9 @@ int main(int count, char **words) {
     using dewmorph::BarController;
     if (count == 2 && std::string_view(words[1]) == "lock") {
         return dewmorph::lockScreen();
+    }
+    if (count == 3 && std::string_view(words[1]) == "markup") {
+        return dewmorph::markUp(words[2]);
     }
     if (count > 3 && std::string_view(words[1]) == "greet") {
         return dewmorph::loginScreen(words[2], {words + 3, words + count});
@@ -147,18 +151,7 @@ int main(int count, char **words) {
             },
         .stop = [&recorder] { recorder->stop(); },
         .open = [&screenshots](const auto &file) { screenshots.open(file); },
-        .load = [&screenshots](
-                    const auto &file, double scale, auto loaded
-                ) { screenshots.load(file, scale, std::move(loaded)); },
-        .draw = [&screenshots](
-                    const auto &file, auto picture, auto markup
-                ) { screenshots.draw(file, std::move(picture), std::move(markup)); },
-        .share = [&screenshots](
-                     const auto &file, auto picture, auto markup, auto sharing
-                 ) { screenshots.share(file, std::move(picture), std::move(markup), sharing); },
-        .canMail = &dewmorph::ScreenshotService::canMail,
-        .signatures = [] { return dewmorph::keptSignatures(); },
-        .keepSignatures = [](const auto &signatures) { dewmorph::keep(signatures); },
+        .edit = [&screenshots](const auto &file) { screenshots.edit(file); },
         .showInFolder = [&screenshots](const auto &file) { screenshots.showInFolder(file); },
         .remove = [&screenshots](const auto &file) { screenshots.remove(file); }
     };

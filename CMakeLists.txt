@@ -30,11 +30,12 @@ set(copyCapture "${waylandProtocols}/staging/ext-image-copy-capture/ext-image-co
 set(captureSource "${waylandProtocols}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml")
 set(toplevelList "${waylandProtocols}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml")
 set(idleNotify "${waylandProtocols}/staging/ext-idle-notify/ext-idle-notify-v1.xml")
+set(backgroundEffect "${waylandProtocols}/staging/ext-background-effect/ext-background-effect-v1.xml")
 set(sessionLock "${waylandProtocols}/staging/ext-session-lock/ext-session-lock-v1.xml")
 set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
 file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
-    OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.c"
+    OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.h" "${protocols}/XDGShell.c"
         "${protocols}/ScreenCopy.h" "${protocols}/ScreenCopy.c"
         "${protocols}/GammaControl.h" "${protocols}/GammaControl.c"
         "${protocols}/ImageCopyCapture.h" "${protocols}/ImageCopyCapture.c"
@@ -42,8 +43,10 @@ add_custom_command(
         "${protocols}/ToplevelList.h" "${protocols}/ToplevelList.c"
         "${protocols}/IdleNotify.h" "${protocols}/IdleNotify.c"
         "${protocols}/SessionLock.h" "${protocols}/SessionLock.c"
+        "${protocols}/BackgroundEffect.h" "${protocols}/BackgroundEffect.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${xdgShell}" "${protocols}/XDGShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${screenCopy}" "${protocols}/ScreenCopy.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${screenCopy}" "${protocols}/ScreenCopy.c"
@@ -59,8 +62,10 @@ add_custom_command(
     COMMAND "${WAYLAND_SCANNER}" private-code "${idleNotify}" "${protocols}/IdleNotify.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${sessionLock}" "${protocols}/SessionLock.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${sessionLock}" "${protocols}/SessionLock.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${backgroundEffect}" "${protocols}/BackgroundEffect.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${backgroundEffect}" "${protocols}/BackgroundEffect.c"
     DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}" "${copyCapture}" "${captureSource}"
-        "${toplevelList}" "${idleNotify}" "${sessionLock}"
+        "${toplevelList}" "${idleNotify}" "${sessionLock}" "${backgroundEffect}"
     VERBATIM)
 
 add_library(DewmorphShell STATIC
@@ -105,6 +110,7 @@ add_library(DewmorphShell STATIC
     Source/Screenshots/CaptureOptions.cpp
     Source/Screenshots/CaptureView.cpp
     Source/Screenshots/MarkupView.cpp
+    Source/Screenshots/MarkupWindow.cpp
     Source/Screenshots/ShapeRecognizer.cpp
     Source/Screenshots/Signature.cpp
     Source/Screenshots/SignaturePad.cpp
@@ -123,6 +129,7 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Tray/TrayService.cpp
+    Source/Windows/BackgroundBlur.cpp
     Source/Windows/BareWindow.cpp
     Source/Windows/CompositorService.cpp
     Source/Windows/LayerWindow.cpp
@@ -145,7 +152,9 @@ add_library(DewmorphShell STATIC
     "${protocols}/IdleNotify.h"
     "${protocols}/IdleNotify.c"
     "${protocols}/SessionLock.h"
-    "${protocols}/SessionLock.c")
+    "${protocols}/SessionLock.c"
+    "${protocols}/BackgroundEffect.h"
+    "${protocols}/BackgroundEffect.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
     PRIVATE PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
