@@ -35,6 +35,8 @@ struct TrayItem {
     std::string name{};
     // What the program calls it, which is the same the next time. Others may have the same one.
     std::string id{};
+    // Of the program, or 0 when it is not known.
+    uint32_t process = 0;
     // Null when it cannot be read.
     std::shared_ptr<const morphglass::Image> icon{};
     // Whether it says that it does something besides its menu.
@@ -140,6 +142,8 @@ class TrayService final : public SystemService {
     void readLater(Entry &entry);
 
     void readMenuLater(Entry &entry);
+
+    void readProcess(const Entry &entry);
 
     void read(Entry &entry, GVariant *properties);
 

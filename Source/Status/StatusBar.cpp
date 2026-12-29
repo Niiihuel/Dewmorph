@@ -21,6 +21,7 @@
 #include "Status/WorkspacesView.h"
 #include <algorithm>
 #include <cmath>
+#include <glib.h>
 #include <iterator>
 #include <map>
 #include <ranges>
@@ -342,14 +343,24 @@ void StatusBar::setItem(Menu menu, bool isPresent, std::string value) {
 }
 
 void StatusBar::setApplication(ApplicationState state) {
+    const TrayItem *before = programInUse();
     application_ = std::move(state);
+    const TrayItem *now = programInUse();
     const auto &icon = application_.icon;
     applicationIcon_->setImage(
         icon ? Image::fromSource(icon->source(), icon->pixelSize().height / applicationHeight)
              : makeSymbol("square.grid.2x2.fill", symbolSize)->image()
     );
-    setNeedsLayout();
     setItem(Menu::Application, !application_.name.empty(), application_.name);
+    setNeedsLayout();
+    if (now == before) {
+        return;
+    }
+    if (now && program(wanted_) == now) {
+        open({});
+    }
+    // The others make room for the one that comes back, or take that of the one that goes.
+    View::animateSpring(window() ? workspaceDuration : 0, 0, 0, 0, {}, [&] { layoutIfNeeded(); });
 }
 
 void StatusBar::setWorkspaces(const std::vector<Workspace> &workspaces) {
@@ -579,7 +590,7 @@ void StatusBar::setTray(std::vector<TrayItem> items) {
             ->setImage(each.icon ? each.icon : makeSymbol("square.grid.2x2.fill", symbolSize)->image());
     }
     setNeedsLayout();
-    if (program(listed_)) {
+    if (program(listed_) || listed_ == Menu::Application) {
         update();
     }
 }
@@ -589,6 +600,28 @@ const TrayItem *StatusBar::program(std::optional<Menu> menu) const {
         return menu == static_cast<Menu>(static_cast<uint32_t>(Menu::Program) + each.number);
     });
     return item == tray_.end() ? nullptr : &*item;
+}
+
+const TrayItem *StatusBar::programInUse() const {
+    if (application_.name.empty()) {
+        return nullptr;
+    }
+    const auto isName = [this](const std::string &name) {
+        return g_ascii_strcasecmp(name.c_str(), application_.name.c_str()) == 0;
+    };
+    // One in a sandbox speaks through another process.
+    const auto item = std::ranges::find_if(tray_, [&](const TrayItem &each) {
+        return (each.process && each.process == application_.process) || isName(each.name) || isName(each.id);
+    });
+    return item == tray_.end() ? nullptr : &*item;
+}
+
+double StatusBar::nextIcon(double &right, double width) const {
+    const double middle = bounds().size.width / 2;
+    if (right > middle && right - width < middle + islandRoom) {
+        right = middle - islandRoom;
+    }
+    return right - width;
 }
 
 void StatusBar::openProgramPage(uint32_t number, int row) {
@@ -619,8 +652,23 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
                     openPage([this, back, action] { return confirmationPage(action, actions_, back); });
                 }
             );
-        case Menu::Application:
-            return applicationMenu(application_, actions_);
+        case Menu::Application: {
+            auto sections = applicationMenu(application_, actions_);
+            if (const TrayItem *known = programInUse()) {
+                TrayItem item = *known;
+                // It is there already.
+                item.canOpen = false;
+                std::ranges::move(
+                    trayMenu(
+                        item,
+                        actions_.tray,
+                        [this, number = item.number](int row) { openProgramPage(number, row); }
+                    ),
+                    std::back_inserter(sections)
+                );
+            }
+            return sections;
+        }
         case Menu::Bluetooth:
             return bluetoothMenu(bluetooth_, actions_, [this](const std::string &device) {
                 openPage([this, device] { return deviceSections(device); });
@@ -783,7 +831,7 @@ void StatusBar::refresh() {
     searchNear();
     if (listed_ == Menu::WiFi && network_.isOn) {
         actions_.scan();
-    } else if (const TrayItem *item = program(listed_)) {
+    } else if (const TrayItem *item = listed_ == Menu::Application ? programInUse() : program(listed_)) {
         actions_.tray.show(item->number, 0);
     }
 }
@@ -1076,17 +1124,22 @@ void StatusBar::layoutSubviews() {
     View::layoutSubviews();
     double left = edge;
     double right = bounds().size.width - edge;
+    const TrayItem *inUse = programInUse();
     const auto place = [&](const Item &item) {
         if (!item.isShown()) {
             return;
         }
         const double width = widthOf(item);
         const bool isDragged = drag_ && drag_->menu == item.menu;
+        if (!isDragged && inUse && program(item.menu) == inUse) {
+            item.button->setHidden(true);
+            return;
+        }
         lightmorph::Point origin{
-            isLeading(item.menu) ? left : right - width, (bounds().size.height - itemHeight) / 2
+            isLeading(item.menu) ? left : nextIcon(right, width), (bounds().size.height - itemHeight) / 2
         };
         if (!isDragged && (item.menu >= Menu::Program || controlOf(item.menu))) {
-            const bool fits = origin.x >= bounds().size.width / 2 + islandRoom;
+            const bool fits = origin.x >= left;
             item.button->setHidden(!fits);
             if (!fits) {
                 return;

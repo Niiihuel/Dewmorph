@@ -34,7 +34,8 @@ class WorkspacesView;
 
 // What the header has at its ends, each of which opens its menu in a popover: the menus of the system and of
 // the application in use at the left, with the workspaces between them, and the icons and the clock at the
-// right, which are dragged to another place while the controls are edited. What is between them goes through.
+// right, which are dragged to another place while the controls are edited. Those that do not fit before the
+// island go on at its other side. What is between them goes through.
 class StatusBar final : public morphglass::View, public morphglass::PopoverPresentationController::Delegate {
     public:
     // From left to right, as they are at first.
@@ -188,8 +189,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     private:
     // Between the first and the last one and the edges of the screen.
     static constexpr double edge = 8;
-    // At each side of the middle, for the island at rest and with what plays.
-    static constexpr double islandRoom = 100;
+    // At each side of the middle, for the island at rest, with what plays and with what it says for a moment.
+    static constexpr double islandRoom = 136;
 
     // What a panel that opens from the icon is in line with.
     static lightmorph::Rect anchorOf(lightmorph::Rect icon) {
@@ -240,6 +241,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // Null when it is not one of a program, or that one is gone.
     const TrayItem *program(std::optional<Menu> menu) const;
+
+    // The one whose window is in use, or null. The application has its place then, and its menu.
+    const TrayItem *programInUse() const;
+
+    // Where the next icon goes, from the right end: past the island once there is no room before it.
+    double nextIcon(double &right, double width) const;
 
     void openProgramPage(uint32_t number, int row);
 

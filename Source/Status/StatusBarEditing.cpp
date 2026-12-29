@@ -257,7 +257,7 @@ void StatusBar::moveDrag(lightmorph::Point point) {
             continue;
         }
         const double width = widthOf(each);
-        if (point.x > right - width / 2) {
+        if (point.x > nextIcon(right, width) + width / 2) {
             place = std::next(std::ranges::find(icons_, each.menu, &Item::menu));
             break;
         }

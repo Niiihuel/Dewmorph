@@ -28,6 +28,8 @@ struct ApplicationState {
     std::string name{};
     // Null when it has none.
     std::shared_ptr<const morphglass::Image> icon{};
+    // Of its window in use, or 0.
+    uint32_t process = 0;
     // Of its window in use. shortcut: never in niri, which does not tell; add it once its windows do.
     bool isZoomed = false;
     bool isFullScreen = false;
@@ -101,6 +103,7 @@ class WindowList final {
         // Its identifier in Wayland, which is that of its entry in the menus.
         std::string application;
         std::string workspace{};
+        uint32_t process = 0;
         bool isZoomed = false;
         bool isFullScreen = false;
     };

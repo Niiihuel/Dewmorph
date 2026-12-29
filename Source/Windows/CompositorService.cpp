@@ -410,7 +410,8 @@ void WindowList::read(const char *event) {
             }
             windows_[id] = {
                 .application = text(member(window, "app_id")),
-                .workspace = number(member(window, "workspace_id"))
+                .workspace = number(member(window, "workspace_id")),
+                .process = static_cast<uint32_t>(numberOr(member(window, "pid"), 0))
             };
         };
         // Its name is that of the only member.
@@ -490,6 +491,7 @@ void WindowList::read(const char *windows, const char *focused) {
         windows_[text(member(each, "address"))] = {
             .application = text(member(each, "class")),
             .workspace = number(member(member(each, "workspace"), "id")),
+            .process = static_cast<uint32_t>(std::max(numberOr(member(each, "pid"), 0), 0)),
             .isZoomed = mode == "1",
             .isFullScreen = mode == "2" || mode == "3"
         };
@@ -857,6 +859,7 @@ class CompositorService::Connection {
             state = {
                 .name = known->second.first,
                 .icon = known->second.second,
+                .process = window->process,
                 .isZoomed = window->isZoomed,
                 .isFullScreen = window->isFullScreen,
                 .canMinimize = compositor_ == Compositor::AquaTide

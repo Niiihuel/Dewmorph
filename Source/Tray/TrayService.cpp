@@ -309,6 +309,7 @@ bool TrayService::add(const std::string &service, const char *sender) {
                 if (entry.name == name) {
                     entry.owner = owner;
                     self.readLater(entry);
+                    self.readProcess(entry);
                 }
             }
         },
@@ -338,6 +339,23 @@ TrayService::Entry *TrayService::find(uint32_t number) {
     const auto entry =
         std::ranges::find_if(entries_, [&](const Entry &each) { return each.item.number == number; });
     return entry == entries_.end() ? nullptr : &*entry;
+}
+
+void TrayService::readProcess(const Entry &entry) {
+    dbus::call(
+        bus_,
+        {"org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus"},
+        "GetConnectionUnixProcessID",
+        g_variant_new("(s)", entry.owner.c_str()),
+        ending(),
+        [this, number = entry.item.number](GVariant *reply) {
+            Entry *entry = find(number);
+            if (entry && reply && g_variant_is_of_type(reply, G_VARIANT_TYPE("(u)"))) {
+                g_variant_get(reply, "(u)", &entry->item.process);
+                publish();
+            }
+        }
+    );
 }
 
 void TrayService::readLater(Entry &entry) {

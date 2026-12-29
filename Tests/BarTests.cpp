@@ -3994,7 +3994,35 @@ void tray() {
     desktop.scene.advance(0.8);
     desktop.requireMenu({}, "after the last program ends");
 
-    // They do not go under the island.
+    // The one whose window is in use is the application at the left, with what it adds to its menu.
+    chat.process = 70;
+    status.setTray({chat, sync});
+    status.setApplication({.name = "Notes", .process = 8});
+    desktop.scene.advance(0.6);
+    require(!status.icon(menuOf(1))->isHidden(), "Another window takes the icon of a program");
+    const double before = x(menuOf(2));
+    status.setApplication({.name = "Chat Beta", .process = 70});
+    desktop.scene.advance(0.6);
+    require(
+        status.icon(menuOf(1))->isHidden() && !status.icon(menuOf(2))->isHidden() && x(menuOf(2)) > before,
+        "The program in use is at both sides"
+    );
+    desktop.tap(status.icon(Menu::Application));
+    require(
+        desktop.asked == "show 1 0" && row("Quit").title == "Quit Chat Beta" &&
+            row("row 3").title == "Mute" && !status.menu()->rows().contains("open"),
+        "The application does not have the menu of its program: " + desktop.asked
+    );
+    desktop.key(morphglass::Key::Escape);
+    status.setApplication({.name = "SYNC"});
+    desktop.scene.advance(0.6);
+    require(
+        !status.icon(menuOf(1))->isHidden() && status.icon(menuOf(2))->isHidden(),
+        "A program is not known by its name"
+    );
+    status.setApplication({.name = "Notes", .process = 8});
+
+    // They do not go under the island, and go on at its other side.
     std::vector<TrayItem> many;
     for (uint32_t number = 10; number < 60; ++number) {
         many.push_back({.number = number, .name = "Many", .rows = sync.rows});
@@ -4007,8 +4035,19 @@ void tray() {
     );
     for (const TrayItem &each : many) {
         const auto icon = status.icon(menuOf(each.number));
-        require(icon->isHidden() || icon->frame().origin.x >= 756 + 84, "One is under the island");
+        const auto frame = icon->frame();
+        require(
+            icon->isHidden() || frame.origin.x >= 756 + 135 || frame.origin.x + frame.size.width <= 756 - 135,
+            "One is under the island"
+        );
+        require(
+            icon->isHidden() || frame.origin.x > x(Menu::Application), "One is over the menus of the left"
+        );
     }
+    const auto isAtTheLeft = [&](const TrayItem &each) {
+        return !status.icon(menuOf(each.number))->isHidden() && x(menuOf(each.number)) < 756;
+    };
+    require(std::ranges::any_of(many, isAtTheLeft), "The space at the left of the island is empty");
 }
 
 // What the programs send for it.
@@ -4137,7 +4176,6 @@ void finding() {
     require(kept == std::vector<std::string>{"b.desktop", "a.desktop"}, "The last ones are not kept");
 }
 
-// The field that finds the applications, and all of them.
 void launcher() {
     using Kind = ApplicationKind;
     using Key = morphglass::Key;
