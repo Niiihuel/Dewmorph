@@ -6,6 +6,8 @@ For now it is the header, with its island, the menus at its left, and the icons,
 
 While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. When a song follows another, the island says its name and who it is by for a moment, and a press then opens the player. It says so too when the light of the screen, the microphone or the capitals are changed with a key, and when there is 20, 10 or 5% of the battery left. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
 
+With nothing that plays, a press opens a timer of 5, 15 or 25 minutes, and with something the wheel gets to it too. While it goes on, the island has its ring and the time that is left, and a press opens its buttons to pause and to stop it. When it ends the island opens by itself, and it rings for a minute or until it is stopped or repeated. A video of the screen has its time there too, and a button to end it. What does not fit in the island, as the timer while a song plays, is in a circle beside it, which opens it. The island also says when the charger is plugged in, when headphones are connected, with their battery, and when Do Not Disturb goes on or off. A timer is lost if the shell starts again.
+
 A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:
 
 - The logo of the compositor, Hyprland, or a drop in others, with what the computer is, the settings, and to sleep, restart, shut down, lock the screen and log out. What closes the applications asks first, on a page of its own.
@@ -75,6 +77,7 @@ hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cr
 hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
 hl.bind("SUPER + CTRL + Q", hl.dsp.event("dewmorph:lock"))               -- the lock screen
 hl.bind("SUPER + V", hl.dsp.event("dewmorph:clipboard"))                 -- what was copied
+hl.bind("SUPER + T", hl.dsp.event("dewmorph:timer"))                     -- the timer of the island
 hl.bind("XF86AudioRaiseVolume", hl.dsp.event("dewmorph:volume-up"), { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.event("dewmorph:volume-down"), { locked = true, repeating = true })
 hl.bind("XF86AudioMute", hl.dsp.event("dewmorph:mute"), { locked = true })

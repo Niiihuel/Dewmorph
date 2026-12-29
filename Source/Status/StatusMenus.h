@@ -85,7 +85,15 @@ struct StatusActions {
     // Opens the strip with the wallpapers. The header does this one too.
     std::function<void()> showWallpapers{};
     WallpaperActions wallpapers{};
+    // The bell of the timer, once each time, or no longer.
+    std::function<void(bool isOn)> ring{};
 };
+
+// Of the names that BlueZ gives to the kinds of devices.
+const char *deviceSymbol(const std::string &icon);
+
+// Whether it is something to hear with.
+bool isHeard(const BluetoothDevice &device);
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
 std::vector<MenuSection> systemMenu(

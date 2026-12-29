@@ -66,6 +66,9 @@ class BarController final : public morphglass::ViewController {
     // It says so when there is little left of it. Once its view is loaded.
     void setBattery(const BatteryState &state);
 
+    // It says so when something to hear with is connected. Once its view is loaded.
+    void setBluetooth(const BluetoothState &state);
+
     // In the program in use. Once its view is loaded.
     void addClipping(Clipping one);
 
@@ -77,7 +80,8 @@ class BarController final : public morphglass::ViewController {
     // applications and `applications` for all of them, which close it too, `screenshot`
     // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
     // `screenshot-part` for the cross, `controls` for the Control Center and `edit-controls` to change it,
-    // `menu` for the first one of the header, from which the arrows go to the others,
+    // `menu` for the first one of the header, from which the arrows go to the others, `timer` for that of the
+    // island,
     // `settings` for their window, and `lock` to lock the screen. Those of the keys with a symbol are
     // `volume-up`, `volume-down`, `mute`, `mute-microphone`, `brightness-up`, `brightness-down`, `play`,
     // which pauses too, `next` and `previous`.
@@ -128,6 +132,8 @@ class BarController final : public morphglass::ViewController {
 
     void tellMoved() const;
 
+    void pressOutside();
+
     // As the menus and what is about a screenshot need it.
     void updateHeight();
 
@@ -152,6 +158,8 @@ class BarController final : public morphglass::ViewController {
 
     // At once, or as it came.
     void closeOverlay(bool isSlow);
+
+    void setRecording(bool isRecording);
 
     void openCapture(CaptureView::Kind kind);
 
@@ -187,6 +195,10 @@ class BarController final : public morphglass::ViewController {
     uint32_t lastClipping_ = 0;
     // That it has last told of, until it charges.
     double toldBattery_ = 1;
+    // Nothing until it is known.
+    std::optional<bool> isPluggedIn_;
+    std::optional<bool> isQuiet_;
+    std::optional<std::vector<BluetoothDevice>> heard_;
     std::optional<AuthorizationRequest> request_;
     // Null, or one of the three that follow, which are null without it.
     std::shared_ptr<Overlay> overlay_;

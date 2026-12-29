@@ -80,6 +80,28 @@ dewmorph::PictureSubject subjectOf(const dewmorph::CaptureTarget &target, bool s
     };
 }
 
+// The bell of the timer, once, or no longer.
+void ring(bool isOn) {
+    static GSubprocess *program = nullptr;
+    if (program) {
+        g_subprocess_force_exit(program);
+        g_clear_object(&program);
+    }
+    if (isOn) {
+        g_autoptr(GError) error = nullptr;
+        program = g_subprocess_new(
+            G_SUBPROCESS_FLAGS_STDERR_SILENCE,
+            &error,
+            "pw-play",
+            "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
+            nullptr
+        );
+        if (!program) {
+            std::fprintf(stderr, "Dewmorph: the timer does not ring: %s\n", error->message);
+        }
+    }
+}
+
 int runShell() {
     using dewmorph::BarController;
     const auto panel = dewmorph::LayerWindow::create(
@@ -114,7 +136,7 @@ int runShell() {
         bar->setBattery(state);
     });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
-    dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
+    dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->setBluetooth(state); });
     dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
     dewmorph::BrightnessService brightness([&bar](const auto &level) {
         bar->status()->setBrightness(level);
@@ -269,7 +291,8 @@ int runShell() {
                 {.find = [&wallpapers](auto found) { wallpapers.find(std::move(found)); },
                  .prepare = [&wallpapers](const auto &file) { wallpapers.prepare(file); },
                  .show = [&wallpapers](const auto &file, const auto &from) { wallpapers.show(file, from); },
-                 .end = [&wallpapers] { wallpapers.end(); }}
+                 .end = [&wallpapers] { wallpapers.end(); }},
+            .ring = ring
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;

@@ -1,0 +1,276 @@
+//
+//  Created by niihuel on 2026/12/29.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "Island/ActivityView.h"
+#include "Island/MediaView.h"
+#include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/ShapeView/ShapeView.h"
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+
+namespace dewmorph {
+namespace {
+using namespace morphglass;
+
+// Where the pill of a song has its picture.
+const lightmorph::Rect pillMark{8, 5.5, 19, 19};
+constexpr double pillInset = 12;
+constexpr double pillText = 13;
+
+constexpr double roundSide = 52;
+constexpr double inset = (ActivityView::cardSize.height - roundSide) / 2;
+constexpr double textInset = 24;
+constexpr double nameSize = 15;
+constexpr double timeSize = 40;
+constexpr double shortTimeSize = 24;
+constexpr lightmorph::Size choice{64, 40};
+constexpr double gap = 8;
+
+lightmorph::Rect rect(lightmorph::Point origin, lightmorph::Size size) {
+    return {origin.x, origin.y, size.width, size.height};
+}
+
+Color colorOf(ActivityKind kind) {
+    return kind == ActivityKind::Timer ? Color::systemOrange() : Color::systemRed();
+}
+
+} // namespace
+
+std::shared_ptr<ActivityMark> ActivityMark::create(ActivityKind kind, double side) {
+    const auto mark = std::make_shared<ActivityMark>();
+    mark->setBounds({0, 0, side, side});
+    mark->setUserInteractionEnabled(false);
+    const auto color = colorOf(kind);
+    if (kind == ActivityKind::Recording) {
+        const auto dot = ShapeView::create(Shape::circle(), color);
+        const double inner = side * 0.6;
+        dot->setFrame({(side - inner) / 2, (side - inner) / 2, inner, inner});
+        mark->addSubview(dot);
+        return mark;
+    }
+    const auto addLine = [&](const Color &paint) {
+        const auto line = ShapeView::create(Shape::circle(), std::nullopt);
+        line->setStroke(paint);
+        StrokeStyle style;
+        style.lineWidth = side * 0.15;
+        style.lineCap = lightmorph::path::LineCap::Round;
+        style.isInside = true;
+        line->setStrokeStyle(style);
+        line->setFrame(mark->bounds());
+        mark->addSubview(line);
+        return line;
+    };
+    addLine(color.withAlphaComponent(0.3));
+    mark->arc_ = addLine(color);
+    // From its top.
+    mark->arc_->setTransform(lightmorph::Transform3D::rotation(-std::numbers::pi / 2, 0, 0, 1));
+    return mark;
+}
+
+void ActivityMark::setPart(double part) {
+    if (arc_) {
+        arc_->setTrim(0, part);
+    }
+}
+
+std::string passingText(double seconds) {
+    const auto all = static_cast<int>(seconds);
+    const auto two = [](int number) { return (number < 10 ? ":0" : ":") + std::to_string(number); };
+    return (all < 3600 ? std::to_string(all / 60) : std::to_string(all / 3600) + two(all / 60 % 60)) +
+           two(all % 60);
+}
+
+std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers handlers) {
+    std::shared_ptr<ActivityView> view(new ActivityView());
+    view->kind_ = kind;
+    const auto makeLabel = [](double size, FontWeight weight, const Color &color) {
+        const auto label = std::make_shared<Label>();
+        label->setFont(Font::systemFont(size, weight));
+        label->setTextColor(color);
+        return label;
+    };
+    const auto color = colorOf(kind);
+    const auto pill = std::make_shared<View>();
+    pill->setFrame(rect({}, MediaView::pillSize));
+    view->pillMark_ = ActivityMark::create(kind, pillMark.size.width);
+    view->pillMark_->setFrame(pillMark);
+    pill->addSubview(view->pillMark_);
+    view->pillTime_ = makeLabel(pillText, FontWeight::Semibold, color);
+    view->pillTime_->setTextAlignment(TextAlignment::Right);
+    view->pillTime_->setFrame(
+        {pillInset, 0, MediaView::pillSize.width - 2 * pillInset, MediaView::pillSize.height}
+    );
+    pill->addSubview(view->pillTime_);
+    view->pillHolder_ = RevealView::create(pill);
+    view->pillHolder_->setUserInteractionEnabled(false);
+    view->addSubview(view->pillHolder_);
+
+    view->card_ = std::make_shared<View>();
+    view->card_->setBounds(rect({}, cardSize));
+    view->name_ = makeLabel(nameSize, FontWeight::Medium, color);
+    view->time_ = makeLabel(
+        kind == ActivityKind::Timer ? timeSize : shortTimeSize,
+        kind == ActivityKind::Timer ? FontWeight::Light : FontWeight::Medium,
+        color
+    );
+    view->card_->addSubview(view->name_);
+    view->card_->addSubview(view->time_);
+    view->cardHolder_ = RevealView::create(view->card_);
+    view->addSubview(view->cardHolder_);
+
+    const auto [start, pause, stop] = std::move(handlers);
+    const lightmorph::Rect first{inset, inset, roundSide, roundSide};
+    const lightmorph::Rect second{inset + roundSide + gap, inset, roundSide, roundSide};
+    if (kind == ActivityKind::Timer) {
+        double left = cardSize.width - inset - 3 * choice.width - 2 * gap;
+        for (const auto &[title, name, minutes] :
+             {std::tuple("5 min", "5 Minutes", 5),
+              std::tuple("15 min", "15 Minutes", 15),
+              std::tuple("25 min", "25 Minutes", 25)}) {
+            const auto frame = rect({left, (cardSize.height - choice.height) / 2}, choice);
+            view->addButton(title, nullptr, name, true, frame, {State::Idle}, [start, minutes] {
+                start(minutes * 60);
+            });
+            left += choice.width + gap;
+        }
+        view->addButton(nullptr, "pause.fill", "Pause Timer", true, first, {State::Running}, pause);
+        view->addButton(nullptr, "play.fill", "Resume Timer", true, first, {State::Paused}, pause);
+        view->addButton(nullptr, "arrow.clockwise", "Repeat Timer", true, first, {State::Done}, [start] {
+            start({});
+        });
+        const std::vector all{State::Running, State::Paused, State::Done};
+        view->addButton(nullptr, "xmark", "Stop Timer", false, second, all, stop);
+    } else {
+        const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
+        view->addButton(nullptr, nullptr, "Stop Recording", true, last, {State::Running}, stop);
+        const auto square = std::make_shared<View>();
+        square->setBackgroundColor(color);
+        square->layer()->setCornerRadius(4);
+        square->setUserInteractionEnabled(false);
+        square->setFrame({(roundSide - 18) / 2, (roundSide - 18) / 2, 18, 18});
+        view->items_.back().button->addSubview(square);
+    }
+    view->show(0);
+    view->setState(State::Idle);
+    view->setMode(Mode::Hidden);
+    view->setUserInteractionEnabled(false);
+    return view;
+}
+
+void ActivityView::addButton(
+    const char *title,
+    const char *symbol,
+    const char *name,
+    bool isColored,
+    lightmorph::Rect frame,
+    std::vector<State> states,
+    std::function<void()> action
+) {
+    const auto button = std::make_shared<Button>();
+    const auto color = isColored ? colorOf(kind_) : Color::white();
+    ButtonConfiguration configuration;
+    configuration.cornerRadius = ButtonConfiguration::capsule;
+    configuration.contentInsets = {};
+    configuration.foregroundColor = color;
+    configuration.titleFont = Font::systemFont(nameSize, FontWeight::Semibold);
+    if (title) {
+        configuration.title = title;
+    }
+    if (symbol) {
+        configuration.image = Image::systemNamed(
+            symbol, ImageSymbolConfiguration::withPointSize(20, ImageSymbolWeight::Semibold)
+        );
+    }
+    button->setConfiguration(configuration);
+    button->setConfigurationUpdateHandler([color](const std::shared_ptr<Button> &button) {
+        auto configuration = *button->configuration();
+        configuration.backgroundColor = color.withAlphaComponent(button->isHighlighted() ? 0.4F : 0.22F);
+        button->setConfiguration(configuration);
+    });
+    button->setAccessibilityLabel(name);
+    button->addAction([action = std::move(action)](const auto &) { action(); }, ControlEvent::TouchUpInside);
+    button->setFrame(frame);
+    card_->addSubview(button);
+    items_.push_back({button, std::move(states)});
+}
+
+void ActivityView::setState(State state) {
+    state_ = state;
+    for (const Item &item : items_) {
+        item.button->setHidden(std::ranges::find(item.states, state) == item.states.end());
+    }
+    name_->setText(
+        kind_ == ActivityKind::Recording ? "Screen Recording"
+        : state == State::Done           ? "Time’s Up"
+                                         : "Timer"
+    );
+    time_->setHidden(state == State::Idle);
+    pillMark_->setAlpha(state == State::Paused ? 0.5 : 1);
+    pillTime_->setAlpha(state == State::Paused ? 0.5 : 1);
+    setNeedsLayout();
+}
+
+void ActivityView::show(double seconds, double part) {
+    const auto text = passingText(seconds);
+    pillTime_->setText(text);
+    time_->setText(text);
+    pillMark_->setPart(part);
+    setNeedsLayout();
+}
+
+void ActivityView::setMode(Mode mode) {
+    mode_ = mode;
+    pillHolder_->setRevealed(mode == Mode::Pill);
+    cardHolder_->setRevealed(mode == Mode::Card);
+    setUserInteractionEnabled(mode == Mode::Card);
+}
+
+const std::string &ActivityView::time() const {
+    return time_->text();
+}
+
+std::vector<std::shared_ptr<Button>> ActivityView::buttons() const {
+    std::vector<std::shared_ptr<Button>> shown;
+    for (const Item &item : items_) {
+        if (!item.button->isHidden()) {
+            shown.push_back(item.button);
+        }
+    }
+    return shown;
+}
+
+void ActivityView::layoutSubviews() {
+    View::layoutSubviews();
+    const lightmorph::Size size = bounds().size;
+    pillHolder_->setFrame(bounds());
+    cardHolder_->setFrame(bounds());
+    // The card grows and shrinks with the island, from its top edge.
+    const double scale = size.width / cardSize.width;
+    card_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+    card_->setCenter({size.width / 2, cardSize.height * scale / 2});
+
+    const auto name = name_->sizeThatFits({cardSize.width, 0});
+    const auto time = time_->sizeThatFits({cardSize.width, 0});
+    if (kind_ == ActivityKind::Recording) {
+        const double top = (cardSize.height - name.height - time.height) / 2;
+        name_->setFrame(rect({textInset, top}, name));
+        time_->setFrame(rect({textInset, top + name.height}, time));
+        return;
+    }
+    if (state_ == State::Idle) {
+        name_->setFrame(rect({textInset, (cardSize.height - name.height) / 2}, name));
+        return;
+    }
+    // Its name stands on the line of the time, before it.
+    const double top = (cardSize.height - time.height) / 2;
+    const double left = cardSize.width - textInset - time.width;
+    const double line = top + time_->font().ascender();
+    time_->setFrame(rect({left, top}, time));
+    name_->setFrame(rect({left - gap - name.width, line - name_->font().ascender()}, name));
+}
+
+} // namespace dewmorph

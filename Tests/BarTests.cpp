@@ -138,6 +138,8 @@ struct Desktop : Hands {
     double changedVolume = -1;
     bool isSearching = false;
     std::string asked;
+    // A plus each time that the timer rings, and a minus once it no longer does.
+    std::string rings;
     Quiet kept;
     // Whether a menu was, when a command was asked for.
     bool wasOpen = false;
@@ -165,6 +167,7 @@ struct Desktop : Hands {
     std::optional<CaptureTarget> taken;
     Screenshot screenshot;
     lightmorph::Rect captureInput;
+    lightmorph::Rect bubbleInput;
     std::shared_ptr<BarController> bar;
     AudioState audio{AudioStream{{40}, "Speakers", {}, 0.5, false}, {}};
 
@@ -313,13 +316,15 @@ struct Desktop : Hands {
                              asked = "show " + file.string();
                              shownFrom = from;
                          },
-                     .end = [this] { asked = "end"; }}
+                     .end = [this] { asked = "end"; }},
+                .ring = [this](bool isOn) { rings += isOn ? '+' : '-'; }
             },
             [this](const std::vector<lightmorph::Rect> &parts) {
                 input = parts[0];
                 bannerInput = parts[1];
                 thumbnailInput = parts[2];
                 captureInput = parts[3];
+                bubbleInput = parts[4];
             },
             StatusBar::Room{
                 .capture = [this](bool on) { captures = on; },
@@ -332,6 +337,7 @@ struct Desktop : Hands {
             }
         );
         scene.window->setRootViewController(bar);
+        island().setTime([this] { return scene.time; });
         scene.advance();
     }
 
@@ -482,9 +488,13 @@ void applications() {
     desktop.hover({}, true);
     desktop.scene.advance(2);
     desktop.requireIsland(Stage::Rest, 124, 30, "once the pointer leaves");
+
+    // Pressed, it has the timer, and the wheel goes from there to the volumes.
     desktop.scene.tap({756, 19});
     desktop.scene.advance(0.8);
-    require(desktop.island().stage() == Stage::Applications, "It does not open when it is pressed");
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it is pressed");
+    desktop.wheel({756, 20}, {0, -16});
+    desktop.requireIsland(Stage::Applications, 228, 214, "after the wheel in the timer");
     desktop.scene.advance(2);
     desktop.requireIsland(Stage::Rest, 124, 30, "after it was pressed");
 }
@@ -585,7 +595,10 @@ void keysWithSymbols() {
     };
     require(lowers(0.21) == "Before" && lowers(0.2) == "20% of Battery", "It does not tell of the battery");
     require(lowers(0.19) == "Before" && lowers(0.04) == "4% of Battery", "It tells too much of the battery");
-    require(lowers(0.05) == "Before" && lowers(0.05, true) == "Before", "It tells of one that charges");
+    require(
+        lowers(0.05) == "Before" && lowers(0.05, true) == "Plugged In, 5%", "It does not tell that it charges"
+    );
+    require(lowers(0.06, true) == "Before", "It tells again of one that charges");
     require(lowers(0.09) == "9% of Battery", "It does not tell again");
 
     desktop.bar->status()->setMedia({song("music")});
@@ -593,6 +606,260 @@ void keysWithSymbols() {
     require(desktop.asked == "music pause", "The song goes on: " + desktop.asked);
     hear("previous");
     require(desktop.asked == "music previous", "It is not the song before: " + desktop.asked);
+}
+
+// What is told once, when it changes and not when it is learned.
+void notices() {
+    Desktop desktop;
+    const auto after = [&](const auto &change) {
+        desktop.island().showNotice("textformat", "Before");
+        change();
+        return desktop.island().notice();
+    };
+    const auto plug = [&](bool isPluggedIn) {
+        return after([&] {
+            desktop.bar->setBattery({.isPresent = true, .level = 0.5, .isPluggedIn = isPluggedIn});
+        });
+    };
+    require(plug(true) == "Before", "It tells of a charger that was there");
+    require(plug(false) == "Before", "It tells of one that is taken out");
+    require(plug(true) == "Plugged In, 50%", "It does not tell of the charger");
+
+    const auto quiet = [&](const Quiet &value) {
+        return after([&] { desktop.bar->setDoNotDisturb(value); });
+    };
+    const Quiet until = std::chrono::local_seconds::max();
+    require(quiet({}) == "Before", "It tells of what is learned at first");
+    require(quiet(until) == "Do Not Disturb On" && quiet(until) == "Before", "It does not tell of the quiet");
+    require(quiet({}) == "Do Not Disturb Off", "It does not tell that the quiet is over");
+
+    BluetoothState bluetooth{.isPresent = true, .isOn = true};
+    bluetooth.devices = {
+        {.path = "/1", .name = "Headphones", .iconName = "audio-headset", .isConnected = true},
+        {.path = "/2", .name = "Earbuds", .iconName = "audio-headphones"},
+        {.path = "/3", .name = "Mouse", .iconName = "input-mouse"}
+    };
+    const auto connect = [&](size_t index, bool isConnected, std::optional<int> battery = {}) {
+        return after([&] {
+            bluetooth.devices[index].isConnected = isConnected;
+            bluetooth.devices[index].battery = battery;
+            desktop.bar->setBluetooth(bluetooth);
+        });
+    };
+    require(connect(0, true) == "Before", "It tells of headphones that were there");
+    require(connect(2, true) == "Before", "It tells of a mouse");
+    require(connect(1, true) == "Earbuds", "It does not tell of the headphones");
+    // Their battery comes a moment later, while their name is still there, and not after that.
+    bluetooth.devices[1].battery = 70;
+    desktop.bar->setBluetooth(bluetooth);
+    require(!connect(1, false).starts_with("Earbuds"), "It tells of headphones that go away");
+    connect(1, true);
+    desktop.island().showNotice("headphones", "Earbuds");
+    bluetooth.devices[1].battery = 70;
+    desktop.bar->setBluetooth(bluetooth);
+    require(desktop.island().notice() == "Earbuds, 70%", "It does not say how much they have left");
+    require(connect(1, true, 60) == "Before", "It tells each time that their battery changes");
+    desktop.scene.advance(2.5);
+    desktop.requireIsland(Stage::Rest, 124, 30, "after the notices");
+}
+
+// In the pill while it lasts, and open while it rings.
+void timer() {
+    using State = ActivityView::State;
+    Desktop desktop;
+    IslandView &island = desktop.island();
+    const auto press = [&](size_t index) {
+        const auto buttons = island.timer()->buttons();
+        require(index < buttons.size(), "The timer does not have its buttons");
+        desktop.tap(buttons[index]);
+    };
+    const auto requireState = [&](State state, const std::string &time, const std::string &when) {
+        require(
+            island.timer()->state() == state && island.timer()->time() == time,
+            "The timer is not as it should be " + when + ": " + island.timer()->time()
+        );
+    };
+    require(
+        passingText(5) == "0:05" && passingText(600) == "10:00" && passingText(3905) == "1:05:05",
+        "The time is written in another way"
+    );
+
+    desktop.hover({756, 19});
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it is pressed at rest");
+    require(island.timer()->buttons().size() == 3, "There are other times to choose");
+    desktop.scene.advance(3);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "under the pointer");
+    press(0);
+    desktop.scene.advance(1.5);
+    requireState(State::Running, "4:58", "after two seconds");
+    desktop.requireIsland(Stage::Activity, 168, 30, "once a time is chosen");
+    desktop.hover({}, true);
+    require(island.timer()->mode() == ActivityView::Mode::Pill, "The pill does not have the timer");
+
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    press(0);
+    const std::string left = island.timer()->time();
+    desktop.scene.advance(5);
+    requireState(State::Paused, left, "while it is paused");
+    desktop.requireIsland(Stage::Activity, 168, 30, "while it is paused");
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    press(0);
+    require(island.timer()->state() == State::Running, "It does not go on");
+    desktop.scene.advance(2);
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    press(1);
+    require(island.timer()->state() == State::Idle && desktop.rings.empty(), "It does not stop");
+    desktop.scene.advance(2);
+    desktop.requireIsland(Stage::Rest, 124, 30, "after it is stopped");
+
+    // It opens by itself, and stays, also after a notice.
+    island.startTimer(3);
+    desktop.scene.advance(2.5);
+    requireState(State::Running, "0:01", "before it ends");
+    desktop.scene.advance(1.5);
+    requireState(State::Done, "0:00", "when it ends");
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it ends");
+    require(desktop.rings == "+", "It does not ring once: " + desktop.rings);
+    island.showNotice("textformat", "Caps Lock On");
+    desktop.scene.advance(3);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "after a notice");
+    desktop.scene.advance(4);
+    require(desktop.rings == "++", "It does not ring again: " + desktop.rings);
+    press(0);
+    requireState(State::Running, "0:03", "when it is repeated");
+    require(desktop.rings == "++-", "It goes on ringing: " + desktop.rings);
+
+    // Nobody hears it.
+    desktop.scene.advance(4);
+    require(island.timer()->state() == State::Done, "The second one does not end");
+    desktop.scene.advance(62);
+    require(island.timer()->state() == State::Idle && desktop.rings.ends_with("+-"), "It rings forever");
+    desktop.requireIsland(Stage::Rest, 124, 30, "after it rang for a minute");
+}
+
+// With its word, and all of it with the keys.
+void timerWithKeys() {
+    using Key = morphglass::Key;
+    Desktop desktop(1512, 900);
+    IslandView &island = desktop.island();
+    const auto say = [&](const char *word) {
+        desktop.bar->hear(word);
+        desktop.scene.advance(0.8);
+    };
+    const auto requireOpen = [&](bool isOpen, const std::string &when) {
+        require(
+            island.isSummoned() == isOpen && desktop.captures == isOpen && desktop.isTall == isOpen &&
+                (island.stage() == Stage::ActivityCard) == isOpen,
+            "The keyboard is not where it should be " + when
+        );
+    };
+    say("timer");
+    requireOpen(true, "after the word");
+    desktop.scene.advance(3);
+    requireOpen(true, "a while after the word");
+    say("timer");
+    requireOpen(false, "after the word again");
+    say("timer");
+    desktop.key(Key::Escape);
+    requireOpen(false, "after Escape");
+    say("timer");
+    desktop.scene.tap({200, 600});
+    desktop.scene.advance(0.8);
+    requireOpen(false, "after a press elsewhere");
+
+    say("timer");
+    desktop.key(Key::Tab);
+    desktop.key(Key::Space);
+    require(
+        island.timer()->state() == ActivityView::State::Running && island.timer()->time().starts_with("15:"),
+        "The second one is not chosen: " + island.timer()->time()
+    );
+    require(!island.isSummoned() && !desktop.captures, "It keeps the keyboard once it is chosen");
+    desktop.scene.advance(2);
+    desktop.requireIsland(Stage::Activity, 168, 30, "after it is chosen with the keys");
+
+    // From a menu, and to the launcher.
+    desktop.tap(desktop.status().icon(StatusBar::Menu::System));
+    say("timer");
+    desktop.scene.advance(0.8);
+    require(!desktop.status().openMenu(), "The menu is still there");
+    requireOpen(true, "after a menu");
+    say("search");
+    require(
+        desktop.bar->launcher() && !island.isSummoned() && desktop.captures && desktop.isTall,
+        "The launcher does not take its place"
+    );
+}
+
+// The video of the screen, and the circle that has what is not in the pill.
+void activities() {
+    Desktop desktop(1512, 900);
+    IslandView &island = desktop.island();
+    const auto requireBubble = [&](const std::shared_ptr<ActivityView> &activity, const std::string &when) {
+        const auto frame = island.bubble()->frame();
+        const auto pill = island.frame();
+        require(island.bubbleActivity() == activity, "The circle has something else " + when);
+        require(near(island.bubble()->alpha(), activity ? 1 : 0), "The circle is not seen as such " + when);
+        require(near(desktop.bubbleInput.size.width, activity ? 30 : 0), "The pointer misses it " + when);
+        require(
+            !activity || (near(frame.origin.x, pill.origin.x + pill.size.width + 6, 0.5) &&
+                          near(frame.size.width, 30, 0.5) && near(frame.origin.y, pill.origin.y, 0.5)),
+            "The circle is out of its place " + when
+        );
+    };
+    desktop.picture = morphglass::Image::fromSource(
+        std::make_shared<Pixels>(1512, 900, std::vector<uint32_t>(size_t{1512} * 900, 0xff3060c0), true), 1
+    );
+    desktop.bar->hear("screenshot");
+    desktop.scene.advance(0.6);
+    for (const auto &button : morphglass::testing::all<morphglass::Button>(desktop.bar->capture())) {
+        if (button->accessibilityLabel() == "Record Entire Screen") {
+            desktop.tap(button);
+            break;
+        }
+    }
+    desktop.key(morphglass::Key::Return);
+    desktop.scene.advance(1);
+    require(desktop.asked == "record", "Nothing is recorded: " + desktop.asked);
+    desktop.requireIsland(Stage::Activity, 168, 30, "during a video");
+    require(island.recording()->mode() == ActivityView::Mode::Pill, "The pill does not have the video");
+    requireBubble(nullptr, "with only a video");
+    const std::string before = island.recording()->time();
+    desktop.scene.advance(3);
+    require(
+        before.starts_with("0:0") && island.recording()->time() > before,
+        "The time of the video does not go on: " + island.recording()->time()
+    );
+
+    // The timer goes before it, and a song before both.
+    island.startTimer(300);
+    desktop.scene.advance(0.8);
+    require(island.timer()->mode() == ActivityView::Mode::Pill, "The timer is not in the pill");
+    requireBubble(island.recording(), "with a timer and a video");
+    desktop.scene.tap(desktop.scene.centerOf(island.bubble()));
+    desktop.scene.advance(0.8);
+    require(
+        island.stage() == Stage::ActivityCard && island.recording()->mode() == ActivityView::Mode::Card,
+        "The circle does not open the video"
+    );
+    requireBubble(nullptr, "while something is open");
+    desktop.asked.clear();
+    desktop.tap(island.recording()->buttons().front());
+    require(desktop.asked == "stop", "The video does not end: " + desktop.asked);
+    desktop.saved("one.mov", desktop.picture);
+    desktop.scene.advance(3);
+    require(island.recording()->state() == ActivityView::State::Idle, "The video is still there");
+    require(island.stage() == Stage::Activity, "The timer does not come back");
+    requireBubble(nullptr, "after the video");
+    island.setMedia({song("music")});
+    desktop.scene.advance(0.8);
+    require(island.stage() == Stage::Media, "The song is not in the pill");
+    requireBubble(island.timer(), "with a song and a timer");
 }
 
 // From the light of any keyboard, and only once it changes.
@@ -747,9 +1014,16 @@ void turns() {
     desktop.wheel(point, {0, -16});
     require(island.stage() == Stage::Applications, "The volumes are not after the players");
     desktop.wheel(point, {0, -16});
-    requireSong(Stage::Card, "video", "after the volumes");
+    require(
+        island.stage() == Stage::ActivityCard && island.timer()->mode() == ActivityView::Mode::Card,
+        "The timer is not after the volumes"
+    );
+    desktop.wheel(point, {0, -16});
+    requireSong(Stage::Card, "video", "after the timer");
     desktop.wheel(point, {0, 16});
-    require(island.stage() == Stage::Applications, "The wheel does not go back");
+    require(island.stage() == Stage::ActivityCard, "The wheel does not go back");
+    desktop.wheel(point, {0, 16});
+    require(island.stage() == Stage::Applications, "The wheel does not go back to the volumes");
     desktop.wheel(point, {0, 16});
     requireSong(Stage::Card, "music", "before the volumes");
     play({song("video")});
@@ -5860,6 +6134,10 @@ int main() {
         volume();
         keysWithSymbols();
         capitals();
+        notices();
+        timer();
+        timerWithKeys();
+        activities();
         applications();
         movement();
         media();

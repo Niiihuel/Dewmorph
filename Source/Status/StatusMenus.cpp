@@ -29,20 +29,6 @@ std::string modeName(const std::string &mode) {
                                    : mode;
 }
 
-// Of the names that BlueZ gives to the kinds of devices.
-const char *deviceSymbol(const std::string &icon) {
-    const auto starts = [&](const char *prefix) { return icon.starts_with(prefix); };
-    return starts("audio-head")       ? "headphones"
-           : starts("audio-input")    ? "mic.fill"
-           : starts("audio")          ? "speaker.wave.3.fill"
-           : starts("input-mouse")    ? "computermouse.fill"
-           : starts("input-keyboard") ? "keyboard.fill"
-           : starts("input-gaming")   ? "gamecontroller.fill"
-           : starts("phone")          ? "iphone"
-           : starts("computer")       ? "laptopcomputer"
-                                      : "bluetooth";
-}
-
 // Networks may have names that are not text.
 std::string shown(const std::string &name) {
     g_autofree char *valid = g_utf8_make_valid(name.data(), static_cast<gssize>(name.size()));
@@ -141,6 +127,19 @@ MenuRow windowRow(const char *title, const char *icon, WindowAction action, cons
 }
 
 } // namespace
+
+const char *deviceSymbol(const std::string &icon) {
+    const auto starts = [&](const char *prefix) { return icon.starts_with(prefix); };
+    return starts("audio-head")       ? "headphones"
+           : starts("audio-input")    ? "mic.fill"
+           : starts("audio")          ? "speaker.wave.3.fill"
+           : starts("input-mouse")    ? "computermouse.fill"
+           : starts("input-keyboard") ? "keyboard.fill"
+           : starts("input-gaming")   ? "gamecontroller.fill"
+           : starts("phone")          ? "iphone"
+           : starts("computer")       ? "laptopcomputer"
+                                      : "bluetooth";
+}
 
 std::vector<MenuSection> systemMenu(
     const StatusActions &actions,

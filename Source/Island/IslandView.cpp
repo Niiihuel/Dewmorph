@@ -8,12 +8,14 @@
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
+#include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 
 namespace dewmorph {
@@ -31,6 +33,13 @@ constexpr size_t mostApplications = 5;
 static_assert(2 * margin + (1 + mostApplications) * rowHeight < IslandView::largestSize.height);
 static_assert(MediaView::tallestCard < IslandView::largestSize.height);
 
+// As far from the pill as the iPhone has it.
+constexpr double bubbleGap = 6;
+constexpr double bubbleMark = 19;
+
+constexpr double ringInterval = 7;
+constexpr double longestRinging = 60;
+
 // Of a notice, whose words end at the same distance from the edge.
 constexpr double noticeInset = 20;
 constexpr double noticeSymbol = 18;
@@ -43,7 +52,8 @@ constexpr double songDelay = 3;
 constexpr double turnDistance = 12;
 
 bool isOpen(IslandView::Stage stage) {
-    return stage != IslandView::Stage::Rest && stage != IslandView::Stage::Media;
+    return stage != IslandView::Stage::Rest && stage != IslandView::Stage::Media &&
+           stage != IslandView::Stage::Activity;
 }
 
 // Whether something in the view follows the pointer.
@@ -67,13 +77,19 @@ std::shared_ptr<IslandView> IslandView::create(
     std::function<void()> resize,
     VolumeHandler setVolume,
     std::function<void(double level)> setLight,
-    MediaActions media
+    MediaActions media,
+    ActivityActions activities
 ) {
     std::shared_ptr<IslandView> island(new IslandView());
     island->resize_ = std::move(resize);
     island->setVolume_ = std::move(setVolume);
     island->setLight_ = std::move(setLight);
     island->presentedSize_ = restingSize;
+    island->activityActions_ = std::move(activities);
+    // One that goes on while the computer sleeps.
+    island->now_ = [] {
+        return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    };
     island->actions_ = std::make_shared<MediaActions>(std::move(media));
     island->actions_->setVolume = [weak = std::weak_ptr(island)](double volume) {
         if (const auto self = weak.lock(); self && self->audio_.output) {
@@ -96,7 +112,8 @@ std::shared_ptr<IslandView> IslandView::create(
     island->noticeText_ = std::make_shared<Label>();
     island->noticeText_->setFont(Font::systemFont(noticeSize, FontWeight::Semibold));
     island->noticeText_->setTextAlignment(TextAlignment::Right);
-    island->noticeText_->setFrame({noticeInset, 0, openWidth - 2 * noticeInset, rowHeight});
+    const double textStart = noticeInset + noticeSymbol + 8;
+    island->noticeText_->setFrame({textStart, 0, openWidth - textStart - noticeInset, rowHeight});
     notice->addSubview(island->noticeIcon_);
     notice->addSubview(island->noticeText_);
     island->notice_ = RevealView::create(notice);
@@ -106,6 +123,38 @@ std::shared_ptr<IslandView> IslandView::create(
     island->volumes_->addSubview(island->notice_);
     island->players_ = std::make_shared<View>();
     island->addSubview(island->players_);
+
+    // They are its own.
+    auto *self = island.get();
+    island->activities_ = {
+        ActivityView::create(
+            ActivityKind::Timer,
+            {.start = [self](
+                          std::optional<double> seconds
+                      ) { self->startTimer(seconds.value_or(self->timerLength_)); },
+             .pause = [self] { self->pauseTimer(); },
+             .stop = [self] { self->stopTimer(); }}
+        ),
+        ActivityView::create(ActivityKind::Recording, {.stop = [self] {
+                                 self->activityActions_.stopRecording();
+                             }})
+    };
+    island->bubble_ = std::make_shared<View>();
+    island->bubble_->setBackgroundColor(Color::black());
+    island->bubble_->setCornerConfiguration(CornerConfiguration::capsule());
+    island->bubble_->setAlpha(0);
+    const double bubbleInset = (restingSize.height - bubbleMark) / 2;
+    for (size_t index = 0; index < island->activities_.size(); ++index) {
+        island->addSubview(island->activities_[index]);
+        auto &mark = island->bubbleMarks_[index];
+        mark = ActivityMark::create(island->activities_[index]->kind(), bubbleMark);
+        mark->setFrame({bubbleInset, bubbleInset, bubbleMark, bubbleMark});
+        mark->setAlpha(0);
+        island->bubble_->addSubview(mark);
+    }
+    const auto bubbleTap = std::make_shared<TapGestureRecognizer>();
+    bubbleTap->addTarget(island, &IslandView::pressBubble);
+    island->bubble_->addGestureRecognizer(bubbleTap);
 
     island->rim_ = ShapeView::create(Shape::roundedRectangle(cornerRadius), std::nullopt);
     island->rim_->setStroke(
@@ -143,8 +192,11 @@ lightmorph::Size IslandView::size() const {
     if (stage_ == Stage::Rest) {
         return restingSize;
     }
-    if (stage_ == Stage::Media) {
+    if (stage_ == Stage::Media || stage_ == Stage::Activity) {
         return MediaView::pillSize;
+    }
+    if (stage_ == Stage::ActivityCard) {
+        return ActivityView::cardSize;
     }
     if (stage_ == Stage::Song) {
         return MediaView::songSize;
@@ -171,7 +223,11 @@ void IslandView::setAudio(AudioState audio, bool isShown) {
     if (previous.input && audio_.input && previous.input->nodes == audio_.input->nodes &&
         previous.input->muted != audio_.input->muted) {
         const bool isMuted = audio_.input->muted;
-        showNotice("mic.fill", isMuted ? "Microphone Off" : "Microphone On", isMuted);
+        showNotice(
+            "mic.fill",
+            isMuted ? "Microphone Off" : "Microphone On",
+            isMuted ? std::optional(Color::systemRed()) : std::nullopt
+        );
         return;
     }
     if (!changed || isShown) {
@@ -252,12 +308,11 @@ void IslandView::showLight(double level) {
     }
 }
 
-void IslandView::showNotice(const char *symbol, std::string text, bool isRed) {
-    const auto color = isRed ? Color::systemRed() : Color::white();
+void IslandView::showNotice(const char *symbol, std::string text, std::optional<Color> color) {
     noticeIcon_->setImage(Image::systemNamed(symbol));
-    noticeIcon_->setTintColor(isRed ? color : color.withAlphaComponent(0.65));
+    noticeIcon_->setTintColor(color.value_or(Color::white().withAlphaComponent(0.65)));
     noticeText_->setText(std::move(text));
-    noticeText_->setTextColor(color);
+    noticeText_->setTextColor(color.value_or(Color::white()));
     if (stage_ != Stage::Card) {
         present(Stage::Notice);
         closeLater();
@@ -266,6 +321,144 @@ void IslandView::showNotice(const char *symbol, std::string text, bool isRed) {
 
 const std::string &IslandView::notice() const {
     return noticeText_->text();
+}
+
+std::vector<std::shared_ptr<ActivityView>> IslandView::lasting() const {
+    std::vector<std::shared_ptr<ActivityView>> all;
+    std::ranges::copy_if(activities_, std::back_inserter(all), [](const auto &each) {
+        return each->state() != ActivityView::State::Idle;
+    });
+    return all;
+}
+
+std::shared_ptr<ActivityView> IslandView::bubbleActivity() const {
+    const auto all = lasting();
+    // The pill has the first one when there is no song.
+    const size_t index = stage_ == Stage::Activity ? 1 : 0;
+    return !isOpen(stage_) && index < all.size() ? all[index] : nullptr;
+}
+
+lightmorph::Rect IslandView::bubbleFrame(const lightmorph::Rect &island) const {
+    const double side = restingSize.height;
+    // It comes out from under the end of the pill.
+    const double out = bubbleActivity() ? bubbleGap : -side;
+    return {island.origin.x + island.size.width + out, island.origin.y, side, side};
+}
+
+void IslandView::open(const std::shared_ptr<ActivityView> &activity) {
+    openActivity_ = activity;
+    present(Stage::ActivityCard);
+    closeLater();
+}
+
+void IslandView::startTimer(double seconds) {
+    stopTimer();
+    timerLength_ = seconds;
+    timerEnd_ = now_() + seconds;
+    timer()->setState(ActivityView::State::Running);
+    count();
+    present(stage_);
+}
+
+void IslandView::pauseTimer() {
+    const bool isPaused = timer()->state() == ActivityView::State::Paused;
+    if (isPaused) {
+        timerEnd_ = now_() + timerLeft_;
+    } else {
+        timerLeft_ = timerEnd_ - now_();
+    }
+    timer()->setState(isPaused ? ActivityView::State::Running : ActivityView::State::Paused);
+    setSummoned(false);
+    count();
+}
+
+void IslandView::stopTimer() {
+    if (timer()->state() == ActivityView::State::Done) {
+        activityActions_.ring(false);
+    }
+    timer()->setState(ActivityView::State::Idle);
+    setSummoned(false);
+    present(openActivity_ == timer() && stage_ == Stage::ActivityCard ? Stage::Rest : stage_);
+}
+
+void IslandView::setRecording(bool isRecording) {
+    recording()->setState(isRecording ? ActivityView::State::Running : ActivityView::State::Idle);
+    recordingStart_ = now_();
+    count();
+    present(
+        !isRecording && openActivity_ == recording() && stage_ == Stage::ActivityCard ? Stage::Rest : stage_
+    );
+}
+
+void IslandView::setSummoned(bool isSummoned) {
+    if (std::exchange(isSummoned_, isSummoned) == isSummoned) {
+        return;
+    }
+    activityActions_.summoned(isSummoned);
+    if (!isSummoned) {
+        settle();
+        return;
+    }
+    open(timer());
+    window()->focusSystem().focus(timer()->buttons().front());
+}
+
+void IslandView::count() {
+    if (counting_) {
+        counting_->invalidate();
+        counting_.reset();
+    }
+    const double now = now_();
+    std::optional<double> next;
+    if (timer()->state() == ActivityView::State::Running && timerEnd_ <= now) {
+        // From now, when the computer slept meanwhile.
+        timerEnd_ = lastRing_ = now;
+        timer()->setState(ActivityView::State::Done);
+        timer()->show(0, 0);
+        activityActions_.ring(true);
+        settle();
+    }
+    if (timer()->state() == ActivityView::State::Running) {
+        const double left = timerEnd_ - now;
+        timer()->show(std::ceil(left), left / timerLength_);
+        bubbleMarks_[0]->setPart(left / timerLength_);
+        next = left - std::ceil(left) + 1;
+    } else if (timer()->state() == ActivityView::State::Done) {
+        if (now - timerEnd_ >= longestRinging) {
+            stopTimer();
+        } else {
+            if (now - lastRing_ >= ringInterval) {
+                lastRing_ = now;
+                activityActions_.ring(true);
+            }
+            next = 1;
+        }
+    }
+    if (recording()->state() == ActivityView::State::Running) {
+        const double passed = std::max(0.0, now - recordingStart_);
+        recording()->show(std::floor(passed));
+        next = std::min(next.value_or(1), std::floor(passed) + 1 - passed);
+    }
+    const auto window = this->window();
+    if (!next || !window) {
+        return;
+    }
+    // A little later, not to find the same second.
+    counting_ = Timer::create(*next + 0.005, false, [weak = weak_from_this()](Timer &) {
+        if (const auto self = std::static_pointer_cast<IslandView>(weak.lock())) {
+            self->count();
+        }
+    });
+    window->eventDispatcher()->addTimer(counting_);
+}
+
+void IslandView::settle() {
+    if (isSummoned_ || timer()->state() == ActivityView::State::Done) {
+        openActivity_ = timer();
+        present(Stage::ActivityCard);
+    } else {
+        present(Stage::Rest);
+    }
 }
 
 void IslandView::updateRows() {
@@ -342,15 +535,32 @@ void IslandView::present(Stage stage) {
             stage == Stage::Applications ? 0.05 * static_cast<double>(index + 1) : 0
         );
     }
+    const auto beside = bubbleActivity();
+    const auto all = lasting();
+    for (const auto &activity : activities_) {
+        const bool isOpened = stage == Stage::ActivityCard && activity == openActivity_;
+        const bool isInPill = stage == Stage::Activity && activity == all.front();
+        activity->setMode(
+            isOpened   ? ActivityView::Mode::Card
+            : isInPill ? ActivityView::Mode::Pill
+                       : ActivityView::Mode::Hidden
+        );
+    }
     const lightmorph::Size size = this->size();
-    if (size == presentedSize_) {
+    if (size == presentedSize_ && beside == presentedBubble_) {
         return;
     }
     presentedSize_ = size;
+    presentedBubble_ = beside;
+    bubble_->setUserInteractionEnabled(beside != nullptr);
     const auto change = [&] {
         resize_();
         background_->setGradient(backgroundFor(stage, size.height));
         rim_->setAlpha(isOpen(stage) ? 1 : 0);
+        bubble_->setAlpha(beside ? 1 : 0);
+        for (size_t index = 0; index < activities_.size(); ++index) {
+            bubbleMarks_[index]->setAlpha(activities_[index] == beside ? 1 : 0);
+        }
         if (current_) {
             current_->morph();
         }
@@ -382,9 +592,21 @@ void IslandView::hover(HoverGestureRecognizer &recognizer) {
 }
 
 void IslandView::press() {
-    if (!isOpen(stage_) || stage_ == Stage::Song) {
-        present(current_ ? Stage::Card : Stage::Applications);
-        closeLater();
+    if (stage_ == Stage::Activity) {
+        open(lasting().front());
+    } else if (!isOpen(stage_) || stage_ == Stage::Song) {
+        if (current_) {
+            present(Stage::Card);
+            closeLater();
+        } else {
+            open(timer());
+        }
+    }
+}
+
+void IslandView::pressBubble() {
+    if (const auto activity = bubbleActivity()) {
+        open(activity);
     }
 }
 
@@ -402,29 +624,51 @@ void IslandView::scroll(PanGestureRecognizer &recognizer) {
 }
 
 void IslandView::turn(bool forward) {
-    const size_t pages = media_.size() + (isOpen(stage_) && audio_.output ? 1 : 0);
-    if (pages < 2 || (isOpen(stage_) && stage_ != Stage::Card && stage_ != Stage::Applications)) {
+    const bool wasOpen = isOpen(stage_);
+    if (wasOpen && stage_ != Stage::Card && stage_ != Stage::Applications && stage_ != Stage::ActivityCard) {
         return;
     }
-    const auto shown = std::ranges::find(media_, current_) - media_.begin();
-    const size_t page = stage_ == Stage::Applications ? media_.size() : static_cast<size_t>(shown);
-    const size_t next = (page + (forward ? 1 : pages - 1)) % pages;
-    if (next < media_.size()) {
-        current_ = media_[next];
+    std::vector<std::shared_ptr<View>> pages(media_.begin(), media_.end());
+    if (wasOpen) {
+        if (audio_.output) {
+            pages.push_back(volumes_);
+        }
+        pages.push_back(timer());
+        if (recording()->state() != ActivityView::State::Idle) {
+            pages.push_back(recording());
+        }
     }
-    present(next == media_.size() ? Stage::Applications : isOpen(stage_) ? Stage::Card : Stage::Media);
+    if (pages.size() < 2) {
+        return;
+    }
+    const std::shared_ptr<View> shown = stage_ == Stage::Applications   ? volumes_
+                                        : stage_ == Stage::ActivityCard ? std::shared_ptr<View>(openActivity_)
+                                                                        : current_;
+    const auto page = static_cast<size_t>(std::ranges::find(pages, shown) - pages.begin());
+    const auto next = pages[(page + (forward ? 1 : pages.size() - 1)) % pages.size()];
+    if (const auto activity = std::dynamic_pointer_cast<ActivityView>(next)) {
+        open(activity);
+        return;
+    }
+    if (next != volumes_) {
+        current_ = std::static_pointer_cast<MediaView>(next);
+    }
+    present(next == volumes_ ? Stage::Applications : wasOpen ? Stage::Card : Stage::Media);
     closeLater();
 }
 
 IslandView::Stage IslandView::available(Stage stage) const {
     const bool can = stage == Stage::Card                              ? current_ != nullptr
+                     : stage == Stage::ActivityCard                    ? openActivity_ != nullptr
                      : stage == Stage::Song                            ? current_ && current_->item().recent
                      : stage == Stage::Light || stage == Stage::Notice ? true
                                                                        : isOpen(stage) && audio_.output;
     if (can) {
         return stage;
     }
-    return current_ && current_->item().recent ? Stage::Media : Stage::Rest;
+    return current_ && current_->item().recent ? Stage::Media
+           : lasting().empty()                 ? Stage::Rest
+                                               : Stage::Activity;
 }
 
 void IslandView::closeLater() {
@@ -445,7 +689,7 @@ void IslandView::closeLater() {
             if (isHeld(self)) {
                 self->closeLater();
             } else if (!self->pointerInside_) {
-                self->present(Stage::Rest);
+                self->settle();
             }
         }
     );
@@ -461,6 +705,9 @@ void IslandView::layoutSubviews() {
     players_->setFrame(bounds());
     for (const auto &media : media_) {
         media->setFrame(bounds());
+    }
+    for (const auto &activity : activities_) {
+        activity->setFrame(bounds());
     }
     // What it shows grows and shrinks with it, from its top edge.
     const double scale = size.width / openWidth;

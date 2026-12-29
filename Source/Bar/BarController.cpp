@@ -32,9 +32,35 @@ void BarController::viewDidLoad() {
     banners_ =
         BannersView::create(statusActions_.notifications, room_.picture, height, [this] { tellMoved(); });
     view()->addSubview(banners_);
-    island_ =
-        IslandView::create([this] { layoutIsland(); }, setVolume_, statusActions_.setBrightness, media_);
+    island_ = IslandView::create(
+        [this] { layoutIsland(); },
+        setVolume_,
+        statusActions_.setBrightness,
+        media_,
+        {.ring = statusActions_.ring,
+         .stopRecording = [this] { statusActions_.capture.stop(); },
+         .summoned =
+             [this](bool isSummoned) {
+                 // What was opened over it meanwhile has them.
+                 if (isSummoned || !(hasMenu_ || overlay_ || capture_)) {
+                     room_.capture(isSummoned);
+                 }
+                 updateHeight();
+             }}
+    );
+    view()->addSubview(island_->bubble());
     view()->addSubview(island_);
+    const auto outside = std::make_shared<morphglass::TapGestureRecognizer>();
+    outside->setShouldReceive([this](const morphglass::PointerEvent &event) {
+        const auto &[origin, size] = islandFrame_;
+        const double x = event.location.x - origin.x;
+        const double y = event.location.y - origin.y;
+        return island_->isSummoned() && (x < 0 || y < 0 || x > size.width || y > size.height);
+    });
+    outside->addTarget(
+        std::static_pointer_cast<BarController>(shared_from_this()), &BarController::pressOutside
+    );
+    view()->addGestureRecognizer(outside);
     // A menu asks for the picture before it opens, and the panel is tall until it is gone.
     StatusBar::Room room = room_;
     room.picture = [this](lightmorph::Rect part) {
@@ -74,6 +100,8 @@ void BarController::viewDidLoad() {
             capture_->cancel();
         } else if (overlay_ && overlay_->isIn()) {
             overlay_->cancel();
+        } else if (island_->isSummoned()) {
+            island_->setSummoned(false);
         } else {
             status_->open({});
         }
@@ -121,8 +149,12 @@ void BarController::viewDidLayoutSubviews() {
     }
 }
 
+void BarController::pressOutside() {
+    island_->setSummoned(false);
+}
+
 void BarController::updateHeight() {
-    room_.grow(hasMenu_ || thumbnail_ || capture_ || overlay_);
+    room_.grow(hasMenu_ || thumbnail_ || capture_ || overlay_ || island_->isSummoned());
 }
 
 void BarController::performLater(std::function<void()> work) {
@@ -182,6 +214,9 @@ void BarController::hear(const std::string &word) {
     if (request_) {
         return;
     }
+    if (word != "timer") {
+        island_->setSummoned(false);
+    }
     if (word == "settings") {
         closeOverlay(true);
         statusActions_.openSettings();
@@ -210,8 +245,19 @@ void BarController::hear(const std::string &word) {
         }
         return;
     }
-    if (word == "menu" || word == "notifications" || word == "controls" || word == "edit-controls") {
+    if (word == "menu" || word == "notifications" || word == "controls" || word == "edit-controls" ||
+        word == "timer") {
         const auto toggle = [this, word] {
+            if (word == "timer") {
+                const auto summon = [this] { island_->setSummoned(!island_->isSummoned()); };
+                if (hasMenu_) {
+                    afterMenu_ = summon;
+                    status_->open({});
+                } else {
+                    summon();
+                }
+                return;
+            }
             if (word == "edit-controls") {
                 status_->editControls();
                 return;
@@ -330,6 +376,13 @@ void BarController::openClipboard() {
 
 void BarController::setBattery(const BatteryState &state) {
     status_->setBattery(state);
+    const std::string percent = std::to_string(std::lround(state.level * 100)) + "%";
+    if (state.isPresent) {
+        const bool wasPluggedIn = std::exchange(isPluggedIn_, state.isPluggedIn).value_or(true);
+        if (state.isPluggedIn && !wasPluggedIn) {
+            island_->showNotice("bolt.fill", "Plugged In, " + percent, morphglass::Color::systemGreen());
+        }
+    }
     if (!state.isPresent || state.isPluggedIn) {
         toldBattery_ = 1;
         return;
@@ -337,10 +390,36 @@ void BarController::setBattery(const BatteryState &state) {
     for (const double level : {0.05, 0.1, 0.2}) {
         if (state.level <= level && level < toldBattery_) {
             toldBattery_ = level;
-            island_->showNotice(
-                "bolt.fill", std::to_string(std::lround(state.level * 100)) + "% of Battery", true
-            );
+            island_->showNotice("bolt.fill", percent + " of Battery", morphglass::Color::systemRed());
             return;
+        }
+    }
+}
+
+void BarController::setBluetooth(const BluetoothState &state) {
+    status_->setBluetooth(state);
+    if (!state.isPresent) {
+        heard_.reset();
+        return;
+    }
+    std::vector<BluetoothDevice> now;
+    std::ranges::copy_if(state.devices, std::back_inserter(now), [](const BluetoothDevice &each) {
+        return each.isConnected && isHeard(each);
+    });
+    const auto before = std::exchange(heard_, now);
+    for (const BluetoothDevice &device : now) {
+        const auto known = before ? std::ranges::find(*before, device.path, &BluetoothDevice::path)
+                                  : std::vector<BluetoothDevice>::const_iterator();
+        const bool isNew = before && known == before->end();
+        // They say how much they have left a moment after they are connected.
+        const bool saysMore = before && !isNew && device.battery && !known->battery &&
+                              island_->stage() == IslandView::Stage::Notice &&
+                              island_->notice() == device.name;
+        if (isNew || saysMore) {
+            island_->showNotice(
+                deviceSymbol(device.iconName),
+                device.name + (device.battery ? ", " + std::to_string(*device.battery) + "%" : "")
+            );
         }
     }
 }
@@ -500,6 +579,12 @@ void BarController::openCapture(CaptureView::Kind kind) {
     });
 }
 
+void BarController::setRecording(bool isRecording) {
+    isRecording_ = isRecording;
+    status_->setRecording(isRecording);
+    island_->setRecording(isRecording);
+}
+
 void BarController::closeCapture() {
     // A menu that was opened while it waited has them.
     if (!hasMenu_) {
@@ -517,11 +602,9 @@ void BarController::take(const CaptureTarget &target, bool records) {
     performLater([this, target, records] {
         const auto &actions = statusActions_.capture;
         if (records) {
-            isRecording_ = true;
-            status_->setRecording(true);
+            setRecording(true);
             actions.record(target, captureOptions_, [this](const auto &file, const auto &thumbnail) {
-                isRecording_ = false;
-                status_->setRecording(false);
+                setRecording(false);
                 showThumbnail(file, thumbnail);
             });
             return;
@@ -625,6 +708,14 @@ void BarController::setAppearance(const Appearance &appearance) {
 void BarController::setDoNotDisturb(const Quiet &quiet) {
     banners_->setQuiet(quiet.has_value());
     status_->setDoNotDisturb(quiet);
+    const bool isQuiet = quiet.has_value();
+    if (std::exchange(isQuiet_, isQuiet).value_or(isQuiet) != isQuiet) {
+        island_->showNotice(
+            "moon.fill",
+            isQuiet ? "Do Not Disturb On" : "Do Not Disturb Off",
+            isQuiet ? std::optional(morphglass::Color::systemIndigo()) : std::nullopt
+        );
+    }
 }
 
 void BarController::layoutIsland() {
@@ -636,6 +727,7 @@ void BarController::layoutIsland() {
         (view()->bounds().size.width - size.width) / 2, top, size.width, size.height
     };
     island_->setFrame(frame);
+    island_->bubble()->setFrame(island_->bubbleFrame(frame));
     islandFrame_ = frame;
     tellMoved();
 }
@@ -645,7 +737,8 @@ void BarController::tellMoved() const {
         {islandFrame_,
          banners_->takenRect(),
          thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{},
-         capture_ ? capture_->takenRect() : lightmorph::Rect{}}
+         capture_ ? capture_->takenRect() : lightmorph::Rect{},
+         island_->bubbleActivity() ? island_->bubbleFrame(islandFrame_) : lightmorph::Rect{}}
     );
 }
 
