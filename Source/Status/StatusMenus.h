@@ -82,6 +82,7 @@ struct StatusActions {
     // For another program to paste it.
     std::function<void(const Clipping &clipping)> copy{};
     std::function<void()> openSettings{};
+    std::function<void()> openActivity{};
     // Opens the strip with the wallpapers. The header does this one too.
     std::function<void()> showWallpapers{};
     WallpaperActions wallpapers{};

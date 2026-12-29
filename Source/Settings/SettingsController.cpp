@@ -16,6 +16,7 @@
 #include "Morphglass/Views/NavigationBar/NavigationBar.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
 
@@ -189,22 +190,7 @@ void SettingsController::scrollViewDidScroll(ScrollView &scroll) {
 
 bool SettingsController::isGrip(Point point) const {
     const auto navigation = navigationController();
-    if (!navigation) {
-        return false;
-    }
-    const auto bar = navigation->navigationBar();
-    const auto root = navigation->view();
-    const auto end = bar->convertPointToView({0, bar->bounds().size.height}, root);
-    if (!end || point.y >= end->y) {
-        return false;
-    }
-    for (auto each = root->hitTest(point); each; each = each->superview()) {
-        if (std::dynamic_pointer_cast<morphglass::Control>(each) ||
-            std::dynamic_pointer_cast<SearchBar>(each)) {
-            return false;
-        }
-    }
-    return true;
+    return navigation && isGripOfBar(*navigation, point);
 }
 
 void SettingsController::change(const std::function<void(SettingsState &state)> &edit) {

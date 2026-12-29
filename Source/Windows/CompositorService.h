@@ -132,10 +132,18 @@ class WindowList final {
     // What to write to the compositor for it, one request for each.
     std::vector<std::string> requests(WindowAction action) const;
 
+    // The application of each program that has windows, by the number of its process.
+    std::map<uint32_t, std::string> applications() const;
+
+    // To close the windows of an application that is not the one in use.
+    std::vector<std::string> requestsToQuit(const std::string &application) const;
+
     // To go to a window of the application, known by its identifier in any case. None when it has no window.
     std::vector<std::string> requestsToFocus(const std::string &application) const;
 
     private:
+    std::string requestToClose(const std::string &window) const;
+
     Compositor compositor_;
     // By its number, or its address in Hyprland.
     std::map<std::string, Window> windows_;
@@ -176,6 +184,12 @@ class CompositorService final {
     void perform(WindowAction action);
 
     void focus(std::string application);
+
+    // Closes its windows, as the user would.
+    void quit(std::string application);
+
+    // On the main thread, with those of `WindowList::applications`.
+    void findApplications(std::function<void(std::map<uint32_t, std::string>)> found);
 
     void goToWorkspace(std::string id);
 

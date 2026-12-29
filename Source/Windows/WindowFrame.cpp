@@ -6,7 +6,15 @@
 #include "Windows/WindowFrame.h"
 #include "Windows/BackgroundBlur.h"
 #include "Windows/BareWindow.h"
+#include "Morphglass/Views/Control/Control.h"
+#include "Morphglass/Views/NavigationBar/NavigationBar.h"
+#include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "XDGShell.h"
+#include <cstdio>
+#include <fcntl.h>
+#include <filesystem>
+#include <gio/gio.h>
+#include <sys/file.h>
 #include <wayland-client.h>
 
 namespace dewmorph {
@@ -17,6 +25,39 @@ constexpr int edge = 5;
 constexpr float clearness = 0.72F;
 
 } // namespace
+
+void openOwnWindow(const char *word) {
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(GSubprocess) program =
+        g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "/proc/self/exe", word, nullptr);
+    if (!program) {
+        std::fprintf(stderr, "Dewmorph: the window of the %s cannot be opened: %s\n", word, error->message);
+    }
+}
+
+bool isOnlyWindow(const char *word) {
+    const auto lock =
+        std::filesystem::path(g_get_user_runtime_dir()) / ("dewmorph-" + std::string(word) + ".lock");
+    // For as long as the program runs.
+    const int file = open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+    return file < 0 || flock(file, LOCK_EX | LOCK_NB) == 0;
+}
+
+bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point) {
+    const auto bar = navigation.navigationBar();
+    const auto root = navigation.view();
+    const auto end = bar->convertPointToView({0, bar->bounds().size.height}, root);
+    if (!end || point.y >= end->y) {
+        return false;
+    }
+    for (auto each = root->hitTest(point); each; each = each->superview()) {
+        if (std::dynamic_pointer_cast<morphglass::Control>(each) ||
+            std::dynamic_pointer_cast<morphglass::SearchBar>(each)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 WindowFrame::WindowFrame(
     SDL_Window *window,

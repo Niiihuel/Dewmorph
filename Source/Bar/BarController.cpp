@@ -217,9 +217,9 @@ void BarController::hear(const std::string &word) {
     if (word != "timer") {
         island_->setSummoned(false);
     }
-    if (word == "settings") {
+    if (word == "settings" || word == "activity") {
         closeOverlay(true);
-        statusActions_.openSettings();
+        word == "settings" ? statusActions_.openSettings() : statusActions_.openActivity();
         return;
     }
     if (word == "wallpapers" || word == "clipboard" || word == "applications" || word == "search") {

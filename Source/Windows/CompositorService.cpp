@@ -570,11 +570,6 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
     const auto change = [this](const std::string &what) {
         return R"({"action-on":{"window":)" + focused_ + R"(,"action":")" + what + "\"}}";
     };
-    const auto close = [&](const std::string &window) {
-        return isHyprland ? dispatch("close", window)
-               : isNiri   ? askNiri("CloseWindow", window)
-                          : ask("close-window", window);
-    };
     const auto cover = [&](const std::string &mode) {
         return dispatch("fullscreen", focused_, R"(, mode = ")" + mode + R"(", action = "toggle")");
     };
@@ -585,13 +580,13 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
                 // Windows that do not say whose they are are not of the same application.
                 if (id == focused_ ||
                     (!focused->application.empty() && window.application == focused->application)) {
-                    all.push_back(close(id));
+                    all.push_back(requestToClose(id));
                 }
             }
             return all;
         }
         case WindowAction::Close:
-            return {close(focused_)};
+            return {requestToClose(focused_)};
         case WindowAction::Minimize:
             return isHyprland || isNiri ? std::vector<std::string>{}
                                         : std::vector<std::string>{ask("minimize-window", focused_)};
@@ -609,6 +604,33 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
             };
     }
     return {};
+}
+
+std::string WindowList::requestToClose(const std::string &window) const {
+    return compositor_ == Compositor::Hyprland
+               ? "dispatch hl.dsp.window.close({ window = \"address:" + window + "\" })"
+           : compositor_ == Compositor::Niri ? askNiri("CloseWindow", window)
+                                             : R"({"action":{"close-window":{"window-id":)" + window + "}}}";
+}
+
+std::map<uint32_t, std::string> WindowList::applications() const {
+    std::map<uint32_t, std::string> all;
+    for (const auto &[id, window] : windows_) {
+        if (window.process) {
+            all.try_emplace(window.process, window.application);
+        }
+    }
+    return all;
+}
+
+std::vector<std::string> WindowList::requestsToQuit(const std::string &application) const {
+    std::vector<std::string> all;
+    for (const auto &[id, window] : windows_) {
+        if (!application.empty() && window.application == application) {
+            all.push_back(requestToClose(id));
+        }
+    }
+    return all;
 }
 
 std::vector<std::string> WindowList::requestsToFocus(const std::string &application) const {
@@ -659,6 +681,20 @@ class CompositorService::Connection {
             },
             keyboardInMilliseconds
         );
+    }
+
+    void quit(std::string application) {
+        loop_.perform([this, application = std::move(application)] {
+            for (const std::string &request : windows_.requestsToQuit(application)) {
+                command(request);
+            }
+        });
+    }
+
+    void findApplications(std::function<void(std::map<uint32_t, std::string>)> found) {
+        loop_.perform([this, found = std::move(found)] {
+            performOnMainThread([found, all = windows_.applications()] { found(all); });
+        });
     }
 
     void goToWorkspace(std::string id) {
@@ -930,6 +966,20 @@ void CompositorService::perform(WindowAction action) {
 void CompositorService::focus(std::string application) {
     if (connection_) {
         connection_->focus(std::move(application));
+    }
+}
+
+void CompositorService::quit(std::string application) {
+    if (connection_) {
+        connection_->quit(std::move(application));
+    }
+}
+
+void CompositorService::findApplications(std::function<void(std::map<uint32_t, std::string>)> found) {
+    if (connection_) {
+        connection_->findApplications(std::move(found));
+    } else {
+        found({});
     }
 }
 

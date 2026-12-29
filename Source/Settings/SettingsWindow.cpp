@@ -17,8 +17,6 @@
 #include "Windows/WindowFrame.h"
 #include <cstdio>
 #include <cstdlib>
-#include <fcntl.h>
-#include <sys/file.h>
 
 namespace dewmorph {
 namespace {
@@ -76,19 +74,6 @@ std::vector<NotifyingProgram> findPrograms(const std::set<std::string> &silent) 
     return all;
 }
 
-} // namespace
-
-void openSettings() {
-    g_autoptr(GError) error = nullptr;
-    g_autoptr(GSubprocess) program =
-        g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "/proc/self/exe", "settings", nullptr);
-    if (!program) {
-        std::fprintf(stderr, "Dewmorph: the settings cannot be opened: %s\n", error->message);
-    }
-}
-
-namespace {
-
 // While the keys of a shortcut are typed nothing else gets them: Tab and Escape can be some.
 struct KeyTaker {
     bool isTaking = false;
@@ -123,10 +108,7 @@ struct KeyTaker {
 } // namespace
 
 int showSettings() {
-    // For as long as the program runs.
-    const auto lock = std::filesystem::path(g_get_user_runtime_dir()) / "dewmorph-settings.lock";
-    const int file = ::open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-    if (file >= 0 && flock(file, LOCK_EX | LOCK_NB) != 0) {
+    if (!isOnlyWindow("settings")) {
         return EXIT_SUCCESS;
     }
     SDL_SetHint(SDL_HINT_APP_ID, settingsIdentifier);
@@ -153,11 +135,7 @@ int showSettings() {
         setAccent(now.accent);
         root->view()->setTintColor(accentColor());
         // Its menus are not in the view of the root.
-        root->view()->window()->setOverrideUserInterfaceStyle(
-            !now.isDark   ? morphglass::UserInterfaceStyle::Unspecified
-            : *now.isDark ? morphglass::UserInterfaceStyle::Dark
-                          : morphglass::UserInterfaceStyle::Light
-        );
+        root->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
         change([&](auto &state) { state.appearance = now; });
     });
     KeptWatch keptWatch([&] { change([](auto &state) { state.shell = keptShellSettings(); }); });

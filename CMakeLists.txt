@@ -78,6 +78,11 @@ add_custom_command(
     VERBATIM)
 
 add_library(DewmorphShell STATIC
+    Source/Activity/ActivityController.cpp
+    Source/Activity/ActivityReader.cpp
+    Source/Activity/ActivityRows.cpp
+    Source/Activity/ActivityViews.cpp
+    Source/Activity/ActivityWindow.cpp
     Source/Appearance/Accent.cpp
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp

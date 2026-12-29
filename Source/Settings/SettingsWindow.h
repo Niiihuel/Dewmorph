@@ -14,7 +14,4 @@ inline constexpr const char *settingsIdentifier = "io.github.niiihuel.Dewmorph.S
 // only one.
 int showSettings();
 
-// Starts that program.
-void openSettings();
-
 } // namespace dewmorph

@@ -5,13 +5,22 @@
 
 #pragma once
 
-#include "Morphglass/Views/View/View.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include <SDL3/SDL.h>
 #include <functional>
 
 struct wl_callback;
 
 namespace dewmorph {
+
+// Starts this program again with a word, for one of its windows.
+void openOwnWindow(const char *word);
+
+// Whether no other program has the window of this word, which is then of this one until it ends.
+bool isOnlyWindow(const char *word);
+
+// Whether a drag there moves the window: its bar, where it has nothing else.
+bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point);
 
 // What an ordinary window of the shell has in place of a frame: its edges change its size, what `isGrip` says
 // moves it, and what is behind it is seen through it where the compositor can blur that. It comes floating,

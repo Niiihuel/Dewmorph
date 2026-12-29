@@ -3,6 +3,7 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Activity/ActivityWindow.h"
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationService.h"
 #include "Audio/AudioService.h"
@@ -38,6 +39,7 @@
 #include "Windows/LayerWindow.h"
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenPicture.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -303,7 +305,12 @@ int runShell() {
             .openSettings =
                 [&compositor] {
                     compositor->focus(dewmorph::settingsIdentifier);
-                    dewmorph::openSettings();
+                    dewmorph::openOwnWindow("settings");
+                },
+            .openActivity =
+                [&compositor] {
+                    compositor->focus(dewmorph::activityIdentifier);
+                    dewmorph::openOwnWindow("activity");
                 },
             .wallpapers =
                 {.find = [&wallpapers](auto found) { wallpapers.find(std::move(found)); },
@@ -560,6 +567,9 @@ int main(int count, char **words) {
     }
     if (count == 2 && std::string_view(words[1]) == "settings") {
         return dewmorph::showSettings();
+    }
+    if (count == 2 && std::string_view(words[1]) == "activity") {
+        return dewmorph::showActivity();
     }
     if (count == 3 && std::string_view(words[1]) == "markup") {
         return dewmorph::markUp(words[2]);

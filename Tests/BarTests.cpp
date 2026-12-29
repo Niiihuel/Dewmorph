@@ -3,6 +3,7 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Activity/ActivityController.h"
 #include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
 #include "Media/MediaSound.h"
@@ -23,6 +24,7 @@
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Application/Application.h"
+#include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/Button/Button.h"
@@ -36,6 +38,8 @@
 #include "Morphglass/Views/ListContent/ListContentView.h"
 #include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 #include "Morphglass/Views/Switch/Switch.h"
+#include "Morphglass/Views/TableView/TableView.h"
+#include "Morphglass/Views/TableView/TableViewCell.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Applications/ApplicationIcon.h"
 #include "Applications/ApplicationService.h"
@@ -70,6 +74,7 @@
 #include <set>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
 
@@ -1979,7 +1984,9 @@ void niri() {
             list.requests(WindowAction::FullScreen) ==
                 Requests{R"({"Action":{"FullscreenWindow":{"id":14}}})"} &&
             list.requests(WindowAction::Minimize).empty() &&
-            list.requestsToFocus("Kitty") == Requests{R"({"Action":{"FocusWindow":{"id":14}}})"},
+            list.requestsToFocus("Kitty") == Requests{R"({"Action":{"FocusWindow":{"id":14}}})"} &&
+            list.requestsToQuit("kitty") == list.requests(WindowAction::Quit) &&
+            list.requestsToQuit("").empty(),
         "niri is asked for something else"
     );
     // As it tells while a menu of the header has the keyboard.
@@ -6145,6 +6152,250 @@ void latePicture() {
     require(desktop.pictured.size() == 2, "The next time has no picture of its own");
 }
 
+void write(const std::filesystem::path &file, const std::string &text) {
+    std::filesystem::create_directories(file.parent_path());
+    std::ofstream(file, std::ios::binary) << text;
+}
+
+// As the kernel tells of a program, in ticks and in pages.
+void writeProcess(
+    const std::filesystem::path &root,
+    int id,
+    int parent,
+    const std::string &name,
+    int ticks,
+    int pages,
+    const std::string &command = {},
+    const std::string &environment = {}
+) {
+    const auto folder = root / "proc" / std::to_string(id);
+    write(
+        folder / "stat",
+        std::to_string(id) + " (" + name + ") S " + std::to_string(parent) + " 1 1 0 -1 0 0 0 0 0 " +
+            std::to_string(ticks) + " 0 0 0 20 0 1 0 " + std::to_string(id * 10) + " 0 0"
+    );
+    write(folder / "statm", "9000 " + std::to_string(pages + 5) + " 5 0 0 0 0");
+    write(folder / "status", "Name:\tx\nUid:\t" + std::to_string(parent == 2 ? 0 : getuid()) + "\t0\t0\t0\n");
+    write(folder / "cmdline", command);
+    write(folder / "environ", environment);
+}
+
+void usage() {
+    namespace fs = std::filesystem;
+    using namespace std::string_literals;
+    const fs::path root = fs::temp_directory_path() / ("dewmorph-usage-" + std::to_string(getpid()));
+    const auto computer = [&](int busy, int idle, int sectors, int received) {
+        const auto line = [&](const char *name, int work) {
+            return std::string(name) + " " + std::to_string(work) + " 0 0 " + std::to_string(idle) +
+                   " 0 0 0 0 0 0\n";
+        };
+        write(root / "proc/stat", line("cpu", busy) + line("cpu0", busy) + "intr 1\n");
+        write(
+            root / "proc/diskstats",
+            " 259 0 disk0 1 0 " + std::to_string(sectors) + " 0 1 0 0 0 0 0 0\n 259 1 disk0p1 1 0 " +
+                std::to_string(sectors) + " 0 1 0 0 0 0 0 0\n"
+        );
+        write(
+            root / "proc/net/dev",
+            "Inter-| Receive\n face |bytes\n  lo: 999999 0 0 0 0 0 0 0 999999 0\n wlan0: " +
+                std::to_string(received) + " 0 0 0 0 0 0 0 " + std::to_string(received / 2) + " 0\n"
+        );
+    };
+    fs::create_directories(root / "sys/block/disk0/device");
+    fs::create_directories(root / "sys/class/net/wlan0/device");
+    write(root / "sys/class/drm/card1/device/gpu_busy_percent", "42\n");
+    write(
+        root / "proc/meminfo",
+        "MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n"
+    );
+    computer(100, 900, 0, 0);
+    const auto programs = [&](int ticks) {
+        writeProcess(root, 2, 0, "kthreadd", 0, 0);
+        writeProcess(root, 7, 2, "kworker/0:1", 0, 0);
+        writeProcess(root, 50, 1, "term) (inal", ticks, 100, "terminal\0"s);
+        writeProcess(root, 51, 50, "a-very-long-nam", 0, 10, "/usr/bin/a-very-long-name\0--type=page\0"s);
+        writeProcess(
+            root, 60, 1, "chat", 0, 30, "chat\0"s, "A=1\0GIO_LAUNCHED_DESKTOP_FILE=/x/org.chat.App.desktop\0"s
+        );
+        writeProcess(root, 70, 1, "daemon", 0, 1, "daemon\0"s);
+    };
+    programs(0);
+    ActivityReader reader(root);
+    const ComputerUse first = reader.read(10);
+    computer(150, 950, 200, 4000);
+    programs(25);
+    const ComputerUse now = reader.read(12);
+    fs::remove_all(root);
+    require(
+        first.processor == 0 && first.diskRead == 0 && first.received == 0,
+        "It tells of what was before it looked"
+    );
+    require(
+        near(now.processor, 0.5) && now.cores.size() == 1 && near(now.cores.front(), 0.5) &&
+            now.memory == 600 * 1024 && now.memoryTotal == 1000 * 1024 && now.swap == 30 * 1024,
+        "The processor or the memory are others"
+    );
+    // The part of the disk is in it, and what goes to itself is not of the network.
+    require(
+        near(now.diskRead, 51200) && near(now.received, 2000) && near(now.sent, 1000),
+        "The disk or the network are others"
+    );
+    require(now.graphics.size() == 1 && near(now.graphics.front().use, 0.42), "The graphics are others");
+    const auto program = [&](int id) {
+        const auto found = std::ranges::find(now.processes, id, &ProcessUse::id);
+        require(found != now.processes.end(), "A program is missing");
+        return *found;
+    };
+    require(
+        program(50).name == "term) (inal" && near(program(50).processor, 0.25) &&
+            program(50).memory == 100 * static_cast<uint64_t>(sysconf(_SC_PAGESIZE)) && program(50).isOwn &&
+            program(51).name == "a-very-long-name (page)" && program(60).entry == "org.chat.App" &&
+            !program(7).isOwn,
+        "A program is another"
+    );
+
+    // Its window has another name than its entry in the first one, and the second has none open.
+    const auto groups = groupProcesses(now.processes, {{50, "Terminal"}});
+    const auto rows = [&](const ActivitySort &sort,
+                          const std::set<std::string> &open,
+                          const std::string &text) {
+        std::vector<std::string> titles;
+        for (const ActivityRow &row : activityRows(groups, sort, open, text, {{"org.chat.App", "Chat"}})) {
+            titles.push_back(row.title);
+        }
+        return titles;
+    };
+    using Titles = std::vector<std::string>;
+    require(
+        rows({}, {}, "") == Titles{"Terminal", "Chat", "Background", "System"} &&
+            rows({Resource::Name, true}, {}, "") == Titles{"Chat", "Terminal", "Background", "System"} &&
+            rows({Resource::Memory}, {"application Terminal"}, "") ==
+                Titles{"Terminal", "term) (inal", "a-very-long-name (page)", "Chat", "Background", "System"},
+        "The rows are in another order"
+    );
+    require(
+        rows({}, {}, "LONG") == Titles{"Terminal", "a-very-long-name (page)"} &&
+            rows({}, {}, "cha") == Titles{"Chat"} && rows({}, {}, "nothing").empty(),
+        "It finds something else"
+    );
+    require(
+        percentText(0) == "0%" && percentText(0.00001) == "0.1%" && percentText(0.123) == "12.3%" &&
+            percentText(1) == "100%" && sizeText(0) == "0 KB" && sizeText(1536 * 1024) == "1.5 MB" &&
+            sizeText(1023.0 * 1024 * 1024) == "1.0 GB",
+        "The numbers are written in another way"
+    );
+
+    // One of these tests, which waits to be ended.
+    const pid_t child = fork();
+    if (child == 0) {
+        pause();
+        _exit(0);
+    }
+    ActivityReader own;
+    const auto all = own.read(0).processes;
+    const auto found = std::ranges::find(all, child, &ProcessUse::id);
+    require(found != all.end() && found->parent == getpid(), "It does not see a program of its own");
+    require(endProcess(child, found->start + 1, true).empty(), "Another one is a problem");
+    require(waitpid(child, nullptr, WNOHANG) == 0, "It ends another that has the number now");
+    require(endProcess(child, found->start, false).empty(), "It cannot be ended");
+    int status = 0;
+    waitpid(child, &status, 0);
+    require(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM, "It is ended in another way");
+}
+
+void usageWindow() {
+    using morphglass::Key;
+    Hands hands({940, 660});
+    std::vector<std::pair<std::string, bool>> ended;
+    std::vector<std::string> looks;
+    const auto activity = std::make_shared<ActivityController>(ActivityActions{
+        .quit = [&](const ActivityRow &row, bool isForced) { ended.emplace_back(row.title, isForced); },
+        .findLook = [&](const std::string &application) { looks.push_back(application); },
+        .close = [] {}
+    });
+    hands.scene.window->setRootViewController(ActivityController::create(activity));
+    const auto show = [&](double one, double other) {
+        ComputerUse use{
+            .processor = one + other, .cores = {0.2, 0.8}, .memory = 1 << 30, .memoryTotal = 1U << 31
+        };
+        use.processes = {
+            {.id = 5, .start = 1, .name = "one", .isOwn = true, .processor = one, .memory = 100},
+            {.id = 6, .parent = 5, .start = 1, .name = "help", .isOwn = true, .memory = 100},
+            {.id = 8, .start = 1, .name = "other", .isOwn = true, .processor = other, .memory = 9000},
+            {.id = 9, .start = 1, .name = "root", .memory = 1}
+        };
+        activity->show(use, {{5, "One"}, {8, "Other"}});
+        hands.scene.advance(0.6);
+    };
+    hands.scene.advance(0.5);
+    show(0.5, 0.1);
+    const auto titles = [&] {
+        std::vector<std::string> all;
+        for (const ActivityRow &row : activity->table()->rows()) {
+            all.push_back(row.title);
+        }
+        return all;
+    };
+    using Titles = std::vector<std::string>;
+    require(titles() == Titles{"One", "Other", "System"}, "The applications are others");
+    require(looks == std::vector<std::string>{"One", "Other"}, "Their icons are not asked for once");
+    const auto &cards = activity->cards();
+    require(cards.front()->isSelected() && cards.front()->value() == "60.0%", "The card is another");
+    const auto cell = [&](size_t row) {
+        return activity->table()->list()->cellForRowAtIndexPath(morphglass::IndexPath::forItem(row, 0));
+    };
+
+    // The one that is selected is so where it goes.
+    hands.tap(cell(0));
+    require(
+        activity->table()->selected() && activity->table()->selected()->title == "One", "It is not selected"
+    );
+    show(0.1, 0.5);
+    require(titles() == Titles{"Other", "One", "System"}, "The order stays");
+    require(
+        activity->table()->selected()->title == "One" && cell(1)->isSelected() && !cell(0)->isSelected(),
+        "Another one is selected"
+    );
+    hands.key(Key::Delete);
+    const auto alert = std::dynamic_pointer_cast<morphglass::AlertController>(
+        activity->navigationController()->presentedViewController()
+            ? activity->navigationController()->presentedViewController()
+            : activity->presentedViewController()
+    );
+    require(alert && ended.empty() && alert->title() == "Quit “One”?", "It does not ask before");
+    show(0.5, 0.1);
+    hands.key(Key::Return);
+    require(ended == decltype(ended){{"One", false}}, "Another one is ended");
+
+    // With the keyboard it opens, and closes.
+    hands.tap(cell(0));
+    hands.key(Key::Right);
+    require(titles() == Titles{"One", "one", "help", "Other", "System"}, "It does not open");
+    hands.key(Key::Left);
+    require(titles() == Titles{"One", "Other", "System"}, "It does not close");
+    hands.key(Key::Down);
+    require(activity->table()->selected()->title == "Other", "The arrows do not select");
+    hands.key(Key::Up);
+    hands.key(Key::Up);
+    require(activity->table()->selected()->title == "One", "The arrows go too far");
+
+    // A press on a card sorts by it, and another one turns it around. The network has no order.
+    hands.tap(cards[1]);
+    require(titles() == Titles{"Other", "One", "System"} && cards[1]->isSelected(), "The card does not sort");
+    hands.tap(cards[1]);
+    require(titles() == Titles{"One", "Other", "System"}, "It does not turn around");
+    hands.tap(activity->table()->title(Resource::Name));
+    require(
+        !cards[1]->isSelected() && titles() == Titles{"One", "Other", "System"}, "The title does not sort"
+    );
+
+    // What is of the system is not to be ended.
+    ended.clear();
+    hands.tap(cell(2));
+    hands.key(Key::Delete);
+    require(!activity->presentedViewController() && ended.empty(), "The system can be ended");
+}
+
 void settings() {
     namespace fs = std::filesystem;
     using morphglass::Key;
@@ -6364,6 +6615,8 @@ int main() {
         keyboard();
         latePicture();
         settings();
+        usage();
+        usageWindow();
         editing();
         movingAnywhere();
         captures();

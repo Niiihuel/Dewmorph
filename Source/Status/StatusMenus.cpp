@@ -163,6 +163,7 @@ std::vector<MenuSection> systemMenu(
                .title = "System Settings…",
                .icon = "gearshape.fill",
                .action = actions.openSettings},
+              {.id = "activity", .title = "Activity", .icon = "waveform", .action = actions.openActivity},
               {.id = "applications",
                .title = "Applications",
                .icon = "square.grid.2x2.fill",

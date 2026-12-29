@@ -140,6 +140,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     };
     actions.session = closing(std::move(actions.session));
     actions.openSettings = closing(std::move(actions.openSettings));
+    actions.openActivity = closing(std::move(actions.openActivity));
     actions.window = closing(std::move(actions.window));
     actions.goToWorkspace = closing(std::move(actions.goToWorkspace));
     actions.notifications.open = closing(std::move(actions.notifications.open));

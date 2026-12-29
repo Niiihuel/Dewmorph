@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Morphglass/Traits/TraitCollection.h"
 #include "Services/SystemBus.h"
 #include <filesystem>
 #include <optional>
@@ -28,6 +29,12 @@ struct Appearance {
 
     bool operator==(const Appearance &) const = default;
 };
+
+// None where the desktop has no such setting.
+inline morphglass::UserInterfaceStyle styleOf(const Appearance &appearance) {
+    using enum morphglass::UserInterfaceStyle;
+    return !appearance.isDark ? Unspecified : *appearance.isDark ? Dark : Light;
+}
 
 class AppearanceService final : public SystemService {
     public:

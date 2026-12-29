@@ -238,6 +238,7 @@ std::vector<MenuSection> shortcutSections(const SettingsState &state, const Sett
           std::pair("notifications", "Notification Center"),
           std::pair("controls", "Control Center"),
           std::pair("settings", "System Settings"),
+          std::pair("activity", "Activity"),
           std::pair("menu", "Menus of the Header"),
           std::pair("timer", "Timer"),
           std::pair("screenshot-screen", "Screenshot of the Screen"),
