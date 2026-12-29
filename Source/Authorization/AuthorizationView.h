@@ -13,6 +13,7 @@
 namespace morphglass {
 class ActivityIndicatorView;
 class Button;
+class FaceScanView;
 class KeyframeAnimator;
 class Label;
 class TextField;
@@ -40,6 +41,12 @@ class AuthorizationView final : public Overlay {
 
     ~AuthorizationView() override;
 
+    // What came of looking for the face.
+    void showFace(bool isKnown);
+
+    // Calls it at once, or after the check mark of the face.
+    void whenShown(std::function<void()> then);
+
     // Shakes, for another try.
     void refuse(const std::string &message);
 
@@ -55,6 +62,10 @@ class AuthorizationView final : public Overlay {
 
     const std::shared_ptr<morphglass::TextField> &field() const {
         return field_;
+    }
+
+    const std::shared_ptr<morphglass::FaceScanView> &faceScan() const {
+        return scan_;
     }
 
     const std::shared_ptr<morphglass::Label> &message() const {
@@ -80,6 +91,11 @@ class AuthorizationView final : public Overlay {
     std::shared_ptr<morphglass::View> source_;
     std::shared_ptr<morphglass::VisualEffectView> panel_;
     std::shared_ptr<morphglass::View> icon_;
+    // The same, or null when nothing looks for a face.
+    std::shared_ptr<morphglass::FaceScanView> scan_;
+    // The check mark is being drawn.
+    bool isMarking_ = false;
+    std::function<void()> then_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> message_;
     std::shared_ptr<morphglass::Label> user_;

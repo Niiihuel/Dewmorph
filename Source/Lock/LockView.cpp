@@ -7,6 +7,7 @@
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Interactions/KeyframeAnimator/KeyframeAnimator.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
+#include "Morphglass/Views/FaceScanView/FaceScanView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/MeshGradientView/MeshGradientView.h"
@@ -53,6 +54,14 @@ constexpr double passage = 0.5;
 constexpr double awayScale = 1.08;
 constexpr double dusk = 1;
 constexpr double dawn = 0.4;
+// The island ends over the date.
+constexpr double islandTop = 4;
+constexpr lightmorph::Size islandRest{60, 30};
+constexpr double islandSide = 78;
+constexpr double islandCorner = 26;
+constexpr double scanSide = 46;
+// As a phone, which then wants the password.
+constexpr int mostRefusals = 5;
 constexpr double shakeReach = 10;
 constexpr double shakeStep = 0.07;
 
@@ -229,6 +238,9 @@ void LockView::layoutSubviews() {
     };
     desktop_->setFrame(bounds());
     dark_->setFrame(bounds());
+    if (island_) {
+        island_->setCenter({size.width / 2, island_->center().y});
+    }
     // It may be drawing back.
     scenery_->setBounds(bounds());
     scenery_->setCenter({size.width / 2, size.height / 2});
@@ -277,6 +289,78 @@ void LockView::setAway(bool isAway) {
     scenery_->setTransform(lightmorph::Transform3D::scale(scale, scale, 1));
 }
 
+void LockView::setFaceHandler(std::function<void(bool)> look) {
+    look_ = std::move(look);
+    island_ = std::make_shared<View>();
+    island_->setBackgroundColor(Color::black());
+    island_->setUserInteractionEnabled(false);
+    island_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+    scan_ = FaceScanView::create();
+    scan_->setTintColor(Color::white());
+    island_->addSubview(scan_);
+    // Under what makes it dark.
+    insertSubview(island_, 2);
+    setIslandOpen(false);
+}
+
+void LockView::setIslandOpen(bool isOpen) {
+    const auto size = isOpen ? lightmorph::Size{islandSide, islandSide} : islandRest;
+    const auto change = [&] {
+        island_->setBounds({0, 0, size.width, size.height});
+        island_->setCenter({bounds().size.width / 2, islandTop + size.height / 2});
+        island_->layer()->setCornerRadius(isOpen ? islandCorner : size.height / 2);
+        island_->setAlpha(isOpen ? 1 : 0);
+        scan_->setBounds({0, 0, scanSide, scanSide});
+        scan_->setCenter({size.width / 2, size.height / 2});
+        const double scale = isOpen ? 1 : size.height / islandSide;
+        scan_->setTransform(lightmorph::Transform3D::scale(scale, scale, 1));
+    };
+    if (traitCollection().accessibilityReduceMotion) {
+        change();
+        return;
+    }
+    const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
+    View::animateSpring(0.45, 0.2, 0, 0, options, change);
+}
+
+void LockView::lookForFace(bool asked) {
+    if (!look_ || !hasArrived_ || isLooking_ || (hasLooked_ && !asked) || refusals_ >= mostRefusals) {
+        return;
+    }
+    isLooking_ = hasLooked_ = true;
+    scan_->setState(FaceScanState::Scanning);
+    setIslandOpen(true);
+    look_(true);
+}
+
+void LockView::showFace(FaceAnswer answer, std::function<void()> then) {
+    if (!isLooking_) {
+        return;
+    }
+    const auto rest = [weak = std::weak_ptr(std::static_pointer_cast<LockView>(shared_from_this()))] {
+        if (const auto self = weak.lock()) {
+            self->isLooking_ = false;
+            self->setIslandOpen(false);
+        }
+    };
+    if (answer == FaceAnswer::Known) {
+        scan_->setState(FaceScanState::Recognized, true, [then = std::move(then)](bool isFinished) {
+            if (isFinished) {
+                then();
+            }
+        });
+    } else if (answer == FaceAnswer::Unknown) {
+        ++refusals_;
+        scan_->setState(FaceScanState::Failed, true, [rest](bool isFinished) {
+            if (isFinished) {
+                rest();
+            }
+        });
+    } else {
+        rest();
+    }
+}
+
 void LockView::arrive(std::function<void()> then) {
     if (picture_) {
         picture_->play();
@@ -286,6 +370,7 @@ void LockView::arrive(std::function<void()> then) {
         [this] { setAway(false); },
         [this, then = std::move(then)](bool) {
             desktop_->setImage(nullptr);
+            hasArrived_ = true;
             then();
         }
     );
@@ -293,6 +378,9 @@ void LockView::arrive(std::function<void()> then) {
 
 void LockView::leave(std::function<void()> then) {
     desktop_->setHidden(true);
+    if (island_) {
+        setIslandOpen(false);
+    }
     View::animate(passage, [this] { setAway(true); }, [then = std::move(then)](bool) { then(); });
 }
 
@@ -300,6 +388,15 @@ void LockView::setDark(bool isDark, std::function<void()> then) {
     const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
     if (picture_ && !isDark) {
         picture_->play();
+    }
+    if (look_ && isDark) {
+        hasLooked_ = false;
+        if (std::exchange(isLooking_, false)) {
+            look_(false);
+            setIslandOpen(false);
+        }
+    } else {
+        lookForFace(false);
     }
     View::animate(
         isDark ? dusk : dawn,
@@ -350,12 +447,14 @@ void LockView::press(const KeyEvent &event) {
         field_->setText("");
     }
     setAsking(event.key != Key::Escape);
+    lookForFace(event.key == Key::Return && field_->text().empty());
 }
 
 void LockView::tapped(TapGestureRecognizer &gesture) {
     if (gesture.state() == GestureState::Ended && field_->isEnabled()) {
         field_->becomeFirstResponder();
         setAsking(true);
+        lookForFace(true);
     }
 }
 

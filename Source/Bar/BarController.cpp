@@ -457,7 +457,11 @@ void BarController::setAuthorization(std::optional<AuthorizationRequest> request
     request_ = std::move(request);
     if (!request_) {
         if (authorization_) {
-            closeOverlay(authorization_->isIn());
+            authorization_->whenShown([this] {
+                if (authorization_) {
+                    closeOverlay(authorization_->isIn());
+                }
+            });
         }
         return;
     }

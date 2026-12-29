@@ -18,7 +18,7 @@ constexpr const char *service = "login";
 
 struct Conversation {
     const std::string &password;
-    std::string message{};
+    std::string &message;
 };
 
 int answer(int count, const pam_message **messages, pam_response **responses, void *data) {
@@ -47,12 +47,13 @@ int answer(int count, const pam_message **messages, pam_response **responses, vo
 
 } // namespace
 
-PasswordAnswer checkPassword(const std::string &password, const char *folder) {
+int authenticate(const char *service, const std::string &password, std::string &message, const char *folder) {
     const passwd *user = getpwuid(getuid());
     if (!user) {
-        return {.message = "The system does not know the user"};
+        message = "The system does not know the user";
+        return PAM_USER_UNKNOWN;
     }
-    Conversation conversation{password};
+    Conversation conversation{password, message};
     const pam_conv talk{.conv = answer, .appdata_ptr = &conversation};
     pam_handle_t *handle = nullptr;
     int result = pam_start_confdir(service, user->pw_name, &talk, folder, &handle);
@@ -60,7 +61,13 @@ PasswordAnswer checkPassword(const std::string &password, const char *folder) {
         result = pam_authenticate(handle, 0);
     }
     pam_end(handle, result);
-    return {.isRight = result == PAM_SUCCESS, .message = conversation.message};
+    return result;
+}
+
+PasswordAnswer checkPassword(const std::string &password, const char *folder) {
+    PasswordAnswer answer;
+    answer.isRight = authenticate(service, password, answer.message, folder) == PAM_SUCCESS;
+    return answer;
 }
 
 } // namespace dewmorph

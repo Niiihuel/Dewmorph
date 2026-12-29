@@ -19,4 +19,10 @@ struct PasswordAnswer {
 // on a thread of its own. `folder` has the rules in place of the system's.
 PasswordAnswer checkPassword(const std::string &password, const char *folder = nullptr);
 
+// Goes through the rules of `service` for the user who runs this. The result is one of PAM's, and `message`
+// the last thing that it said.
+int authenticate(
+    const char *service, const std::string &password, std::string &message, const char *folder = nullptr
+);
+
 } // namespace dewmorph

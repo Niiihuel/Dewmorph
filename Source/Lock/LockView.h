@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Battery/BatteryService.h"
+#include "Lock/FaceCheck.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Network/NetworkService.h"
@@ -15,6 +16,7 @@
 
 namespace morphglass {
 class ActivityIndicatorView;
+class FaceScanView;
 class ImageView;
 class KeyframeAnimator;
 class Label;
@@ -65,6 +67,22 @@ class LockView final : public morphglass::View {
     // It was not the password. `message` is what the system says of it, if anything.
     void refuse(const std::string &message);
 
+    // For who can be known by the face. `look` is called with true to look for it: when the user is back, or
+    // presses something, and with false when it is dark again.
+    void setFaceHandler(std::function<void(bool)> look);
+
+    // What came of it. `then` is called after the check mark, when it is the user.
+    void showFace(FaceAnswer answer, std::function<void()> then);
+
+    // The island, or null without a face.
+    const std::shared_ptr<morphglass::FaceScanView> &faceScan() const {
+        return scan_;
+    }
+
+    bool isLooking() const {
+        return isLooking_;
+    }
+
     // Whether the field is there, and not only the user.
     bool isAsking() const {
         return isAsking_;
@@ -92,6 +110,11 @@ class LockView final : public morphglass::View {
 
     void setAway(bool isAway);
 
+    // Once for each time that the user comes, unless it is `asked`.
+    void lookForFace(bool asked);
+
+    void setIslandOpen(bool isOpen);
+
     void setAsking(bool isAsking);
 
     void enter();
@@ -104,6 +127,14 @@ class LockView final : public morphglass::View {
 
     Handler entered_;
     bool isAsking_ = false;
+    std::function<void(bool)> look_;
+    bool hasArrived_ = false;
+    bool isLooking_ = false;
+    bool hasLooked_ = false;
+    int refusals_ = 0;
+    // Black, where the header has its island, with the face in it.
+    std::shared_ptr<morphglass::View> island_;
+    std::shared_ptr<morphglass::FaceScanView> scan_;
     std::shared_ptr<morphglass::ImageView> desktop_;
     // All of the lock screen, over the desktop.
     std::shared_ptr<morphglass::View> scenery_;

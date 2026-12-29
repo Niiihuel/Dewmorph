@@ -13,6 +13,7 @@
 #include "Display/BrightnessService.h"
 #include "Display/IdleWatch.h"
 #include "Display/NightLight.h"
+#include "Lock/FaceCheck.h"
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
 #include "Media/MediaSound.h"
@@ -380,6 +381,12 @@ int runShell() {
                 if (bar->authorization()) {
                     bar->authorization()->refuse(message);
                 }
+            },
+        .faced =
+            [&bar](bool isKnown) {
+                if (bar->authorization()) {
+                    bar->authorization()->showFace(isKnown);
+                }
             }
     });
     clipboard =
@@ -544,6 +551,9 @@ int keepShell() {
 int main(int count, char **words) {
     if (count == 2 && std::string_view(words[1]) == "lock") {
         return dewmorph::lockScreen();
+    }
+    if (count == 2 && std::string_view(words[1]) == "face") {
+        return static_cast<int>(dewmorph::checkFace());
     }
     if (count == 2 && std::string_view(words[1]) == "wallpaper") {
         return dewmorph::drawWallpaper();

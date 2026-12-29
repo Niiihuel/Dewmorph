@@ -8,6 +8,7 @@
 #include "Battery/BatteryService.h"
 #include "Display/IdleWatch.h"
 #include "Images/ImageFile.h"
+#include "Lock/FaceCheck.h"
 #include "Lock/LockView.h"
 #include "Lock/Password.h"
 #include "Lock/SignIn.h"
@@ -126,6 +127,7 @@ void unlock(LockWindow &window, const std::shared_ptr<LockView> &view) {
 int showLock(Session &shared, const LockView::Look &look, const Check &check, bool isLogin) {
     std::shared_ptr<morphglass::SDLHost> host;
     std::shared_ptr<LockView> view;
+    std::optional<FaceCheck> face;
     bool isIdle = false;
     bool isSleeping = false;
     bool isDark = false;
@@ -198,6 +200,21 @@ int showLock(Session &shared, const LockView::Look &look, const Check &check, bo
                 });
             }).detach();
         });
+        // shortcut: not in the login screen, which cannot read the faces of the user, and where the keyring
+        // needs the password.
+        if (!isLogin && canCheckFace(faceService)) {
+            view->setFaceHandler([&](bool looks) {
+                face.reset();
+                if (looks) {
+                    face.emplace([&](FaceAnswer answer) {
+                        view->showFace(answer, [&] {
+                            shared.isOpen = true;
+                            host->close();
+                        });
+                    });
+                }
+            });
+        }
         return controllerOf(view);
     });
     if (!host) {
@@ -228,6 +245,8 @@ int showLock(Session &shared, const LockView::Look &look, const Check &check, bo
         updateDark();
     });
     host->run();
+    // The camera is not left on.
+    face.reset();
     if (shared.isOpen) {
         if (isLogin) {
             window->unlock();

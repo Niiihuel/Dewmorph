@@ -23,12 +23,14 @@ struct AuthorizationRequest {
     std::string message;
     // Whose password it takes.
     std::string user;
+    // The camera looks for their face meanwhile.
+    bool looksForFace = false;
 };
 
 // The agent of polkit for this session, on a thread of its own: the system asks it for the password, and it
 // is polkit's own helper that checks it. When another program is the agent, it waits for it to end. shortcut:
-// it only answers for a password; show the text of the prompt too if a second factor or a finger is ever set
-// up.
+// it only answers for a password or a face; show the text of the prompt too if a second factor or a finger is
+// ever set up.
 class AuthorizationService final {
     public:
     // Called on the main thread.
@@ -37,6 +39,8 @@ class AuthorizationService final {
         std::function<void(const std::optional<AuthorizationRequest> &)> asked;
         // It was not the password, with what the system has to say of it.
         std::function<void(const std::string &message)> refused;
+        // Whether it was their face, once that is known. It comes before the end of what it was for.
+        std::function<void(bool isKnown)> faced{};
     };
 
     explicit AuthorizationService(Handlers handlers);
@@ -63,6 +67,11 @@ class AuthorizationService final {
     void add(std::unique_ptr<Asking> asking);
 
     void check(uint32_t number, std::string password);
+
+    // With the one that the user sees now, for which the camera may look.
+    void begin();
+
+    void tellFace(bool isKnown) const;
 
     void end(uint32_t number, bool isGranted);
 

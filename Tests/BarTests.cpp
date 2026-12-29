@@ -14,6 +14,7 @@
 #include "Display/NightLight.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
+#include "Lock/FaceCheck.h"
 #include "Lock/LockView.h"
 #include "Lock/Password.h"
 #include "Lock/SignIn.h"
@@ -29,6 +30,7 @@
 #include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/ContentUnavailable/ContentUnavailableView.h"
+#include "Morphglass/Views/FaceScanView/FaceScanView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ControlTile/ControlTile.h"
 #include "Morphglass/Views/ListContent/ListContentView.h"
@@ -1685,6 +1687,70 @@ void lockScreen() {
     require(hasLeft, "It never leaves");
 }
 
+// The camera looks when the user comes back or presses something, and never as the screen is locked.
+void faces() {
+    morphglass::testing::ComponentScene scene({1440, 900});
+    const auto view =
+        LockView::create({.wallpaper = nullptr, .face = nullptr, .name = "Someone"}, [](const auto &) {});
+    std::string asked;
+    view->setFaceHandler([&](bool looks) { asked += looks ? '+' : '-'; });
+    view->setFrame({0, 0, 1440, 900});
+    scene.root->view()->addSubview(view);
+    scene.advance(0.1);
+    view->arrive([] {});
+    scene.advance(1);
+    require(asked.empty(), "The camera is on as soon as it is locked, with the user still there");
+    const auto press = [&](morphglass::Key key) {
+        morphglass::KeyEvent event;
+        event.key = key;
+        event.pressed = true;
+        scene.scene->dispatchKey(event);
+        scene.advance(0.6);
+    };
+    press(morphglass::Key::Left);
+    require(asked == "+" && view->isLooking(), "A key does not look for the face: " + asked);
+    const auto scan = scene.centerOf(view->faceScan());
+    require(near(scan.x, 720, 0.5) && near(scan.y, 43, 0.5), "The face is out of its place");
+    int opened = 0;
+    const auto open = [&opened] { ++opened; };
+    view->showFace(FaceAnswer::Unseen, open);
+    scene.advance(1);
+    press(morphglass::Key::Left);
+    require(asked == "+" && !view->isLooking(), "It looks with every key: " + asked);
+    press(morphglass::Key::Return);
+    require(asked == "++", "Return without a password does not look again: " + asked);
+    view->setDark(true);
+    scene.advance(1.5);
+    require(asked == "++-" && !view->isLooking(), "The camera stays on in the dark: " + asked);
+    view->showFace(FaceAnswer::Known, open);
+    scene.advance(1.5);
+    require(opened == 0, "It opens with an answer that came late");
+    view->setDark(false);
+    scene.advance(1);
+    require(asked == "++-+", "It does not look when the user is back: " + asked);
+    for (int refusal = 0; refusal < 5; ++refusal) {
+        view->showFace(FaceAnswer::Unknown, open);
+        scene.advance(1.2);
+        press(morphglass::Key::Return);
+    }
+    require(asked == "++-+++++" && opened == 0, "Anyone may try for as long as they want: " + asked);
+
+    const auto other =
+        LockView::create({.wallpaper = nullptr, .face = nullptr, .name = "Someone"}, [](const auto &) {});
+    other->setFaceHandler([](bool) {});
+    other->setFrame({0, 0, 1440, 900});
+    scene.root->view()->addSubview(other);
+    other->arrive([] {});
+    scene.advance(1);
+    scene.tap({700, 400});
+    scene.advance(0.5);
+    other->showFace(FaceAnswer::Known, open);
+    scene.advance(0.3);
+    require(opened == 0, "It opens before the check mark");
+    scene.advance(1);
+    require(opened == 1, "It does not open for the user");
+}
+
 // With rules of its own: a wrong password here would count for those of the user.
 void passwords() {
     const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-pam-" + std::to_string(getpid()));
@@ -1703,6 +1769,16 @@ void passwords() {
     require(right.isRight, "The password is not taken");
     require(!wrong.isRight && !checkPassword("", "/nowhere").isRight, "Another password is taken");
     require(!passesWithoutRules, "Without rules any password is taken");
+    std::filesystem::create_directories(folder);
+    const auto ask = [&](const char *rules) {
+        std::ofstream(folder / faceService) << rules;
+        return checkFace(folder.c_str());
+    };
+    require(ask("auth required pam_permit.so\n") == FaceAnswer::Known, "A face that is known is refused");
+    require(ask("auth required pam_deny.so\n") == FaceAnswer::Unknown, "Another face is not told of");
+    require(ask("auth required pam_not_there.so\n") != FaceAnswer::Known, "Broken rules let anyone in");
+    std::filesystem::remove_all(folder);
+    require(checkFace("/nowhere") != FaceAnswer::Known, "Without rules any face is taken");
     require(wrong.message.starts_with("Two are left"), "It loses what the system says: " + wrong.message);
 }
 
@@ -4708,6 +4784,23 @@ void authorization() {
     desktop.bar->setAuthorization({});
     desktop.scene.advance(0.8);
     require(!desktop.bar->authorization() && !desktop.captures, "One that is over is asked for");
+
+    // With the face, which leaves the password there.
+    ask(AuthorizationRequest{5, "With the face.", "Somebody", true});
+    const auto state = [&] { return view().faceScan()->state(); };
+    require(state() == morphglass::FaceScanState::Scanning, "It does not show that it looks");
+    require(view().field()->isEnabled(), "The password cannot be typed meanwhile");
+    view().showFace(false);
+    desktop.scene.advance(1);
+    require(state() == morphglass::FaceScanState::Failed && view().isIn(), "Another face is not refused");
+    ask({});
+    ask(AuthorizationRequest{6, "With the face.", "Somebody", true});
+    view().showFace(true);
+    desktop.bar->setAuthorization({});
+    desktop.scene.advance(0.5);
+    require(desktop.bar->authorization() && view().isIn(), "The check mark is not seen");
+    desktop.scene.advance(1.2);
+    require(!desktop.bar->authorization() && !desktop.captures, "It stays after the check mark");
 }
 
 // What is read of what is copied, and for how long.
@@ -6220,6 +6313,7 @@ int main() {
         pages();
         clocks();
         lockScreen();
+        faces();
         passwords();
         logins();
         screenRequests();

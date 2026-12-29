@@ -4,6 +4,7 @@
 //
 
 #include "Authorization/AuthorizationService.h"
+#include "Lock/FaceCheck.h"
 #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
 #include <algorithm>
 #include <cstdio>
@@ -47,6 +48,7 @@ std::string nameOf(PolkitIdentity *identity) {
 } // namespace
 
 struct AuthorizationService::Asking {
+    AuthorizationService *service = nullptr;
     AuthorizationRequest request;
     std::string cookie;
     PolkitIdentity *identity = nullptr;
@@ -56,6 +58,10 @@ struct AuthorizationService::Asking {
     // While a password is checked, or null.
     PolkitAgentSession *session = nullptr;
     std::string password;
+    // Nothing but the face was given yet.
+    bool isForFace = false;
+    // The system wants the password, and there is none.
+    bool isWaiting = false;
     // What the system has to say of it.
     std::string note;
 
@@ -114,6 +120,7 @@ struct AuthorizationService::Agent {
             return;
         }
         auto asking = std::make_unique<Asking>();
+        asking->service = &service;
         asking->request = {++service.lastNumber_, message ? message : "", nameOf(identity)};
         asking->cookie = cookie;
         asking->identity = POLKIT_IDENTITY(g_object_ref(identity));
@@ -219,8 +226,29 @@ void AuthorizationService::close() {
 void AuthorizationService::add(std::unique_ptr<Asking> asking) {
     askings_.push_back(std::move(asking));
     if (askings_.size() == 1) {
-        tell();
+        begin();
     }
+}
+
+void AuthorizationService::begin() {
+    const bool looksForFace = !askings_.empty() && canCheckFace(administratorService);
+    if (looksForFace) {
+        askings_.front()->request.looksForFace = true;
+    }
+    tell();
+    if (looksForFace) {
+        // Its rules try the face first, and then ask for the password.
+        askings_.front()->isForFace = true;
+        check(askings_.front()->request.number, "");
+    }
+}
+
+void AuthorizationService::tellFace(bool isKnown) const {
+    performOnMainThread([handlers = std::weak_ptr(handlers_), isKnown] {
+        if (const auto known = handlers.lock(); known && known->faced) {
+            known->faced(isKnown);
+        }
+    });
 }
 
 void AuthorizationService::tell() const {
@@ -244,15 +272,30 @@ void AuthorizationService::cancel(uint32_t number) {
 }
 
 void AuthorizationService::check(uint32_t number, std::string password) {
-    if (askings_.empty() || askings_.front()->request.number != number || askings_.front()->session) {
+    if (askings_.empty() || askings_.front()->request.number != number) {
         return;
     }
     Asking &asking = *askings_.front();
     asking.password = std::move(password);
+    if (asking.session) {
+        // Until it is asked for, it is kept: the camera is looking.
+        if (std::exchange(asking.isWaiting, false)) {
+            polkit_agent_session_response(asking.session, asking.password.c_str());
+            asking.forget();
+        }
+        return;
+    }
     asking.note.clear();
     asking.session = polkit_agent_session_new(asking.identity, asking.cookie.c_str());
     const auto requested = [](PolkitAgentSession *session, const char *, gboolean, gpointer data) {
         auto &asking = *static_cast<Asking *>(data);
+        if (std::exchange(asking.isForFace, false)) {
+            asking.service->tellFace(false);
+            if (asking.password.empty()) {
+                asking.isWaiting = true;
+                return;
+            }
+        }
         if (asking.password.empty()) {
             polkit_agent_session_cancel(session);
             return;
@@ -274,6 +317,9 @@ void AuthorizationService::check(uint32_t number, std::string password) {
                 return;
             }
             if (isGranted) {
+                if (self.askings_.front()->isForFace) {
+                    self.tellFace(true);
+                }
                 self.end(number, true);
                 return;
             }
@@ -281,6 +327,10 @@ void AuthorizationService::check(uint32_t number, std::string password) {
             g_signal_handlers_disconnect_by_data(asking.session, &self);
             asking.endSession();
             asking.forget();
+            asking.isWaiting = false;
+            if (std::exchange(asking.isForFace, false)) {
+                self.tellFace(false);
+            }
             performOnMainThread([handlers = std::weak_ptr(self.handlers_), note = asking.note] {
                 if (const auto known = handlers.lock()) {
                     known->refused(note);
@@ -310,7 +360,7 @@ void AuthorizationService::end(uint32_t number, bool isGranted) {
         g_task_return_new_error(asking->task, POLKIT_ERROR, POLKIT_ERROR_CANCELLED, "It was cancelled");
     }
     if (isFirst) {
-        tell();
+        begin();
     }
 }
 

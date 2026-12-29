@@ -8,6 +8,7 @@
 #include "Morphglass/Interactions/KeyframeAnimator/KeyframeAnimator.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/FaceScanView/FaceScanView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/TextField/TextField.h"
@@ -84,6 +85,12 @@ std::shared_ptr<AuthorizationView> AuthorizationView::create(
     icon->setTintColor(Color::label());
     icon->setContentGravity(lightmorph::ContentGravity::Center);
     view->icon_ = icon;
+    if (request.looksForFace) {
+        view->scan_ = FaceScanView::create();
+        view->scan_->setTintColor(Color::label());
+        view->scan_->setState(FaceScanState::Scanning);
+        view->icon_ = view->scan_;
+    }
     view->title_ = makeText("Administrator Password", FontWeight::Bold, Color::label());
     view->message_ = makeText(request.message, FontWeight::Regular, Color::label());
     view->user_ = makeText(request.user, FontWeight::Medium, Color::secondaryLabel());
@@ -176,6 +183,36 @@ void AuthorizationView::setChecking(bool isChecking) {
     field_->setEnabled(!isChecking);
     allow_->setEnabled(!isChecking && !field_->text().empty());
     isChecking ? activity_->startAnimating() : activity_->stopAnimating();
+}
+
+void AuthorizationView::showFace(bool isKnown) {
+    if (!scan_ || scan_->state() != FaceScanState::Scanning) {
+        return;
+    }
+    isMarking_ = isKnown;
+    if (isKnown) {
+        setChecking(false);
+        field_->setEnabled(false);
+        allow_->setEnabled(false);
+    }
+    scan_->setState(
+        isKnown ? FaceScanState::Recognized : FaceScanState::Failed, true, [this, isKnown](bool isFinished) {
+            if (isFinished && isKnown) {
+                isMarking_ = false;
+                if (const auto then = std::exchange(then_, nullptr)) {
+                    then();
+                }
+            }
+        }
+    );
+}
+
+void AuthorizationView::whenShown(std::function<void()> then) {
+    if (isMarking_) {
+        then_ = std::move(then);
+    } else {
+        then();
+    }
 }
 
 void AuthorizationView::refuse(const std::string &message) {

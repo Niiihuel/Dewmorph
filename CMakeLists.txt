@@ -106,6 +106,7 @@ add_library(DewmorphShell STATIC
     Source/Island/RevealView.cpp
     Source/Island/VolumeRow.cpp
     Source/Launcher/LauncherView.cpp
+    Source/Lock/FaceCheck.cpp
     Source/Lock/LockScreen.cpp
     Source/Lock/LockView.cpp
     Source/Lock/Password.cpp
