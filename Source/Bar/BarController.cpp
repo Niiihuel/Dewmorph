@@ -131,6 +131,19 @@ void BarController::hear(const std::string &word) {
         }
         return;
     }
+    if (word == "notifications") {
+        const auto toggle = [this] {
+            constexpr auto center = StatusBar::Menu::Notifications;
+            status_->open(status_->openMenu() == center ? std::nullopt : std::optional(center));
+        };
+        if (launcher_) {
+            closeLauncher(false);
+            performLater(toggle);
+        } else if (!capture_ && !laterTimer_) {
+            toggle();
+        }
+        return;
+    }
     using Kind = CaptureView::Kind;
     const auto kind = word == "screenshot"        ? std::optional(Kind::Bar)
                       : word == "screenshot-part" ? std::optional(Kind::Cross)

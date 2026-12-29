@@ -5,6 +5,7 @@
 
 #include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
+#include "Notifications/NotificationHistory.h"
 #include "Screenshots/MarkupView.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
@@ -2347,6 +2348,23 @@ void choosing() {
             "session " + std::to_string(static_cast<int>(SessionAction::Lock)),
         "The key does not lock the screen"
     );
+    // The notification center comes in the place of what is open, and goes with the same key.
+    for (const char *before : {"", "search"}) {
+        desktop.bar->hear(before);
+        desktop.scene.advance(1);
+        desktop.bar->hear("notifications");
+        desktop.scene.advance(1);
+        require(
+            desktop.bar->status()->notificationCenter() && !desktop.bar->launcher() && desktop.captures,
+            std::string("The key does not open the notifications after ") + before
+        );
+        desktop.bar->hear("notifications");
+        desktop.scene.advance(1);
+        require(
+            !desktop.bar->status()->notificationCenter() && !desktop.isTall && !desktop.captures,
+            "The key does not close the notifications"
+        );
+    }
     desktop.bar->hear("other");
     desktop.scene.advance(1);
     require(!capture() && !desktop.isTall, "It opens with any word");
@@ -2998,6 +3016,73 @@ void screens() {
     require(isFound, "The one in use is not taken");
 }
 
+// The notification center has them the next time, and nobody else does.
+void notificationHistory() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-history-" + std::to_string(getpid()));
+    const auto picture = [](uint32_t side, uint32_t color) {
+        return morphglass::Image::fromSource(
+            std::make_shared<Pixels>(side, side, std::vector<uint32_t>(size_t{side} * side, color), true), 1
+        );
+    };
+    require(keptNotifications(folder).empty(), "There are notifications without a file");
+    const auto large = picture(200, 0xff3060c0);
+    const std::chrono::local_seconds time(std::chrono::seconds(1700000000));
+    keep(
+        {{.id = 9,
+          .arrival = 4,
+          .application = "Mail",
+          .entry = "mail",
+          .title = "Año \"nuevo\"",
+          .text = "One\nTwo",
+          .image = large,
+          .time = time,
+          .actions = {{"reply", "Reply"}},
+          .isUrgent = true},
+         {.id = 8, .arrival = 3, .title = "It goes", .isTransient = true},
+         {.id = 3, .arrival = 2, .title = "The same picture", .image = large},
+         {.id = 2, .arrival = 1, .title = "None"}},
+        folder
+    );
+    const auto kept = keptNotifications(folder);
+    require(kept.size() == 3 && kept[1].id == 3 && kept[2].id == 2, "They are not those that were kept");
+    require(
+        kept[0].id == 9 && kept[0].application == "Mail" && kept[0].entry == "mail" &&
+            kept[0].title == "Año \"nuevo\"" && kept[0].text == "One\nTwo" && kept[0].time == time,
+        "It is not as it was"
+    );
+    require(kept[0].arrival == 0 && kept[0].actions.empty(), "It comes again, or has buttons");
+    std::vector<uint8_t> pixels;
+    require(
+        kept[0].image && kept[0].image == kept[1].image && !kept[2].image &&
+            kept[0].image->pixelSize().width == 72 &&
+            kept[0].image->source()->rasterize(1, 1, {1, 1}, pixels) && pixels[0] == 0xc0 &&
+            pixels[2] == 0x30,
+        "The picture is another one, or is there twice"
+    );
+    const fs::path file = folder / "notifications";
+    require(
+        (fs::status(file).permissions() & fs::perms::all) == (fs::perms::owner_read | fs::perms::owner_write),
+        "Others can read them"
+    );
+    // Whatever is in it, it does not end the program.
+    std::string content;
+    {
+        std::ifstream input(file, std::ios::binary);
+        content.assign(std::istreambuf_iterator<char>(input), {});
+    }
+    for (size_t index = 0; index < 400; ++index) {
+        std::string broken = content;
+        broken[(index * 7919) % broken.size()] ^= static_cast<char>(1 + index % 255);
+        broken.resize(index % 3 == 0 ? broken.size() * index / 400 : broken.size());
+        std::ofstream(file, std::ios::binary) << broken;
+        keptNotifications(folder);
+    }
+    keep(std::vector<Notification>{}, folder);
+    require(keptNotifications(folder).empty(), "What is cleared stays in the file");
+    fs::remove_all(folder);
+}
+
 // The notifications: over the windows for a while, and then in the menu of the clock.
 void notifications() {
     using Menu = StatusBar::Menu;
@@ -3269,6 +3354,14 @@ void center() {
     require(desktop.asked == "remove 2", "A program cannot be cleared: " + desktop.asked);
     desktop.tap(status.notificationCenter()->buttons().back());
     require(desktop.asked == "remove all", "They cannot be cleared");
+    const auto before = all;
+    tell({});
+    require(!isOpen(), "It stays with nothing in it once all are cleared");
+    tell(before);
+    desktop.scene.advance(6);
+    press();
+    require(isOpen() && cards().size() == 2, "It does not open again");
+    open(0);
 
     // What comes meanwhile is there, and does not come again once it closes, by a press beside them.
     auto next = all;
@@ -4653,6 +4746,7 @@ int main() {
         windowPictures();
         screens();
         notifications();
+        notificationHistory();
         center();
         quiet();
         iconThemes();

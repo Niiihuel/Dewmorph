@@ -4,6 +4,7 @@
 //
 
 #include "Notifications/NotificationService.h"
+#include "Notifications/NotificationHistory.h"
 #include "Applications/ApplicationIcon.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
@@ -117,6 +118,11 @@ void NotificationService::open(GDBusConnection *bus) {
     static constexpr GDBusInterfaceVTable methods{.method_call = called};
     GDBusNodeInfo *node = g_dbus_node_info_new_for_xml(description, nullptr);
     bus_ = bus;
+    for (Notification &each : keptNotifications()) {
+        lastId_ = std::max(lastId_, each.id);
+        entries_.push_back({.notification = std::move(each)});
+    }
+    publish();
     object_ =
         g_dbus_connection_register_object(bus, path, node->interfaces[0], &methods, this, nullptr, nullptr);
     g_dbus_node_info_unref(node);
@@ -310,6 +316,11 @@ void NotificationService::take(std::vector<Entry>::iterator entry, Reason reason
 }
 
 void NotificationService::tell(const Entry &entry, const char *signal, GVariant *arguments) const {
+    if (entry.sender.empty()) {
+        // It was kept from another time.
+        g_variant_unref(g_variant_ref_sink(arguments));
+        return;
+    }
     g_dbus_connection_emit_signal(bus_, entry.sender.c_str(), path, busName, signal, arguments, nullptr);
 }
 
@@ -317,6 +328,10 @@ void NotificationService::publish() const {
     std::vector<Notification> all;
     for (const Entry &each : entries_) {
         all.push_back(each.notification);
+    }
+    // Without a bus they are not here, but nobody took them away.
+    if (bus_) {
+        keep(all);
     }
     performOnMainThread([handler = handler_, all = std::move(all)] { (*handler)(all); });
 }

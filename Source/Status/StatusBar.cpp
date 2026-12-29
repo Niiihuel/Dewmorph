@@ -455,10 +455,14 @@ void StatusBar::setMedia(const std::vector<MediaItem> &items) {
 
 void StatusBar::setNotifications(std::vector<Notification> notifications) {
     std::erase_if(notifications, [](const Notification &each) { return each.isTransient; });
+    const bool isCleared = wanted_ == Menu::Notifications && notifications.empty() && !notifications_.empty();
     notifications_ = std::move(notifications);
     bell_->setMarked(!notifications_.empty());
     item(Menu::Notifications).button->setAccessibilityValue(std::to_string(notifications_.size()));
-    if (center_) {
+    if (isCleared) {
+        // The last ones leave with it.
+        open({});
+    } else if (center_) {
         center_->setNotifications(notifications_);
     }
 }

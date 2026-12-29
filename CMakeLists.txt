@@ -103,6 +103,7 @@ add_library(DewmorphShell STATIC
     Source/Notifications/BannersView.cpp
     Source/Notifications/NotificationCard.cpp
     Source/Notifications/NotificationCenter.cpp
+    Source/Notifications/NotificationHistory.cpp
     Source/Notifications/NotificationService.cpp
     Source/Privacy/CameraService.cpp
     Source/Screenshots/Annotations.cpp
