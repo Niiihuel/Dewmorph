@@ -14,7 +14,8 @@ find_package(SDL3 3.4 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 find_package(CURL 7.85 REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
-pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0)
+pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
+pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
 pkg_check_modules(RSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
 pkg_check_modules(WIREPLUMBER REQUIRED IMPORTED_TARGET wireplumber-0.5)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
@@ -28,6 +29,8 @@ set(xdgShell "${waylandProtocols}/stable/xdg-shell/xdg-shell.xml")
 set(copyCapture "${waylandProtocols}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml")
 set(captureSource "${waylandProtocols}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml")
 set(toplevelList "${waylandProtocols}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml")
+set(idleNotify "${waylandProtocols}/staging/ext-idle-notify/ext-idle-notify-v1.xml")
+set(sessionLock "${waylandProtocols}/staging/ext-session-lock/ext-session-lock-v1.xml")
 set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
 file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
@@ -37,6 +40,8 @@ add_custom_command(
         "${protocols}/ImageCopyCapture.h" "${protocols}/ImageCopyCapture.c"
         "${protocols}/ImageCaptureSource.h" "${protocols}/ImageCaptureSource.c"
         "${protocols}/ToplevelList.h" "${protocols}/ToplevelList.c"
+        "${protocols}/IdleNotify.h" "${protocols}/IdleNotify.c"
+        "${protocols}/SessionLock.h" "${protocols}/SessionLock.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
     COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
@@ -50,8 +55,12 @@ add_custom_command(
     COMMAND "${WAYLAND_SCANNER}" private-code "${captureSource}" "${protocols}/ImageCaptureSource.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${toplevelList}" "${protocols}/ToplevelList.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${toplevelList}" "${protocols}/ToplevelList.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${idleNotify}" "${protocols}/IdleNotify.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${idleNotify}" "${protocols}/IdleNotify.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${sessionLock}" "${protocols}/SessionLock.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${sessionLock}" "${protocols}/SessionLock.c"
     DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}" "${copyCapture}" "${captureSource}"
-        "${toplevelList}"
+        "${toplevelList}" "${idleNotify}" "${sessionLock}"
     VERBATIM)
 
 add_library(DewmorphShell STATIC
@@ -68,12 +77,17 @@ add_library(DewmorphShell STATIC
     Source/ControlCenter/MediaTile.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
+    Source/Display/IdleWatch.cpp
     Source/Display/NightLight.cpp
     Source/Images/ImageFile.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
     Source/Island/RevealView.cpp
     Source/Island/VolumeRow.cpp
+    Source/Lock/LockScreen.cpp
+    Source/Lock/LockView.cpp
+    Source/Lock/Password.cpp
+    Source/Lock/SignIn.cpp
     Source/Media/Artwork.cpp
     Source/Media/MediaService.cpp
     Source/Menus/EdgeFade.cpp
@@ -102,8 +116,10 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Tray/TrayService.cpp
+    Source/Windows/BareWindow.cpp
     Source/Windows/CompositorService.cpp
     Source/Windows/LayerWindow.cpp
+    Source/Windows/LockWindow.cpp
     Source/Windows/PointerImage.cpp
     Source/Windows/ScreenPicture.cpp
     "${protocols}/LayerShell.h"
@@ -118,10 +134,14 @@ add_library(DewmorphShell STATIC
     "${protocols}/ImageCaptureSource.h"
     "${protocols}/ImageCaptureSource.c"
     "${protocols}/ToplevelList.h"
-    "${protocols}/ToplevelList.c")
+    "${protocols}/ToplevelList.c"
+    "${protocols}/IdleNotify.h"
+    "${protocols}/IdleNotify.c"
+    "${protocols}/SessionLock.h"
+    "${protocols}/SessionLock.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
+    PRIVATE PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 
 add_executable(Dewmorph Source/main.cpp)

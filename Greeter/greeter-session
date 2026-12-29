@@ -1,0 +1,27 @@
+#!/bin/sh
+# What greetd runs to ask who enters: the lock screen of Dewmorph in a niri of its own. Whatever fails here
+# ends in the login screen that there was before, never in none.
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+# niri runs this again, with who enters and what runs then.
+if [ "${1:-}" = inside ]; then
+    shift
+    systemd-cat -t dewmorph-greeter "$here/dewmorph" greet "$@" && touch "$HOME/signed-in"
+    exec niri msg action quit --skip-confirmation
+fi
+
+home=$(mktemp -d /tmp/dewmorph-greeter.XXXXXX) || exec "$here/fallback"
+before=${HOME:-/}
+# At boot a graphics card can still be busy while its driver loads.
+for try in 1 2 3 4 5; do
+    HOME=$home systemd-cat -t dewmorph-greeter niri -c "$here/greeter.kdl"
+    if [ -e "$home/signed-in" ]; then
+        rm -rf "$home"
+        exit 0
+    fi
+    sleep 1
+done
+rm -rf "$home"
+echo "dewmorph-greeter: nobody entered, trying the login screen of before" | systemd-cat -t dewmorph-greeter
+export HOME="$before"
+exec "$here/fallback"

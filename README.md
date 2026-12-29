@@ -39,12 +39,17 @@ The button with a camera in the Control Center opens the bar of Shift-Command-5 
 
 They go to `Screenshots` in the folder of pictures until another place is chosen, with their date and time, and are seen small at the corner of the screen for five seconds, or while the pointer is there. A press opens them in the application of the user for it, and a drag to the edge sends them away. Escape leaves without taking anything.
 
+The lock screen is that of macOS 26: the date and the time on glass over the wallpaper, and at the foot the user. A key or a press asks for the password, and a wrong one shakes the field. It is a program of its own, `dewmorph lock`, so the session stays locked if the header ends, and it starts again if it is what ends. After 290 seconds without the user the light of the screen goes down, at 5 minutes it is locked, and 30 seconds later the screens are off, until a key or the pointer. What plays a video keeps them on through Wayland (`idle-inhibit`), and not a program that only asks `org.freedesktop.ScreenSaver`. It is locked before the computer sleeps too, whoever makes it sleep. With more than one screen, the others are black. The wallpaper is that of the settings of GNOME (`org.gnome.desktop.background`), or colors without one, and the picture of the user that of AccountsService or `~/.face`.
+
+It can be the login screen too, with [greetd](https://git.sr.ht/~kennylevinsen/greetd) and niri: `sudo Greeter/install.sh niri` leaves a copy in `/usr/local/lib/dewmorph` to enter niri, or another session of `/usr/share/wayland-sessions`, as who runs it. It is run again after building, to enter another session, or for a new wallpaper. When it fails, the login screen of before comes.
+
 The keys are for the compositor to tell, in its configuration. In Hyprland, the names after `dewmorph:` are all that there are:
 
 ```lua
 hl.bind("SUPER + SHIFT + 3", hl.dsp.event("dewmorph:screenshot-screen")) -- the whole screen, at once
 hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cross that draws a part; the space bar changes it for a window
 hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
+hl.bind("SUPER + CTRL + Q", hl.dsp.event("dewmorph:lock"))               -- the lock screen
 ```
 
 The others, as niri, run a command with the same names:
@@ -57,7 +62,7 @@ A program cannot see what is behind its own window, so as a menu opens the shell
 
 ## Build and run
 
-It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, GLib (GIO), librsvg, libcurl 7.85, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
+It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, GLib (GIO), PAM, librsvg, libcurl 7.85, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
 
 ```sh
 cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release
@@ -67,7 +72,7 @@ cmake --build .build/release
 
 The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown. The televisions and speakers of the network need Avahi running. The videos of the screen need `ffmpeg`, and the choice of a folder for them a portal of the desktop with a file dialog, as `xdg-desktop-portal-gtk`.
 
-It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; niri and aqua-tide do too, and in others the header has neither of the two menus. niri does not tell whether a window is maximized or in the full screen, so the menu always offers to do it. The screen is locked by what listens to logind for it, as `hypridle` with `hyprlock`; without it Lock Screen does nothing.
+It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; niri and aqua-tide do too, and in others the header has neither of the two menus. niri does not tell whether a window is maximized or in the full screen, so the menu always offers to do it. The lock screen needs `ext-session-lock` and `ext-idle-notify`, which all three have. The screens are turned off in Hyprland, niri and aqua-tide only. Another program that locks when there is nobody, as `hypridle` or a shell beside this one, has to leave it to this one: whichever comes first locks.
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
 
@@ -82,7 +87,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 
 | Path | What |
 | --- | --- |
-| `Source/Windows` | The panels of the desktop, over the layer shell, and what the compositor tells of the windows |
+| `Source/Windows` | The panels of the desktop, over the layer shell, the window of the lock screen, and what the compositor tells of the windows |
 | `Source/Bar` | The header |
 | `Source/Island` | The island and what it shows |
 | `Source/Audio` | The volume of the output and of each application, and who uses a microphone, through WirePlumber, and the receivers of the network, through Avahi |
@@ -91,11 +96,13 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Menus` | What a menu shows in its popover, with the kit's list |
 | `Source/Tray` | The icons that programs add and their menus, through StatusNotifierItem and dbusmenu |
 | `Source/Battery` | The battery and the energy modes, through UPower and power-profiles-daemon |
+| `Source/Lock` | The lock screen, which is the login screen too, and who tells whether it is the password: PAM, or greetd |
+| `Greeter` | What greetd runs for the login screen, and its installer |
 | `Source/Session` | To sleep, restart, shut down, lock and log out, through logind |
 | `Source/Network` | The Wi-Fi, through NetworkManager |
 | `Source/Bluetooth` | The devices that are paired and those that are near, through BlueZ |
 | `Source/ControlCenter` | The controls of the Control Center, and where each of them and of the icons is |
-| `Source/Display` | The light of the screen, from the kernel and through logind, and its colors at night |
+| `Source/Display` | The light of the screen, from the kernel and through logind, its colors at night, and whether the user is there |
 | `Source/Appearance` | Whether the desktop is dark, and its theme of icons, from its settings |
 | `Source/Privacy` | Who has a camera open, from the kernel |
 | `Source/Screenshots` | The pictures and the videos of the screen: what chooses them, keeps them and shows them small at the corner |

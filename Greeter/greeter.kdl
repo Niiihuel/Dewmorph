@@ -1,0 +1,20 @@
+// The niri of the login screen. install.sh fills in who enters, and what runs then.
+spawn-at-startup "@DIR@/greeter-session" "inside" "@USER@" @COMMAND@
+
+prefer-no-csd
+hotkey-overlay {
+    skip-at-startup
+}
+input {
+    keyboard {
+        numlock
+    }
+    touchpad {
+        tap
+    }
+}
+layout {
+    background-color "#000000"
+}
+binds {
+}

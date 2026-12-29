@@ -22,6 +22,9 @@ class BrightnessService final : public SystemService {
     // The lowest is still seen.
     void setLevel(double level);
 
+    // Lowers the light for a while, as before the screen goes off, or puts back the one that there was.
+    void setDimmed(bool isDimmed);
+
     protected:
     void open(GDBusConnection *bus) override;
 
@@ -30,9 +33,14 @@ class BrightnessService final : public SystemService {
     private:
     void read();
 
+    // On the thread.
+    void write(double level);
+
     const std::shared_ptr<Handler> handler_;
     const std::filesystem::path folder_;
     std::optional<double> level_;
+    // The one to go back to, while it is dimmed.
+    std::optional<double> usualLevel_;
     GDBusConnection *bus_ = nullptr;
     // Its folder, and the light it can have.
     std::filesystem::path screen_;

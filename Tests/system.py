@@ -4,6 +4,7 @@ it is UPower, power-profiles-daemon, NetworkManager, BlueZ, logind and Avahi in 
 must not be the computer's, does what it is asked, and writes it to the standard output. A line of the standard input such
 as `battery 15` or `plugged 0` changes the battery. The password of its networks is `password`. Needs PyGObject."""
 import os
+import select
 import sys
 
 from gi.repository import Gio, GLib
@@ -47,7 +48,9 @@ METHODS = {
         f'<arg type="{each}" direction="out"/>' for each in ("i", "i", "s", "s", "s", "s", "i", "s", "q", "aay", "u"))
         + "</method>",
     f"{LOGIND}.Manager": "".join(f'<method name="{name}"><arg type="b" direction="in"/></method>'
-                                 for name in ("Suspend", "Reboot", "PowerOff")),
+                                 for name in ("Suspend", "Reboot", "PowerOff"))
+    + '<method name="Inhibit">' + '<arg type="s" direction="in"/>' * 4 + '<arg type="h" direction="out"/></method>'
+      '<signal name="PrepareForSleep"><arg type="b"/></signal>',
     f"{LOGIND}.Session": '<method name="Lock"/><method name="Terminate"/>'
                         '<method name="SetBrightness"><arg type="s" direction="in"/><arg type="s" direction="in"/>'
                         '<arg type="u" direction="in"/></method>',
@@ -60,6 +63,7 @@ ANNOUNCED = {
 }
 objects, settings, tokens = {}, {}, {}
 agents = {}
+delays = []
 bus = Gio.DBusConnection.new_for_address_sync(
     address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 
@@ -155,6 +159,26 @@ def pair(path, invocation):
              Gio.DBusCallFlags.NONE, -1, None, asked)
 
 
+def sleep():
+    """As logind does it: it tells, waits for who asked for a delay, sleeps for a second, and tells again."""
+    def tell(is_going):
+        bus.emit_signal(None, LOGIND_PATH, f"{LOGIND}.Manager", "PrepareForSleep", V("(b)", (is_going,)))
+
+    def wait(count=[0]):
+        count[0] += 1
+        ready = select.select(delays, [], [], 0)[0]
+        for each in ready:
+            os.close(each)
+            delays.remove(each)
+        if delays and count[0] < 50:
+            return True
+        print("sleeps", "late" if delays else "in time", flush=True)
+        GLib.timeout_add(1000, lambda: tell(False))
+        return False
+    tell(True)
+    GLib.timeout_add(100, wait)
+
+
 def call(_bus, _sender, path, interface, method, parameters, invocation):
     arguments = parameters.unpack()
     print(path.rsplit("/", 1)[-1], method, *arguments, flush=True)
@@ -198,6 +222,14 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
         GLib.timeout_add(600, hear)
     elif method == "RegisterAgent":
         agents[_sender] = arguments[0]
+    elif method == "Suspend":
+        sleep()
+    elif method == "Inhibit":
+        mine, theirs = os.pipe()
+        delays.append(mine)
+        files = Gio.UnixFDList.new_from_array([theirs])
+        invocation.return_value_with_unix_fd_list(V("(h)", (0,)), files)
+        return
     elif method == "Pair":
         pair(path, invocation)
         return

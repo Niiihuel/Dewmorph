@@ -4,11 +4,16 @@
 //
 
 #include "Session/SessionService.h"
+#include "Lock/LockScreen.h"
 #include "Services/DBus.h"
 #include <cmath>
+#include <cstdio>
 #include <fstream>
+#include <gio/gunixfdlist.h>
+#include <string_view>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <utility>
 
 namespace dewmorph {
 namespace {
@@ -19,6 +24,8 @@ constexpr const char *managerPath = "/org/freedesktop/login1";
 constexpr const char *session = "org.freedesktop.login1.Session";
 // The one of the program, or the one on the screen when it runs outside of any, as a service of the user.
 constexpr const char *sessionPath = "/org/freedesktop/login1/session/auto";
+
+constexpr int patience = 2000;
 
 // What follows the name in the first line that starts with it.
 std::string valueOf(const char *path, const std::string &name) {
@@ -35,7 +42,164 @@ std::string valueOf(const char *path, const std::string &name) {
 
 } // namespace
 
+SessionService::~SessionService() {
+    // The locker goes on.
+    g_clear_object(&lockerLines_);
+    g_clear_object(&locker_);
+}
+
+void SessionService::open(GDBusConnection *bus) {
+    bus_ = bus;
+    sleeping_ = g_dbus_connection_signal_subscribe(
+        bus,
+        logind,
+        manager,
+        "PrepareForSleep",
+        managerPath,
+        nullptr,
+        G_DBUS_SIGNAL_FLAGS_NONE,
+        [](GDBusConnection *,
+           const char *,
+           const char *,
+           const char *,
+           const char *,
+           GVariant *arguments,
+           gpointer data) {
+            auto &self = *static_cast<SessionService *>(data);
+            gboolean isGoing = FALSE;
+            g_variant_get(arguments, "(b)", &isGoing);
+            if (isGoing) {
+                self.lockNow([&self](bool) { self.letSleep(); });
+            } else {
+                self.delaySleep();
+            }
+        },
+        this,
+        nullptr
+    );
+    delaySleep();
+}
+
+void SessionService::close() {
+    if (bus_) {
+        g_dbus_connection_signal_unsubscribe(bus_, std::exchange(sleeping_, 0));
+        bus_ = nullptr;
+    }
+    letSleep();
+}
+
+void SessionService::delaySleep() {
+    if (delay_ >= 0) {
+        return;
+    }
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(GUnixFDList) files = nullptr;
+    const dbus::Value reply(g_dbus_connection_call_with_unix_fd_list_sync(
+        bus_,
+        logind,
+        managerPath,
+        manager,
+        "Inhibit",
+        g_variant_new("(ssss)", "sleep", "Dewmorph", "To lock the screen before", "delay"),
+        G_VARIANT_TYPE("(h)"),
+        G_DBUS_CALL_FLAGS_NONE,
+        patience,
+        nullptr,
+        &files,
+        ending(),
+        &error
+    ));
+    if (reply && files) {
+        gint32 place = 0;
+        g_variant_get(reply.get(), "(h)", &place);
+        delay_ = g_unix_fd_list_get(files, place, nullptr);
+    } else {
+        std::fprintf(stderr, "Dewmorph: the screen may lock after the computer sleeps: %s\n", error->message);
+    }
+}
+
+void SessionService::letSleep() {
+    if (delay_ >= 0) {
+        ::close(std::exchange(delay_, -1));
+    }
+}
+
+void SessionService::lock(LockHandler then) {
+    SystemService::perform([this, then = std::move(then)] {
+        lockNow([then](bool isLocked) { performOnMainThread([then, isLocked] { then(isLocked); }); });
+    });
+}
+
+void SessionService::lockNow(LockHandler then) {
+    waiting_.push_back(std::move(then));
+    if (isLocked_) {
+        endWaiting();
+    } else {
+        startLocker();
+    }
+}
+
+void SessionService::startLocker() {
+    if (locker_) {
+        return;
+    }
+    g_autoptr(GError) error = nullptr;
+    locker_ = g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, &error, "/proc/self/exe", "lock", nullptr);
+    if (!locker_) {
+        std::fprintf(stderr, "Dewmorph: the screen cannot be locked: %s\n", error->message);
+        endWaiting();
+        return;
+    }
+    lockerLines_ = g_data_input_stream_new(g_subprocess_get_stdout_pipe(locker_));
+    readLocker();
+}
+
+void SessionService::readLocker() {
+    g_data_input_stream_read_line_async(
+        lockerLines_,
+        G_PRIORITY_DEFAULT,
+        ending(),
+        [](GObject *lines, GAsyncResult *result, gpointer data) {
+            g_autoptr(GError) error = nullptr;
+            g_autofree char *line =
+                g_data_input_stream_read_line_finish(G_DATA_INPUT_STREAM(lines), result, nullptr, &error);
+            if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
+                static_cast<SessionService *>(data)->lockerSaid(line);
+            }
+        },
+        this
+    );
+}
+
+void SessionService::lockerSaid(const char *line) {
+    if (!line) {
+        isLocked_ = false;
+        g_clear_object(&lockerLines_);
+        g_clear_object(&locker_);
+        endWaiting();
+        return;
+    }
+    const std::string_view said(line);
+    if (said == lockerLocked) {
+        isLocked_ = true;
+        endWaiting();
+    } else if (said == lockerUnlocked) {
+        isLocked_ = false;
+    }
+    readLocker();
+}
+
+void SessionService::endWaiting() {
+    for (const auto &then : std::exchange(waiting_, {})) {
+        then(isLocked_);
+    }
+}
+
 void SessionService::perform(SessionAction action) {
+    if (action == SessionAction::Lock) {
+        lock([](bool) {});
+        return;
+    }
     SystemService::perform([this, action] {
         if (!bus_) {
             return;
@@ -57,7 +221,6 @@ void SessionService::perform(SessionAction action) {
                 stop("PowerOff");
                 break;
             case SessionAction::Lock:
-                call({logind, sessionPath, session}, "Lock", nullptr);
                 break;
             case SessionAction::LogOut:
                 call({logind, sessionPath, session}, "Terminate", nullptr);

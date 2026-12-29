@@ -55,10 +55,19 @@ std::string timeText(std::chrono::local_seconds date, const morphglass::Calendar
 
 } // namespace
 
-std::string clockText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
+std::string dateText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
     const std::chrono::weekday day(std::chrono::floor<std::chrono::days>(date));
-    return locale.shortWeekdays[day.c_encoding()] + " " + dayText(date, locale) + "  " +
-           timeText(date, locale);
+    return locale.shortWeekdays[day.c_encoding()] + " " + dayText(date, locale);
+}
+
+std::string faceText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
+    const std::string time = timeText(date, locale);
+    // What follows the numbers is whether it is the morning.
+    return time.substr(0, time.find_first_not_of("0123456789:"));
+}
+
+std::string clockText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
+    return dateText(date, locale) + "  " + timeText(date, locale);
 }
 
 std::string momentText(

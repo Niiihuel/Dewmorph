@@ -10,7 +10,9 @@
 #include "Audio/ReceiverService.h"
 #include "Bluetooth/BluetoothService.h"
 #include "Display/BrightnessService.h"
+#include "Display/IdleWatch.h"
 #include "Display/NightLight.h"
+#include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "MorphglassSDLHost.h"
@@ -36,6 +38,9 @@ namespace {
 constexpr const char *quietName = "DoNotDisturbUntil";
 constexpr const char *nightShiftName = "NightShift";
 
+// Without the user: the screen dims, and then it is locked, which turns it off a little later.
+const std::vector<std::chrono::seconds> idleTimes{std::chrono::seconds(290), std::chrono::minutes(5)};
+
 SDL_Rect pixels(const lightmorph::Rect &rect) {
     return {
         static_cast<int>(rect.origin.x),
@@ -58,8 +63,14 @@ dewmorph::PictureSubject subjectOf(const dewmorph::CaptureTarget &target, bool s
 
 } // namespace
 
-int main() {
+int main(int count, char **words) {
     using dewmorph::BarController;
+    if (count == 2 && std::string_view(words[1]) == "lock") {
+        return dewmorph::lockScreen();
+    }
+    if (count > 3 && std::string_view(words[1]) == "greet") {
+        return dewmorph::loginScreen(words[2], {words + 3, words + count});
+    }
     const auto panel =
         dewmorph::LayerWindow::create("dewmorph-bar", BarController::panelHeight, BarController::height);
     if (!panel) {
@@ -256,6 +267,30 @@ int main() {
         std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions},
         G_BUS_TYPE_SESSION
     );
+    bool isIdle = false;
+    bool isOff = false;
+    const dewmorph::IdleWatch idle(panel->window(), idleTimes, true, [&](size_t passed) {
+        brightness.setDimmed(passed > 0);
+        isIdle = passed == idleTimes.size();
+        if (!isIdle) {
+            if (std::exchange(isOff, false)) {
+                compositor->setScreensOn(true);
+            }
+            return;
+        }
+        // What locks the screen turns it off too, or it is done here. The user may be back by then.
+        const auto end = [&](bool isLocked) {
+            if (isIdle && !isLocked) {
+                isOff = true;
+                compositor->setScreensOn(false);
+            }
+        };
+        if (compositor->lock()) {
+            end(false);
+        } else {
+            session.lock(end);
+        }
+    });
     host->run();
     // Before the bar they tell. A video that was going on is kept.
     recorder.reset();

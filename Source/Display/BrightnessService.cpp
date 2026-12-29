@@ -18,6 +18,8 @@ namespace dewmorph {
 namespace {
 
 constexpr double lowestLevel = 0.01;
+// Of the light that there was.
+constexpr double dimmed = 0.4;
 
 double numberIn(const std::filesystem::path &file) {
     double number = 0;
@@ -99,23 +101,34 @@ void BrightnessService::read() {
 }
 
 void BrightnessService::setLevel(double level) {
-    perform([this, level] {
-        if (!bus_ || screen_.empty()) {
-            return;
+    perform([this, level] { write(level); });
+}
+
+void BrightnessService::setDimmed(bool isDimmed) {
+    perform([this, isDimmed] {
+        if (isDimmed && !usualLevel_ && level_) {
+            usualLevel_ = level_;
+            write(*level_ * dimmed);
+        } else if (!isDimmed && usualLevel_) {
+            write(*std::exchange(usualLevel_, std::nullopt));
         }
-        const double value = std::round(std::clamp(level, lowestLevel, 1.0) * maximum_);
-        dbus::call(
-            bus_,
-            {"org.freedesktop.login1",
-             "/org/freedesktop/login1/session/auto",
-             "org.freedesktop.login1.Session"},
-            "SetBrightness",
-            g_variant_new(
-                "(ssu)", "backlight", screen_.filename().c_str(), static_cast<guint32>(std::max(value, 1.0))
-            ),
-            ending()
-        );
     });
+}
+
+void BrightnessService::write(double level) {
+    if (!bus_ || screen_.empty()) {
+        return;
+    }
+    const double value = std::round(std::clamp(level, lowestLevel, 1.0) * maximum_);
+    dbus::call(
+        bus_,
+        {"org.freedesktop.login1", "/org/freedesktop/login1/session/auto", "org.freedesktop.login1.Session"},
+        "SetBrightness",
+        g_variant_new(
+            "(ssu)", "backlight", screen_.filename().c_str(), static_cast<guint32>(std::max(value, 1.0))
+        ),
+        ending()
+    );
 }
 
 } // namespace dewmorph

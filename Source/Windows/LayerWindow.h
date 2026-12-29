@@ -5,9 +5,8 @@
 
 #pragma once
 
-#include <SDL3/SDL.h>
+#include "Windows/BareWindow.h"
 #include <cstdint>
-#include <memory>
 #include <vector>
 
 struct wl_compositor;
@@ -32,7 +31,7 @@ class LayerWindow final {
     LayerWindow &operator=(const LayerWindow &) = delete;
 
     SDL_Window *window() const {
-        return window_;
+        return bare_->window();
     }
 
     // Where it takes the pointer, from its next frame on: the height it reserves, and these. What is
@@ -57,8 +56,7 @@ class LayerWindow final {
 
     static void closed(void *data, zwlr_layer_surface_v1 *surface);
 
-    bool initialized_ = false;
-    SDL_Window *window_ = nullptr;
+    std::unique_ptr<BareWindow> bare_;
     int height_ = 0;
     int reserved_ = 0;
     std::vector<SDL_FRect> inputRects_;

@@ -60,51 +60,17 @@ LayerWindow::~LayerWindow() {
     if (compositor_) {
         wl_compositor_destroy(compositor_);
     }
-    if (window_) {
-        SDL_DestroyWindow(window_);
-    }
-    if (initialized_) {
-        SDL_QuitSubSystem(SDL_INIT_VIDEO);
-    }
 }
 
 bool LayerWindow::open(const char *name, int height, int reserved) {
     height_ = height;
     reserved_ = reserved;
-    // SDL would choose X11 in some sessions, where there are no layers.
-    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland");
-    if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
-        return fail(SDL_GetError());
+    bare_ = BareWindow::create(name, height, true);
+    if (!bare_) {
+        return false;
     }
-    initialized_ = true;
-
-    const SDL_PropertiesID properties = SDL_CreateProperties();
-    SDL_SetStringProperty(properties, SDL_PROP_WINDOW_CREATE_TITLE_STRING, name);
-    // The compositor says how wide the screen is.
-    SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, 1);
-    SDL_SetNumberProperty(properties, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
-    SDL_SetNumberProperty(
-        properties,
-        SDL_PROP_WINDOW_CREATE_FLAGS_NUMBER,
-        SDL_WINDOW_VULKAN | SDL_WINDOW_TRANSPARENT | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN
-    );
-    SDL_SetBooleanProperty(properties, SDL_PROP_WINDOW_CREATE_WAYLAND_SURFACE_ROLE_CUSTOM_BOOLEAN, true);
-    window_ = SDL_CreateWindowWithProperties(properties);
-    SDL_DestroyProperties(properties);
-    if (!window_) {
-        return fail(SDL_GetError());
-    }
-
-    const SDL_PropertiesID created = SDL_GetWindowProperties(window_);
-    auto *display = static_cast<wl_display *>(
-        SDL_GetPointerProperty(created, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)
-    );
-    auto *surface = static_cast<wl_surface *>(
-        SDL_GetPointerProperty(created, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr)
-    );
-    if (!display || !surface) {
-        return fail("SDL gives no Wayland surface");
-    }
+    wl_display *display = displayOf(window());
+    wl_surface *surface = bare_->surface();
     content_ = surface;
     Globals globals;
     wl_registry *registry = wl_display_get_registry(display);
@@ -157,7 +123,7 @@ void LayerWindow::setCapturing(bool capturing) {
 void LayerWindow::setTall(bool tall) {
     SDL_Rect screen{};
     // Anchoring it to the bottom edge too would make it reserve nothing.
-    const bool isKnown = SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window_), &screen);
+    const bool isKnown = SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window()), &screen);
     zwlr_layer_surface_v1_set_size(
         surface_, 0, static_cast<uint32_t>(tall && isKnown ? std::max(screen.h, height_) : height_)
     );
@@ -192,7 +158,7 @@ void LayerWindow::configure(
 ) {
     auto &self = *static_cast<LayerWindow *>(data);
     zwlr_layer_surface_v1_ack_configure(surface, serial);
-    SDL_SetWindowSize(self.window_, static_cast<int>(width), static_cast<int>(height));
+    SDL_SetWindowSize(self.window(), static_cast<int>(width), static_cast<int>(height));
     self.configured_ = true;
 }
 

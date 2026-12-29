@@ -17,14 +17,13 @@ constexpr const char *darkScheme = "prefer-dark";
 
 // GNOME's, which the portal gives to the programs of every desktop. Null where they are not installed: to ask
 // for them would end the program.
-GSettings *desktopSettings() {
-    constexpr const char *name = "org.gnome.desktop.interface";
+GSettings *desktopSettings(const char *name = "org.gnome.desktop.interface", const char *key = schemeKey) {
     GSettingsSchemaSource *source = g_settings_schema_source_get_default();
     GSettingsSchema *schema = source ? g_settings_schema_source_lookup(source, name, true) : nullptr;
     if (!schema) {
         return nullptr;
     }
-    const bool isKnown = g_settings_schema_has_key(schema, schemeKey);
+    const bool isKnown = g_settings_schema_has_key(schema, key);
     g_settings_schema_unref(schema);
     return isKnown ? g_settings_new(name) : nullptr;
 }
@@ -39,6 +38,19 @@ std::string text(GSettings *settings, const char *key) {
 std::string iconThemeName() {
     g_autoptr(GSettings) settings = desktopSettings();
     return settings ? text(settings, "icon-theme") : "";
+}
+
+std::filesystem::path wallpaper() {
+    constexpr const char *darkKey = "picture-uri-dark";
+    g_autoptr(GSettings) looks = desktopSettings();
+    g_autoptr(GSettings) settings = desktopSettings("org.gnome.desktop.background", darkKey);
+    if (!settings) {
+        return {};
+    }
+    const bool isDark = looks && text(looks, schemeKey) == darkScheme;
+    const std::string address = text(settings, isDark ? darkKey : "picture-uri");
+    g_autofree char *path = g_filename_from_uri(address.c_str(), nullptr, nullptr);
+    return path ? path : "";
 }
 
 std::string themeFor(bool isDark, const std::string &theme, const std::vector<std::string> &folders) {

@@ -110,6 +110,10 @@ void BarController::performLater(std::function<void()> work) {
 }
 
 void BarController::hear(const std::string &word) {
+    if (word == "lock") {
+        statusActions_.session(SessionAction::Lock);
+        return;
+    }
     using Kind = CaptureView::Kind;
     const auto kind = word == "screenshot"        ? std::optional(Kind::Bar)
                       : word == "screenshot-part" ? std::optional(Kind::Cross)

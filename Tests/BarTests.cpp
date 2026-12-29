@@ -9,6 +9,9 @@
 #include "Display/NightLight.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
+#include "Lock/LockView.h"
+#include "Lock/Password.h"
+#include "Lock/SignIn.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
@@ -43,6 +46,9 @@
 #include <fstream>
 #include <iostream>
 #include <set>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <thread>
 #include <unistd.h>
 
 namespace {
@@ -1071,6 +1077,162 @@ void clocks() {
         "When something was is wrong"
     );
     require(text.starts_with("Mon Dec 28  9:05") && text.ends_with("PM"), "It has no 12 hours: " + text);
+    require(faceText(date, dates) == "9:05", "The time of the lock screen is " + faceText(date, dates));
+    require(dateText(date, dates) == "Mon Dec 28", "The date of the lock screen is " + dateText(date, dates));
+    dates.uses24HourClock = true;
+    require(faceText(date, dates) == "21:05", "It has no 24 hours: " + faceText(date, dates));
+}
+
+// The lock screen, without what locks the session.
+void lockScreen() {
+    using Key = morphglass::Key;
+    morphglass::testing::ComponentScene scene({1440, 900});
+    std::vector<std::string> entered;
+    const auto view = LockView::create(
+        {.wallpaper = nullptr, .face = nullptr, .name = "Someone"},
+        [&](const auto &password) { entered.push_back(password); }
+    );
+    view->setFrame({0, 0, 1440, 900});
+    scene.root->view()->addSubview(view);
+    scene.advance(0.1);
+    const auto &field = *view->field();
+    const auto press = [&](Key key, uint32_t modifiers = 0) {
+        morphglass::KeyEvent event;
+        event.key = key;
+        event.pressed = true;
+        event.modifiers = modifiers;
+        scene.scene->dispatchKey(event);
+        scene.advance(0.3);
+    };
+    const auto type = [&](const char *text) {
+        view->field()->insertText(text);
+        scene.advance(0.3);
+    };
+    require(field.isEditing() && field.isSecureTextEntry(), "What is typed at once is lost, or seen");
+    require(!view->isAsking(), "The field is there before it is needed");
+    press(Key::Return);
+    require(entered.empty() && view->isAsking(), "An empty password is tried, or a key does not ask for one");
+    press(Key::Escape);
+    require(!view->isAsking(), "Escape does not go back");
+    scene.tap({700, 400});
+    require(view->isAsking() && field.isEditing(), "A press does not ask for the password");
+    type("wrong");
+    press(Key::Escape);
+    require(field.text().empty() && !view->isAsking(), "Escape does not forget what was typed");
+    type("wrong");
+    require(view->isAsking(), "What is typed is not seen");
+    press(Key::Return);
+    require(entered == std::vector<std::string>{"wrong"}, "The password is not tried");
+    press(Key::Return);
+    require(entered.size() == 1 && !field.isEnabled(), "It is tried again before there is an answer");
+    view->refuse("Too many tries");
+    scene.advance(1);
+    require(
+        field.text().empty() && field.isEditing() && field.isEnabled() &&
+            view->message()->text() == "Too many tries",
+        "It cannot be tried again after a wrong one"
+    );
+    press(Key::Left, morphglass::CapsLock);
+    require(view->message()->text() == "Caps Lock is on", "It does not tell of Caps Lock");
+    type("right");
+    press(Key::Return);
+    require(entered.back() == "right", "The second password is not tried");
+    view->setBattery({.isPresent = true, .level = 0.61});
+    view->setNetwork({.isPresent = true, .isOn = true});
+    scene.advance();
+}
+
+// With rules of its own: a wrong password here would count for those of the user.
+void passwords() {
+    const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-pam-" + std::to_string(getpid()));
+    std::filesystem::create_directories(folder);
+    const auto check = folder / "check";
+    std::ofstream(check) << "#!/bin/sh\n[ \"$(tr -d '\\0')\" = right ]\n";
+    std::filesystem::permissions(check, std::filesystem::perms::owner_all);
+    std::ofstream(folder / "login") << "auth optional pam_echo.so Two are left\n"
+                                    << "auth required pam_exec.so expose_authtok quiet " << check.string()
+                                    << "\n";
+    const auto right = checkPassword("right", folder.c_str());
+    const auto wrong = checkPassword("wrong", folder.c_str());
+    std::filesystem::remove(folder / "login");
+    const bool passesWithoutRules = checkPassword("right", folder.c_str()).isRight;
+    std::filesystem::remove_all(folder);
+    require(right.isRight, "The password is not taken");
+    require(!wrong.isRight && !checkPassword("", "/nowhere").isRight, "Another password is taken");
+    require(!passesWithoutRules, "Without rules any password is taken");
+    require(wrong.message.starts_with("Two are left"), "It loses what the system says: " + wrong.message);
+}
+
+// A greetd that says these, one for each request, and what it was asked.
+std::string
+askedTo(const std::vector<std::string> &answers, const std::string &password, PasswordAnswer &result) {
+    const auto path =
+        std::filesystem::temp_directory_path() / ("dewmorph-greetd-" + std::to_string(getpid()));
+    sockaddr_un address{.sun_family = AF_UNIX, .sun_path = {}};
+    path.string().copy(address.sun_path, sizeof(address.sun_path) - 1);
+    const int listener = socket(AF_UNIX, SOCK_STREAM, 0);
+    require(
+        bind(listener, reinterpret_cast<sockaddr *>(&address), sizeof(address)) == 0 &&
+            listen(listener, 1) == 0,
+        "There is no greetd for the test"
+    );
+    std::string asked;
+    std::thread greetd([&] {
+        const int client = accept(listener, nullptr, nullptr);
+        for (const std::string &answer : answers) {
+            uint32_t size = 0;
+            if (recv(client, &size, sizeof(size), MSG_WAITALL) != sizeof(size)) {
+                break;
+            }
+            std::string request(size, '\0');
+            recv(client, request.data(), size, MSG_WAITALL);
+            asked += request + "\n";
+            size = static_cast<uint32_t>(answer.size());
+            send(client, &size, sizeof(size), MSG_NOSIGNAL);
+            send(client, answer.data(), size, MSG_NOSIGNAL);
+        }
+        close(client);
+    });
+    setenv("GREETD_SOCK", path.c_str(), 1);
+    result = signIn("someone", password, {"niri-session", "a b"});
+    greetd.join();
+    close(listener);
+    std::filesystem::remove(path);
+    return asked;
+}
+
+void logins() {
+    const std::string success = R"({"type":"success"})";
+    const std::string secret =
+        R"({"type":"auth_message","auth_message_type":"secret","auth_message":"Password: "})";
+    PasswordAnswer result;
+    std::string asked = askedTo({secret, success, success}, "a\"\\ñ", result);
+    require(result.isRight, "The password does not let in: " + result.message);
+    require(
+        asked == R"({"type":"create_session","username":"someone"})"
+                 "\n"
+                 R"({"type":"post_auth_message_response","response":"a\"\\ñ"})"
+                 "\n"
+                 R"({"type":"start_session","env":["XDG_SESSION_TYPE=wayland"],"cmd":["niri-session","a b"]})"
+                 "\n",
+        "It asks greetd for something else: " + asked
+    );
+    asked = askedTo(
+        {R"({"type":"auth_message","auth_message_type":"error","auth_message":"Two are left"})",
+         secret,
+         R"({"type":"error","error_type":"auth_error","description":"AUTH_ERR"})",
+         success},
+        "wrong",
+        result
+    );
+    require(!result.isRight && result.message == "Two are left", "It says of a wrong one: " + result.message);
+    require(asked.ends_with("{\"type\":\"cancel_session\"}\n"), "It cannot be tried again: " + asked);
+    askedTo(
+        {R"({"type":"error","error_type":"auth_error","description":"AUTH_ERR"})", success}, "wrong", result
+    );
+    require(!result.isRight && result.message.empty(), "It says what nobody understands: " + result.message);
+    askedTo({}, "right", result);
+    require(!result.isRight && !result.message.empty(), "Without greetd it lets in, or says nothing");
 }
 
 void screenRequests() {
@@ -2137,6 +2299,12 @@ void choosing() {
     };
 
     // Other words are of others, and a key that repeats opens one.
+    desktop.bar->hear("lock");
+    require(
+        std::exchange(desktop.asked, "") ==
+            "session " + std::to_string(static_cast<int>(SessionAction::Lock)),
+        "The key does not lock the screen"
+    );
     desktop.bar->hear("other");
     desktop.scene.advance(1);
     require(!capture() && !desktop.isTall, "It opens with any word");
@@ -3598,6 +3766,9 @@ int main() {
         networks();
         pages();
         clocks();
+        lockScreen();
+        passwords();
+        logins();
         screenRequests();
         windows();
         niri();

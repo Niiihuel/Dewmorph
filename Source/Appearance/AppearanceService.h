@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Services/SystemBus.h"
+#include <filesystem>
 #include <optional>
 #include <string>
 
@@ -36,6 +37,9 @@ class AppearanceService final : public SystemService {
 
 // The theme of icons that the user chose, or an empty name. From any thread.
 std::string iconThemeName();
+
+// The picture behind the windows, as the settings of the desktop have it, or an empty path. From any thread.
+std::filesystem::path wallpaper();
 
 // The one that goes with it among the themes of the older programs, which are light or dark by themselves:
 // "Name" and "Name-dark". It is the same when there is no other in the folders.
