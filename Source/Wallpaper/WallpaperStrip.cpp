@@ -222,6 +222,10 @@ lightmorph::Rect WallpaperStrip::openCard() {
 
 void WallpaperStrip::place() {
     const double width = row_->bounds().size.width;
+    // The wallpapers can be read before there is room for them, and enter() does this again.
+    if (width <= 0) {
+        return;
+    }
     const double whole = 2 * padding + static_cast<double>(cards_.size()) * pitch - cardGap + wide - narrow;
     const double middle = padding + position_ * pitch + wide / 2;
     // The open one is in the middle, but for the first and the last ones.

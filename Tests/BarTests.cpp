@@ -4140,6 +4140,13 @@ void wallpaperStrip() {
         const std::string name = std::to_string(index);
         all.push_back({.file = name, .name = name, .small = plain(16, 9, 0xff0000ff)});
     }
+    // They can be read before the panel has the size of the screen.
+    desktop.bar->hear("wallpapers");
+    desktop.foundWallpapers(all, "3");
+    desktop.scene.advance(1);
+    require(near(strip().openCard().size.width, 346), "The cards that come first are not placed");
+    say("wallpapers");
+    desktop.asked.clear();
     say("wallpapers");
     require(desktop.captures && desktop.isTall && !strip().selected(), "It does not have the keyboard");
     const auto panel = strip().panel()->frame();
