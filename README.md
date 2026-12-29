@@ -52,6 +52,8 @@ The applications are found as with Spotlight in macOS 26 and 27. A field of glas
 
 What was copied is in the same list, with its own key: the last fifty texts, files and pictures, for 8 hours, as in macOS 26, with the icon of the application where each one was, and found by what they say. Return copies one again, to paste it by hand. It is only kept in memory, so it is empty after a restart, and what a password manager marks as a password is not there.
 
+When a program needs an administrator, as `pkexec` or the settings of another application, the password is asked for in the middle of the screen, over anything else that is open. It is polkit that asks and its own helper that checks it: Dewmorph is the agent of the session, once no other program is. It only answers for passwords, and not with a finger or a second factor.
+
 The wallpaper is chosen in a strip of glass at the foot of the screen, from "Wallpapers" in the menu of the logo: a narrow card for each picture of `Wallpapers`, in the folder of pictures, of which the one that is selected is open. The idea is that of [skwd-wall](https://github.com/liixini/skwd-wall). The arrows, the wheel or a press go to another, and Return or a press on the open one puts it on the desktop, where it grows from its card behind the windows. The strip stays, to try others, until Escape or a press beside it. A picture with a video of the same name beside it, as `Sea.jpg` and `Sea.mp4`, moves: in its card, on the lock screen, and on the desktop while it is in view, which stops as soon as an application is in front of it. With Reduce Motion it does not. Until one is chosen Dewmorph draws none, and another program can; from then on it does, on the screen of the header. The choice is in the settings of GNOME (`org.gnome.desktop.background`), and the small pictures of the cards in `~/.cache/dewmorph/wallpapers`.
 
 The lock screen is that of macOS 26: the date and the time on glass over the wallpaper, and at the foot the user. A key or a press asks for the password, and a wrong one shakes the field. It comes over what the screen showed, drawing back to its place, and leaves the same way over the windows as they are then, or only fades with Reduce Motion. It is a program of its own, `dewmorph lock`, so the session stays locked if the header ends, and it starts again if it is what ends. After 5 minutes without the user, or the 1, 2 or 10 that are chosen in the settings, it is locked, with the light of the screen down for the last 10 seconds, and 30 seconds later it fades to black and the screens are off, until a key or the pointer. After 15 minutes on its battery the computer hibernates, if it can. What plays a video keeps them on through Wayland (`idle-inhibit`), and not a program that only asks `org.freedesktop.ScreenSaver`. It is locked, and black, before the computer sleeps too, whoever makes it sleep, and when the last screen goes, as with the lid closed. With more than one screen, the others are black, and it comes and goes at once. The wallpaper is that of the settings of GNOME (`org.gnome.desktop.background`), or colors without one, and the picture of the user that of AccountsService or `~/.face`.
@@ -105,7 +107,7 @@ A program cannot see what is behind its own window, so as a menu opens the shell
 
 ## Build and run
 
-It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, xkbcommon, GLib (GIO), PAM, librsvg, libcurl 7.85, the libraries of FFmpeg 7.1, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
+It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, xkbcommon, GLib (GIO), PAM, polkit, librsvg, libcurl 7.85, the libraries of FFmpeg 7.1, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
 
 ```sh
 cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release
@@ -140,6 +142,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Status` | What is at both ends of the header, and what their menus have |
 | `Source/Menus` | What a menu shows in its popover, with the kit's list |
 | `Source/Clipboard` | What is copied in any program, through `ext-data-control` |
+| `Source/Authorization` | The password of an administrator, as the agent of polkit |
 | `Source/Tray` | The icons that programs add and their menus, through StatusNotifierItem and dbusmenu |
 | `Source/Battery` | The battery and the energy modes, through UPower and power-profiles-daemon |
 | `Source/Lock` | The lock screen, which is the login screen too, and who tells whether it is the password: PAM, or greetd |

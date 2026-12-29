@@ -178,6 +178,10 @@ void BarController::hear(const std::string &word) {
         statusActions_.session(SessionAction::Lock);
         return;
     }
+    // Nothing else until it is answered.
+    if (request_) {
+        return;
+    }
     if (word == "settings") {
         closeOverlay(true);
         statusActions_.openSettings();
@@ -370,6 +374,43 @@ void BarController::listClippings() {
     launcher_->setApplications(std::move(rows), {});
 }
 
+void BarController::setAuthorization(std::optional<AuthorizationRequest> request) {
+    request_ = std::move(request);
+    if (!request_) {
+        if (authorization_) {
+            closeOverlay(authorization_->isIn());
+        }
+        return;
+    }
+    const auto open = [this] { performLater([this] { openAuthorization(); }); };
+    if (capture_) {
+        closeCapture();
+    }
+    closeOverlay(false);
+    if (hasMenu_) {
+        afterMenu_ = open;
+        status_->open({});
+    } else {
+        open();
+    }
+}
+
+void BarController::openAuthorization() {
+    if (!request_) {
+        return;
+    }
+    authorization_ = AuthorizationView::create(
+        pictureForOverlay(),
+        view(),
+        *request_,
+        {.answer = [this, number = request_->number](
+                       const std::string &password
+                   ) { statusActions_.authorize(number, password); },
+         .cancel = [this, number = request_->number] { statusActions_.refuseToAuthorize(number); }}
+    );
+    openOverlay(authorization_);
+}
+
 void BarController::openOverlay(std::shared_ptr<Overlay> overlay) {
     overlay_ = std::move(overlay);
     view()->addSubview(overlay_);
@@ -392,6 +433,7 @@ void BarController::closeOverlay(bool isSlow) {
             overlay_.reset();
             launcher_.reset();
             wallpapers_.reset();
+            authorization_.reset();
             banners_->setHeld(false);
             updateHeight();
         }

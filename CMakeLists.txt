@@ -18,6 +18,7 @@ find_package(CURL 7.85 REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
 pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
+pkg_check_modules(POLKIT REQUIRED IMPORTED_TARGET polkit-agent-1)
 pkg_check_modules(RSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
 pkg_check_modules(WIREPLUMBER REQUIRED IMPORTED_TARGET wireplumber-0.5)
 pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
@@ -82,6 +83,8 @@ add_library(DewmorphShell STATIC
     Source/Applications/ApplicationService.cpp
     Source/Audio/AudioService.cpp
     Source/Audio/ReceiverService.cpp
+    Source/Authorization/AuthorizationService.cpp
+    Source/Authorization/AuthorizationView.cpp
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
@@ -183,7 +186,7 @@ add_library(DewmorphShell STATIC
     "${protocols}/DataControl.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
+    PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
     CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 

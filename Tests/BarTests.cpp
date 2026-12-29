@@ -299,6 +299,11 @@ struct Desktop : Hands {
                     },
                 .openApplication = [this](const auto &id) { asked = "application " + id; },
                 .keepRecent = [this](const auto &ids) { recent = ids; },
+                .authorize = [this](
+                                 uint32_t request, const auto &password
+                             ) { asked = "authorize " + std::to_string(request) + " " + password; },
+                .refuseToAuthorize =
+                    [this](uint32_t request) { asked = "do not authorize " + std::to_string(request); },
                 .copy = [this](const auto &clipping) { asked = "copy " + *clipping.data; },
                 .wallpapers =
                     {.find = [this](auto found) { foundWallpapers = std::move(found); },
@@ -4302,6 +4307,66 @@ void finding() {
     require(kept == std::vector<std::string>{"b.desktop", "a.desktop"}, "The last ones are not kept");
 }
 
+// The field that finds the applications, and all of them.
+// The password of an administrator, which nothing else gets in the way of.
+void authorization() {
+    using Key = morphglass::Key;
+    Desktop desktop(1512, 900);
+    const auto ask = [&](std::optional<AuthorizationRequest> request) {
+        desktop.bar->setAuthorization(std::move(request));
+        desktop.scene.advance(0.8);
+    };
+    const auto view = [&]() -> AuthorizationView & {
+        require(desktop.bar->authorization() != nullptr, "It does not ask for the password");
+        return *desktop.bar->authorization();
+    };
+    // Over the launcher, and over a menu.
+    desktop.bar->hear("applications");
+    desktop.scene.advance(0.6);
+    ask(AuthorizationRequest{1, "A program wants to change the time.", "Somebody"});
+    require(!desktop.bar->launcher() && desktop.captures, "The launcher is still there");
+    require(
+        near(view().panel()->bounds().size.width, 260) && view().message()->text().starts_with("A program"),
+        "It does not say what it is for"
+    );
+    require(!view().button()->isEnabled(), "It sends nothing");
+    desktop.asked.clear();
+    desktop.key(Key::Return);
+    require(desktop.asked.empty(), "It sends an empty password: " + desktop.asked);
+    desktop.bar->hear("search");
+    desktop.scene.tap({20, 600});
+    desktop.scene.advance(0.6);
+    require(view().isIn() && !desktop.bar->launcher(), "Something else closes it");
+
+    view().field()->insertText("wrong");
+    desktop.tap(view().button());
+    require(desktop.asked == "authorize 1 wrong", "It is not sent: " + desktop.asked);
+    require(!view().field()->isEnabled() && !view().button()->isEnabled(), "It is sent twice");
+    view().refuse("");
+    desktop.scene.advance(0.8);
+    require(view().field()->text().empty() && view().field()->isEnabled(), "There is no other try");
+    view().field()->insertText("right");
+    desktop.key(Key::Return);
+    require(desktop.asked == "authorize 1 right", "Return does not send it: " + desktop.asked);
+    ask({});
+    require(!desktop.bar->authorization() && !desktop.captures, "It stays once it is over");
+
+    desktop.tap(desktop.status().icon(StatusBar::Menu::System));
+    ask(AuthorizationRequest{2, "Another one.", "Somebody"});
+    desktop.scene.advance(0.8);
+    require(!desktop.status().openMenu() && view().isIn(), "It does not come after a menu");
+    desktop.key(Key::Escape);
+    require(desktop.asked == "do not authorize 2", "Escape does not cancel it: " + desktop.asked);
+    // The next one takes its place, and one that ends before it is seen is not.
+    ask(AuthorizationRequest{3, "The next one.", "Somebody"});
+    require(view().message()->text() == "The next one.", "The next one is not asked for");
+    desktop.bar->setAuthorization({});
+    desktop.bar->setAuthorization(AuthorizationRequest{4, "Late.", "Somebody"});
+    desktop.bar->setAuthorization({});
+    desktop.scene.advance(0.8);
+    require(!desktop.bar->authorization() && !desktop.captures, "One that is over is asked for");
+}
+
 // What is read of what is copied, and for how long.
 void clippings() {
     const std::string text = "text/plain;charset=utf-8";
@@ -5830,6 +5895,7 @@ int main() {
         sketches();
         captureOptions();
         finding();
+        authorization();
         clippings();
         clipboard();
         launcher();

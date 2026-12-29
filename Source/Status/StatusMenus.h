@@ -76,6 +76,9 @@ struct StatusActions {
     std::function<void(const std::string &id)> openApplication{};
     // The last ones that were opened, to keep them.
     std::function<void(const std::vector<std::string> &ids)> keepRecent{};
+    // Of the administrator, for the one that is asked for.
+    std::function<void(uint32_t request, const std::string &password)> authorize{};
+    std::function<void(uint32_t request)> refuseToAuthorize{};
     // For another program to paste it.
     std::function<void(const Clipping &clipping)> copy{};
     std::function<void()> openSettings{};

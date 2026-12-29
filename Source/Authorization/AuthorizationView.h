@@ -1,0 +1,93 @@
+//
+//  Created by niihuel on 2026/12/29.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#pragma once
+
+#include "Authorization/AuthorizationService.h"
+#include "Bar/Overlay.h"
+#include "Morphglass/Images/Image.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
+
+namespace morphglass {
+class ActivityIndicatorView;
+class Button;
+class KeyframeAnimator;
+class Label;
+class TextField;
+} // namespace morphglass
+
+namespace dewmorph {
+
+// Asks for the password of an administrator, as large as the dialogs of a Mac. The kit's own goes away with
+// any of its buttons, and this one stays until the password is right. It covers the screen, and nothing
+// beside it closes it.
+class AuthorizationView final : public Overlay {
+    public:
+    struct Handlers {
+        std::function<void(const std::string &password)> answer;
+        std::function<void()> cancel;
+    };
+
+    // `picture` is what the screen shows, for the glass, or null. It goes behind all that `root` has.
+    static std::shared_ptr<AuthorizationView> create(
+        const std::shared_ptr<const morphglass::Image> &picture,
+        const std::shared_ptr<morphglass::View> &root,
+        const AuthorizationRequest &request,
+        Handlers handlers
+    );
+
+    ~AuthorizationView() override;
+
+    // Shakes, for another try.
+    void refuse(const std::string &message);
+
+    void enter(lightmorph::Size room) override;
+
+    void leave(std::function<void()> completion) override;
+
+    void cancel() override;
+
+    const std::shared_ptr<morphglass::VisualEffectView> &panel() const {
+        return panel_;
+    }
+
+    const std::shared_ptr<morphglass::TextField> &field() const {
+        return field_;
+    }
+
+    const std::shared_ptr<morphglass::Label> &message() const {
+        return message_;
+    }
+
+    // It has nothing to send without a password.
+    const std::shared_ptr<morphglass::Button> &button() const {
+        return allow_;
+    }
+
+    private:
+    AuthorizationView() = default;
+
+    void answer();
+
+    void setChecking(bool isChecking);
+
+    void place();
+
+    Handlers handlers_;
+    // What is behind the glass, or null without it.
+    std::shared_ptr<morphglass::View> source_;
+    std::shared_ptr<morphglass::VisualEffectView> panel_;
+    std::shared_ptr<morphglass::View> icon_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> message_;
+    std::shared_ptr<morphglass::Label> user_;
+    std::shared_ptr<morphglass::TextField> field_;
+    std::shared_ptr<morphglass::ActivityIndicatorView> activity_;
+    std::shared_ptr<morphglass::Button> cancel_;
+    std::shared_ptr<morphglass::Button> allow_;
+    std::shared_ptr<morphglass::KeyframeAnimator> shake_;
+};
+
+} // namespace dewmorph

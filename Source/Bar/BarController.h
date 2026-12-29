@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Authorization/AuthorizationView.h"
 #include "Island/IslandView.h"
 #include "Launcher/LauncherView.h"
 #include "Morphglass/Controllers/ViewController.h"
@@ -68,6 +69,10 @@ class BarController final : public morphglass::ViewController {
     // In the program in use. Once its view is loaded.
     void addClipping(Clipping one);
 
+    // A program that needs the password of an administrator, over all that there is, or nothing once that is
+    // over. Once its view is loaded.
+    void setAuthorization(std::optional<AuthorizationRequest> request);
+
     // What a key of the user's asks for: `clipboard` for what was copied, `search` for the field that finds
     // applications and `applications` for all of them, which close it too, `screenshot`
     // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
@@ -98,6 +103,11 @@ class BarController final : public morphglass::ViewController {
     // The same.
     const std::shared_ptr<WallpaperStrip> &wallpapers() const {
         return wallpapers_;
+    }
+
+    // The same.
+    const std::shared_ptr<AuthorizationView> &authorization() const {
+        return authorization_;
     }
 
     // Null while nothing is being chosen to be taken.
@@ -135,6 +145,8 @@ class BarController final : public morphglass::ViewController {
     void openClipboard();
 
     void listClippings();
+
+    void openAuthorization();
 
     void openOverlay(std::shared_ptr<Overlay> overlay);
 
@@ -175,10 +187,12 @@ class BarController final : public morphglass::ViewController {
     uint32_t lastClipping_ = 0;
     // That it has last told of, until it charges.
     double toldBattery_ = 1;
-    // Null, or one of the two that follow, which are null without it.
+    std::optional<AuthorizationRequest> request_;
+    // Null, or one of the three that follow, which are null without it.
     std::shared_ptr<Overlay> overlay_;
     std::shared_ptr<LauncherView> launcher_;
     std::shared_ptr<WallpaperStrip> wallpapers_;
+    std::shared_ptr<AuthorizationView> authorization_;
     CaptureOptions captureOptions_;
     std::shared_ptr<CaptureView> capture_;
     bool isRecording_ = false;

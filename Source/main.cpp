@@ -95,6 +95,7 @@ int runShell() {
     std::unique_ptr<dewmorph::CameraService> cameras;
     std::unique_ptr<dewmorph::ApplicationService> applications;
     std::unique_ptr<dewmorph::ClipboardService> clipboard;
+    std::unique_ptr<dewmorph::AuthorizationService> authorization;
     dewmorph::ScreenshotService screenshots;
     std::unique_ptr<dewmorph::ScreenRecorder> recorder;
     dewmorph::WallpaperService wallpapers;
@@ -254,6 +255,10 @@ int runShell() {
                              ) { keep([&](auto &now) { now.layout = layout; }); },
             .openApplication = [&applications](const auto &id) { applications->open(id); },
             .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); },
+            .authorize = [&authorization](
+                             uint32_t request, const auto &password
+                         ) { authorization->answer(request, password); },
+            .refuseToAuthorize = [&authorization](uint32_t request) { authorization->cancel(request); },
             .copy = [&clipboard](const auto &clipping) { clipboard->copy(clipping); },
             .openSettings =
                 [&compositor] {
@@ -324,6 +329,15 @@ int runShell() {
     bar->setRecentApplications(dewmorph::keptRecent());
     applications = std::make_unique<dewmorph::ApplicationService>([&bar](const auto &all) {
         bar->setApplications(all);
+    });
+    authorization = std::make_unique<dewmorph::AuthorizationService>(dewmorph::AuthorizationService::Handlers{
+        .asked = [&bar](const auto &request) { bar->setAuthorization(request); },
+        .refused =
+            [&bar](const std::string &message) {
+                if (bar->authorization()) {
+                    bar->authorization()->refuse(message);
+                }
+            }
     });
     clipboard =
         std::make_unique<dewmorph::ClipboardService>([&bar](const auto &one) { bar->addClipping(one); });
@@ -412,6 +426,7 @@ int runShell() {
     recorder.reset();
     sessionBus.reset();
     system.reset();
+    authorization.reset();
     clipboard.reset();
     applications.reset();
     cameras.reset();
