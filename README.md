@@ -4,7 +4,7 @@ A desktop shell for Wayland, in C++20. Its interface is made with [Morphglass](h
 
 For now it is the header, with its island, the menus at its left, and the icons, the Control Center and the clock at its right. At rest the island is a black pill. When the volume changes, whoever changes it, the island opens to show it and closes a moment later. Under the pointer, or when it is pressed, it shows a bar for each application that sounds too, and they can be dragged.
 
-While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
+While something plays, the island has its artwork and a waveform in the color of the artwork. Pressed, it opens the player: the song, its timeline, and the buttons to pause and to change songs. When a song follows another, the island says its name and who it is by for a moment, and a press then opens the player. It says so too when the light of the screen, the microphone or the capitals are changed with a key, and when there is 20, 10 or 5% of the battery left. With more than one player the wheel goes from one to the next, and in the open island to the volumes too. A paused song stays for 30 seconds.
 
 A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:
 
@@ -70,12 +70,22 @@ hl.bind("SUPER + SHIFT + 3", hl.dsp.event("dewmorph:screenshot-screen")) -- the 
 hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cross that draws a part; the space bar changes it for a window
 hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
 hl.bind("SUPER + CTRL + Q", hl.dsp.event("dewmorph:lock"))               -- the lock screen
+hl.bind("XF86AudioRaiseVolume", hl.dsp.event("dewmorph:volume-up"), { locked = true, repeating = true })
+hl.bind("XF86AudioLowerVolume", hl.dsp.event("dewmorph:volume-down"), { locked = true, repeating = true })
+hl.bind("XF86AudioMute", hl.dsp.event("dewmorph:mute"), { locked = true })
+hl.bind("XF86AudioMicMute", hl.dsp.event("dewmorph:mute-microphone"), { locked = true })
+hl.bind("XF86AudioPlay", hl.dsp.event("dewmorph:play"), { locked = true })  -- or a pause
+hl.bind("XF86AudioNext", hl.dsp.event("dewmorph:next"), { locked = true })
+hl.bind("XF86AudioPrev", hl.dsp.event("dewmorph:previous"), { locked = true })
+hl.bind("XF86MonBrightnessUp", hl.dsp.event("dewmorph:brightness-up"), { locked = true, repeating = true })
+hl.bind("XF86MonBrightnessDown", hl.dsp.event("dewmorph:brightness-down"), { locked = true, repeating = true })
 ```
 
 The others, as niri, run a command with the same names:
 
 ```kdl
 Mod+Space { spawn "gapplication" "action" "io.github.niiihuel.Dewmorph" "search"; }
+XF86AudioMute allow-when-locked=true { spawn "gapplication" "action" "io.github.niiihuel.Dewmorph" "mute"; }
 ```
 
 In niri each workspace has its own wallpaper, which goes with it. For a single one that stays still behind them all, also in the overview:

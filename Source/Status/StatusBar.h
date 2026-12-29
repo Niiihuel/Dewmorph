@@ -108,12 +108,20 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setBrightness(std::optional<double> level);
 
+    std::optional<double> brightness() const {
+        return brightness_;
+    }
+
     void setAudio(const AudioState &audio);
 
     void setReceivers(std::vector<Receiver> receivers);
 
     // What plays goes first.
     void setMedia(const std::vector<MediaItem> &items);
+
+    const std::optional<MediaItem> &media() const {
+        return media_;
+    }
 
     // The newest first.
     void setNotifications(std::vector<Notification> notifications);

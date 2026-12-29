@@ -6,6 +6,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
 #include "Notifications/NotificationHistory.h"
+#include "Services/CapsLock.h"
 #include "Screenshots/MarkupView.h"
 #include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
@@ -218,6 +219,9 @@ struct Desktop : Hands {
                         changedVolume = volume;
                     },
                 .setOutput = [this](uint32_t node) { asked = "output " + std::to_string(node); },
+                .setMuted = [this](
+                                const auto &nodes, bool isMuted
+                            ) { asked = (isMuted ? "mute " : "unmute ") + std::to_string(nodes.front()); },
                 .media =
                     {.setPlaying = [this](
                                        const auto &player, bool playing
@@ -511,6 +515,98 @@ MediaItem song(std::string player, bool playing = true) {
     return item;
 }
 
+// Those with a symbol, whose words come from the compositor.
+void keysWithSymbols() {
+    Desktop desktop;
+    desktop.audio.input = AudioStream{{80}, "Microphone", {}, 1, false};
+    const auto hear = [&](const char *word) {
+        desktop.asked.clear();
+        desktop.changedVolume = desktop.changedBrightness = -1;
+        desktop.bar->hear(word);
+        desktop.scene.advance(0.8);
+    };
+    for (const char *word : {"volume-up", "mute", "mute-microphone", "brightness-up", "play", "next"}) {
+        hear(word);
+        require(
+            desktop.asked.empty() && desktop.changedVolume == -1 && desktop.changedBrightness == -1,
+            std::string("There is nothing to change with ") + word
+        );
+    }
+    const auto sound = [&] {
+        desktop.status().setAudio(desktop.audio);
+        desktop.show();
+    };
+    sound();
+    hear("volume-up");
+    require(near(desktop.changedVolume, 9.0 / 16) && desktop.changedNodes.front() == 40, "It is not louder");
+    desktop.requireIsland(Stage::Volume, 228, 44, "after the key of the volume");
+    hear("mute");
+    require(desktop.asked == "mute 40", "It is not muted: " + desktop.asked);
+    desktop.audio.output->muted = true;
+    sound();
+    hear("mute");
+    require(desktop.asked == "unmute 40", "It stays muted: " + desktop.asked);
+    hear("volume-down");
+    require(near(desktop.changedVolume, 7.0 / 16), "It forgets the volume from before it was muted");
+    desktop.audio.output->volume = 1.4;
+    sound();
+    hear("volume-up");
+    require(desktop.changedVolume == 1, "It goes over the most");
+
+    hear("mute-microphone");
+    require(desktop.asked == "mute 80", "The microphone stays on: " + desktop.asked);
+    desktop.audio.input->muted = true;
+    sound();
+    desktop.requireIsland(Stage::Notice, 228, 44, "after the microphone is muted");
+    require(desktop.island().notice() == "Microphone Off", "It says something else of the microphone");
+    desktop.scene.advance(2.5);
+    desktop.requireIsland(Stage::Rest, 124, 30, "a while after a notice");
+
+    desktop.status().setBrightness(0.5);
+    hear("brightness-down");
+    require(near(desktop.changedBrightness, 7.0 / 16), "The screen does not get darker");
+    desktop.requireIsland(Stage::Light, 228, 44, "after the key of the light");
+    require(near(desktop.island().light()->slider()->value(), 7.0 / 16), "It does not show the light");
+    desktop.island().showNotice("textformat", "Caps Lock On");
+    desktop.scene.advance(0.8);
+    require(near(desktop.island().light()->alpha(), 0), "The light is under the notice");
+
+    // Once at each level, and again after it charges.
+    const auto lowers = [&](double level, bool isPluggedIn = false) {
+        desktop.island().showNotice("textformat", "Before");
+        desktop.bar->setBattery({.isPresent = true, .level = level, .isPluggedIn = isPluggedIn});
+        return desktop.island().notice();
+    };
+    require(lowers(0.21) == "Before" && lowers(0.2) == "20% of Battery", "It does not tell of the battery");
+    require(lowers(0.19) == "Before" && lowers(0.04) == "4% of Battery", "It tells too much of the battery");
+    require(lowers(0.05) == "Before" && lowers(0.05, true) == "Before", "It tells of one that charges");
+    require(lowers(0.09) == "9% of Battery", "It does not tell again");
+
+    desktop.bar->status()->setMedia({song("music")});
+    hear("play");
+    require(desktop.asked == "music pause", "The song goes on: " + desktop.asked);
+    hear("previous");
+    require(desktop.asked == "music previous", "It is not the song before: " + desktop.asked);
+}
+
+// From the light of any keyboard, and only once it changes.
+void capitals() {
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-leds-" + std::to_string(getpid()));
+    fs::create_directories(folder / "input3::capslock");
+    fs::create_directories(folder / "input3::numlock");
+    const auto light = [&](const char *name, int value) {
+        std::ofstream(folder / name / "brightness") << value;
+    };
+    light("input3::capslock", 0);
+    light("input3::numlock", 1);
+    require(isCapsLocked(folder) == false, "The light of the numbers is taken for that of the capitals");
+    light("input3::capslock", 1);
+    require(isCapsLocked(folder) == true, "The capitals are not locked");
+    fs::remove_all(folder);
+    require(!isCapsLocked(folder), "There is a light without a keyboard");
+}
+
 // The song that plays is in the pill, and the card opens when that is pressed.
 void media() {
     Desktop desktop;
@@ -532,6 +628,35 @@ void media() {
     require(
         near(desktop.scene.centerOf(waveform).x, 756 + 84 - 16.5, 0.1), "The waveform is out of the pill"
     );
+
+    // The next one says its name, for longer than the volume shows, and not for a pause or its picture.
+    MediaItem next = song("music");
+    const auto follow = [&](const std::string &title, bool isShown = false) {
+        next.title = title;
+        island.setMedia({next}, isShown);
+        desktop.scene.advance(0.8);
+    };
+    follow("Another");
+    desktop.requireIsland(Stage::Song, 270, 48, "when another song begins");
+    require(waveforms().size() == 1, "The card is there with the name of the song");
+    desktop.scene.advance(1.5);
+    require(island.stage() == Stage::Song, "The name of the song goes too soon");
+    desktop.scene.advance(1.5);
+    desktop.requireIsland(Stage::Media, 168, 30, "after the name of the song");
+    next.playing = false;
+    follow("Another");
+    next.playing = true;
+    follow("Another");
+    desktop.requireIsland(Stage::Media, 168, 30, "when the same song goes on");
+    follow("A third one", true);
+    desktop.requireIsland(Stage::Media, 168, 30, "when the controls have the song");
+    follow("The last one");
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    require(island.stage() == Stage::Card, "The name of the song does not open its card");
+    desktop.scene.advance(1.5);
+    play({song("music")});
+    desktop.scene.advance(4);
 
     // The volume shows over it, and goes.
     desktop.audio.output->volume = 0.7;
@@ -5559,6 +5684,8 @@ int main() {
     try {
         rest();
         volume();
+        keysWithSymbols();
+        capitals();
         applications();
         movement();
         media();

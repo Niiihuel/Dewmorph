@@ -62,12 +62,17 @@ class BarController final : public morphglass::ViewController {
         recent_ = std::move(ids);
     }
 
+    // It says so when there is little left of it. Once its view is loaded.
+    void setBattery(const BatteryState &state);
+
     // What a key of the user's asks for: `search` for the field that finds
     // applications and `applications` for all of them, which close it too, `screenshot`
     // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
     // `screenshot-part` for the cross, `controls` for the Control Center and `edit-controls` to change it,
     // `menu` for the first one of the header, from which the arrows go to the others,
-    // `settings` for their window, and `lock` to lock the screen.
+    // `settings` for their window, and `lock` to lock the screen. Those of the keys with a symbol are
+    // `volume-up`, `volume-down`, `mute`, `mute-microphone`, `brightness-up`, `brightness-down`, `play`,
+    // which pauses too, `next` and `previous`.
     void hear(const std::string &word);
 
     const std::shared_ptr<IslandView> &island() const {
@@ -103,6 +108,9 @@ class BarController final : public morphglass::ViewController {
     }
 
     private:
+    // Whether it is a word of what goes up, down, on or off, which it does.
+    bool adjust(const std::string &word);
+
     void layoutIsland();
 
     void tellMoved() const;
@@ -155,6 +163,8 @@ class BarController final : public morphglass::ViewController {
     std::vector<Application> applications_;
     // The newest first.
     std::vector<std::string> recent_;
+    // That it has last told of, until it charges.
+    double toldBattery_ = 1;
     // Null, or one of the two that follow, which are null without it.
     std::shared_ptr<Overlay> overlay_;
     std::shared_ptr<LauncherView> launcher_;

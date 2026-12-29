@@ -10,6 +10,7 @@
 
 namespace morphglass {
 class ImageView;
+class Label;
 class NowPlayingView;
 class WaveformView;
 } // namespace morphglass
@@ -17,13 +18,14 @@ class WaveformView;
 namespace dewmorph {
 
 // What a player plays, as a phone's island has it: its picture and a waveform at the ends of the pill, which
-// go to their places in a card with the time and the buttons when it opens. It fills the island, and is laid
-// out for the size that has in each step.
+// go to their places beside the name of a song that begins, and in a card with the time and the buttons when
+// it opens. It fills the island, and is laid out for the size that has in each step.
 class MediaView final : public morphglass::View {
     public:
-    enum class Mode : uint8_t { Hidden, Pill, Card };
+    enum class Mode : uint8_t { Hidden, Pill, Song, Card };
 
     static constexpr lightmorph::Size pillSize{168, 30};
+    static constexpr lightmorph::Size songSize{270, 48};
     static constexpr double cardWidth = 326;
     static constexpr double tallestCard = 216;
 
@@ -67,6 +69,10 @@ class MediaView final : public morphglass::View {
     Mode mode_ = Mode::Hidden;
     std::shared_ptr<RevealView> cardHolder_;
     std::shared_ptr<morphglass::NowPlayingView> card_;
+    std::shared_ptr<RevealView> namesHolder_;
+    std::shared_ptr<morphglass::View> names_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> artist_;
     std::shared_ptr<RevealView> artworkHolder_;
     std::shared_ptr<morphglass::ImageView> artwork_;
     std::shared_ptr<RevealView> waveformHolder_;

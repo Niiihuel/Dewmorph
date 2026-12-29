@@ -59,6 +59,8 @@ struct AudioInput {
 struct AudioState {
     // None while PipeWire is away.
     std::optional<AudioStream> output;
+    // The microphone that programs hear unless they are told of another.
+    std::optional<AudioStream> input{};
     std::vector<AudioStream> applications;
     std::vector<AudioOutput> outputs{};
     // The names of the programs that hear a microphone, and of those that see a camera through PipeWire. What
@@ -88,6 +90,8 @@ class AudioService final {
 
     // It also stops being muted.
     void setVolume(std::vector<uint32_t> nodes, double volume);
+
+    void setMuted(std::vector<uint32_t> nodes, bool isMuted);
 
     // For everything that sounds, and from now on.
     void setOutput(uint32_t node);

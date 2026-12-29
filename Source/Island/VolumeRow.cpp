@@ -19,7 +19,10 @@ constexpr double iconMiddle = 197;
 constexpr double speakerSide = 18;
 constexpr double applicationSide = 18;
 
-const char *speaker(double volume, bool muted) {
+const char *symbolFor(VolumeRow::Kind kind, double volume, bool muted) {
+    if (kind == VolumeRow::Kind::Light) {
+        return volume < 0.5 ? "sun.min.fill" : "sun.max.fill";
+    }
     if (muted) {
         return "speaker.slash.fill";
     }
@@ -31,11 +34,12 @@ const char *speaker(double volume, bool muted) {
 
 } // namespace
 
-std::shared_ptr<VolumeRow> VolumeRow::create(const AudioStream &stream, bool isOutput, Handler changed) {
+std::shared_ptr<VolumeRow> VolumeRow::create(const AudioStream &stream, Kind kind, Handler changed) {
     std::shared_ptr<VolumeRow> row(new VolumeRow());
     row->nodes_ = stream.nodes;
     row->name_ = stream.name;
-    row->isOutput_ = isOutput;
+    row->kind_ = kind;
+    const bool isApplication = kind == Kind::Application;
     row->install();
 
     const auto slider = std::make_shared<Slider>();
@@ -43,7 +47,7 @@ std::shared_ptr<VolumeRow> VolumeRow::create(const AudioStream &stream, bool isO
     slider->setThumblessTrack(7, 1.5);
     slider->setMinimumTrackTintColor(Color::white());
     slider->setMaximumTrackTintColor(Color::white().withAlphaComponent(0.1));
-    slider->setAccessibilityLabel(isOutput ? "Volume" : "Volume of " + stream.name);
+    slider->setAccessibilityLabel(isApplication ? "Volume of " + stream.name : stream.name);
     slider->setFrame(track);
     slider->addAction(
         [changed = std::move(changed), weak = std::weak_ptr<Slider>(slider)](const auto &) {
@@ -56,12 +60,12 @@ std::shared_ptr<VolumeRow> VolumeRow::create(const AudioStream &stream, bool isO
     row->addSubview(slider);
     row->slider_ = slider;
 
-    const double side = isOutput ? speakerSide : applicationSide;
+    const double side = isApplication ? applicationSide : speakerSide;
     const auto icon = std::make_shared<ImageView>();
     icon->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
     icon->setTintColor(Color::white().withAlphaComponent(0.65));
     icon->setFrame({iconMiddle - side / 2, (size.height - side) / 2, side, side});
-    if (!isOutput) {
+    if (isApplication) {
         const auto image = applicationIcon(stream.iconNames);
         icon->setImage(image ? image : Image::systemNamed("waveform"));
     }
@@ -76,9 +80,9 @@ void VolumeRow::setStream(const AudioStream &stream) {
     if (!slider_->isTracking()) {
         slider_->setValue(static_cast<float>(stream.muted ? 0 : std::min(stream.volume, 1.0)), isRevealed());
     }
-    if (!isOutput_) {
+    if (kind_ == Kind::Application) {
         icon_->setAlpha(stream.muted ? 0.5 : 1);
-    } else if (const std::string symbol = speaker(stream.volume, stream.muted); symbol != symbol_) {
+    } else if (const std::string symbol = symbolFor(kind_, stream.volume, stream.muted); symbol != symbol_) {
         symbol_ = symbol;
         // The speaker stays where it is, and its waves come and go.
         View::animate(isRevealed() ? 0.2 : 0, [&] { icon_->setImage(Image::systemNamed(symbol)); });

@@ -24,6 +24,7 @@
 #include "Screenshots/ScreenRecorder.h"
 #include "Screenshots/ScreenshotService.h"
 #include "Services/ActionService.h"
+#include "Services/CapsLock.h"
 #include "Services/Kept.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
@@ -108,13 +109,16 @@ int runShell() {
     bool isOnBattery = false;
     dewmorph::BatteryService battery([&](const auto &state) {
         isOnBattery = state.isPresent && !state.isPluggedIn;
-        bar->status()->setBattery(state);
+        bar->setBattery(state);
     });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
     dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
     dewmorph::BrightnessService brightness([&bar](const auto &level) {
         bar->status()->setBrightness(level);
+    });
+    dewmorph::CapsLock capsLock([&bar](bool isOn) {
+        bar->island()->showNotice("textformat", isOn ? "Caps Lock On" : "Caps Lock Off");
     });
     dewmorph::NotificationService notifications([&bar](const auto &all) {
         bar->status()->setNotifications(all);
@@ -222,6 +226,7 @@ int runShell() {
             .setBrightness = [&brightness](double level) { brightness.setLevel(level); },
             .setVolume = setVolume,
             .setOutput = [&audio](uint32_t node) { audio->setOutput(node); },
+            .setMuted = [&audio](const auto &nodes, bool isMuted) { audio->setMuted(nodes, isMuted); },
             .media = mediaActions,
             .notifications =
                 {.open =
@@ -290,7 +295,7 @@ int runShell() {
         bar->island()->setAudio(state, bar->status()->showsVolume());
     });
     media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
-        bar->island()->setMedia(items);
+        bar->island()->setMedia(items, bar->status()->controls() != nullptr);
         bar->status()->setMedia(items);
     });
     compositor = std::make_unique<dewmorph::CompositorService>(
@@ -347,7 +352,7 @@ int runShell() {
         }
     });
     auto system = std::make_unique<dewmorph::SystemBus>(std::vector<dewmorph::SystemService *>{
-        &battery, &network, &bluetooth, &receivers, &session, &brightness
+        &battery, &network, &bluetooth, &receivers, &session, &brightness, &capsLock
     });
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
         std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions, &keptWatch},
@@ -358,6 +363,7 @@ int runShell() {
     const auto leave = [&](size_t passed) {
         brightness.setDimmed(passed > 0);
         isIdle = passed > 1;
+        capsLock.setWatching(!isIdle);
         if (!isIdle) {
             if (std::exchange(isOff, false)) {
                 compositor->setScreensOn(true);

@@ -9,6 +9,8 @@
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
@@ -29,7 +31,14 @@ constexpr size_t mostApplications = 5;
 static_assert(2 * margin + (1 + mostApplications) * rowHeight < IslandView::largestSize.height);
 static_assert(MediaView::tallestCard < IslandView::largestSize.height);
 
+// Of a notice, whose words end at the same distance from the edge.
+constexpr double noticeInset = 20;
+constexpr double noticeSymbol = 18;
+constexpr double noticeSize = 13;
+
 constexpr double closingDelay = 1.5;
+// There is more to read.
+constexpr double songDelay = 3;
 // What the wheel moves before it counts.
 constexpr double turnDistance = 12;
 
@@ -54,11 +63,16 @@ Gradient backgroundFor(IslandView::Stage stage, double height) {
 
 } // namespace
 
-std::shared_ptr<IslandView>
-IslandView::create(std::function<void()> resize, VolumeHandler setVolume, MediaActions media) {
+std::shared_ptr<IslandView> IslandView::create(
+    std::function<void()> resize,
+    VolumeHandler setVolume,
+    std::function<void(double level)> setLight,
+    MediaActions media
+) {
     std::shared_ptr<IslandView> island(new IslandView());
     island->resize_ = std::move(resize);
     island->setVolume_ = std::move(setVolume);
+    island->setLight_ = std::move(setLight);
     island->presentedSize_ = restingSize;
     island->actions_ = std::make_shared<MediaActions>(std::move(media));
     island->actions_->setVolume = [weak = std::weak_ptr(island)](double volume) {
@@ -75,6 +89,21 @@ IslandView::create(std::function<void()> resize, VolumeHandler setVolume, MediaA
     island->volumes_ = std::make_shared<View>();
     island->volumes_->setBounds({0, 0, openWidth, largestSize.height});
     island->addSubview(island->volumes_);
+    const auto notice = std::make_shared<View>();
+    island->noticeIcon_ = std::make_shared<ImageView>();
+    island->noticeIcon_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
+    island->noticeIcon_->setFrame({noticeInset, (rowHeight - noticeSymbol) / 2, noticeSymbol, noticeSymbol});
+    island->noticeText_ = std::make_shared<Label>();
+    island->noticeText_->setFont(Font::systemFont(noticeSize, FontWeight::Semibold));
+    island->noticeText_->setTextAlignment(TextAlignment::Right);
+    island->noticeText_->setFrame({noticeInset, 0, openWidth - 2 * noticeInset, rowHeight});
+    notice->addSubview(island->noticeIcon_);
+    notice->addSubview(island->noticeText_);
+    island->notice_ = RevealView::create(notice);
+    notice->setFrame({0, 0, openWidth, rowHeight});
+    island->notice_->setFrame({0, margin, openWidth, rowHeight});
+    island->notice_->setUserInteractionEnabled(false);
+    island->volumes_->addSubview(island->notice_);
     island->players_ = std::make_shared<View>();
     island->addSubview(island->players_);
 
@@ -117,6 +146,9 @@ lightmorph::Size IslandView::size() const {
     if (stage_ == Stage::Media) {
         return MediaView::pillSize;
     }
+    if (stage_ == Stage::Song) {
+        return MediaView::songSize;
+    }
     if (stage_ == Stage::Card) {
         return {MediaView::cardWidth, current_->cardHeight()};
     }
@@ -136,11 +168,21 @@ void IslandView::setAudio(AudioState audio, bool isShown) {
     const bool changed = previous.output && audio_.output && previous.output->nodes == audio_.output->nodes &&
                          (previous.output->muted != audio_.output->muted ||
                           std::abs(previous.output->volume - audio_.output->volume) > 1e-3);
+    if (previous.input && audio_.input && previous.input->nodes == audio_.input->nodes &&
+        previous.input->muted != audio_.input->muted) {
+        const bool isMuted = audio_.input->muted;
+        showNotice("mic.fill", isMuted ? "Microphone Off" : "Microphone On", isMuted);
+        return;
+    }
     if (!changed || isShown) {
         // There may be other applications.
         present(stage_);
         return;
     }
+    showVolume();
+}
+
+void IslandView::showVolume() {
     if (stage_ == Stage::Card) {
         current_->showVolume();
         present(Stage::Card);
@@ -150,8 +192,10 @@ void IslandView::setAudio(AudioState audio, bool isShown) {
     closeLater();
 }
 
-void IslandView::setMedia(const std::vector<MediaItem> &items) {
+void IslandView::setMedia(const std::vector<MediaItem> &items, bool isShown) {
     const auto playing = [](const std::shared_ptr<MediaView> &media) { return media->item().playing; };
+    const auto shown = current_;
+    const std::string title = shown ? shown->item().title : "";
     const auto before = std::exchange(media_, {});
     bool starts = false;
     for (const MediaItem &item : items) {
@@ -181,7 +225,47 @@ void IslandView::setMedia(const std::vector<MediaItem> &items) {
     if (isGone || (stage_ != Stage::Card && (starts || !current_->item().recent))) {
         current_ = media_.empty() ? nullptr : media_.front();
     }
+    // Not over what the user opened, nor for a player that takes the place of another.
+    const bool isNext = current_ && current_ == shown && playing(current_) && !title.empty() &&
+                        !current_->item().title.empty() && current_->item().title != title;
+    if (isNext && !isShown && (!isOpen(stage_) || stage_ == Stage::Song)) {
+        present(Stage::Song);
+        closeLater();
+        return;
+    }
     present(stage_);
+}
+
+void IslandView::showLight(double level) {
+    const AudioStream stream{.name = "Brightness", .volume = level};
+    if (light_) {
+        light_->setStream(stream);
+    } else {
+        light_ =
+            VolumeRow::create(stream, VolumeRow::Kind::Light, [this](double level) { setLight_(level); });
+        light_->setFrame({0, margin, openWidth, rowHeight});
+        volumes_->addSubview(light_);
+    }
+    if (stage_ != Stage::Card) {
+        present(Stage::Light);
+        closeLater();
+    }
+}
+
+void IslandView::showNotice(const char *symbol, std::string text, bool isRed) {
+    const auto color = isRed ? Color::systemRed() : Color::white();
+    noticeIcon_->setImage(Image::systemNamed(symbol));
+    noticeIcon_->setTintColor(isRed ? color : color.withAlphaComponent(0.65));
+    noticeText_->setText(std::move(text));
+    noticeText_->setTextColor(color);
+    if (stage_ != Stage::Card) {
+        present(Stage::Notice);
+        closeLater();
+    }
+}
+
+const std::string &IslandView::notice() const {
+    return noticeText_->text();
 }
 
 void IslandView::updateRows() {
@@ -196,7 +280,7 @@ void IslandView::updateRows() {
         if (output_) {
             output_->removeFromSuperview();
         }
-        output_ = VolumeRow::create(*audio_.output, true, handler(audio_.output->nodes));
+        output_ = VolumeRow::create(*audio_.output, VolumeRow::Kind::Output, handler(audio_.output->nodes));
         output_->setFrame({0, margin, openWidth, rowHeight});
         volumes_->addSubview(output_);
         output_->setRevealed(stage_ == Stage::Volume || stage_ == Stage::Applications);
@@ -214,7 +298,7 @@ void IslandView::updateRows() {
             (*known)->setStream(stream);
             rows.push_back(*known);
         } else {
-            rows.push_back(VolumeRow::create(stream, false, handler(stream.nodes)));
+            rows.push_back(VolumeRow::create(stream, VolumeRow::Kind::Application, handler(stream.nodes)));
             volumes_->addSubview(rows.back());
         }
         rows.back()->setFrame(
@@ -233,16 +317,22 @@ void IslandView::present(Stage stage) {
     stage = available(stage);
     stage_ = stage;
     const bool showsVolumes = stage == Stage::Volume || stage == Stage::Applications;
-    volumes_->setUserInteractionEnabled(showsVolumes);
+    volumes_->setUserInteractionEnabled(showsVolumes || stage == Stage::Light);
     players_->setUserInteractionEnabled(stage == Stage::Card);
     if (output_) {
         output_->setRevealed(showsVolumes);
     }
+    if (light_) {
+        light_->setRevealed(stage == Stage::Light);
+    }
+    notice_->setRevealed(stage == Stage::Notice);
+    const bool showsMedia = stage == Stage::Media || stage == Stage::Song || stage == Stage::Card;
     for (const auto &media : media_) {
-        const bool isShown = media == current_ && !showsVolumes && stage != Stage::Rest;
+        const bool isShown = media == current_ && showsMedia;
         media->setMode(
             !isShown               ? MediaView::Mode::Hidden
             : stage == Stage::Card ? MediaView::Mode::Card
+            : stage == Stage::Song ? MediaView::Mode::Song
                                    : MediaView::Mode::Pill
         );
     }
@@ -292,7 +382,7 @@ void IslandView::hover(HoverGestureRecognizer &recognizer) {
 }
 
 void IslandView::press() {
-    if (!isOpen(stage_)) {
+    if (!isOpen(stage_) || stage_ == Stage::Song) {
         present(current_ ? Stage::Card : Stage::Applications);
         closeLater();
     }
@@ -313,7 +403,7 @@ void IslandView::scroll(PanGestureRecognizer &recognizer) {
 
 void IslandView::turn(bool forward) {
     const size_t pages = media_.size() + (isOpen(stage_) && audio_.output ? 1 : 0);
-    if (pages < 2 || stage_ == Stage::Volume) {
+    if (pages < 2 || (isOpen(stage_) && stage_ != Stage::Card && stage_ != Stage::Applications)) {
         return;
     }
     const auto shown = std::ranges::find(media_, current_) - media_.begin();
@@ -327,7 +417,10 @@ void IslandView::turn(bool forward) {
 }
 
 IslandView::Stage IslandView::available(Stage stage) const {
-    const bool can = stage == Stage::Card ? current_ != nullptr : isOpen(stage) && audio_.output;
+    const bool can = stage == Stage::Card                              ? current_ != nullptr
+                     : stage == Stage::Song                            ? current_ && current_->item().recent
+                     : stage == Stage::Light || stage == Stage::Notice ? true
+                                                                       : isOpen(stage) && audio_.output;
     if (can) {
         return stage;
     }
@@ -335,26 +428,28 @@ IslandView::Stage IslandView::available(Stage stage) const {
 }
 
 void IslandView::closeLater() {
-    if (timer_) {
-        timer_->invalidate();
-        timer_.reset();
+    if (closing_) {
+        closing_->invalidate();
+        closing_.reset();
     }
     const auto window = this->window();
     if (!isOpen(stage_) || !window) {
         return;
     }
-    timer_ = Timer::create(closingDelay, false, [weak = weak_from_this()](Timer &) {
-        const auto self = std::static_pointer_cast<IslandView>(weak.lock());
-        if (!self) {
-            return;
+    closing_ = Timer::create(
+        stage_ == Stage::Song ? songDelay : closingDelay, false, [weak = weak_from_this()](Timer &) {
+            const auto self = std::static_pointer_cast<IslandView>(weak.lock());
+            if (!self) {
+                return;
+            }
+            if (isHeld(self)) {
+                self->closeLater();
+            } else if (!self->pointerInside_) {
+                self->present(Stage::Rest);
+            }
         }
-        if (isHeld(self)) {
-            self->closeLater();
-        } else if (!self->pointerInside_) {
-            self->present(Stage::Rest);
-        }
-    });
-    window->eventDispatcher()->addTimer(timer_);
+    );
+    window->eventDispatcher()->addTimer(closing_);
 }
 
 void IslandView::layoutSubviews() {

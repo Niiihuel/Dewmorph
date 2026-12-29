@@ -57,6 +57,7 @@ struct StatusActions {
     std::function<void(double level)> setBrightness;
     std::function<void(const std::vector<uint32_t> &nodes, double volume)> setVolume;
     std::function<void(uint32_t node)> setOutput;
+    std::function<void(const std::vector<uint32_t> &nodes, bool isMuted)> setMuted{};
     MediaActions media;
     NotificationActions notifications;
     TrayActions tray;

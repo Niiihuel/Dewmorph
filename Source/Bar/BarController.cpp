@@ -5,10 +5,13 @@
 
 #include "Bar/BarController.h"
 #include "Appearance/Accent.h"
+#include "Audio/AudioService.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <iterator>
 
@@ -17,6 +20,8 @@ namespace {
 
 constexpr double tallestScreen = 10000;
 constexpr const char *thumbnailGroup = "Thumbnail";
+// Of the volume and of the light, as on a Mac.
+constexpr double steps = 16;
 // The compositor has a frame without what is gone from the panel by then.
 constexpr double laterDelay = 0.1;
 
@@ -27,7 +32,8 @@ void BarController::viewDidLoad() {
     banners_ =
         BannersView::create(statusActions_.notifications, room_.picture, height, [this] { tellMoved(); });
     view()->addSubview(banners_);
-    island_ = IslandView::create([this] { layoutIsland(); }, setVolume_, media_);
+    island_ =
+        IslandView::create([this] { layoutIsland(); }, setVolume_, statusActions_.setBrightness, media_);
     view()->addSubview(island_);
     // A menu asks for the picture before it opens, and the panel is tall until it is gone.
     StatusBar::Room room = room_;
@@ -129,7 +135,45 @@ void BarController::performLater(std::function<void()> work) {
     view()->window()->eventDispatcher()->addTimer(laterTimer_);
 }
 
+bool BarController::adjust(const std::string &word) {
+    const auto stepped = [&](double level) {
+        return std::clamp((std::round(level * steps) + (word.ends_with("-up") ? 1 : -1)) / steps, 0.0, 1.0);
+    };
+    const AudioState &audio = status_->audio();
+    if (word == "volume-up" || word == "volume-down") {
+        if (audio.output) {
+            // From where it was before it was muted.
+            setVolume_(audio.output->nodes, stepped(audio.output->volume));
+            if (!status_->showsVolume()) {
+                island_->showVolume();
+            }
+        }
+    } else if (word == "mute" || word == "mute-microphone") {
+        if (const auto &stream = word == "mute" ? audio.output : audio.input) {
+            statusActions_.setMuted(stream->nodes, !stream->muted);
+        }
+    } else if (word == "brightness-up" || word == "brightness-down") {
+        if (const auto level = status_->brightness()) {
+            statusActions_.setBrightness(stepped(*level));
+            if (!status_->controls()) {
+                island_->showLight(stepped(*level));
+            }
+        }
+    } else if (word == "play" || word == "next" || word == "previous") {
+        if (const auto &song = status_->media()) {
+            word == "play" ? media_.setPlaying(song->player, !song->playing)
+                           : media_.skip(song->player, word == "next");
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void BarController::hear(const std::string &word) {
+    if (adjust(word)) {
+        return;
+    }
     if (word == "lock") {
         statusActions_.session(SessionAction::Lock);
         return;
@@ -248,6 +292,23 @@ void BarController::openLauncher(bool browses) {
         launcher_->browse();
     }
     openOverlay(launcher_);
+}
+
+void BarController::setBattery(const BatteryState &state) {
+    status_->setBattery(state);
+    if (!state.isPresent || state.isPluggedIn) {
+        toldBattery_ = 1;
+        return;
+    }
+    for (const double level : {0.05, 0.1, 0.2}) {
+        if (state.level <= level && level < toldBattery_) {
+            toldBattery_ = level;
+            island_->showNotice(
+                "bolt.fill", std::to_string(std::lround(state.level * 100)) + "% of Battery", true
+            );
+            return;
+        }
+    }
 }
 
 void BarController::openOverlay(std::shared_ptr<Overlay> overlay) {

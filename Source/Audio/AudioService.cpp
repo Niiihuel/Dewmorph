@@ -71,7 +71,15 @@ class AudioService::Connection {
     void setVolume(std::vector<uint32_t> nodes, double volume) {
         loop_.perform([this, nodes = std::move(nodes), volume] {
             for (const uint32_t node : nodes) {
-                write(node, volume);
+                write(node, volume, false);
+            }
+        });
+    }
+
+    void setMuted(std::vector<uint32_t> nodes, bool isMuted) {
+        loop_.perform([this, nodes = std::move(nodes), isMuted] {
+            for (const uint32_t node : nodes) {
+                write(node, {}, isMuted);
             }
         });
     }
@@ -312,6 +320,12 @@ class AudioService::Connection {
                 same->muted = same->muted && stream.muted;
             }
         }
+        guint input = PW_ID_ANY;
+        g_signal_emit_by_name(defaults_, "get-default-node", "Audio/Source", &input);
+        if (AudioStream stream{.nodes = {input}, .name = "Microphone"};
+            input != PW_ID_ANY && readVolume(input, stream)) {
+            state.input = std::move(stream);
+        }
         readCaptures(state);
         readInputs(state);
         return state;
@@ -389,14 +403,16 @@ class AudioService::Connection {
         return true;
     }
 
-    void write(uint32_t node, double volume) {
+    void write(uint32_t node, std::optional<double> volume, bool isMuted) {
         if (!isActive(mixer_)) {
             return;
         }
         GVariantBuilder builder;
         g_variant_builder_init(&builder, G_VARIANT_TYPE_VARDICT);
-        g_variant_builder_add(&builder, "{sv}", "volume", g_variant_new_double(volume));
-        g_variant_builder_add(&builder, "{sv}", "mute", g_variant_new_boolean(FALSE));
+        if (volume) {
+            g_variant_builder_add(&builder, "{sv}", "volume", g_variant_new_double(*volume));
+        }
+        g_variant_builder_add(&builder, "{sv}", "mute", g_variant_new_boolean(isMuted));
         g_autoptr(GVariant) values = g_variant_ref_sink(g_variant_builder_end(&builder));
         gboolean done = FALSE;
         g_signal_emit_by_name(mixer_, "set-volume", node, values, &done);
@@ -425,6 +441,10 @@ AudioService::~AudioService() = default;
 
 void AudioService::setVolume(std::vector<uint32_t> nodes, double volume) {
     connection_->setVolume(std::move(nodes), volume);
+}
+
+void AudioService::setMuted(std::vector<uint32_t> nodes, bool isMuted) {
+    connection_->setMuted(std::move(nodes), isMuted);
 }
 
 void AudioService::setOutput(uint32_t node) {

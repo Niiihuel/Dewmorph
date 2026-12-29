@@ -15,14 +15,17 @@ class Slider;
 
 namespace dewmorph {
 
-// A line of the island with a volume and what it is of: the speaker for the output, or an application's icon.
+// A line of the island with a level and what it is of: the speaker for the output, an application's icon, or
+// the sun for the light of the screen.
 class VolumeRow final : public RevealView {
     public:
     static constexpr lightmorph::Size size{228, 34};
 
+    enum class Kind : uint8_t { Output, Application, Light };
+
     using Handler = std::function<void(double volume)>;
 
-    static std::shared_ptr<VolumeRow> create(const AudioStream &stream, bool isOutput, Handler changed);
+    static std::shared_ptr<VolumeRow> create(const AudioStream &stream, Kind kind, Handler changed);
 
     void setStream(const AudioStream &stream);
 
@@ -43,7 +46,7 @@ class VolumeRow final : public RevealView {
 
     std::vector<uint32_t> nodes_;
     std::string name_;
-    bool isOutput_ = false;
+    Kind kind_ = Kind::Output;
     std::string symbol_;
     std::shared_ptr<morphglass::Slider> slider_;
     std::shared_ptr<morphglass::ImageView> icon_;

@@ -6,6 +6,7 @@
 #include "Island/MediaView.h"
 #include "Applications/ApplicationIcon.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 #include "Morphglass/Views/WaveformView/WaveformView.h"
 #include <cmath>
@@ -13,6 +14,11 @@
 namespace dewmorph {
 namespace {
 using namespace morphglass;
+
+constexpr double titleSize = 13;
+constexpr double artistSize = 12;
+// Between the names and what they have at their sides.
+constexpr double namesGap = 10;
 
 // Something round, from the pill to the card.
 struct Place {
@@ -25,9 +31,11 @@ struct Place {
 // Measured on videos of an iPhone, whose pill is 5.6 times as wide as it is tall, and in the card where
 // Morphglass has them.
 constexpr Place pillArtwork{8, 5.5, 19, 5};
+constexpr Place songArtwork{10, 8, 32, 8};
 constexpr Place cardArtwork{20, 20, 60, 10};
 // From the right edge.
 constexpr Place pillWaveform{25, 6.5, 17};
+constexpr Place songWaveform{34, 15, 18};
 constexpr Place cardWaveform{44, 33.5, 20};
 
 Place between(const Place &from, const Place &to, double progress) {
@@ -44,12 +52,24 @@ Place between(const Place &from, const Place &to, double progress) {
 std::shared_ptr<MediaView> MediaView::create(MediaItem item, std::shared_ptr<const MediaActions> actions) {
     std::shared_ptr<MediaView> view(new MediaView());
     view->player_ = std::make_shared<ItemPlayer>(item, std::move(actions));
-    view->setAnimatableData({0});
+    view->setAnimatableData({0, 0});
 
     view->card_ = NowPlayingView::create(view->player_, NowPlayingStyle::Island);
     view->cardHolder_ = RevealView::create(view->card_);
     view->addSubview(view->cardHolder_);
 
+    view->names_ = std::make_shared<View>();
+    view->names_->setBounds({0, 0, songSize.width, songSize.height});
+    const auto addName = [&](double size, FontWeight weight, float strength) {
+        const auto name = std::make_shared<Label>();
+        name->setFont(Font::systemFont(size, weight));
+        name->setTextColor(Color::white().withAlphaComponent(strength));
+        view->names_->addSubview(name);
+        return name;
+    };
+    view->title_ = addName(titleSize, FontWeight::Semibold, 1);
+    view->artist_ = addName(artistSize, FontWeight::Regular, 0.65F);
+    view->namesHolder_ = RevealView::create(view->names_);
     view->artwork_ = std::make_shared<ImageView>();
     view->artwork_->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
     view->artwork_->setClipsToBounds(true);
@@ -57,7 +77,7 @@ std::shared_ptr<MediaView> MediaView::create(MediaItem item, std::shared_ptr<con
     view->artworkHolder_ = RevealView::create(view->artwork_);
     view->waveform_ = WaveformView::create();
     view->waveformHolder_ = RevealView::create(view->waveform_);
-    for (const auto &holder : {view->artworkHolder_, view->waveformHolder_}) {
+    for (const auto &holder : {view->namesHolder_, view->artworkHolder_, view->waveformHolder_}) {
         holder->setUserInteractionEnabled(false);
         view->addSubview(holder);
     }
@@ -76,6 +96,9 @@ void MediaView::setItem(MediaItem item) {
     }
     waveform_->setPlaying(item.playing);
     card_->setNowPlaying(nullptr, item.title, item.artist);
+    title_->setText(item.title);
+    artist_->setText(item.artist);
+    setNeedsLayout();
     card_->setTrackHandler(
         item.canGoNext || item.canGoPrevious ? [player = player_](bool forward) { player->skip(forward); }
                                              : std::function<void(bool)>()
@@ -119,13 +142,14 @@ void MediaView::setMode(Mode mode) {
     }
     cardHolder_->setRevealed(mode == Mode::Card);
     cardHolder_->setUserInteractionEnabled(mode == Mode::Card);
+    namesHolder_->setRevealed(mode == Mode::Song);
     artworkHolder_->setRevealed(mode != Mode::Hidden);
-    waveformHolder_->setRevealed(mode == Mode::Pill);
+    waveformHolder_->setRevealed(mode == Mode::Pill || mode == Mode::Song);
 }
 
 void MediaView::morph() {
     if (mode_ != Mode::Hidden) {
-        setAnimatableData({mode_ == Mode::Card ? 1.0 : 0.0});
+        setAnimatableData({mode_ == Mode::Song ? 1.0 : 0.0, mode_ == Mode::Card ? 1.0 : 0.0});
     }
 }
 
@@ -145,7 +169,7 @@ void MediaView::animatableDataDidChange() {
 void MediaView::layoutSubviews() {
     View::layoutSubviews();
     const lightmorph::Size size = bounds().size;
-    for (const auto &holder : {cardHolder_, artworkHolder_, waveformHolder_}) {
+    for (const auto &holder : {cardHolder_, namesHolder_, artworkHolder_, waveformHolder_}) {
         holder->setFrame(bounds());
     }
     // The card grows and shrinks with the island, from its top edge.
@@ -155,11 +179,24 @@ void MediaView::layoutSubviews() {
     card_->setTransform(lightmorph::Transform3D::scale(scale, scale));
     card_->setCenter({size.width / 2, height * scale / 2});
 
-    const double progress = animatableData().front();
-    const Place artwork = between(pillArtwork, cardArtwork, progress);
+    // So do the names, which are never over what they have at their sides.
+    const double namesScale = size.width / songSize.width;
+    names_->setTransform(lightmorph::Transform3D::scale(namesScale, namesScale));
+    names_->setCenter({size.width / 2, songSize.height * namesScale / 2});
+    const double left = songArtwork.x + songArtwork.side + namesGap;
+    const double room = songSize.width - left - songWaveform.x - namesGap;
+    const double titleHeight = title_->sizeThatFits({room, 0}).height;
+    const double artistHeight = artist_->text().empty() ? 0 : artist_->sizeThatFits({room, 0}).height;
+    const double top = (songSize.height - titleHeight - artistHeight) / 2;
+    title_->setFrame({left, top, room, titleHeight});
+    artist_->setFrame({left, top + titleHeight, room, artistHeight});
+
+    const double song = animatableData()[0];
+    const double progress = animatableData()[1];
+    const Place artwork = between(between(pillArtwork, songArtwork, song), cardArtwork, progress);
     artwork_->setFrame({artwork.x, artwork.y, artwork.side, artwork.side});
     artwork_->layer()->setCornerRadius(artwork.cornerRadius);
-    const Place waveform = between(pillWaveform, cardWaveform, progress);
+    const Place waveform = between(between(pillWaveform, songWaveform, song), cardWaveform, progress);
     const double waveformScale = waveform.side / WaveformView::size.width;
     waveform_->setBounds({0, 0, WaveformView::size.width, WaveformView::size.height});
     waveform_->setTransform(lightmorph::Transform3D::scale(waveformScale, waveformScale));
