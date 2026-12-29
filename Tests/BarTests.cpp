@@ -1073,6 +1073,15 @@ void clocks() {
     require(text.starts_with("Mon Dec 28  9:05") && text.ends_with("PM"), "It has no 12 hours: " + text);
 }
 
+void screenRequests() {
+    for (const auto compositor : {Compositor::Hyprland, Compositor::Niri, Compositor::AquaTide}) {
+        const auto on = requestForScreens(compositor, true);
+        require(
+            !on.empty() && on != requestForScreens(compositor, false), "The screens cannot be turned off"
+        );
+    }
+}
+
 // The windows, from what aqua-tide writes, and what it is asked for.
 void windows() {
     WindowList list(Compositor::AquaTide);
@@ -1123,6 +1132,42 @@ void windows() {
 
     require(applicationName("org.example.Nowhere") == "Nowhere", "It has no name without an entry");
     require(applicationName("").empty(), "What does not say its name has one");
+}
+
+// The same in niri, which names an event by its only member.
+void niri() {
+    WindowList list(Compositor::Niri);
+    using Requests = std::vector<std::string>;
+    list.read(R"({"Ok":"Handled"})");
+    list.read(R"({"WorkspacesChanged":{"workspaces":[{"id":1,"is_focused":true}]}})");
+    require(!list.focused(), "A workspace is a window");
+    list.read(R"({"WindowsChanged":{"windows":[
+        {"id":14,"title":"a \"b\" [{c","app_id":"kitty","is_focused":true,"layout":{"tile_size":[1.0,2.0]}},
+        {"id":15,"title":null,"app_id":null,"is_focused":false},
+        {"id":16,"title":"","app_id":"kitty","is_focused":false}]}})");
+    require(list.focused() && list.focused()->application == "kitty", "The window in use is not read");
+    require(
+        list.requests(
+            WindowAction::Quit
+        ) == Requests{R"({"Action":{"CloseWindow":{"id":14}}})", R"({"Action":{"CloseWindow":{"id":16}}})"} &&
+            list.requests(WindowAction::Close) == Requests{R"({"Action":{"CloseWindow":{"id":14}}})"} &&
+            list.requests(WindowAction::Zoom) ==
+                Requests{R"({"Action":{"MaximizeWindowToEdges":{"id":14}}})"} &&
+            list.requests(WindowAction::FullScreen) ==
+                Requests{R"({"Action":{"FullscreenWindow":{"id":14}}})"} &&
+            list.requests(WindowAction::Minimize).empty() &&
+            list.requestsToFocus("Kitty") == Requests{R"({"Action":{"FocusWindow":{"id":14}}})"},
+        "niri is asked for something else"
+    );
+    list.read(R"({"WindowOpenedOrChanged":{"window":{"id":17,"app_id":"firefox","is_focused":true}}})");
+    require(list.focused()->application == "firefox", "A window that opens is not in use");
+    list.read(R"({"WindowFocusChanged":{"id":16}})");
+    require(list.focused()->application == "kitty", "It does not go to another window");
+    list.read(R"({"WindowClosed":{"id":16}})");
+    require(!list.focused(), "A window that was closed stays");
+    list.read(R"({"WindowFocusChanged":{"id":14}})");
+    list.read(R"({"WindowFocusChanged":{"id":null}})");
+    require(!list.focused(), "A window is in use when none is");
 }
 
 // The same in Hyprland, which answers with all of them.
@@ -3553,7 +3598,9 @@ int main() {
         networks();
         pages();
         clocks();
+        screenRequests();
         windows();
+        niri();
         hyprland();
         commands();
         controls();

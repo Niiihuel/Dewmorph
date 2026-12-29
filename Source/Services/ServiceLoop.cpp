@@ -25,6 +25,9 @@ ServiceLoop::~ServiceLoop() {
 }
 
 void ServiceLoop::start(std::function<bool()> open, std::function<void()> close) {
+    // Before there is another thread: GLib locks itself up when one asks for the files while another one asks
+    // for the settings, both for the first time.
+    g_vfs_get_default();
     thread_ = std::thread([this, open = std::move(open), close = std::move(close)] {
         // What the libraries start here reports to the context that is the thread's own.
         g_main_context_push_thread_default(context_);

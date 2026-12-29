@@ -39,12 +39,18 @@ The button with a camera in the Control Center opens the bar of Shift-Command-5 
 
 They go to `Screenshots` in the folder of pictures until another place is chosen, with their date and time, and are seen small at the corner of the screen for five seconds, or while the pointer is there. A press opens them in the application of the user for it, and a drag to the edge sends them away. Escape leaves without taking anything.
 
-The keys are for Hyprland to tell, in its configuration. The names after `dewmorph:` are all that there are:
+The keys are for the compositor to tell, in its configuration. In Hyprland, the names after `dewmorph:` are all that there are:
 
 ```lua
 hl.bind("SUPER + SHIFT + 3", hl.dsp.event("dewmorph:screenshot-screen")) -- the whole screen, at once
 hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cross that draws a part; the space bar changes it for a window
 hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
+```
+
+The others, as niri, run a command with the same names:
+
+```kdl
+Mod+Space { spawn "gapplication" "action" "io.github.niiihuel.Dewmorph" "search"; }
 ```
 
 A program cannot see what is behind its own window, so as a menu opens the shell takes a picture of that part of the screen for the glass to bend (`Source/Windows/ScreenPicture.cpp`). That one stays in memory while there is a menu and goes nowhere else. It needs a compositor with `wlr-screencopy`, as Sway, Hyprland and niri; with others the menus are of the system's thick material. What moves behind an open menu does not move in its glass.
@@ -61,7 +67,7 @@ cmake --build .build/release
 
 The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown. The televisions and speakers of the network need Avahi running. The videos of the screen need `ffmpeg`, and the choice of a folder for them a portal of the desktop with a file dialog, as `xdg-desktop-portal-gtk`.
 
-It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; aqua-tide does too, and in others the header has neither of the two menus. The screen is locked by what listens to logind for it, as `hypridle` with `hyprlock`; without it Lock Screen does nothing.
+It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; niri and aqua-tide do too, and in others the header has neither of the two menus. niri does not tell whether a window is maximized or in the full screen, so the menu always offers to do it. The screen is locked by what listens to logind for it, as `hypridle` with `hyprlock`; without it Lock Screen does nothing.
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
 

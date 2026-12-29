@@ -20,6 +20,7 @@
 #include "Screenshots/CaptureOptions.h"
 #include "Screenshots/ScreenRecorder.h"
 #include "Screenshots/ScreenshotService.h"
+#include "Services/ActionService.h"
 #include "Services/Kept.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
@@ -85,6 +86,7 @@ int main() {
         bar->banners()->setNotifications(all);
     });
     dewmorph::AppearanceService appearance([&bar](const auto &isDark) { bar->status()->setDark(isDark); });
+    dewmorph::ActionService actions([&bar](const std::string &word) { bar->hear(word); });
     dewmorph::TrayService tray([&bar](const auto &items) { bar->status()->setTray(items); });
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
         audio->setVolume(nodes, volume);
@@ -251,7 +253,8 @@ int main() {
         &battery, &network, &bluetooth, &receivers, &session, &brightness
     });
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance}, G_BUS_TYPE_SESSION
+        std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions},
+        G_BUS_TYPE_SESSION
     );
     host->run();
     // Before the bar they tell. A video that was going on is kept.

@@ -5,6 +5,7 @@
 
 #include "Windows/CompositorService.h"
 #include "Applications/ApplicationIcon.h"
+#include "Services/Json.h"
 #include "Services/ServiceLoop.h"
 #include <cstdio>
 #include <cstdlib>
@@ -33,32 +34,6 @@ std::string variable(const char *name) {
     return value ? value : "";
 }
 
-// WirePlumber's reader, whose format has JSON in it.
-struct Release {
-    void operator()(WpSpaJson *value) const {
-        wp_spa_json_unref(value);
-    }
-};
-
-using Json = std::unique_ptr<WpSpaJson, Release>;
-
-Json member(const Json &object, const char *key) {
-    WpSpaJson *value = nullptr;
-    if (object && wp_spa_json_is_object(object.get())) {
-        wp_spa_json_object_get(object.get(), key, "J", &value, nullptr);
-    }
-    return Json(value);
-}
-
-// Empty when it is not a text, as null.
-std::string text(const Json &value) {
-    if (!value || !wp_spa_json_is_string(value.get())) {
-        return "";
-    }
-    g_autofree char *result = wp_spa_json_parse_string(value.get());
-    return result ? result : "";
-}
-
 bool isTrue(const Json &value) {
     gboolean result = FALSE;
     return value && wp_spa_json_parse_boolean(value.get(), &result) && result;
@@ -68,6 +43,10 @@ bool isTrue(const Json &value) {
 std::string number(const Json &value) {
     int result = 0;
     return value && wp_spa_json_parse_int(value.get(), &result) ? std::to_string(result) : "";
+}
+
+std::string askNiri(const std::string &what, const std::string &window) {
+    return R"({"Action":{")" + what + R"(":{"id":)" + window + "}}}";
 }
 
 // The two numbers of a list, or nothing.
@@ -102,7 +81,10 @@ Compositor currentCompositor() {
     if (!variable("HYPRLAND_INSTANCE_SIGNATURE").empty()) {
         return Compositor::Hyprland;
     }
-    return variable("AQUA_SOCKET_PATH").empty() ? Compositor::Other : Compositor::AquaTide;
+    if (!variable("AQUA_SOCKET_PATH").empty()) {
+        return Compositor::AquaTide;
+    }
+    return variable("NIRI_SOCKET").empty() ? Compositor::Other : Compositor::Niri;
 }
 
 std::vector<DesktopWindow>
@@ -163,8 +145,49 @@ windowsOnScreen(const std::string &windows, const std::string &screens, const st
     return result;
 }
 
+std::string requestForScreens(Compositor compositor, bool on) {
+    switch (compositor) {
+        case Compositor::Hyprland:
+            return on ? R"(dispatch hl.dsp.dpms({ action = "on" }))"
+                      : R"(dispatch hl.dsp.dpms({ action = "off" }))";
+        case Compositor::Niri:
+            return on ? R"({"Action":{"PowerOnMonitors":{}}})" : R"({"Action":{"PowerOffMonitors":{}}})";
+        case Compositor::AquaTide:
+            return on ? R"({"action":"power-on-monitors"})" : R"({"action":"power-off-monitors"})";
+        case Compositor::Other:
+            break;
+    }
+    return "";
+}
+
 void WindowList::read(const char *event) {
     const Json line(wp_spa_json_new_wrap_string(event));
+    if (compositor_ == Compositor::Niri) {
+        const auto add = [this](const Json &window) {
+            const std::string id = number(member(window, "id"));
+            if (id.empty()) {
+                return;
+            }
+            windows_[id] = {.application = text(member(window, "app_id"))};
+            if (isTrue(member(window, "is_focused"))) {
+                focused_ = id;
+            }
+        };
+        // Its name is that of the only member.
+        if (const Json all = member(member(line, "WindowsChanged"), "windows");
+            all && wp_spa_json_is_array(all.get())) {
+            windows_.clear();
+            focused_.clear();
+            forEachObject(all, add);
+        } else if (const Json opened = member(line, "WindowOpenedOrChanged")) {
+            add(member(opened, "window"));
+        } else if (const Json closed = member(line, "WindowClosed")) {
+            windows_.erase(number(member(closed, "id")));
+        } else if (const Json focused = member(line, "WindowFocusChanged")) {
+            focused_ = number(member(focused, "id"));
+        }
+        return;
+    }
     const std::string kind = text(member(line, "event"));
     const Json data = member(line, "data");
     const auto add = [this](const Json &window) {
@@ -219,6 +242,7 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
         return {};
     }
     const bool isHyprland = compositor_ == Compositor::Hyprland;
+    const bool isNiri = compositor_ == Compositor::Niri;
     const auto dispatch =
         [](const std::string &what, const std::string &window, const std::string &more = "") {
             return "dispatch hl.dsp.window." + what + "({ window = \"address:" + window + "\"" + more + " })";
@@ -230,7 +254,9 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
         return R"({"action-on":{"window":)" + focused_ + R"(,"action":")" + what + "\"}}";
     };
     const auto close = [&](const std::string &window) {
-        return isHyprland ? dispatch("close", window) : ask("close-window", window);
+        return isHyprland ? dispatch("close", window)
+               : isNiri   ? askNiri("CloseWindow", window)
+                          : ask("close-window", window);
     };
     const auto cover = [&](const std::string &mode) {
         return dispatch("fullscreen", focused_, R"(, mode = ")" + mode + R"(", action = "toggle")");
@@ -250,12 +276,20 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
         case WindowAction::Close:
             return {close(focused_)};
         case WindowAction::Minimize:
-            return isHyprland ? std::vector<std::string>{}
-                              : std::vector<std::string>{ask("minimize-window", focused_)};
+            return isHyprland || isNiri ? std::vector<std::string>{}
+                                        : std::vector<std::string>{ask("minimize-window", focused_)};
         case WindowAction::Zoom:
-            return {isHyprland ? cover("maximized") : change("maximize-window-to-edges")};
+            return {
+                isHyprland ? cover("maximized")
+                : isNiri   ? askNiri("MaximizeWindowToEdges", focused_)
+                           : change("maximize-window-to-edges")
+            };
         case WindowAction::FullScreen:
-            return {isHyprland ? cover("fullscreen") : change("fullscreen-window")};
+            return {
+                isHyprland ? cover("fullscreen")
+                : isNiri   ? askNiri("FullscreenWindow", focused_)
+                           : change("fullscreen-window")
+            };
     }
     return {};
 }
@@ -267,7 +301,8 @@ std::vector<std::string> WindowList::requestsToFocus(const std::string &applicat
             return {
                 compositor_ == Compositor::Hyprland
                     ? "dispatch hl.dsp.focus({ window = \"address:" + id + "\" })"
-                    : R"({"action":{"focus-window":{"window-id":)" + id + "}}}"
+                : compositor_ == Compositor::Niri ? askNiri("FocusWindow", id)
+                                                  : R"({"action":{"focus-window":{"window-id":)" + id + "}}}"
             };
         }
     }
@@ -344,8 +379,8 @@ class CompositorService::Connection {
     // answer.
     std::optional<std::string> ask(const std::string &request) const {
         g_autoptr(GSocketConnection) socket = connect(requests_, patience);
-        // aqua-tide speaks in lines, and Hyprland closes at the end.
-        const bool hasLines = compositor_ == Compositor::AquaTide;
+        // The others speak in lines, and Hyprland closes at the end.
+        const bool hasLines = compositor_ != Compositor::Hyprland;
         if (!socket || !write(socket, hasLines ? request + "\n" : request)) {
             std::fprintf(stderr, "Dewmorph: the compositor does not listen\n");
             return std::nullopt;
@@ -359,8 +394,9 @@ class CompositorService::Connection {
 
     void command(const std::string &request) const {
         const auto answer = ask(request);
-        if (answer &&
-            (compositor_ == Compositor::Hyprland ? *answer != "ok" : answer->starts_with(R"({"error")"))) {
+        if (answer && (compositor_ == Compositor::Hyprland ? *answer != "ok"
+                       : compositor_ == Compositor::Niri   ? answer->starts_with(R"({"Err")")
+                                                           : answer->starts_with(R"({"error")"))) {
             std::fprintf(stderr, "Dewmorph: the compositor says %s\n", answer->c_str());
         }
     }
@@ -368,7 +404,10 @@ class CompositorService::Connection {
     bool open() {
         cancellable_ = g_cancellable_new();
         socket_ = connect(events_, 0);
-        if (!socket_ || (compositor_ == Compositor::AquaTide && !write(socket_, "\"subscribe\"\n"))) {
+        const char *subscription = compositor_ == Compositor::AquaTide ? "\"subscribe\"\n"
+                                   : compositor_ == Compositor::Niri   ? "\"EventStream\"\n"
+                                                                       : "";
+        if (!socket_ || !write(socket_, subscription)) {
             return false;
         }
         input_ = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(socket_)));
@@ -405,7 +444,7 @@ class CompositorService::Connection {
             self.loop_.interrupt();
             return;
         }
-        if (self.compositor_ == Compositor::AquaTide) {
+        if (self.compositor_ != Compositor::Hyprland) {
             self.windows_.read(line);
             self.publish();
         } else {
@@ -503,8 +542,9 @@ CompositorService::CompositorService(Handler changed, WordHandler told) {
             std::move(changed),
             std::move(told)
         );
-    } else if (compositor == Compositor::AquaTide) {
-        const std::string path = variable("AQUA_SOCKET_PATH");
+    } else if (compositor != Compositor::Other) {
+        const std::string path =
+            variable(compositor == Compositor::Niri ? "NIRI_SOCKET" : "AQUA_SOCKET_PATH");
         connection_ =
             std::make_unique<Connection>(compositor, path, path, std::move(changed), std::move(told));
     }
@@ -546,6 +586,12 @@ bool CompositorService::sleep() {
     }
     connection_->commandLater(R"({"action":"suspend"})");
     return true;
+}
+
+void CompositorService::setScreensOn(bool on) {
+    if (connection_) {
+        connection_->commandLater(requestForScreens(currentCompositor(), on));
+    }
 }
 
 } // namespace dewmorph

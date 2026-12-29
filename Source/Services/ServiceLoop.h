@@ -7,7 +7,7 @@
 
 #include <atomic>
 #include <functional>
-#include <glib.h>
+#include <gio/gio.h>
 #include <thread>
 
 namespace dewmorph {

@@ -90,6 +90,7 @@ add_library(DewmorphShell STATIC
     Source/Screenshots/ScreenRecorder.cpp
     Source/Screenshots/ScreenshotService.cpp
     Source/Screenshots/ThumbnailView.cpp
+    Source/Services/ActionService.cpp
     Source/Services/DBus.cpp
     Source/Services/Kept.cpp
     Source/Services/ServiceLoop.cpp

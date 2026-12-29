@@ -15,7 +15,7 @@
 
 namespace dewmorph {
 
-enum class Compositor : uint8_t { Other, AquaTide, Hyprland };
+enum class Compositor : uint8_t { Other, AquaTide, Hyprland, Niri };
 
 // The one that this runs in, as it tells its programs.
 Compositor currentCompositor();
@@ -24,11 +24,11 @@ Compositor currentCompositor();
 struct ApplicationState {
     // As people call it. None is in use without one.
     std::string name{};
-    // Of its window in use.
+    // Of its window in use. shortcut: never in niri, which does not tell; add it once its windows do.
     bool isZoomed = false;
     bool isFullScreen = false;
-    // shortcut: not in Hyprland, which has nothing to bring a window back with; send them to a special
-    // workspace once the shell has a dock.
+    // shortcut: not in Hyprland nor in niri, which have nothing to bring a window back with; send them to a
+    // special workspace once the shell has a dock.
     bool canMinimize = false;
 
     bool operator==(const ApplicationState &) const = default;
@@ -52,6 +52,9 @@ struct DesktopWindow {
 std::vector<DesktopWindow>
 windowsOnScreen(const std::string &windows, const std::string &screens, const std::string &rounding);
 
+// What to write to it to turn the screens off or on, or nothing where it is not known.
+std::string requestForScreens(Compositor compositor, bool on);
+
 // The windows, from what the compositor writes.
 class WindowList final {
     public:
@@ -64,7 +67,7 @@ class WindowList final {
 
     explicit WindowList(Compositor compositor) : compositor_(compositor) {}
 
-    // An event of aqua-tide, which is a line.
+    // An event of aqua-tide or of niri, which is a line.
     void read(const char *event);
 
     // What Hyprland answers to `j/clients` and `j/activewindow`.
@@ -81,14 +84,15 @@ class WindowList final {
 
     private:
     Compositor compositor_;
-    // By its number in aqua-tide, or its address in Hyprland.
+    // By its number, or its address in Hyprland.
     std::map<std::string, Window> windows_;
     std::string focused_;
 };
 
 // What the compositor tells of the windows, on a thread of its own.
-// shortcut: only Hyprland, with its configuration in Lua, and aqua-tide; add wlr-foreign-toplevel-management
-// when the shell is used in others, where the header does not name the application for now.
+// shortcut: only Hyprland, with its configuration in Lua, niri and aqua-tide; add
+// wlr-foreign-toplevel-management when the shell is used in others, where the header does not name the
+// application for now.
 class CompositorService final {
     public:
     // Called on the main thread.
@@ -118,6 +122,10 @@ class CompositorService final {
     bool lock();
 
     bool sleep();
+
+    // Turns all the screens off, or on again.
+    // shortcut: not in others, as Sway; add wlr-output-power-management when the shell is used in one.
+    void setScreensOn(bool on);
 
     private:
     class Connection;
