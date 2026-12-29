@@ -48,7 +48,7 @@ METHODS = {
         f'<arg type="{each}" direction="out"/>' for each in ("i", "i", "s", "s", "s", "s", "i", "s", "q", "aay", "u"))
         + "</method>",
     f"{LOGIND}.Manager": "".join(f'<method name="{name}"><arg type="b" direction="in"/></method>'
-                                 for name in ("Suspend", "Reboot", "PowerOff"))
+                                 for name in ("Suspend", "Hibernate", "Reboot", "PowerOff"))
     + '<method name="Inhibit">' + '<arg type="s" direction="in"/>' * 4 + '<arg type="h" direction="out"/></method>'
       '<signal name="PrepareForSleep"><arg type="b"/></signal>',
     f"{LOGIND}.Session": '<method name="Lock"/><method name="Terminate"/>'

@@ -35,6 +35,7 @@
 #include "Windows/LayerWindow.h"
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenPicture.h"
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -47,9 +48,15 @@
 
 namespace {
 
-// Without the user: the screen dims, and then it is locked, which turns it off a little later.
+// Without the user: the screen dims, then it is locked, which turns it off a little later, and at last the
+// computer hibernates on its battery.
 std::vector<std::chrono::seconds> idleTimes(int minutes) {
-    return {std::chrono::minutes(minutes) - std::chrono::seconds(10), std::chrono::minutes(minutes)};
+    return {
+        std::chrono::minutes(minutes) - std::chrono::seconds(10),
+        std::chrono::minutes(minutes),
+        // Never before it is locked.
+        std::chrono::minutes(std::max(15, minutes + 5))
+    };
 }
 
 SDL_Rect pixels(const lightmorph::Rect &rect) {
@@ -98,7 +105,11 @@ int runShell() {
         updateWallpaper();
     });
     std::shared_ptr<BarController> bar;
-    dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
+    bool isOnBattery = false;
+    dewmorph::BatteryService battery([&](const auto &state) {
+        isOnBattery = state.isPresent && !state.isPluggedIn;
+        bar->status()->setBattery(state);
+    });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->status()->setBluetooth(state); });
     dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
@@ -350,6 +361,14 @@ int runShell() {
         if (!isIdle) {
             if (std::exchange(isOff, false)) {
                 compositor->setScreensOn(true);
+            }
+            return;
+        }
+        if (passed > 2) {
+            // shortcut: one that is unplugged after this time stays on until the user is back and leaves
+            // again.
+            if (isOnBattery) {
+                session.perform(dewmorph::SessionAction::Hibernate);
             }
             return;
         }

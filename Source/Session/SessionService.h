@@ -11,7 +11,7 @@
 
 namespace dewmorph {
 
-enum class SessionAction : uint8_t { Sleep, Restart, ShutDown, Lock, LogOut };
+enum class SessionAction : uint8_t { Sleep, Restart, ShutDown, Lock, LogOut, Hibernate };
 
 // What ends or stops the session of the user, through logind. It asks for a password itself, with the agent
 // of the desktop, when the user may not do it. The screen is locked by a program of its own, also before the

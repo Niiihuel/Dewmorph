@@ -66,6 +66,8 @@ const char *sessionName(SessionAction action) {
             return "Shut Down";
         case SessionAction::Lock:
             return "Lock Screen";
+        case SessionAction::Hibernate:
+            return "Hibernate";
         case SessionAction::LogOut:
             return "Log Out";
     }
