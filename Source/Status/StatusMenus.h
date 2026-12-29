@@ -67,6 +67,11 @@ struct StatusActions {
     CaptureActions capture{};
     // Where the user has put the controls and the icons, to keep it. The header does this one itself too.
     std::function<void(const ControlLayout &layout)> placeControls{};
+    // Opens the panel with the applications. The header does this one too.
+    std::function<void()> showApplications{};
+    std::function<void(const std::string &id)> openApplication{};
+    // The last ones that were opened, to keep them.
+    std::function<void(const std::vector<std::string> &ids)> keepRecent{};
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.

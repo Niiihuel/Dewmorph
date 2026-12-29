@@ -39,6 +39,8 @@ The button with a camera in the Control Center opens the bar of Shift-Command-5 
 
 They go to `Screenshots` in the folder of pictures until another place is chosen, with their date and time, and are seen small at the corner of the screen for five seconds, or while the pointer is there. A press opens them in the application of the user for it, and a drag to the edge sends them away. Escape leaves without taking anything.
 
+The applications are found as with Spotlight in macOS 26 and 27. A field of glass comes over the middle of the screen, and grows into a list as something is typed: by the name, its words, the name in English, that of the program and its keywords, without regard for capital letters or accents. The rest of the name is written after what is typed, Return opens the one that is selected, and the arrows go to the others. With nothing typed, the arrow down, or the button that appears beside the field when the pointer moves, opens all of them in a grid, with the last ones that were opened over the others. In both, a press on a kind, as "Creativity", leaves only its own. Escape forgets what was typed, and then closes. "Applications", in the menu of the logo, opens the grid too. What is for a terminal opens in the first one that is installed.
+
 The lock screen is that of macOS 26: the date and the time on glass over the wallpaper, and at the foot the user. A key or a press asks for the password, and a wrong one shakes the field. It is a program of its own, `dewmorph lock`, so the session stays locked if the header ends, and it starts again if it is what ends. After 290 seconds without the user the light of the screen goes down, at 5 minutes it is locked, and 30 seconds later the screens are off, until a key or the pointer. What plays a video keeps them on through Wayland (`idle-inhibit`), and not a program that only asks `org.freedesktop.ScreenSaver`. It is locked before the computer sleeps too, whoever makes it sleep. With more than one screen, the others are black. The wallpaper is that of the settings of GNOME (`org.gnome.desktop.background`), or colors without one, and the picture of the user that of AccountsService or `~/.face`.
 
 It can be the login screen too, with [greetd](https://git.sr.ht/~kennylevinsen/greetd) and niri: `sudo Greeter/install.sh niri` leaves a copy in `/usr/local/lib/dewmorph` to enter niri, or another session of `/usr/share/wayland-sessions`, as who runs it. It is run again after building, to enter another session, or for a new wallpaper. When it fails, the login screen of before comes.
@@ -46,6 +48,8 @@ It can be the login screen too, with [greetd](https://git.sr.ht/~kennylevinsen/g
 The keys are for the compositor to tell, in its configuration. In Hyprland, the names after `dewmorph:` are all that there are:
 
 ```lua
+hl.bind("SUPER + SPACE", hl.dsp.event("dewmorph:search"))                -- the field that finds the applications
+hl.bind("SUPER + A", hl.dsp.event("dewmorph:applications"))              -- all of them
 hl.bind("SUPER + SHIFT + 3", hl.dsp.event("dewmorph:screenshot-screen")) -- the whole screen, at once
 hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cross that draws a part; the space bar changes it for a window
 hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
@@ -107,7 +111,8 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Privacy` | Who has a camera open, from the kernel |
 | `Source/Screenshots` | The pictures and the videos of the screen: what chooses them, keeps them and shows them small at the corner |
 | `Source/Services` | The threads where the services listen, D-Bus, and what is kept from one time to the next |
-| `Source/Applications` | The icons and the names of installed applications |
+| `Source/Applications` | The installed applications: their icons and names, what they are for, how they are found, and opening them |
+| `Source/Launcher` | The field that finds the applications, and all of them |
 | `Source/Images` | Pictures from files and from memory |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 

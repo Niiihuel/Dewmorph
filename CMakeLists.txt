@@ -66,6 +66,7 @@ add_custom_command(
 add_library(DewmorphShell STATIC
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
+    Source/Applications/ApplicationService.cpp
     Source/Audio/AudioService.cpp
     Source/Audio/ReceiverService.cpp
     Source/Bar/BarController.cpp
@@ -84,6 +85,7 @@ add_library(DewmorphShell STATIC
     Source/Island/MediaView.cpp
     Source/Island/RevealView.cpp
     Source/Island/VolumeRow.cpp
+    Source/Launcher/LauncherView.cpp
     Source/Lock/LockScreen.cpp
     Source/Lock/LockView.cpp
     Source/Lock/Password.cpp

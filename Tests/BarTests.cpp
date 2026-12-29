@@ -22,12 +22,15 @@
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
+#include "Morphglass/Views/ContentUnavailable/ContentUnavailableView.h"
+#include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ControlTile/ControlTile.h"
 #include "Morphglass/Views/ListContent/ListContentView.h"
 #include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Applications/ApplicationIcon.h"
+#include "Applications/ApplicationService.h"
 #include "Privacy/CameraService.h"
 #include "Screenshots/SoundTrack.h"
 #include "Services/Kept.h"
@@ -78,6 +81,7 @@ struct Desktop {
     ScreenshotService::Handler saved;
     ControlPlaces placed;
     ControlLayout layout;
+    std::vector<std::string> recent;
     bool captures = false;
     bool isTall = false;
     std::shared_ptr<const morphglass::Image> picture;
@@ -216,7 +220,9 @@ struct Desktop {
                     [this](const ControlLayout &changed) {
                         layout = changed;
                         placed = changed.panels[0];
-                    }
+                    },
+                .openApplication = [this](const auto &id) { asked = "application " + id; },
+                .keepRecent = [this](const auto &ids) { recent = ids; }
             },
             [this](const std::vector<lightmorph::Rect> &parts) {
                 input = parts[0];
@@ -3677,6 +3683,180 @@ void traySent() {
     );
 }
 
+// Which applications a text finds, and in which order.
+void finding() {
+    using Kind = ApplicationKind;
+    const std::vector<Application> all{
+        {.id = "archivos", .name = "Archivos", .words = "Files nautilus", .kind = Kind::Utilities},
+        {.id = "camara", .name = "Cámara", .words = "Camera", .kind = Kind::Creativity},
+        {.id = "firefox", .name = "Firefox", .words = "Web Browser", .kind = Kind::Utilities},
+        {.id = "studio", .name = "Archive Studio", .words = "", .kind = Kind::Creativity},
+        {.id = "obs", .name = "OBS Studio", .words = "Recorder", .kind = Kind::Creativity},
+        {.id = "surfire", .name = "Surfire", .words = "", .kind = Kind::Games}
+    };
+    const auto found = [&](const std::string &text, std::optional<Kind> kind = {}) {
+        std::string ids;
+        for (const size_t index : findApplications(all, text, kind)) {
+            ids += all[index].id + " ";
+        }
+        return ids;
+    };
+    require(found("") == "archivos camara firefox studio obs surfire ", "Not all are there: " + found(""));
+    require(found("  ") == found(""), "Spaces are looked for");
+    require(found("ARCHI") == "archivos studio ", "Capital letters matter: " + found("ARCHI"));
+    require(found("camara") == "camara ", "Accents matter: " + found("camara"));
+    require(found("fi") == "firefox surfire archivos ", "The likeliest is not the first: " + found("fi"));
+    require(found("studio") == "studio obs ", "The words of a name are not found: " + found("studio"));
+    require(found("nautilus") == "archivos ", "It is not found by its program");
+    require(
+        found("studio", Kind::Games).empty() && found("", Kind::Games) == "surfire ", "The kind is not kept"
+    );
+    require(found("zzz").empty(), "What is not there is found");
+
+    require(
+        restOfName("Firefox", "fire") == "fox" && restOfName("Cámara", "cá") == "mara", "The rest is wrong"
+    );
+    require(restOfName("Vim", "vim") == "" && !restOfName("Vim", "im"), "The rest of a whole name is wrong");
+    require(
+        kindOf("GTK;Settings;AudioVideo;") == Kind::Utilities &&
+            kindOf("AudioVideo;Player;") == Kind::Entertainment && kindOf("Game;Utility;") == Kind::Games &&
+            kindOf("") == Kind::Other && kindOf("X-Own;") == Kind::Other,
+        "The kinds are wrong"
+    );
+
+    const auto folder =
+        std::filesystem::temp_directory_path() / ("dewmorph-recent-" + std::to_string(getpid()));
+    require(keptRecent(folder).empty(), "There is one before any is opened");
+    keepRecent({"b.desktop", "a.desktop"}, folder);
+    const auto kept = keptRecent(folder);
+    std::filesystem::remove_all(folder);
+    require(kept == std::vector<std::string>{"b.desktop", "a.desktop"}, "The last ones are not kept");
+}
+
+// The field that finds the applications, and all of them.
+void launcher() {
+    using Kind = ApplicationKind;
+    using Key = morphglass::Key;
+    Desktop desktop(1512, 900);
+    std::vector<Application> all;
+    for (int index = 0; index < 20; ++index) {
+        const std::string id(1, static_cast<char>('A' + index));
+        all.push_back({.id = id, .name = "App " + id, .kind = index < 3 ? Kind::Games : Kind::Utilities});
+    }
+    all.push_back({.id = "Z", .name = "Zed", .words = "Music", .kind = Kind::Utilities});
+    desktop.bar->setApplications(all);
+    desktop.bar->setRecentApplications({"C", "gone", "B"});
+    const auto view = [&]() -> LauncherView & {
+        require(desktop.bar->launcher() != nullptr, "The launcher is not there");
+        return *desktop.bar->launcher();
+    };
+    const auto say = [&](const char *word) {
+        desktop.bar->hear(word);
+        desktop.scene.advance(0.6);
+    };
+    const auto type = [&](const char *text) {
+        morphglass::testing::all<morphglass::TextField>(desktop.bar->launcher()).front()->insertText(text);
+        desktop.scene.advance(0.6);
+    };
+    const auto requireSize = [&](double width, double height, const std::string &when) {
+        const auto frame = view().panel()->frame();
+        require(
+            near(frame.size.width, width) && near(frame.size.height, height) &&
+                near(frame.origin.x, (1512 - width) / 2),
+            "The glass is " + std::to_string(frame.size.width) + " x " + std::to_string(frame.size.height) +
+                " " + when
+        );
+    };
+
+    say("search");
+    requireSize(640, 54, "at first");
+    require(desktop.captures && desktop.isTall && view().shown().empty(), "It is not the field alone");
+    type("a");
+    requireSize(640, 470, "with a long list");
+    require(view().shown().size() == 20 && view().selected() == "A", "The first one is not selected");
+    require(
+        view().completion()->text() == "pp A — Open", "It is not completed: " + view().completion()->text()
+    );
+    desktop.key(Key::Down);
+    require(
+        view().selected() == "B" && view().completion()->text() == "pp B — Open",
+        "The arrow does not go down the list"
+    );
+    type("pp b");
+    require(view().shown() == std::vector<std::string>{"B"}, "It does not find by what is typed");
+    require(view().panel()->frame().size.height < 200, "The glass is larger than what it has");
+    type("zz");
+    require(view().shown().empty() && !view().selected(), "What is not there is found");
+    require(
+        !morphglass::testing::all<morphglass::ContentUnavailableView>(desktop.bar->view())
+             .front()
+             ->isHidden(),
+        "It is not told that there is nothing"
+    );
+    desktop.key(Key::Return);
+    require(desktop.asked.empty(), "Nothing is opened");
+    desktop.key(Key::Escape);
+    requireSize(640, 54, "after Escape");
+    type("music");
+    require(
+        view().completion()->text() == " — Zed", "Another name is not told: " + view().completion()->text()
+    );
+    desktop.key(Key::Escape);
+
+    // All of them, with the last ones first.
+    desktop.key(Key::Down);
+    requireSize(820, 562, "with all of them");
+    require(
+        view().shown().size() == 23 && view().shown()[0] == "C" && !view().selected(),
+        "The last are not first"
+    );
+    for (const Key key : {Key::Down, Key::Down, Key::Right, Key::Down}) {
+        desktop.key(key);
+    }
+    require(
+        view().selected() == "I", "The arrows do not go by the grid: " + view().selected().value_or("none")
+    );
+    const auto games = view().kindButtons()[static_cast<size_t>(Kind::Games)];
+    require(
+        !games->isHidden() && view().kindButtons()[static_cast<size_t>(Kind::Social)]->isHidden(),
+        "The kinds are not those that there are"
+    );
+    desktop.tap(games);
+    require(view().shown() == std::vector<std::string>{"A", "B", "C"}, "The kind does not choose");
+    desktop.key(Key::Delete);
+    require(view().shown().size() == 23, "The kind is not deleted");
+    type("b");
+    desktop.key(Key::Return);
+    require(!desktop.bar->launcher() && !desktop.captures && !desktop.isTall, "It stays after one is opened");
+    require(desktop.asked == "application B", "It is not opened: " + desktop.asked);
+    require(desktop.recent == std::vector<std::string>{"B", "C", "gone"}, "It is not the last one");
+
+    // It comes and goes with its word, with Escape, with a press beside it, and after a menu.
+    say("applications");
+    requireSize(820, 562, "from its word");
+    say("applications");
+    require(!desktop.bar->launcher(), "The word does not close it");
+    say("search");
+    desktop.key(Key::Escape);
+    require(!desktop.bar->launcher(), "Escape does not close it");
+    say("search");
+    desktop.press({100, 700});
+    desktop.scene.advance(0.6);
+    require(!desktop.bar->launcher(), "A press beside it does not close it");
+    desktop.tap(desktop.status().icon(StatusBar::Menu::System));
+    say("search");
+    desktop.scene.advance(0.6);
+    require(!desktop.status().openMenu() && desktop.bar->launcher(), "It does not take the place of a menu");
+    // What is installed meanwhile is there too.
+    all.push_back({.id = "new", .name = "App New"});
+    type("app new");
+    desktop.bar->setApplications(all);
+    desktop.scene.advance(0.6);
+    require(view().selected() == "new", "What is installed is not found");
+    say("screenshot");
+    require(!desktop.bar->launcher() && desktop.bar->capture(), "A screenshot does not take its place");
+}
+
 // The pictures of files, and the icons that programs bring.
 void pictures() {
     const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-" + std::to_string(getpid()));
@@ -3783,6 +3963,8 @@ int main() {
         screenshots();
         choosing();
         captureOptions();
+        finding();
+        launcher();
         soundOfVideos();
         windowsOfScreen();
         windowPictures();

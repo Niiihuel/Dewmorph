@@ -37,8 +37,8 @@ void BarController::viewDidLoad() {
         updateHeight();
         if (!isTall) {
             banners_->setHeld(false);
-            if (const auto kind = std::exchange(wantedCapture_, {})) {
-                openCapture(*kind);
+            if (const auto wanted = std::exchange(afterMenu_, nullptr)) {
+                wanted();
             }
         }
     };
@@ -49,6 +49,7 @@ void BarController::viewDidLoad() {
         keep(quiet);
     };
     statusActions_.takeScreenshot = [this] { hear("screenshot"); };
+    statusActions_.showApplications = [this] { hear("applications"); };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
     );
@@ -60,6 +61,8 @@ void BarController::viewDidLoad() {
     addKey(morphglass::Key::Escape, [this] {
         if (capture_ && !capture_->isWaiting()) {
             capture_->cancel();
+        } else if (launcher_ && launcher_->isIn()) {
+            launcher_->cancel();
         } else {
             status_->open({});
         }
@@ -93,10 +96,13 @@ void BarController::viewDidLayoutSubviews() {
     if (capture_ && view()->bounds().size.height > panelHeight) {
         capture_->enter(view()->bounds().size);
     }
+    if (launcher_ && view()->bounds().size.height > panelHeight) {
+        launcher_->enter(view()->bounds().size);
+    }
 }
 
 void BarController::updateHeight() {
-    room_.grow(hasMenu_ || thumbnail_ || capture_);
+    room_.grow(hasMenu_ || thumbnail_ || capture_ || launcher_);
 }
 
 void BarController::performLater(std::function<void()> work) {
@@ -114,6 +120,17 @@ void BarController::hear(const std::string &word) {
         statusActions_.session(SessionAction::Lock);
         return;
     }
+    if (const bool browses = word == "applications"; browses || word == "search") {
+        if (launcher_) {
+            closeLauncher(true);
+        } else if (hasMenu_) {
+            afterMenu_ = [this, browses] { performLater([this, browses] { openLauncher(browses); }); };
+            status_->open({});
+        } else if (!capture_ && !laterTimer_) {
+            openLauncher(browses);
+        }
+        return;
+    }
     using Kind = CaptureView::Kind;
     const auto kind = word == "screenshot"        ? std::optional(Kind::Bar)
                       : word == "screenshot-part" ? std::optional(Kind::Cross)
@@ -126,10 +143,68 @@ void BarController::hear(const std::string &word) {
         // With the menu that is open, as on a Mac.
         take({}, false);
     } else if (hasMenu_) {
-        wantedCapture_ = kind;
+        afterMenu_ = [this, kind] { openCapture(*kind); };
         status_->open({});
     } else {
+        closeLauncher(false);
         openCapture(*kind);
+    }
+}
+
+void BarController::setApplications(std::vector<Application> applications) {
+    applications_ = std::move(applications);
+    if (launcher_) {
+        launcher_->setApplications(applications_, recent_);
+    }
+}
+
+void BarController::openLauncher(bool browses) {
+    // With what the notifications hide, as for a menu.
+    const lightmorph::Rect whole{0, 0, view()->bounds().size.width, tallestScreen};
+    const auto picture = banners_->cleared(room_.picture(whole), whole.origin);
+    banners_->setHeld(true);
+    launcher_ = LauncherView::create(
+        picture,
+        view(),
+        {.open =
+             [this](const std::string &id) {
+                 std::erase(recent_, id);
+                 recent_.insert(recent_.begin(), id);
+                 recent_.resize(std::min(recent_.size(), LauncherView::columns));
+                 statusActions_.keepRecent(recent_);
+                 // The windows have the keyboard again first, for the new one to take it.
+                 closeLauncher(true);
+                 statusActions_.openApplication(id);
+             },
+         .close = [this] { closeLauncher(true); }}
+    );
+    launcher_->setApplications(applications_, recent_);
+    if (browses) {
+        launcher_->browse();
+    }
+    view()->addSubview(launcher_);
+    room_.capture(true);
+    updateHeight();
+    view()->setNeedsLayout();
+}
+
+void BarController::closeLauncher(bool isSlow) {
+    if (!launcher_ || (isSlow && !launcher_->isIn())) {
+        return;
+    }
+    room_.capture(false);
+    const auto remove = [this, leaving = std::weak_ptr(launcher_)] {
+        if (launcher_ && launcher_ == leaving.lock()) {
+            launcher_->removeFromSuperview();
+            launcher_.reset();
+            banners_->setHeld(false);
+            updateHeight();
+        }
+    };
+    if (isSlow) {
+        launcher_->leave(remove);
+    } else {
+        remove();
     }
 }
 

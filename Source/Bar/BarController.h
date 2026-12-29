@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Island/IslandView.h"
+#include "Launcher/LauncherView.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Notifications/BannersView.h"
 #include "Screenshots/CaptureView.h"
@@ -48,8 +49,18 @@ class BarController final : public morphglass::ViewController {
         captureOptions_ = std::move(options);
     }
 
-    // What a key of the user's asks for: `screenshot` for the bar, `screenshot-screen` for all of the screen
-    // at once, and `screenshot-part` for the cross.
+    // All that are installed. Once its view is loaded.
+    void setApplications(std::vector<Application> applications);
+
+    // As the user left them.
+    void setRecentApplications(std::vector<std::string> ids) {
+        recent_ = std::move(ids);
+    }
+
+    // What a key of the user's asks for: `search` for the field that finds
+    // applications and `applications` for all of them, which close it too, `screenshot`
+    // for the bar, `screenshot-screen` for all of the screen at once, `screenshot-part` for the cross, and
+    // `lock` to lock the screen.
     void hear(const std::string &word);
 
     const std::shared_ptr<IslandView> &island() const {
@@ -62,6 +73,11 @@ class BarController final : public morphglass::ViewController {
 
     const std::shared_ptr<BannersView> &banners() const {
         return banners_;
+    }
+
+    // Null while it is not on the screen.
+    const std::shared_ptr<LauncherView> &launcher() const {
+        return launcher_;
     }
 
     // Null while nothing is being chosen to be taken.
@@ -84,6 +100,12 @@ class BarController final : public morphglass::ViewController {
 
     // Once the screen is without what is gone from here.
     void performLater(std::function<void()> work);
+
+    // With all the applications, or only the field.
+    void openLauncher(bool browses);
+
+    // At once, or as it came.
+    void closeLauncher(bool isSlow);
 
     void openCapture(CaptureView::Kind kind);
 
@@ -109,8 +131,12 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<BannersView> banners_;
     bool hasMenu_ = false;
     // Once there is no menu.
-    std::optional<CaptureView::Kind> wantedCapture_;
+    std::function<void()> afterMenu_;
     std::shared_ptr<morphglass::Timer> laterTimer_;
+    std::vector<Application> applications_;
+    // The newest first.
+    std::vector<std::string> recent_;
+    std::shared_ptr<LauncherView> launcher_;
     CaptureOptions captureOptions_;
     std::shared_ptr<CaptureView> capture_;
     bool isRecording_ = false;

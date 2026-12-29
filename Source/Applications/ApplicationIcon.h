@@ -17,8 +17,10 @@ namespace dewmorph {
 std::shared_ptr<const morphglass::Image> applicationIcon(const std::vector<std::string> &names);
 
 // The icon of this name, or a file. Before those of the theme that the user chose come those of `folder`,
-// where a program says that its own are.
-std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, const std::string &folder = "");
+// where a program says that its own are. The best one for this many pixels is taken: those at first are sharp
+// in the header at twice its size, and nearly so in a notification.
+std::shared_ptr<const morphglass::Image>
+themeIcon(const std::string &name, const std::string &folder = "", int size = 64);
 
 // The name in the entry of the menus that this identifier or program has, if any.
 std::optional<std::string> installedName(const std::string &identifier);

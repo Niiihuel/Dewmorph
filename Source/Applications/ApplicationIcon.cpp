@@ -46,9 +46,6 @@ std::vector<fs::path> iconFolders() {
 // The theme where every application puts its own icon.
 constexpr const char *commonTheme = "hicolor";
 
-// Sharp in the header at twice its size, and nearly so in a notification.
-constexpr int wantedSize = 64;
-
 struct Theme {
     // Those that there are, from the best size for what is shown here to the worst.
     std::vector<fs::path> folders;
@@ -58,7 +55,7 @@ struct Theme {
 
 // As the icon theme specification says, but that one too large goes before one too small. `places` are where
 // the theme may have its folders.
-Theme readTheme(const std::string &name, const std::vector<fs::path> &places) {
+Theme readTheme(const std::string &name, const std::vector<fs::path> &places, int wantedSize) {
     Theme theme;
     g_autoptr(GKeyFile) index = g_key_file_new();
     g_key_file_set_list_separator(index, ',');
@@ -125,14 +122,14 @@ Theme readTheme(const std::string &name, const std::vector<fs::path> &places) {
 
 // Read once, and again after something is installed there, which by the specification touches its folder.
 // From any thread.
-std::shared_ptr<const Theme> knownTheme(const std::string &name) {
+std::shared_ptr<const Theme> knownTheme(const std::string &name, int size) {
     struct Known {
         std::vector<fs::file_time_type> times;
         std::shared_ptr<const Theme> theme;
     };
 
     static std::mutex mutex;
-    static std::map<std::string, Known> all;
+    static std::map<std::pair<std::string, int>, Known> all;
     const auto places = iconFolders();
     std::vector<fs::file_time_type> times;
     std::error_code error;
@@ -140,9 +137,9 @@ std::shared_ptr<const Theme> knownTheme(const std::string &name) {
         times.push_back(fs::last_write_time(place / name, error));
     }
     const std::lock_guard lock(mutex);
-    Known &known = all[name];
+    Known &known = all[{name, size}];
     if (!known.theme || known.times != times) {
-        known = {std::move(times), std::make_shared<const Theme>(readTheme(name, places))};
+        known = {std::move(times), std::make_shared<const Theme>(readTheme(name, places, size))};
     }
     return known.theme;
 }
@@ -185,9 +182,13 @@ std::optional<Entry> readEntry(const fs::path &path, const std::vector<std::stri
 
 } // namespace
 
-std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, const std::string &folder) {
+std::shared_ptr<const morphglass::Image>
+themeIcon(const std::string &name, const std::string &folder, int size) {
+    const auto load = [size](const fs::path &path) {
+        return loadImage(path, std::max(size, usualVectorSide));
+    };
     if (name.starts_with('/')) {
-        return loadImage(name);
+        return load(name);
     }
     // An application names itself, and it must not name a file elsewhere.
     if (name.empty() || name.find('/') != std::string::npos) {
@@ -196,7 +197,7 @@ std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, cons
     const auto readIn = [&](const std::vector<fs::path> &places) {
         for (const fs::path &place : places) {
             for (const char *ending : {".png", ".svg"}) {
-                if (auto image = loadImage(place / (name + ending))) {
+                if (auto image = load(place / (name + ending))) {
                     return image;
                 }
             }
@@ -207,7 +208,7 @@ std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, cons
         if (const auto image = readIn({folder})) {
             return image;
         }
-        if (const auto image = readIn(readTheme(commonTheme, {folder}).folders)) {
+        if (const auto image = readIn(readTheme(commonTheme, {folder}, size).folders)) {
             return image;
         }
     }
@@ -220,14 +221,14 @@ std::shared_ptr<const morphglass::Image> themeIcon(const std::string &name, cons
         if (std::ranges::find(seen, next) != seen.end()) {
             continue;
         }
-        const auto theme = knownTheme(next);
+        const auto theme = knownTheme(next, size);
         if (const auto image = readIn(theme->folders)) {
             return image;
         }
         seen.push_back(next);
         waiting.insert(waiting.end(), theme->parents.rbegin(), theme->parents.rend());
     }
-    if (const auto image = readIn(knownTheme(commonTheme)->folders)) {
+    if (const auto image = readIn(knownTheme(commonTheme, size)->folders)) {
         return image;
     }
     std::vector<fs::path> others = iconFolders();

@@ -4,6 +4,7 @@
 //
 
 #include "Appearance/AppearanceService.h"
+#include "Applications/ApplicationService.h"
 #include "Audio/AudioService.h"
 #include "Bar/BarController.h"
 #include "Battery/BatteryService.h"
@@ -81,6 +82,7 @@ int main(int count, char **words) {
     std::unique_ptr<dewmorph::CompositorService> compositor;
     std::unique_ptr<dewmorph::NightLight> nightLight;
     std::unique_ptr<dewmorph::CameraService> cameras;
+    std::unique_ptr<dewmorph::ApplicationService> applications;
     dewmorph::ScreenshotService screenshots;
     std::unique_ptr<dewmorph::ScreenRecorder> recorder;
     dewmorph::SessionService session;
@@ -202,7 +204,9 @@ int main(int count, char **words) {
                     dewmorph::keep(quietName, quiet ? quiet->time_since_epoch().count() : 0);
                 },
             .capture = std::move(captureActions),
-            .placeControls = [](const dewmorph::ControlLayout &layout) { dewmorph::keep(layout); }
+            .placeControls = [](const dewmorph::ControlLayout &layout) { dewmorph::keep(layout); },
+            .openApplication = [&applications](const auto &id) { applications->open(id); },
+            .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -254,6 +258,10 @@ int main(int count, char **words) {
     cameras = std::make_unique<dewmorph::CameraService>([&bar](const auto &programs) {
         bar->status()->setCameraPrograms(programs);
     });
+    bar->setRecentApplications(dewmorph::keptRecent());
+    applications = std::make_unique<dewmorph::ApplicationService>([&bar](const auto &all) {
+        bar->setApplications(all);
+    });
     const std::chrono::local_seconds quiet{std::chrono::seconds(dewmorph::kept(quietName))};
     if (quiet > morphglass::currentCalendarDate()) {
         bar->setDoNotDisturb(quiet);
@@ -296,6 +304,7 @@ int main(int count, char **words) {
     recorder.reset();
     sessionBus.reset();
     system.reset();
+    applications.reset();
     cameras.reset();
     nightLight.reset();
     compositor.reset();

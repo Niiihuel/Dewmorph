@@ -157,7 +157,11 @@ std::vector<MenuSection> systemMenu(
              {{.id = "computer",
                .title = "About This Computer",
                .icon = "info.circle",
-               .action = openComputer}}},
+               .action = openComputer},
+              {.id = "applications",
+               .title = "Applications",
+               .icon = "square.grid.2x2.fill",
+               .action = actions.showApplications}}},
         {.title = "",
          .rows =
              {row(SessionAction::Sleep, "moon.fill", false),
