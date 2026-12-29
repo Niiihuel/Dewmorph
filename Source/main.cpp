@@ -88,7 +88,14 @@ int runShell() {
     dewmorph::ScreenshotService screenshots;
     std::unique_ptr<dewmorph::ScreenRecorder> recorder;
     dewmorph::WallpaperService wallpapers;
-    dewmorph::SessionService session({}, [&wallpapers] { wallpapers.wake(); });
+    // One that moves does it while the desktop is in view.
+    bool hasWindow = false;
+    bool isLocked = false;
+    const auto updateWallpaper = [&] { wallpapers.setPlaying(!hasWindow && !isLocked); };
+    dewmorph::SessionService session({}, [&](bool isNow) {
+        isLocked = isNow;
+        updateWallpaper();
+    });
     std::shared_ptr<BarController> bar;
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
@@ -254,7 +261,11 @@ int runShell() {
         bar->status()->setMedia(items);
     });
     compositor = std::make_unique<dewmorph::CompositorService>(
-        [&bar](const auto &application) { bar->status()->setApplication(application); },
+        [&](const auto &application) {
+            bar->status()->setApplication(application);
+            hasWindow = !application.name.empty();
+            updateWallpaper();
+        },
         [&bar](const std::string &word) { bar->hear(word); }
     );
     nightLight = std::make_unique<dewmorph::NightLight>(

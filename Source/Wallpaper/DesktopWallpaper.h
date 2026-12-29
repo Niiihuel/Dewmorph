@@ -39,8 +39,8 @@ class WallpaperService final {
     // Nobody is choosing any more.
     void end();
 
-    // Someone is back at the desktop: one that moves does it for a while.
-    void wake();
+    // Whether one that moves does it: with a window in front, nobody looks at it.
+    void setPlaying(bool isPlaying);
 
     private:
     // All of it on the thread.
@@ -52,6 +52,7 @@ class WallpaperService final {
 
     ServiceLoop loop_;
     std::filesystem::path chosen_;
+    bool isPlaying_ = true;
     GSubprocess *program_ = nullptr;
     // Its input, or -1.
     int line_ = -1;

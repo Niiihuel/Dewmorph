@@ -33,7 +33,8 @@ constexpr unsigned restartDelay = 5000;
 
 constexpr const char *showWord = "show";
 constexpr const char *prepareWord = "prepare";
-constexpr const char *wakeWord = "wake";
+constexpr const char *playWord = "play";
+constexpr const char *pauseWord = "pause";
 
 // The wallpaper that there is, and the next one as it grows over it.
 class DesktopView final : public View {
@@ -55,9 +56,10 @@ class DesktopView final : public View {
         }
     }
 
-    void wake() {
+    void setPlaying(bool isPlaying) {
+        isPlaying_ = isPlaying;
         if (now_) {
-            now_->playAndRest();
+            isPlaying ? now_->play() : now_->pause();
         }
     }
 
@@ -114,11 +116,12 @@ class DesktopView final : public View {
         now_->setAlpha(1);
         now_->layer()->setCornerRadius(0);
         now_->setFrame(bounds());
-        now_->playAndRest();
+        setPlaying(isPlaying_);
     }
 
     std::shared_ptr<WallpaperView> now_;
     std::shared_ptr<WallpaperView> next_;
+    bool isPlaying_ = true;
     Rect from_{};
     std::optional<double> start_;
 };
@@ -131,8 +134,8 @@ void listen(const std::shared_ptr<DesktopView> &view) {
         std::istringstream words(line);
         std::string word;
         words >> word;
-        if (word == wakeWord) {
-            performOnMainThread([view] { view->wake(); });
+        if (word == playWord || word == pauseWord) {
+            performOnMainThread([view, plays = word == playWord] { view->setPlaying(plays); });
             continue;
         }
         Rect from;
@@ -237,10 +240,10 @@ void WallpaperService::end() {
     });
 }
 
-void WallpaperService::wake() {
-    loop_.perform([this] {
-        if (program_) {
-            say(wakeWord);
+void WallpaperService::setPlaying(bool isPlaying) {
+    loop_.perform([this, isPlaying] {
+        if (std::exchange(isPlaying_, isPlaying) != isPlaying && program_) {
+            say(isPlaying ? playWord : pauseWord);
         }
     });
 }
@@ -289,6 +292,7 @@ void WallpaperService::start() {
         },
         this
     );
+    say(isPlaying_ ? playWord : pauseWord);
     if (!chosen_.empty()) {
         say(std::format("{} 0 0 0 0 {}", showWord, chosen_.string()));
     }

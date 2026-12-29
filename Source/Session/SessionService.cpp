@@ -205,7 +205,7 @@ void SessionService::readLocker() {
 
 void SessionService::lockerSaid(const char *line) {
     if (!line) {
-        isLocked_ = false;
+        setLocked(false);
         g_clear_object(&lockerLines_);
         g_clear_object(&locker_);
         endWaiting();
@@ -213,15 +213,18 @@ void SessionService::lockerSaid(const char *line) {
     }
     const std::string_view said(line);
     if (said == lockerLocked) {
-        isLocked_ = true;
+        setLocked(true);
         endWaiting();
     } else if (said == lockerUnlocked) {
-        isLocked_ = false;
-        if (unlocked_) {
-            performOnMainThread(unlocked_);
-        }
+        setLocked(false);
     }
     readLocker();
+}
+
+void SessionService::setLocked(bool isLocked) {
+    if (std::exchange(isLocked_, isLocked) != isLocked && lockChanged_) {
+        performOnMainThread([this, isLocked] { lockChanged_(isLocked); });
+    }
 }
 
 void SessionService::endWaiting() {

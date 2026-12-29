@@ -4081,7 +4081,7 @@ void wallpapers() {
     require(bytesOf(*repainted(*screen, nullptr, *red))[0] == 255, "What is not known is kept");
 }
 
-// One that moves on the desktop rests after a while, and one of the lock screen does not.
+// One that moves, on the desktop and on the lock screen.
 void livingWallpaper() {
     morphglass::testing::ComponentScene scene({1440, 900});
     const auto media = std::make_shared<morphglass::testing::Media>();
@@ -4097,24 +4097,12 @@ void livingWallpaper() {
     view->play();
     scene.advance(20);
     require(opened == 1 && media->playing && media->muted && media->isRepeating(), "It does not go on");
-    view->playAndRest();
-    scene.advance(2);
-    require(media->playing, "It rests at once");
-    int going = 0;
-    for (int frame = 0; frame < 120; ++frame) {
-        scene.advance();
-        going += media->playing;
-    }
-    // Half a second as it is, and from there on to less than half of the frames.
-    require(going > 80 && going < 105, "It does not slow down: " + std::to_string(going) + " of 120");
-    scene.advance(1.5);
-    require(!media->playing && !view->isPlaying(), "It never rests");
-    view->playAndRest();
-    scene.advance(1);
-    require(media->playing && opened == 1, "It does not move again");
     view->pause();
     scene.advance(1);
-    require(!media->playing, "It does not stop");
+    require(!media->playing && !view->isPlaying(), "It does not stop");
+    view->play();
+    scene.advance(1);
+    require(media->playing && opened == 1, "It does not move again");
     view->removeFromSuperview();
 
     const auto lock = LockView::create(
