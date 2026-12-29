@@ -12,6 +12,10 @@
 #include <gio/gio.h>
 #include <gio/gunixsocketaddress.h>
 #include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -47,6 +51,20 @@ std::string number(const Json &value) {
 
 std::string askNiri(const std::string &what, const std::string &window) {
     return R"({"Action":{")" + what + R"(":{"id":)" + window + "}}}";
+}
+
+// The same, with what they have after the point.
+std::optional<lightmorph::Point> point(const Json &value) {
+    if (!value || !wp_spa_json_is_array(value.get())) {
+        return {};
+    }
+    g_autoptr(WpSpaJsonParser) parser = wp_spa_json_parser_new_array(value.get());
+    float x = 0;
+    float y = 0;
+    if (!wp_spa_json_parser_get_float(parser, &x) || !wp_spa_json_parser_get_float(parser, &y)) {
+        return {};
+    }
+    return lightmorph::Point{x, y};
 }
 
 int numberOr(const Json &value, int otherwise) {
@@ -148,6 +166,223 @@ windowsOnScreen(const std::string &windows, const std::string &screens, const st
         result.push_back(std::move(window));
     }
     return result;
+}
+
+NiriLook niriLook(const std::filesystem::path &configuration) {
+    NiriLook look;
+    // Each file goes in the place where it is named. Not without end, if they name each other.
+    const auto read = [&](const auto &self, const std::filesystem::path &file, int depth) -> void {
+        std::ifstream lines(file);
+        for (std::string line; depth < 8 && std::getline(lines, line);) {
+            std::istringstream words(line);
+            std::string name;
+            words >> name;
+            if (name == "gaps") {
+                words >> look.gap;
+            } else if (name == "geometry-corner-radius") {
+                words >> look.cornerRadius;
+            } else if (std::string other; name == "include" && words >> std::quoted(other)) {
+                self(self, file.parent_path() / other, depth + 1);
+            }
+        }
+    };
+    read(read, configuration, 0);
+    return look;
+}
+
+namespace {
+
+// For each column of pixels, how much of it is not as the one before it, between two rows.
+std::vector<double> sidesIn(const morphglass::Image &picture, double top, double bottom) {
+    const auto size = picture.pixelSize();
+    const auto width = static_cast<size_t>(size.width);
+    const auto height = static_cast<size_t>(size.height);
+    const auto rowAt = [&](double y) {
+        return static_cast<size_t>(std::clamp(y * picture.scale(), 0.0, size.height));
+    };
+    std::vector<double> sides(width);
+    std::vector<uint8_t> bytes;
+    const size_t first = rowAt(top);
+    const size_t last = rowAt(bottom);
+    if (last <= first || !picture.source()->rasterize(width, height, size, bytes)) {
+        return sides;
+    }
+    constexpr int same = 8;
+    for (size_t y = first; y < last; ++y) {
+        const uint8_t *pixel = bytes.data() + (y * width + 1) * 4;
+        for (size_t x = 1; x < width; ++x, pixel += 4) {
+            const int change = std::abs(pixel[0] - pixel[-4]) + std::abs(pixel[1] - pixel[-3]) +
+                               std::abs(pixel[2] - pixel[-2]);
+            sides[x] += change > same;
+        }
+    }
+    for (double &side : sides) {
+        side /= static_cast<double>(last - first);
+    }
+    return sides;
+}
+
+} // namespace
+
+std::vector<DesktopWindow> windowsInColumns(
+    const std::string &windows,
+    const std::string &workspaces,
+    const std::string &screen,
+    const NiriLook &look,
+    const morphglass::Image *picture
+) {
+    const auto answer = [](const std::string &text, const char *name) {
+        const Json whole(wp_spa_json_new_wrap_string(text.c_str()));
+        return member(member(whole, "Ok"), name);
+    };
+    const Json allWindows = answer(windows, "Windows");
+    const Json allWorkspaces = answer(workspaces, "Workspaces");
+    const Json area = member(answer(screen, "FocusedOutput"), "logical");
+    const double width = numberOr(member(area, "width"), 0);
+    const double height = numberOr(member(area, "height"), 0);
+    if (!allWindows || !allWorkspaces || !wp_spa_json_is_array(allWindows.get()) ||
+        !wp_spa_json_is_array(allWorkspaces.get()) || width <= 0 || height <= 0) {
+        return {};
+    }
+    std::string workspace;
+    std::string active;
+    forEachObject(allWorkspaces, [&](const Json &each) {
+        if (isTrue(member(each, "is_focused"))) {
+            workspace = number(member(each, "id"));
+            active = number(member(each, "active_window_id"));
+        }
+    });
+
+    struct Tile {
+        lightmorph::Point origin;
+        lightmorph::Point size;
+        lightmorph::Point inset;
+        lightmorph::Point window;
+        // From 1, and 0 for one that floats.
+        int column;
+        int row;
+        std::pair<int, int> seen;
+        bool isActive;
+    };
+
+    std::vector<Tile> tiles;
+    forEachObject(allWindows, [&](const Json &each) {
+        const Json layout = member(each, "layout");
+        const auto size = point(member(layout, "tile_size"));
+        const auto window = point(member(layout, "window_size"));
+        const auto place = pair(member(layout, "pos_in_scrolling_layout"));
+        const auto origin = point(member(layout, "tile_pos_in_workspace_view"));
+        if (number(member(each, "workspace_id")) != workspace || !size || !window || !(place || origin)) {
+            return;
+        }
+        const Json seen = member(each, "focus_timestamp");
+        tiles.push_back(
+            {.origin = origin.value_or(lightmorph::Point{}),
+             .size = *size,
+             .inset = point(member(layout, "window_offset_in_tile")).value_or(lightmorph::Point{}),
+             .window = *window,
+             .column = place ? place->first : 0,
+             .row = place ? place->second : 0,
+             .seen = {numberOr(member(seen, "secs"), 0), numberOr(member(seen, "nanos"), 0)},
+             .isActive = number(member(each, "id")) == active}
+        );
+    });
+
+    // The columns from the left of the first one, and each of them from its last window up.
+    std::map<int, std::vector<Tile *>> columns;
+    for (Tile &tile : tiles) {
+        if (tile.column > 0) {
+            columns[tile.column].push_back(&tile);
+        }
+    }
+    double along = 0;
+    // Where the view can begin: the window in use is whole in it.
+    double least = -width;
+    double most = 0;
+    bool hasActive = false;
+    double top = height;
+    std::vector<double> ends;
+    for (auto &[index, column] : columns) {
+        std::ranges::sort(column, std::greater{}, &Tile::row);
+        double wide = 0;
+        double tall = look.gap;
+        for (const Tile *tile : column) {
+            wide = std::max(wide, tile->size.x);
+            tall += tile->size.y + look.gap;
+        }
+        // One over the other, with only one in view.
+        const bool isTabbed = tall > height && column.size() > 1;
+        // What fills the screen has nothing around it.
+        const double around = wide >= width ? 0 : look.gap;
+        double below = height - around;
+        for (Tile *tile : column) {
+            tile->origin = {along, below - tile->size.y};
+            top = std::min(top, tile->origin.y);
+            below = isTabbed ? below : tile->origin.y - look.gap;
+        }
+        if (std::ranges::any_of(column, &Tile::isActive) && wide <= width) {
+            const double beside = std::min((width - wide) / 2, around);
+            least = along + wide + beside - width;
+            most = along - beside;
+            hasActive = true;
+        }
+        ends.push_back(along);
+        ends.push_back(along + wide);
+        along += wide + look.gap;
+    }
+    if (!hasActive) {
+        most = std::max(along, 0.0);
+    }
+
+    double view = hasActive ? most : -look.gap;
+    if (picture && !ends.empty() && most > least) {
+        const double scale = picture->scale();
+        // Not in the corners.
+        const auto sides = sidesIn(*picture, top + look.cornerRadius, height - look.gap - look.cornerRadius);
+        // With a little for one that is a pixel away, since sizes are rounded.
+        const auto sideAt = [&](double x) {
+            const auto at = std::lround(x * scale);
+            const auto near = [&](long place) {
+                return place > 0 && place < static_cast<long>(sides.size())
+                           ? sides[static_cast<size_t>(place)]
+                           : 0;
+            };
+            return near(at) + std::max(near(at - 1), near(at + 1)) / 2;
+        };
+        double best = -1;
+        for (double start = most; start >= least; start -= 1 / scale) {
+            double found = 0;
+            for (const double end : ends) {
+                found += sideAt(end - start);
+            }
+            if (found > best) {
+                best = found;
+                view = start;
+            }
+        }
+    }
+
+    // Those that float are over the rest, and of what is in the same place the last one that was used.
+    std::ranges::sort(tiles, std::greater{}, [](const Tile &tile) {
+        return std::pair(tile.column == 0, tile.seen);
+    });
+    const double left = numberOr(member(area, "x"), 0);
+    const double above = numberOr(member(area, "y"), 0);
+    std::vector<DesktopWindow> found;
+    for (const Tile &tile : tiles) {
+        const double x = tile.origin.x + tile.inset.x - (tile.column > 0 ? view : 0);
+        const double y = std::max(tile.origin.y, 0.0) + tile.inset.y;
+        // What is in view of it.
+        const double from = std::max(x, 0.0);
+        const double to = std::min(x + tile.window.x, width);
+        if (to - from >= 1) {
+            found.push_back(
+                {.frame = {left + from, above + y, to - from, std::min(tile.window.y, height - y)},
+                 .cornerRadius = look.cornerRadius}
+            );
+        }
+    }
+    return found;
 }
 
 std::string requestForScreens(Compositor compositor, bool on) {
@@ -432,8 +667,30 @@ class CompositorService::Connection {
         });
     }
 
-    void findWindows(std::function<void(std::vector<DesktopWindow>)> found) {
-        loop_.perform([this, found = std::move(found)] {
+    void findWindows(
+        std::shared_ptr<const morphglass::Image> picture,
+        std::function<void(std::vector<DesktopWindow>)> found
+    ) {
+        loop_.perform([this, picture = std::move(picture), found = std::move(found)] {
+            if (compositor_ == Compositor::Niri) {
+                const auto windows = ask(R"("Windows")");
+                const auto workspaces = ask(R"("Workspaces")");
+                const auto screen = ask(R"("FocusedOutput")");
+                const char *own = std::getenv("NIRI_CONFIG");
+                const auto look = niriLook(
+                    own ? std::filesystem::path(own)
+                        : std::filesystem::path(g_get_user_config_dir()) / "niri" / "config.kdl"
+                );
+                performOnMainThread([found,
+                                     all = windowsInColumns(
+                                         windows.value_or(""),
+                                         workspaces.value_or(""),
+                                         screen.value_or(""),
+                                         look,
+                                         picture.get()
+                                     )] { found(all); });
+                return;
+            }
             const auto windows = ask("j/clients");
             const auto screens = ask("j/monitors");
             const auto rounding = ask("j/getoption decoration:rounding");
@@ -679,9 +936,12 @@ void CompositorService::goToWorkspace(std::string id) {
     }
 }
 
-void CompositorService::findWindows(std::function<void(std::vector<DesktopWindow>)> found) {
-    if (currentCompositor() == Compositor::Hyprland) {
-        connection_->findWindows(std::move(found));
+void CompositorService::findWindows(
+    std::shared_ptr<const morphglass::Image> picture, std::function<void(std::vector<DesktopWindow>)> found
+) {
+    const Compositor compositor = currentCompositor();
+    if (compositor == Compositor::Hyprland || compositor == Compositor::Niri) {
+        connection_->findWindows(std::move(picture), std::move(found));
     } else {
         found({});
     }

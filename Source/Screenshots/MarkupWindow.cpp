@@ -72,7 +72,9 @@ int markUp(const std::filesystem::path &file) {
                           Sharing sharing) { screenshots.share(file, picture, std::move(markup), sharing); },
              .canMail = &ScreenshotService::canMail,
              .signatures = [] { return keptSignatures(); },
-             .keepSignatures = [](const auto &signatures) { keep(signatures); }}
+             .keepSignatures = [](const auto &signatures) { keep(signatures); },
+             .tools = [] { return keptMarkupTools(); },
+             .keepTools = [](const auto &tools) { keep(tools); }}
         );
         const auto view = std::static_pointer_cast<MarkupView>(controller->view());
         frame.emplace(

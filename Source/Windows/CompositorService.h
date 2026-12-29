@@ -8,6 +8,7 @@
 #include "Morphglass/Images/Image.h"
 #include "Scene/ImageContent.h"
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -65,6 +66,30 @@ struct DesktopWindow {
 // and `j/getoption decoration:rounding`.
 std::vector<DesktopWindow>
 windowsOnScreen(const std::string &windows, const std::string &screens, const std::string &rounding);
+
+// What niri has in its configuration for all the windows.
+struct NiriLook {
+    double gap = 16;
+    double cornerRadius = 0;
+};
+
+// With what other files add to it.
+// shortcut: the last number that it has, also for a rule that is only for some windows; read the rules when
+// somebody has more than one.
+NiriLook niriLook(const std::filesystem::path &configuration);
+
+// The same in niri, from what it answers to `"Windows"`, `"Workspaces"` and `"FocusedOutput"`. They have no
+// identifier. It does not tell which part of its columns is in view, which is found in a picture of the
+// screen: where the sides of the windows are. The picture can be null.
+// shortcut: what other programs keep for themselves is over the windows, and not at another side, and only
+// of the screen in use; ask for more when niri tells it.
+std::vector<DesktopWindow> windowsInColumns(
+    const std::string &windows,
+    const std::string &workspaces,
+    const std::string &screen,
+    const NiriLook &look,
+    const morphglass::Image *picture
+);
 
 // What to write to it to turn the screens off or on, or nothing where it is not known.
 std::string requestForScreens(Compositor compositor, bool on);
@@ -152,8 +177,12 @@ class CompositorService final {
     void goToWorkspace(std::string id);
 
     // On the main thread, with none where the compositor does not tell where they are.
-    // shortcut: only in Hyprland; aqua-tide needs to tell of the place of its windows first.
-    void findWindows(std::function<void(std::vector<DesktopWindow>)> found);
+    // `picture` is what the screen shows, or null.
+    // shortcut: not in aqua-tide, which needs to tell of the place of its windows first.
+    void findWindows(
+        std::shared_ptr<const morphglass::Image> picture,
+        std::function<void(std::vector<DesktopWindow>)> found
+    );
 
     // aqua-tide locks the screen itself, and does it before the computer sleeps too. False in another
     // compositor, where something else listens to logind for it, as hypridle.

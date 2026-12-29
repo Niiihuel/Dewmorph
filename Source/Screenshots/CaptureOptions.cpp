@@ -20,6 +20,7 @@ constexpr const char *delayName = "CaptureDelay";
 constexpr const char *noThumbnailName = "CaptureWithoutThumbnail";
 constexpr const char *noMemoryName = "CaptureForgetsPart";
 constexpr const char *pointerName = "CapturePointer";
+constexpr const char *freezeName = "CaptureFreezes";
 constexpr const char *partNames[]{"CaptureX", "CaptureY", "CaptureWidth", "CaptureHeight"};
 constexpr const char *folderName = "CaptureFolder";
 constexpr const char *microphoneName = "CaptureMicrophone";
@@ -118,6 +119,7 @@ std::vector<MenuSection> captureMenu(
     more.rows.push_back(row("Show Mouse Pointer", options.showsPointer, [](auto &to) {
         to.showsPointer = !to.showsPointer;
     }));
+    more.rows.push_back(row("Freeze Screen", options.freezes, [](auto &to) { to.freezes = !to.freezes; }));
     return {std::move(places), std::move(timer), std::move(more)};
 }
 
@@ -132,6 +134,7 @@ CaptureOptions keptCaptureOptions(const std::filesystem::path &folder) {
         .showsThumbnail = number(noThumbnailName) == 0,
         .remembersPart = number(noMemoryName) == 0,
         .showsPointer = number(pointerName) != 0,
+        .freezes = number(freezeName) != 0,
         .microphone = keptText(microphoneName, folder)
     };
     const auto side = [&](size_t index) { return static_cast<double>(number(partNames[index])); };
@@ -149,6 +152,7 @@ void keep(const CaptureOptions &options, const std::filesystem::path &folder) {
          {noThumbnailName, !options.showsThumbnail},
          {noMemoryName, !options.remembersPart},
          {pointerName, options.showsPointer},
+         {freezeName, options.freezes},
          {partNames[0], std::lround(origin.x)},
          {partNames[1], std::lround(origin.y)},
          {partNames[2], std::lround(size.width)},

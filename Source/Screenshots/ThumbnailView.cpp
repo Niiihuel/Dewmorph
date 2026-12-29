@@ -35,12 +35,13 @@ constexpr double farEnough = 0.25;
 } // namespace
 
 std::shared_ptr<ThumbnailView> ThumbnailView::create(
+    const std::optional<std::string> &group,
     const std::shared_ptr<const Image> &picture,
     std::function<void()> open,
     const std::vector<Tool> &tools,
     std::function<void()> end
 ) {
-    std::shared_ptr<ThumbnailView> view(new ThumbnailView());
+    const auto view = makeGlass<ThumbnailView>(group);
     view->end_ = std::move(end);
     const auto whole = picture->pixelSize();
     const double scale = longestSide / std::max(whole.width, whole.height);
@@ -50,22 +51,14 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
     };
     const double foot = tools.empty() ? 0 : toolHeight;
     view->setBounds({0, 0, size.width + 2 * border, size.height + 2 * border + foot});
-    view->setBackgroundColor(Color::white());
-    const auto &layer = view->layer();
-    layer->setCornerRadius(cornerRadius);
-    layer->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    layer->setShadowPathIsBounds(true);
-    layer->setShadowColor(lightmorph::Color{0, 0, 0, 1});
-    layer->setShadowRadius(12);
-    layer->setShadowOffset({0, 4});
-    layer->setShadowOpacity(0.35F);
+    view->setContinuousCornerRadius(cornerRadius);
     const auto image = std::make_shared<ImageView>(picture);
     image->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
     image->setFrame({border, border, size.width, size.height});
     image->setClipsToBounds(true);
     image->layer()->setCornerRadius(cornerRadius - border);
     image->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    view->addSubview(image);
+    view->contentView()->addSubview(image);
     const auto button = std::make_shared<Button>();
     button->setFrame({0, 0, size.width + 2 * border, size.height + border});
     button->setAccessibilityLabel("Open Screenshot");
@@ -78,14 +71,14 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
         configuration.image = Image::systemNamed(
             tool.symbol, ImageSymbolConfiguration::withPointSize(toolSymbol, ImageSymbolWeight::Medium)
         );
-        // On white in both appearances, as the border is.
-        configuration.foregroundColor = Color::withWhite(0.25F);
+        configuration.foregroundColor = Color::label();
         configuration.cornerRadius = cornerRadius - border;
         configuration.contentInsets = {};
         one->setConfiguration(configuration);
         one->setConfigurationUpdateHandler([](const std::shared_ptr<Button> &button) {
             auto configuration = *button->configuration();
-            configuration.backgroundColor = Color::withWhite(0, button->isHighlighted() ? 0.12F : 0);
+            configuration.backgroundColor =
+                button->isHighlighted() ? Color::tertiarySystemFill() : Color::clear();
             button->setConfiguration(configuration);
         });
         one->setFrame(
@@ -116,7 +109,7 @@ void ThumbnailView::add(const std::shared_ptr<Button> &button, std::function<voi
         },
         ControlEvent::TouchUpInside
     );
-    addSubview(button);
+    contentView()->addSubview(button);
 }
 
 void ThumbnailView::enter(lightmorph::Size room) {

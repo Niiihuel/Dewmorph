@@ -7,6 +7,7 @@
 
 #include "Morphglass/Views/View/View.h"
 #include "Screenshots/Annotations.h"
+#include "Screenshots/MarkupTools.h"
 #include "Windows/PointerImage.h"
 #include <functional>
 #include <memory>
@@ -42,6 +43,9 @@ class MarkupView final : public morphglass::View {
         std::function<bool()> canMail;
         std::function<std::vector<Signature>()> signatures;
         std::function<void(const std::vector<Signature> &signatures)> keepSignatures;
+        // What the bar begins with, and each time that it has something else.
+        std::function<MarkupTools()> tools;
+        std::function<void(const MarkupTools &tools)> keepTools;
     };
 
     // The least that the window can have.
@@ -197,7 +201,7 @@ class MarkupView final : public morphglass::View {
     }
 
     morphglass::Color &color() {
-        return current() == Annotation::Kind::Highlight ? highlight_ : color_;
+        return current() == Annotation::Kind::Highlight ? look_.highlight : look_.color;
     }
 
     bool isByHand() const {
@@ -281,14 +285,9 @@ class MarkupView final : public morphglass::View {
     std::weak_ptr<morphglass::ViewController> menu_;
 
     // What a drag draws: by hand, a crop, or one shape. With none it moves what is there.
-    std::optional<Annotation::Kind> kind_ = Annotation::Kind::Pen;
-    morphglass::Color color_;
-    morphglass::Color highlight_;
-    std::optional<morphglass::Color> fill_;
-    size_t weight_ = 1;
-    morphglass::Font font_;
-    bool isUnderlined_ = false;
-    bool isStruck_ = false;
+    std::optional<Annotation::Kind> kind_;
+    MarkupTools look_;
+    MarkupTools kept_;
     std::shared_ptr<Formatter> formatter_;
 
     Markup state_;

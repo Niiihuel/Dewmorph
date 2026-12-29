@@ -133,16 +133,18 @@ int runShell() {
     };
     dewmorph::CaptureActions captureActions{
         .findWindows =
-            [&compositor, &panel](const auto &found) {
+            [&compositor, &panel](auto picture, const auto &found) {
                 SDL_Rect screen{};
                 SDL_GetDisplayBounds(SDL_GetDisplayForWindow(panel->window()), &screen);
-                compositor->findWindows([found, screen](std::vector<dewmorph::DesktopWindow> windows) {
-                    for (auto &window : windows) {
-                        window.frame.origin.x -= screen.x;
-                        window.frame.origin.y -= screen.y;
+                compositor->findWindows(
+                    std::move(picture), [found, screen](std::vector<dewmorph::DesktopWindow> windows) {
+                        for (auto &window : windows) {
+                            window.frame.origin.x -= screen.x;
+                            window.frame.origin.y -= screen.y;
+                        }
+                        found(std::move(windows));
                     }
-                    found(std::move(windows));
-                });
+                );
             },
         .point = dewmorph::showPointer,
         .keep = [keep](
@@ -174,7 +176,8 @@ int runShell() {
         .showInFolder = [&screenshots](const auto &file) { screenshots.showInFolder(file); },
         .remove = [&screenshots](const auto &file) { screenshots.remove(file); }
     };
-    if (dewmorph::currentCompositor() != dewmorph::Compositor::Hyprland) {
+    if (const auto compositorNow = dewmorph::currentCompositor();
+        compositorNow != dewmorph::Compositor::Hyprland && compositorNow != dewmorph::Compositor::Niri) {
         captureActions.findWindows = nullptr;
     }
     if (!dewmorph::ScreenRecorder::isAvailable()) {

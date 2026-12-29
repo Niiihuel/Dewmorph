@@ -16,6 +16,7 @@ namespace dewmorph {
 namespace {
 
 constexpr double tallestScreen = 10000;
+constexpr const char *thumbnailGroup = "Thumbnail";
 // The compositor has a frame without what is gone from the panel by then.
 constexpr double laterDelay = 0.1;
 
@@ -287,13 +288,14 @@ void BarController::openCapture(CaptureView::Kind kind) {
     performLater([this, kind] {
         const auto &actions = statusActions_.capture;
         const lightmorph::Rect whole{0, 0, view()->bounds().size.width, tallestScreen};
+        const bool hasPointer = captureOptions_.freezes && captureOptions_.showsPointer;
         capture_ = CaptureView::create(
             kind,
             captureOptions_,
             actions,
             actions.record && !isRecording_,
             status_->audio().inputs,
-            kind == CaptureView::Kind::Bar ? room_.picture(whole) : nullptr,
+            hasPointer ? actions.picture({}, true) : room_.picture(whole),
             std::static_pointer_cast<ViewController>(shared_from_this()),
             {.changed =
                  [this](const CaptureOptions &options) {
@@ -362,7 +364,10 @@ void BarController::take(const CaptureTarget &target, bool records) {
             });
             return;
         }
-        const auto picture = actions.picture(target, captureOptions_.showsPointer);
+        // shortcut: a window has what was over it when the screen stays; take each one then if it is missed.
+        const auto picture = !target.screen ? actions.picture(target, captureOptions_.showsPointer)
+                             : target.part.size.width > 0 ? flatten(target.screen, {.crop = target.part})
+                                                          : target.screen;
         if (!picture) {
             std::fprintf(stderr, "Dewmorph: the compositor gives no picture of the screen\n");
             return;
@@ -403,7 +408,12 @@ void BarController::showThumbnail(
         tools.push_back({"folder", "Show in Folder", [show = actions.showInFolder, file] { show(file); }});
         tools.push_back({"trash", "Delete", [remove = actions.remove, file] { remove(file); }});
     }
+    if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, tallestScreen})) {
+        thumbnailDesktop_ = makeBackdrop(thumbnailGroup, picture);
+        view()->insertSubview(thumbnailDesktop_, 0);
+    }
     thumbnail_ = ThumbnailView::create(
+        thumbnailDesktop_ ? std::optional<std::string>(thumbnailGroup) : std::nullopt,
         thumbnail,
         [this, file, canDraw] {
             if (canDraw) {
@@ -436,6 +446,9 @@ void BarController::removeThumbnail(bool isSlow) {
     isThumbnailLeaving_ = false;
     thumbnail_->removeFromSuperview();
     thumbnail_.reset();
+    if (const auto desktop = std::exchange(thumbnailDesktop_, nullptr)) {
+        desktop->removeFromSuperview();
+    }
     updateHeight();
     tellMoved();
 }

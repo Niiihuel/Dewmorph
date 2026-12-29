@@ -11,6 +11,7 @@
 
 namespace morphglass {
 class HoverGestureRecognizer;
+class ImageView;
 class PanGestureRecognizer;
 class ShapeView;
 class Timer;
@@ -40,8 +41,8 @@ class CaptureView final : public morphglass::View {
         std::function<void()> moved;
     };
 
-    // `picture` is what the screen shows, for the glass of the bar, or null. `canRecord` says whether there
-    // can be a video now.
+    // `picture` is what the screen shows, for the glass of the bar and to stay there, or null. `canRecord`
+    // says whether there can be a video now.
     static std::shared_ptr<CaptureView> create(
         Kind kind,
         CaptureOptions options,
@@ -89,6 +90,9 @@ class CaptureView final : public morphglass::View {
     const DesktopWindow *windowUnder() const {
         return over_;
     }
+
+    // Whether the screen stays as it was.
+    bool isFrozen() const;
 
     // Its menu, or null while it is closed.
     std::shared_ptr<MenuController> menu() const {
@@ -159,6 +163,9 @@ class CaptureView final : public morphglass::View {
     std::vector<AudioInput> microphones_;
     Handlers handlers_;
     std::weak_ptr<morphglass::ViewController> presenter_;
+    // What the screen showed when this came, and where it is seen again.
+    std::shared_ptr<const morphglass::Image> picture_;
+    std::shared_ptr<morphglass::ImageView> frozen_;
     // What is behind the glass, or null without it.
     std::shared_ptr<morphglass::View> source_;
     bool isIn_ = false;

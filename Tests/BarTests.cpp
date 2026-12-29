@@ -257,7 +257,7 @@ struct Desktop : Hands {
                 .setNightShift = [this](bool on) { asked = on ? "night on" : "night off"; },
                 .setDoNotDisturb = [this](const Quiet &quiet) { kept = quiet; },
                 .capture =
-                    {.findWindows = [this](const auto &found) { found(windows); },
+                    {.findWindows = [this](const auto &, const auto &found) { found(windows); },
                      .point = [this](Pointer shown) { pointer = shown; },
                      .keep = [this](const CaptureOptions &options) { keptCapture = options; },
                      .chooseFolder =
@@ -2320,6 +2320,10 @@ void screenshots() {
             near(corner.size.height, 126),
         "The thumbnail is not in its corner"
     );
+    const auto behind = [&] {
+        return morphglass::testing::all<morphglass::BackdropSourceView>(desktop.bar->view()).size();
+    };
+    require(desktop.bar->thumbnail()->effect() && behind() == 1, "The thumbnail is not on glass");
     // It stays while the pointer is there, and under a menu that closes.
     const lightmorph::Point middle{corner.origin.x + corner.size.width / 2, corner.origin.y + 48};
     desktop.hover(middle);
@@ -2380,7 +2384,7 @@ void screenshots() {
     show();
     desktop.saved("one.png", nullptr);
     desktop.scene.advance(1);
-    require(!desktop.bar->thumbnail() && !desktop.isTall, "It shows one that is not kept");
+    require(!desktop.bar->thumbnail() && !desktop.isTall && behind() == 0, "It shows one that is not kept");
 
     using namespace std::chrono_literals;
     const auto folder =
@@ -2659,6 +2663,61 @@ void choosing() {
     choose("Show Floating Thumbnail");
     desktop.key(Key::Escape);
 
+    // The screen stays as it was, and that is what is taken: nothing more is asked for. Not after a while,
+    // nor in a video.
+    const auto small = std::exchange(
+        desktop.picture,
+        morphglass::Image::fromSource(
+            std::make_shared<Pixels>(3024, 1800, std::vector<uint32_t>(3024 * 1800, 0xff204060), true), 2
+        )
+    );
+    open();
+    require(!capture()->isFrozen(), "The screen stays without being asked to");
+    choose("Freeze Screen");
+    require(capture()->isFrozen() && desktop.keptCapture.freezes, "The screen does not stay");
+    desktop.tap(button("Record Entire Screen"));
+    require(!capture()->isFrozen(), "The screen stays for a video");
+    desktop.tap(button("Capture Entire Screen"));
+    desktop.key(Key::Return);
+    desktop.scene.advance(0.6);
+    requireGone("after what stays is taken");
+    require(
+        desktop.asked == "screenshot" && !desktop.taken && desktop.screenshot.picture == desktop.picture,
+        "What is taken is not what stays"
+    );
+    open("screenshot-part");
+    require(capture()->isFrozen(), "The screen does not stay under the cross");
+    desktop.scene.drag({200, 250}, {500, 450});
+    desktop.scene.advance(0.6);
+    require(
+        !desktop.taken && desktop.screenshot.picture->size().width == 300 &&
+            desktop.screenshot.picture->pixelSize().height == 400,
+        "Another part of what stays is taken"
+    );
+    open();
+    desktop.tap(button("Capture Selected Window"));
+    desktop.press({600, 350});
+    desktop.scene.advance(0.6);
+    const auto front = std::ranges::find(desktop.windows, "front", &DesktopWindow::identifier);
+    require(
+        !desktop.taken && desktop.screenshot.cornerRadius == 10 &&
+            near(desktop.screenshot.picture->size().width, front->frame.size.width),
+        "A window of what stays is not taken"
+    );
+    open();
+    desktop.tap(button("Capture Entire Screen"));
+    choose("5 Seconds");
+    desktop.key(Key::Return);
+    require(capture()->isWaiting() && !capture()->isFrozen(), "It stays while it waits");
+    desktop.scene.advance(6);
+    requireTaken(CaptureMode::Screen, "after what stayed");
+    open();
+    choose("None");
+    choose("Freeze Screen");
+    desktop.tap(button("Capture Selected Portion"));
+    desktop.key(Key::Escape);
+    desktop.picture = small;
+
     // The cross takes what it draws, and the space bar changes it for a window.
     open("screenshot-part");
     require(!capture()->bar() && desktop.pointer == Pointer::Cross, "There is no cross");
@@ -2712,6 +2771,7 @@ void captureOptions() {
         .showsThumbnail = false,
         .remembersPart = false,
         .showsPointer = true,
+        .freezes = true,
         .microphone = "alsa_input.one",
         .part = {10, 20, 300, 400}
     };
@@ -2739,8 +2799,9 @@ void captureOptions() {
     );
     const auto picture = rows(captureMenu({}, inputs, [](const auto &) {}, [] {}));
     require(
-        picture == "*Screenshots Clipboard Other Location…\nTimer: *None 5 Seconds 10 Seconds\n"
-                   "Options: *Show Floating Thumbnail *Remember Last Selection Show Mouse Pointer\n",
+        picture ==
+            "*Screenshots Clipboard Other Location…\nTimer: *None 5 Seconds 10 Seconds\n"
+            "Options: *Show Floating Thumbnail *Remember Last Selection Show Mouse Pointer Freeze Screen\n",
         "The menu of a picture is another: " + picture
     );
 
@@ -3084,6 +3145,94 @@ void windowsOfScreen() {
         "A window is somewhere else"
     );
     require(windowsOnScreen("", "", "").empty(), "There are windows when nothing answers");
+}
+
+// niri tells how large its columns are, and the picture where they are.
+void windowsOfColumns() {
+    const auto windows = [](const char *last) {
+        return std::string(R"({"Ok":{"Windows":[
+            {"id":1,"workspace_id":5,"focus_timestamp":{"secs":9,"nanos":1},"layout":{
+                "pos_in_scrolling_layout":[1,1],"tile_size":[700.0,830.0],"window_size":[700,830],
+                "tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]}},
+            {"id":2,"workspace_id":5,"focus_timestamp":{"secs":10,"nanos":1},"layout":{
+                "pos_in_scrolling_layout":[2,1],"tile_size":[600.0,407.0],"window_size":[596,403],
+                "tile_pos_in_workspace_view":null,"window_offset_in_tile":[2.0,2.0]}},
+            {"id":3,"workspace_id":5,"focus_timestamp":{"secs":8,"nanos":1},"layout":{
+                "pos_in_scrolling_layout":[2,2],"tile_size":[600.0,407.0],"window_size":[600,407],
+                "tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]}},
+            {"id":4,"workspace_id":6,"focus_timestamp":null,"layout":{
+                "pos_in_scrolling_layout":[1,1],"tile_size":[700.0,830.0],"window_size":[700,830],
+                "tile_pos_in_workspace_view":null,"window_offset_in_tile":[0.0,0.0]}})") +
+               last + "]}}";
+    };
+    const std::string workspaces = R"({"Ok":{"Workspaces":[
+        {"id":6,"is_focused":false,"active_window_id":4},{"id":5,"is_focused":true,"active_window_id":2}]}})";
+    const std::string screen =
+        R"({"Ok":{"FocusedOutput":{"name":"eDP-1","logical":{"x":0,"y":0,"width":1440,"height":900}}}})";
+    const NiriLook look{.gap = 16, .cornerRadius = 20};
+    // The second column could be anywhere from x = 16 to 824.
+    constexpr int second = 500;
+    std::vector<uint32_t> values(size_t{1440} * 900, 0xff204060);
+    const auto fill = [&](int x, int y, int width, int height, uint32_t color) {
+        for (int row = y; row < y + height; ++row) {
+            for (int column = std::max(x, 0); column < std::min(x + width, 1440); ++column) {
+                values[size_t(row) * 1440 + column] = color;
+            }
+        }
+    };
+    fill(second - 716, 54, 700, 830, 0xff101010);
+    fill(second, 54, 600, 407, 0xff101010);
+    fill(second, 477, 600, 407, 0xff101010);
+    const auto picture =
+        morphglass::Image::fromSource(std::make_shared<Pixels>(1440, 900, std::move(values), true), 1);
+    const auto isAt = [](const DesktopWindow &window, double x, double y, double width, double height) {
+        return near(window.frame.origin.x, x) && near(window.frame.origin.y, y) &&
+               near(window.frame.size.width, width) && near(window.frame.size.height, height) &&
+               window.cornerRadius == 20;
+    };
+    const auto found = windowsInColumns(windows(""), workspaces, screen, look, picture.get());
+    require(
+        found.size() == 3 && isAt(found[0], second + 2, 56, 596, 403) && isAt(found[1], 0, 54, 484, 830) &&
+            isAt(found[2], second, 477, 600, 407),
+        "The windows are not where the picture has them"
+    );
+    const auto floating = windowsInColumns(
+        windows(R"(,{"id":7,"workspace_id":5,"focus_timestamp":{"secs":1,"nanos":1},"layout":{
+            "pos_in_scrolling_layout":null,"tile_size":[300.0,200.0],"window_size":[300,200],
+            "tile_pos_in_workspace_view":[100.0,120.5],"window_offset_in_tile":[0.0,0.0]}})"),
+        workspaces,
+        screen,
+        look,
+        nullptr
+    );
+    require(
+        floating.size() == 3 && isAt(floating[0], 100, 120.5, 300, 200) &&
+            isAt(floating[1], 18, 56, 596, 403),
+        "One that floats is not over the others"
+    );
+    // The whole screen has no gaps, and there is only one place for it.
+    const auto whole = windowsInColumns(
+        R"({"Ok":{"Windows":[{"id":2,"workspace_id":5,"layout":{
+            "pos_in_scrolling_layout":[1,1],"tile_size":[1440.0,900.0],"window_size":[1440,900]}}]}})",
+        workspaces,
+        screen,
+        look,
+        picture.get()
+    );
+    require(whole.size() == 1 && isAt(whole[0], 0, 0, 1440, 900), "A window in the full screen is not whole");
+    require(windowsInColumns("", "", "", look, nullptr).empty(), "There are windows when nothing answers");
+
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-niri-" + std::to_string(getpid()));
+    fs::create_directories(folder / "cfg");
+    std::ofstream(folder / "config.kdl") << "include \"cfg/rules.kdl\"\nlayout {\n    gaps 9 // Between\n}\n"
+                                            "// gaps 40\ninclude \"config.kdl\"\n";
+    std::ofstream(folder / "cfg" / "rules.kdl") << "window-rule {\n  geometry-corner-radius 12 // All\n}\n";
+    const NiriLook read = niriLook(folder / "config.kdl");
+    const NiriLook none = niriLook(folder / "none.kdl");
+    fs::remove_all(folder);
+    require(read.gap == 9 && read.cornerRadius == 12, "The configuration of niri is not read");
+    require(none.gap == 16 && none.cornerRadius == 0, "Without one it is not as niri is");
 }
 
 // Its corners are cut, and its shadow is around it.
@@ -4402,6 +4551,9 @@ struct Editor : Hands {
     std::string asked;
     Markup drawn;
     std::vector<Signature> signatures;
+    // What it begins with, and what it keeps.
+    MarkupTools tools;
+    MarkupTools keptTools;
     bool hasMail = false;
     Pointer pointer = Pointer::Arrow;
 
@@ -4438,7 +4590,9 @@ struct Editor : Hands {
                  },
              .canMail = [this] { return hasMail; },
              .signatures = [this] { return signatures; },
-             .keepSignatures = [this](const auto &kept) { signatures = kept; }}
+             .keepSignatures = [this](const auto &kept) { signatures = kept; },
+             .tools = [this] { return tools; },
+             .keepTools = [this](const auto &kept) { keptTools = kept; }}
         );
         scene.window->setRootViewController(controller);
         markup = std::static_pointer_cast<MarkupView>(controller->view());
@@ -4517,6 +4671,56 @@ void drawingInAnyWindow() {
     );
     const auto little = MarkupView::windowSize({30, 20}, {1440, 860});
     require(little.width == 1040 && little.height == 400, "It opens without room for its tools");
+}
+
+// What was chosen in the bar is there in the next screenshot.
+void keepingTools() {
+    using Kind = Annotation::Kind;
+    namespace fs = std::filesystem;
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-tools-" + std::to_string(getpid()));
+    require(keptMarkupTools(folder) == MarkupTools{}, "Something is kept from before");
+    Editor desktop;
+    const auto choose = [&](const char *menu, const char *choice) {
+        desktop.tap(desktop.button(menu));
+        desktop.tap(desktop.button(choice));
+        desktop.scene.advance(0.5);
+    };
+    const auto draw = [&] {
+        const auto origin = *desktop.markup->canvas()->convertPointToView({}, desktop.markup);
+        desktop.scene.drag({origin.x + 100, origin.y + 50}, {origin.x + 200, origin.y + 150});
+        desktop.scene.advance(0.2);
+        return desktop.markup->marks().back();
+    };
+    desktop.open();
+    require(desktop.button("Sketch")->isSelected(), "It does not begin with a line by hand");
+    choose("Shapes", "Rectangle");
+    choose("Border Color", "Blue");
+    choose("Fill Color", "Green");
+    choose("Line Style", "Thick");
+    const auto first = draw();
+    // It is not a tool to go on with.
+    desktop.tap(desktop.button("Crop"));
+    keep(desktop.keptTools, folder);
+    desktop.tools = keptMarkupTools(folder);
+    fs::remove_all(folder);
+    require(desktop.tools == desktop.keptTools, "What is kept is not what was chosen");
+    desktop.open();
+    require(desktop.button("Shapes")->isSelected(), "The shape is forgotten");
+    const auto second = draw();
+    require(
+        second.kind == Kind::Rectangle && second.color == first.color && second.fill == first.fill &&
+            second.fill && second.size == 7,
+        "The shape is drawn in another way"
+    );
+    desktop.tap(desktop.button("Border Color"));
+    require(desktop.button("Blue")->isSelected(), "The color that was kept is none of those there are");
+
+    MarkupTools letters{.kind = Kind::Highlight, .isUnderlined = true};
+    letters.font = styled(letters.font.withSize(40), true, true);
+    keep(letters, folder);
+    const auto kept = keptMarkupTools(folder);
+    fs::remove_all(folder);
+    require(kept == letters, "The letters are forgotten");
 }
 
 void drawing() {
@@ -5347,6 +5551,7 @@ int main() {
         screenshots();
         choosing();
         drawing();
+        keepingTools();
         drawingInAnyWindow();
         sketches();
         captureOptions();
@@ -5354,6 +5559,7 @@ int main() {
         launcher();
         soundOfVideos();
         windowsOfScreen();
+        windowsOfColumns();
         windowPictures();
         screens();
         notifications();

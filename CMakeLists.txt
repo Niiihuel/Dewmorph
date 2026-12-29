@@ -114,6 +114,7 @@ add_library(DewmorphShell STATIC
     Source/Screenshots/CaptureBar.cpp
     Source/Screenshots/CaptureOptions.cpp
     Source/Screenshots/CaptureView.cpp
+    Source/Screenshots/MarkupTools.cpp
     Source/Screenshots/MarkupView.cpp
     Source/Screenshots/MarkupWindow.cpp
     Source/Screenshots/ShapeRecognizer.cpp

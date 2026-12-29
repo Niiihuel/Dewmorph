@@ -35,6 +35,8 @@ struct CaptureOptions {
     bool remembersPart = true;
     // In pictures. Videos always have it.
     bool showsPointer = false;
+    // The screen stays as it was while the user chooses, and that is what a picture has.
+    bool freezes = false;
     // The name of a node of PipeWire that videos hear, or none.
     std::string microphone{};
     // The one of the last time, in points of the screen. Empty before the first.
@@ -53,13 +55,19 @@ struct CaptureTarget {
     std::string window{};
     double cornerRadius = 0;
     bool hasShadow = true;
+    // Of all the screen as it was, or null to take it as it is.
+    std::shared_ptr<const morphglass::Image> screen{};
 };
 
 // What the pictures and the videos of the screen need from the computer.
 struct CaptureActions {
-    // On the main thread, in points of the screen and the first over the others. Null where the compositor
-    // does not tell.
-    std::function<void(std::function<void(std::vector<DesktopWindow>)> found)> findWindows{};
+    // On the main thread, in points of the screen and the first over the others, with what it shows. Null
+    // where the compositor does not tell.
+    std::function<void(
+        std::shared_ptr<const morphglass::Image> picture,
+        std::function<void(std::vector<DesktopWindow>)> found
+    )>
+        findWindows{};
     std::function<void(Pointer pointer)> point{};
     std::function<void(const CaptureOptions &options)> keep{};
     // None when the user does not choose any.

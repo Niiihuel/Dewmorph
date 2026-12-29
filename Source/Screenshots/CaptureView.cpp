@@ -11,6 +11,7 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
@@ -109,6 +110,10 @@ std::shared_ptr<CaptureView> CaptureView::create(
         presenter->view()->insertSubview(view->source_, 0);
     }
 
+    view->picture_ = picture;
+    view->frozen_ = std::make_shared<ImageView>(picture);
+    view->frozen_->setUserInteractionEnabled(false);
+    view->addSubview(view->frozen_);
     for (int index = 0; index < 4; ++index) {
         const auto shade = std::make_shared<View>();
         shade->setBackgroundColor(Color::black().withAlphaComponent(shadeAlpha));
@@ -201,7 +206,7 @@ void CaptureView::enter(lightmorph::Size room) {
     if (!isIn_) {
         isIn_ = true;
         if (actions_.findWindows) {
-            actions_.findWindows([weak = weak_from_this()](std::vector<DesktopWindow> windows) {
+            actions_.findWindows(picture_, [weak = weak_from_this()](std::vector<DesktopWindow> windows) {
                 if (const auto self = std::static_pointer_cast<CaptureView>(weak.lock())) {
                     self->over_ = nullptr;
                     self->windows_ = std::move(windows);
@@ -210,7 +215,8 @@ void CaptureView::enter(lightmorph::Size room) {
             });
         }
         View::performWithoutAnimation([this] { update(); });
-        View::animate(fade, [this] { setAlpha(1); });
+        // What moves would be seen until the end of it.
+        View::animate(isFrozen() ? 0 : fade, [this] { setAlpha(1); });
         return;
     }
     update();
@@ -222,7 +228,13 @@ void CaptureView::setOptions(CaptureOptions options) {
     handlers_.changed(options_);
 }
 
+bool CaptureView::isFrozen() const {
+    return options_.freezes && picture_ && !options_.records && !isWaiting();
+}
+
 void CaptureView::update() {
+    frozen_->setFrame(bounds());
+    frozen_->setHidden(!isFrozen());
     const bool isPart = options_.mode == CaptureMode::Part && !isWaiting();
     for (const auto &shade : shades_) {
         shade->setHidden(!isPart || kind_ == Kind::Cross);
@@ -505,6 +517,8 @@ void CaptureView::changeCross() {
 void CaptureView::end(CaptureTarget target) {
     target_ = std::move(target);
     if (kind_ == Kind::Cross || options_.delay == 0) {
+        // After some seconds it is what there is then.
+        target_.screen = isFrozen() ? picture_ : nullptr;
         const auto end = handlers_.end;
         end(target_);
         return;

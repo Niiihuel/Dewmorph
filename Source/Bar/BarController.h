@@ -163,6 +163,8 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<CaptureView> capture_;
     bool isRecording_ = false;
     std::shared_ptr<ThumbnailView> thumbnail_;
+    // What its glass has behind it, or null.
+    std::shared_ptr<morphglass::View> thumbnailDesktop_;
     bool isThumbnailLeaving_ = false;
     lightmorph::Rect islandFrame_{};
 };

@@ -60,8 +60,7 @@ constexpr float dim = 0.56F;
 constexpr float offAlpha = 0.2F;
 constexpr float chosenAlpha = 0.1F;
 
-constexpr std::array<double, 4> weights{2, 4, 7, 12};
-constexpr double textSize = 24;
+constexpr std::array<double, MarkupTools::weights> weights{2, 4, 7, 12};
 constexpr double highlightWidth = 5;
 
 // The handles, measured on the same: a blue disc in a white one. In points of the screen, as the rest here.
@@ -319,19 +318,6 @@ void drawFill(GraphicsContext &context, const std::optional<Color> &color) {
 }
 
 // The same one with these, in the family that it has.
-Font styled(const Font &font, bool isBold, bool isItalic) {
-    const auto system = Font::systemFont(font.pointSize());
-    const auto upright = font.familyName() == system.familyName()
-                             ? system
-                             : Font::ofFamily(font.familyName(), font.pointSize()).value_or(system);
-    const auto result = upright.withWeight(isBold ? FontWeight::Bold : FontWeight::Medium);
-    return isItalic ? result.withItalic() : result;
-}
-
-bool isBold(const Font &font) {
-    return font.weight() >= FontWeight::Semibold;
-}
-
 // It knows whether Option was down when it was pressed.
 class TurnButton final : public Button {
     public:
@@ -353,7 +339,7 @@ class MarkupView::Formatter final : public TextFormattingViewControllerDelegate 
         TextFormattingViewController &, const TextFormattingChange &change
     ) override {
         using Change = TextFormattingChange::Kind;
-        Font &font = view_.font_;
+        Font &font = view_.look_.font;
         switch (change.kind) {
             case Change::Bold:
                 font = styled(font, std::get<bool>(change.value), font.isItalic());
@@ -362,10 +348,10 @@ class MarkupView::Formatter final : public TextFormattingViewControllerDelegate 
                 font = styled(font, isBold(font), std::get<bool>(change.value));
                 break;
             case Change::Underline:
-                view_.isUnderlined_ = std::get<bool>(change.value);
+                view_.look_.isUnderlined = std::get<bool>(change.value);
                 break;
             case Change::Strikethrough:
-                view_.isStruck_ = std::get<bool>(change.value);
+                view_.look_.isStruck = std::get<bool>(change.value);
                 break;
             case Change::FontSize:
                 font = font.withSize(std::get<double>(change.value));
@@ -374,7 +360,7 @@ class MarkupView::Formatter final : public TextFormattingViewControllerDelegate 
                 font = std::get<Font>(change.value).withSize(font.pointSize());
                 break;
             case Change::TextColor:
-                view_.color_ = Color(std::get<Color>(change.value).components());
+                view_.look_.color = Color(std::get<Color>(change.value).components());
                 break;
             default:
                 return;
@@ -394,12 +380,11 @@ std::shared_ptr<MarkupView> MarkupView::create(
     auto *self = view.get();
     view->original_ = picture;
     view->picture_ = std::move(picture);
-    view->font_ = Font::systemFont(textSize, FontWeight::Medium);
     view->formatter_ = std::make_shared<Formatter>(*view);
     view->presenter_ = presenter;
     view->handlers_ = std::move(handlers);
-    view->color_ = palette()[0].color;
-    view->highlight_ = palette()[2].color;
+    view->look_ = view->kept_ = view->handlers_.tools();
+    view->kind_ = view->look_.kind;
     view->setBackgroundColor(Color::systemBackground());
     view->canvas_ = Canvas::create([self](GraphicsContext &context, Size) {
         const Rect part = self->part();
@@ -604,7 +589,7 @@ void MarkupView::addTools() {
     inside_ = addMenu(
         "Fill Color",
         middle,
-        [this](GraphicsContext &context, const Color &) { drawFill(context, fill_); },
+        [this](GraphicsContext &context, const Color &) { drawFill(context, look_.fill); },
         [this] { openColors(true); }
     );
     middle += pitch + arrowRoom;
@@ -690,11 +675,11 @@ void MarkupView::openSizes() {
         };
         choices.push_back(
             {names[index],
-             weight_ == index,
+             look_.weight == index,
              [width = weights[index]](GraphicsContext &context, const Color &color) {
                  context.stroke(Path::ellipse({-0.01, -0.01, 0.02, 0.02}), color, lineOf(width + 2));
              },
-             [this, index] { weight_ = index; }}
+             [this, index] { look_.weight = index; }}
         );
     }
     open(sizes_, choices.size(), choices);
@@ -705,21 +690,21 @@ void MarkupView::openColors(bool isFill) {
     if (isFill) {
         choices.push_back(
             {"None",
-             !fill_,
+             !look_.fill,
              [](GraphicsContext &context, const Color &) { drawFill(context, std::nullopt); },
-             [this] { fill_.reset(); }}
+             [this] { look_.fill.reset(); }}
         );
     }
     for (const auto &[name, tint] : palette()) {
         choices.push_back(
             {name,
-             isFill ? fill_ == tint : color() == tint,
+             isFill ? look_.fill == tint : color() == tint,
              [tint](GraphicsContext &context, const Color &) {
                  const Path disc = Path::ellipse({-9, -9, 18, 18});
                  context.fill(disc, tint);
                  drawHairline(context, disc);
              },
-             [this, isFill, tint] { (isFill ? fill_.emplace() : color()) = tint; }}
+             [this, isFill, tint] { (isFill ? look_.fill.emplace() : color()) = tint; }}
         );
     }
     open(isFill ? inside_ : line_, isFill ? 3 : 4, choices);
@@ -891,7 +876,10 @@ void MarkupView::openLetters() {
     });
     menu->setDelegate(formatter_);
     menu->setFormattingDescriptor(
-        {.fonts = {font_}, .textColors = {color_}, .underline = isUnderlined_, .strikethrough = isStruck_}
+        {.fonts = {look_.font},
+         .textColors = {look_.color},
+         .underline = look_.isUnderlined,
+         .strikethrough = look_.isStruck}
     );
     present(menu, letters_);
 }
@@ -983,6 +971,8 @@ void MarkupView::setKind(Kind kind) {
     frame_.reset();
     if (kind_ == Kind::Crop) {
         frame_ = Annotation{.kind = Kind::Crop, .points = cornersOf(part())};
+    } else if (kind_) {
+        look_.kind = *kind_;
     }
     update();
 }
@@ -1017,7 +1007,7 @@ void MarkupView::insertText() {
     kind_.reset();
     frame_.reset();
     const Rect seen = part();
-    const Size box = boxOf({.kind = Kind::Text, .points = {{}}, .text = emptyText, .font = font_}).size;
+    const Size box = boxOf({.kind = Kind::Text, .points = {{}}, .text = emptyText, .font = look_.font}).size;
     fieldTurns_ = 0;
     write(
         {seen.origin.x + std::max((seen.size.width - box.width) / 2, 0.0),
@@ -1027,6 +1017,10 @@ void MarkupView::insertText() {
 }
 
 void MarkupView::update() {
+    if (look_ != kept_) {
+        kept_ = look_;
+        handlers_.keepTools(look_);
+    }
     for (const auto &[kind, button] : kinds_) {
         button->setSelected(kind == kind_);
     }
@@ -1050,9 +1044,9 @@ void MarkupView::update() {
     }
     layoutContent();
     if (field_) {
-        field_->setTextColor(color_);
-        field_->setTintColor(color_);
-        field_->setFont(font_.withSize(font_.pointSize() * zoom_));
+        field_->setTextColor(look_.color);
+        field_->setTintColor(look_.color);
+        field_->setFont(look_.font.withSize(look_.font.pointSize() * zoom_));
         const Rect seen = part();
         const double left = (fieldPoint_.x - seen.origin.x) * zoom_;
         field_->setFrame(
@@ -1350,16 +1344,16 @@ void MarkupView::select(std::optional<size_t> index) {
     const Annotation &mark = state_.marks[*index];
     color() = mark.color;
     if (hasInside(mark.kind)) {
-        fill_ = mark.fill;
+        look_.fill = mark.fill;
     }
     if (mark.font) {
-        font_ = *mark.font;
-        isUnderlined_ = mark.isUnderlined;
-        isStruck_ = mark.isStruck;
+        look_.font = *mark.font;
+        look_.isUnderlined = mark.isUnderlined;
+        look_.isStruck = mark.isStruck;
     }
     for (size_t weight = 0; weight < weights.size(); ++weight) {
         if (mark.size > 0 && sizeOf(mark.kind, weight) == mark.size) {
-            weight_ = weight;
+            look_.weight = weight;
         }
     }
 }
@@ -1371,12 +1365,12 @@ void MarkupView::restyle() {
     place_ = selected_;
     drawn_ = state_.marks[*selected_];
     drawn_->color = color();
-    drawn_->fill = hasInside(drawn_->kind) ? fill_ : std::nullopt;
-    drawn_->size = sizeOf(drawn_->kind, weight_);
+    drawn_->fill = hasInside(drawn_->kind) ? look_.fill : std::nullopt;
+    drawn_->size = sizeOf(drawn_->kind, look_.weight);
     if (drawn_->font) {
-        drawn_->font = font_;
-        drawn_->isUnderlined = isUnderlined_;
-        drawn_->isStruck = isStruck_;
+        drawn_->font = look_.font;
+        drawn_->isUnderlined = look_.isUnderlined;
+        drawn_->isStruck = look_.isStruck;
     }
     keep();
 }
@@ -1462,7 +1456,7 @@ void MarkupView::drawHandles(GraphicsContext &context) const {
 }
 
 double MarkupView::textHeight() const {
-    return boxOf({.kind = Kind::Text, .points = {{}}, .text = "A", .font = font_}).size.height;
+    return boxOf({.kind = Kind::Text, .points = {{}}, .text = "A", .font = look_.font}).size.height;
 }
 
 void MarkupView::write(Point corner, const std::string &text) {
@@ -1488,11 +1482,11 @@ bool MarkupView::endText() {
         drawn_ = Annotation{
             .kind = Kind::Text,
             .points = {fieldPoint_},
-            .color = color_,
+            .color = look_.color,
             .text = std::string(text),
-            .font = font_,
-            .isUnderlined = isUnderlined_,
-            .isStruck = isStruck_,
+            .font = look_.font,
+            .isUnderlined = look_.isUnderlined,
+            .isStruck = look_.isStruck,
             .turns = fieldTurns_
         };
     }
@@ -1532,8 +1526,8 @@ void MarkupView::touchesBegan(const Touches &touches, const Event &) {
             .kind = *kind_,
             .points = {grip_},
             .color = color(),
-            .fill = hasInside(*kind_) ? fill_ : std::nullopt,
-            .size = sizeOf(*kind_, weight_),
+            .fill = hasInside(*kind_) ? look_.fill : std::nullopt,
+            .size = sizeOf(*kind_, look_.weight),
             .zoom = kind_ == Kind::Loupe ? loupeZoom : 1
         };
         if (isShape(kind_)) {
@@ -1648,7 +1642,7 @@ void MarkupView::touchesEnded(const Touches &, const Event &) {
     std::optional<Guess> guess;
     if (!selected_ && kind_ == Kind::Pen && !isSmall(*drawn_)) {
         if (auto shape = recognize(*drawn_)) {
-            shape->fill = hasInside(shape->kind) ? fill_ : std::nullopt;
+            shape->fill = hasInside(shape->kind) ? look_.fill : std::nullopt;
             guess = {*drawn_, *shape};
             drawn_ = std::move(shape);
         }

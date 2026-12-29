@@ -6,7 +6,7 @@
 #pragma once
 
 #include "Morphglass/Images/Image.h"
-#include "Morphglass/Views/View/View.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 
 namespace morphglass {
 class Button;
@@ -19,8 +19,8 @@ namespace dewmorph {
 
 // The screenshot that was just taken, small, in the corner of the screen for a moment, as on a Mac. A press
 // opens it, a drag to the edge sends it away, and it stays while the pointer is on it. What else can be done
-// with it is at its foot.
-class ThumbnailView final : public morphglass::View {
+// with it is at its foot. It is on glass, where a Mac has a white edge.
+class ThumbnailView final : public morphglass::VisualEffectView {
     public:
     static constexpr double longestSide = 180;
 
@@ -30,8 +30,12 @@ class ThumbnailView final : public morphglass::View {
         std::function<void()> act;
     };
 
-    // `end` is called once, after its time or a press, for it to leave.
+    using VisualEffectView::VisualEffectView;
+
+    // `group` has what is behind it, if it is known. `end` is called once, after its time or a press, for it
+    // to leave.
     static std::shared_ptr<ThumbnailView> create(
+        const std::optional<std::string> &group,
         const std::shared_ptr<const morphglass::Image> &picture,
         std::function<void()> open,
         const std::vector<Tool> &tools,
@@ -50,8 +54,6 @@ class ThumbnailView final : public morphglass::View {
     }
 
     private:
-    ThumbnailView() = default;
-
     // Of the kit: what a press on it does, and then it leaves.
     void add(const std::shared_ptr<morphglass::Button> &button, std::function<void()> act);
 
