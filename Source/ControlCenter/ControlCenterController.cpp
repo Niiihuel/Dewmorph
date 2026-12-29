@@ -4,6 +4,7 @@
 //
 
 #include "ControlCenter/ControlCenterController.h"
+#include "Appearance/Accent.h"
 #include "ControlCenter/SliderRow.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <string_view>
 #include <tuple>
 #include <utility>
 
@@ -63,18 +65,20 @@ constexpr double ringWidth = 3.5;
 constexpr float ringAlpha = 0.3F;
 constexpr double ringLeast = 0.25;
 constexpr double ringDuration = 0.69;
-// An arc around the corner of its tile, of beads of glass that melt together.
+// An arc around the corner of its tile.
 constexpr double gripSide = 36;
 constexpr double gripThickness = 11;
 constexpr double gripRadius = tileCornerRadius + 2;
-constexpr int gripBeads = 9;
 constexpr double gripStart = 25 * std::numbers::pi / 180;
 constexpr double gripEnd = 65 * std::numbers::pi / 180;
-constexpr double markMelting = 6;
 // Of what is not there, which cannot be nothing.
 constexpr double goneScale = 0.05;
-// How much a tile goes on under the pointer when it cannot be larger.
-constexpr double stretchBeyond = 0.12;
+// How much a tile goes with the pointer from the size that it has to the next one, where it jumps. With more
+// its name would not fit.
+constexpr double stretchFollowing = 0.2;
+// Of the name of a tile that grows, which waits until there is room for it.
+constexpr double nameDelay = 0.3;
+constexpr double nameFade = 0.2;
 constexpr double othersTitleHeight = 26;
 constexpr double liftedScale = 1.06;
 constexpr double ringsFade = 0.2;
@@ -179,18 +183,70 @@ std::shared_ptr<VisualEffectView> makeBead(bool isGlass, double side) {
     return bead;
 }
 
-std::shared_ptr<View> makeGrip(bool isGlass) {
+// Of one shape. Beads of glass that melt together cost more than all the rest of the panel: each one that
+// moves has the kit measure the others again.
+std::shared_ptr<View> makeGrip() {
+    const auto arc = Shape::custom("grip", [](lightmorph::Rect, const std::vector<double> &) {
+        // The middle of the arc is that of the view.
+        const double corner = gripSide / 2 - gripRadius / std::numbers::sqrt2;
+        lightmorph::Path path;
+        constexpr int steps = 16;
+        for (int step = 0; step <= steps; ++step) {
+            const double angle = std::lerp(gripStart, gripEnd, static_cast<double>(step) / steps);
+            const lightmorph::path::Vec2 point{
+                corner + gripRadius * std::cos(angle), corner + gripRadius * std::sin(angle)
+            };
+            step ? path.addLineToPoint(point) : path.moveToPoint(point);
+        }
+        return path;
+    });
     const auto grip = std::make_shared<View>();
     grip->setBounds({0, 0, gripSide, gripSide});
-    // The middle of the arc is that of the view.
-    const double corner = gripSide / 2 - gripRadius / std::numbers::sqrt2;
-    for (int index = 0; index < gripBeads; ++index) {
-        const double angle = std::lerp(gripStart, gripEnd, index / (gripBeads - 1.0));
-        const auto bead = makeBead(isGlass, gripThickness);
-        bead->setCenter({corner + gripRadius * std::cos(angle), corner + gripRadius * std::sin(angle)});
-        grip->addSubview(bead);
+    // The first one is seen around the other, as the edge of the glass.
+    for (const auto &[color, width] :
+         {std::pair(Color::black().withAlphaComponent(0.1F), gripThickness + 1),
+          std::pair(Color::white().withAlphaComponent(0.7F), gripThickness)}) {
+        const auto line = ShapeView::create(arc, std::nullopt);
+        line->setStroke(color);
+        line->setStrokeStyle({.lineWidth = width, .lineCap = lightmorph::path::LineCap::Round});
+        line->setFrame({0, 0, gripSide, gripSide});
+        grip->addSubview(line);
     }
     return grip;
+}
+
+std::shared_ptr<View> findLayer(const View &view, std::string_view name) {
+    for (const auto &each : view.subviews()) {
+        const auto found = each->layer()->name() == name ? each : findLayer(*each, name);
+        if (found) {
+            return found;
+        }
+    }
+    return nullptr;
+}
+
+// Of a control with a name, which only the wide one shows.
+void setColumns(View &view, int columns) {
+    const auto tile = dynamic_cast<ControlTile *>(&view);
+    if (!tile) {
+        return;
+    }
+    if (columns > 1) {
+        // The kit writes the name in the room that there is at each moment, in two lines or cut.
+        const auto text = tile->window() && tile->tileSize() == ControlTileSize::Small
+                              ? findLayer(*tile, "ControlTileText")
+                              : nullptr;
+        tile->setTileSize(ControlTileSize::Medium);
+        if (text) {
+            View::performWithoutAnimation([&] { text->setAlpha(0); });
+            View::animate(nameFade, nameDelay, AnimationOptions(AnimationCurve::EaseOut), [&] {
+                text->setAlpha(1);
+            });
+        }
+    } else {
+        // The name would be cut as it goes, and the shade of the disc would cover the tile.
+        View::performWithoutAnimation([&] { tile->setTileSize(ControlTileSize::Small); });
+    }
 }
 
 bool contains(lightmorph::Rect frame, lightmorph::Point point) {
@@ -259,7 +315,7 @@ class ControlCenterController::SliderTile final : public Card {
         if (outputs_) {
             const double top = sliderMiddle - outputsSide / 2;
             title_->setFrame({0, 0, width, top});
-            outputs_->setHidden(!hasOutputs);
+            outputs_->setAlpha(hasOutputs ? 1 : 0);
             outputs_->setFrame({width - outputsRight - outputsSide, top, outputsSide, outputsSide});
         }
     }
@@ -305,8 +361,8 @@ ControlCenterController::ControlCenterController(
     bluetooth_ = tile("bluetooth", "Bluetooth", actions.setBluetooth, std::move(openBluetooth));
 
     // A small one would be white, or black, while it is on.
-    wifi_->setOnTintColor(Color::systemBlue());
-    bluetooth_->setOnTintColor(Color::systemBlue());
+    wifi_->setOnTintColor(accentColor());
+    bluetooth_->setOnTintColor(accentColor());
 
     focus_ = tile(
         "moon.fill",
@@ -369,7 +425,7 @@ ControlCenterController::ControlCenterController(
 
     rings_ = std::make_shared<View>();
     rings_->setUserInteractionEnabled(false);
-    marks_ = std::make_shared<VisualEffectView>(GlassContainerEffect::effectWithSpacing(markMelting));
+    marks_ = std::make_shared<VisualEffectView>(GlassContainerEffect::effectWithSpacing(0));
     marks_->setUserInteractionEnabled(false);
     for (auto &[control, tile] : tiles_) {
         const auto ring =
@@ -386,7 +442,7 @@ ControlCenterController::ControlCenterController(
         bead->setCenter({badgeSide / 2, badgeSide / 2});
         tile.badge->addSubview(bead);
         if (tile.widths.size() > 1) {
-            tile.grip = makeGrip(isGlass);
+            tile.grip = makeGrip();
             tile.grip->setAlpha(0);
         }
     }
@@ -597,9 +653,7 @@ void ControlCenterController::layoutTiles() {
                 tile.view->setAlpha(0);
             });
         }
-        if (const auto control = std::dynamic_pointer_cast<ControlTile>(tile.view)) {
-            control->setTileSize(place.width == 1 ? ControlTileSize::Small : ControlTileSize::Medium);
-        }
+        setColumns(*tile.view, place.width);
         // It may still be as it was under the pointer, which a frame cannot be set to.
         tile.view->setBounds({0, 0, frame.size.width, frame.size.height});
         tile.view->setCenter({frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2});
@@ -631,13 +685,16 @@ void ControlCenterController::layoutMarks(
     const Tile &tile = tiles_.at(control);
     const bool isEdited = isEditing_ && isShown;
     const bool isUnderPointer = drag_ && drag_->control == control;
-    tile.ring->setFrame(
-        {frame.origin.x - ringWidth,
-         frame.origin.y - ringWidth,
-         frame.size.width + 2 * ringWidth,
-         frame.size.height + 2 * ringWidth}
-    );
-    tile.ring->setAlpha(isEdited && !isOther && !(isUnderPointer && !drag_->stretched) ? 1 : 0);
+    const bool hasRing = isEdited && !isOther && !(isUnderPointer && !drag_->stretched);
+    if (hasRing) {
+        const auto resize = [&] {
+            tile.ring->setBounds({0, 0, frame.size.width + 2 * ringWidth, frame.size.height + 2 * ringWidth});
+        };
+        // Each size is drawn anew, so while it is not seen it does not go through those in between.
+        tile.ring->alpha() == 0 ? View::performWithoutAnimation(resize) : resize();
+    }
+    tile.ring->setCenter({frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2});
+    tile.ring->setAlpha(hasRing ? 1 : 0);
 
     // They leave the tiles while one is dragged, but for the grip that is.
     const auto show = [this](const std::shared_ptr<View> &mark, lightmorph::Point middle, bool isShown) {
@@ -895,6 +952,9 @@ void ControlCenterController::drag(PanGestureRecognizer &gesture) {
                     .to = arranged_.at(control),
                     .stretched = tile.view->frame()
                 };
+                // Over the others, which are still leaving when it grows.
+                view()->addSubview(tile.view);
+                view()->addSubview(marks_);
                 animateCards(*view(), [this] { layoutTiles(); });
                 stretch(gesture.translation().x);
                 return;
@@ -965,27 +1025,27 @@ void ControlCenterController::stretch(double by) {
     const auto lengthOf = [&](int width) { return width * pitch - spacing; };
     auto frame = *drag_->stretched;
     const double wanted = frame.size.width + by;
-    frame.size.width = std::clamp(wanted, lengthOf(tile.widths.front()), lengthOf(tile.widths.back()));
-    frame.size.width += (wanted - frame.size.width) * stretchBeyond;
-
     auto to = drag_->places.at(drag_->control);
     to.width =
         std::ranges::min(tile.widths, {}, [&](int width) { return std::abs(lengthOf(width) - wanted); });
     to.column = std::min(to.column, gridColumns - to.width);
+    frame.size.width = std::lerp(lengthOf(to.width), wanted, stretchFollowing);
+    const auto show = [&] {
+        tile.view->setFrame(frame);
+        layoutMarks(drag_->control, frame, false);
+    };
     if (to != drag_->to) {
         drag_->to = to;
         arranged_ = moveControl(drag_->places, drag_->control, to);
         animateCards(*view(), [&] {
-            if (const auto control = std::dynamic_pointer_cast<ControlTile>(tile.view)) {
-                control->setTileSize(to.width == 1 ? ControlTileSize::Small : ControlTileSize::Medium);
-            }
+            setColumns(*tile.view, to.width);
+            show();
             layoutTiles();
         });
+    } else {
+        // What is still on its way to a size goes on from there.
+        View::performWithoutAnimation(show);
     }
-    View::performWithoutAnimation([&] {
-        tile.view->setFrame(frame);
-        layoutMarks(drag_->control, frame, false);
-    });
 }
 
 void ControlCenterController::follow(lightmorph::Point point) {

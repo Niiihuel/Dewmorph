@@ -114,6 +114,9 @@ class NotificationCard final : public morphglass::VisualEffectView {
     // another.
     void leave(std::optional<double> edge, std::function<void()> completion = {});
 
+    // What closes it is only there for a pointer.
+    bool handleKeyEvent(const morphglass::KeyEvent &event) override;
+
     private:
     void build();
 

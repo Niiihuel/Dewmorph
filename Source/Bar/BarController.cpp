@@ -4,10 +4,13 @@
 //
 
 #include "Bar/BarController.h"
+#include "Appearance/Accent.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include <algorithm>
 #include <cstdio>
+#include <iterator>
 
 namespace dewmorph {
 namespace {
@@ -80,6 +83,15 @@ void BarController::viewDidLoad() {
     });
 }
 
+std::vector<morphglass::KeyCommand> BarController::keyCommands() const {
+    auto commands = ViewController::keyCommands();
+    // The notifications are here, and the menus have their own.
+    if (status_ && status_->notificationCenter()) {
+        std::ranges::move(status_->menuKeys(), std::back_inserter(commands));
+    }
+    return commands;
+}
+
 void BarController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     layoutIsland();
@@ -121,6 +133,11 @@ void BarController::hear(const std::string &word) {
         statusActions_.session(SessionAction::Lock);
         return;
     }
+    if (word == "settings") {
+        closeOverlay(true);
+        statusActions_.openSettings();
+        return;
+    }
     if (const bool isStrip = word == "wallpapers"; isStrip || word == "applications" || word == "search") {
         const auto open = [this, isStrip, browses = word == "applications"] {
             isStrip ? openWallpapers() : openLauncher(browses);
@@ -139,10 +156,16 @@ void BarController::hear(const std::string &word) {
         }
         return;
     }
-    if (word == "notifications") {
-        const auto toggle = [this] {
-            constexpr auto center = StatusBar::Menu::Notifications;
-            status_->open(status_->openMenu() == center ? std::nullopt : std::optional(center));
+    if (word == "menu" || word == "notifications" || word == "controls" || word == "edit-controls") {
+        const auto toggle = [this, word] {
+            if (word == "edit-controls") {
+                status_->editControls();
+                return;
+            }
+            const auto menu = word == "controls" ? StatusBar::Menu::ControlCenter
+                              : word == "menu"   ? StatusBar::Menu::System
+                                                 : StatusBar::Menu::Notifications;
+            status_->open(status_->openMenu() == menu ? std::nullopt : std::optional(menu));
         };
         if (overlay_) {
             closeOverlay(false);
@@ -415,6 +438,13 @@ void BarController::removeThumbnail(bool isSlow) {
     thumbnail_.reset();
     updateHeight();
     tellMoved();
+}
+
+void BarController::setAppearance(const Appearance &appearance) {
+    // For what is made from now on, and for what has the color of its place.
+    setAccent(appearance.accent);
+    view()->setTintColor(accentColor());
+    status_->setAppearance(appearance);
 }
 
 void BarController::setDoNotDisturb(const Quiet &quiet) {

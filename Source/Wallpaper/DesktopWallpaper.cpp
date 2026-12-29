@@ -48,7 +48,7 @@ class DesktopView final : public View {
         addSubview(next_);
         from_ = from;
         start_.reset();
-        if (from.size.width <= 0) {
+        if (!now_) {
             finish();
         } else {
             grow(0);
@@ -91,7 +91,8 @@ class DesktopView final : public View {
         static const auto curve = AnimationOptions().withTimingCurve({0.3, 0.9, 0.25, 1});
         const double part = curve.progress(passed);
         const auto size = bounds().size;
-        const bool isStill = traitCollection().accessibilityReduceMotion;
+        // One that comes from nowhere takes the place of the other little by little.
+        const bool isStill = from_.size.width <= 0 || traitCollection().accessibilityReduceMotion;
         next_->setAlpha(isStill ? part : 1);
         next_->layer()->setCornerRadius(isStill ? 0 : cardRadius * (1 - part));
         next_->setFrame(
@@ -229,6 +230,20 @@ void WallpaperService::show(const std::filesystem::path &file, const lightmorph:
         ));
         chosen_ = file;
         chooseWallpaper(file);
+    });
+}
+
+void WallpaperService::follow(const std::filesystem::path &file) {
+    loop_.perform([this, file] {
+        if (file.empty() || file == chosen_) {
+            return;
+        }
+        chosen_ = file;
+        if (program_) {
+            say(std::format("{} 0 0 0 0 {}", showWord, file.string()));
+        } else {
+            start();
+        }
     });
 }
 

@@ -10,7 +10,8 @@
 
 namespace morphglass {
 class ImageView;
-}
+class Label;
+} // namespace morphglass
 
 namespace dewmorph {
 
@@ -57,12 +58,19 @@ class BatteryIcon final : public morphglass::View {
 
     void setLevel(double level, bool isPluggedIn, bool savesPower);
 
-    lightmorph::Size sizeThatFits(lightmorph::Size) const override {
-        return size;
-    }
+    // In numbers too, before it.
+    void setShowsLevel(bool shows);
+
+    lightmorph::Size sizeThatFits(lightmorph::Size) const override;
+
+    protected:
+    void layoutSubviews() override;
 
     private:
     BatteryIcon() = default;
+
+    std::shared_ptr<morphglass::Label> level_;
+    std::shared_ptr<morphglass::View> battery_;
 
     std::shared_ptr<morphglass::View> charge_;
     std::shared_ptr<morphglass::View> bolt_;

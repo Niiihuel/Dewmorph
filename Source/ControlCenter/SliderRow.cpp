@@ -17,6 +17,23 @@ constexpr double trackHeight = 4;
 constexpr double symbolSize = 13;
 constexpr double narrowest = 170;
 constexpr double narrowEnd = 18;
+constexpr double usualWidth = 240;
+constexpr double ringGap = 2;
+
+// The ring of the kit's goes on the thumb, which this one does not have.
+class Track final : public Slider {
+    public:
+    std::optional<FocusEffect> focusEffect() const override {
+        const auto track = trackRectForBounds(bounds());
+        return FocusEffect{
+            {track.origin.x - ringGap,
+             track.origin.y - ringGap,
+             track.size.width + 2 * ringGap,
+             track.size.height + 2 * ringGap},
+            track.size.height / 2 + ringGap
+        };
+    }
+};
 
 } // namespace
 
@@ -45,7 +62,7 @@ SliderRow::create(const char *name, const End &low, const End &high, std::functi
     };
     row->lowSymbol_ = symbol(low);
     row->highSymbol_ = symbol(high);
-    const auto slider = std::make_shared<Slider>();
+    const auto slider = std::make_shared<Track>();
     slider->setSliderStyle(SliderStyle::Thumbless);
     slider->setThumblessTrack(trackHeight, 1.5);
     slider->setMinimumTrackTintColor(Color::label());
@@ -71,7 +88,7 @@ void SliderRow::setValue(double value) {
 }
 
 lightmorph::Size SliderRow::sizeThatFits(lightmorph::Size available) const {
-    return {available.width, height};
+    return {available.width > 0 ? available.width : usualWidth, height};
 }
 
 void SliderRow::layoutSubviews() {
@@ -80,7 +97,7 @@ void SliderRow::layoutSubviews() {
     lowSymbol_->setCenter({low_.middle, size.height / 2});
     highSymbol_->setCenter({size.width - high_.middle, size.height / 2});
     const bool isNarrow = size.width < narrowest;
-    highSymbol_->setHidden(isNarrow);
+    highSymbol_->setAlpha(isNarrow ? 0 : 1);
     const double end = isNarrow ? narrowEnd : high_.track;
     slider_->setFrame({low_.track, 0, size.width - low_.track - end, size.height});
 }

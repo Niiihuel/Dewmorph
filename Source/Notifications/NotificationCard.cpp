@@ -20,6 +20,8 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
+constexpr double ringInset = 3;
+
 constexpr double margin = 12;
 constexpr double imageSide = 36;
 constexpr double imageRadius = 8;
@@ -51,6 +53,18 @@ double rowsHeight(size_t buttons) {
     return buttons ? rows * buttonHeight + (rows - 1) * NotificationCard::gap + margin : 0;
 }
 
+// Its ring is inside of it, since what it is on cuts what goes out of its edges.
+class Capsule final : public Button {
+    public:
+    std::optional<FocusEffect> focusEffect() const override {
+        auto effect = Button::focusEffect();
+        effect->rect = {
+            ringInset, ringInset, bounds().size.width - 2 * ringInset, bounds().size.height - 2 * ringInset
+        };
+        effect->cornerRadius -= ringInset;
+        return effect;
+    }
+};
 } // namespace
 
 std::shared_ptr<BackdropSourceView>
@@ -65,7 +79,7 @@ makeBackdrop(const std::string &group, const std::shared_ptr<const Image> &pictu
 }
 
 std::shared_ptr<Button> makeCapsule(std::optional<std::string> title, double radius, Color color) {
-    const auto button = std::make_shared<Button>();
+    const auto button = std::make_shared<Capsule>();
     ButtonConfiguration configuration;
     configuration.cornerRadius = radius;
     configuration.title = std::move(title);
@@ -270,6 +284,17 @@ void NotificationCard::leave(std::optional<double> edge, std::function<void()> c
             }
         }
     );
+}
+
+bool NotificationCard::handleKeyEvent(const KeyEvent &event) {
+    if (!event.pressed || event.repeats || (event.key != Key::Delete && event.key != Key::ForwardDelete)) {
+        return VisualEffectView::handleKeyEvent(event);
+    }
+    // For the next one to be a key away.
+    window()->focusSystem().moveFocus(FocusHeading::Next);
+    const auto close = this->close;
+    close();
+    return true;
 }
 
 void NotificationCard::endLater() {

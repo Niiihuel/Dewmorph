@@ -4,6 +4,7 @@
 //
 
 #include "Wallpaper/WallpaperStrip.h"
+#include "Appearance/Accent.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -65,6 +66,20 @@ constexpr double repainting = 0.65;
 
 enum Kind : size_t { All, Live, Photos };
 
+// The ring of the selected one shows its focus.
+class Row final : public View {
+    public:
+    std::function<void(bool)> focused;
+
+    void focusDidChange(bool isFocused) override {
+        focused(isFocused);
+    }
+
+    std::optional<FocusEffect> focusEffect() const override {
+        return {};
+    }
+};
+
 } // namespace
 
 std::shared_ptr<WallpaperStrip> WallpaperStrip::create(
@@ -104,7 +119,13 @@ std::shared_ptr<WallpaperStrip> WallpaperStrip::create(
     );
     content->addSubview(view->kinds_);
 
-    view->row_ = std::make_shared<View>();
+    // The arrows are for it, or for the kinds.
+    const auto row = std::make_shared<Row>();
+    row->setFocusable(true);
+    row->focused = [self](bool isFocused) {
+        self->ring_->setStroke(isFocused ? accentColor() : Color::white());
+    };
+    view->row_ = row;
     content->addSubview(view->row_);
     view->ring_ = ShapeView::create(Shape::roundedRectangle(cardRadius + ringWidth), std::nullopt);
     view->ring_->setStroke(Color::white());

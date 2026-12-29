@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Appearance/AppearanceService.h"
 #include "ControlCenter/ControlCenterController.h"
 #include "ControlCenter/ControlLayout.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
@@ -19,6 +20,7 @@ class ImageView;
 class Label;
 class NavigationController;
 class PanGestureRecognizer;
+class TimelineView;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -114,6 +116,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Nothing for what the desktop cannot change.
     void setDark(std::optional<bool> isDark);
 
+    // What the desktop is set to look like, with the dark mode.
+    void setAppearance(const Appearance &appearance);
+
     void setNightShift(std::optional<bool> isOn);
 
     // Those that have a camera of the computer open. The sound tells of the others.
@@ -154,6 +159,13 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     }
 
     void open(std::optional<Menu> menu);
+
+    // While a menu is open, the arrows go into it, and to the ones beside it from what has nothing at its
+    // sides.
+    std::vector<morphglass::KeyCommand> menuKeys();
+
+    // The Control Center, to change it.
+    void editControls();
 
     // Whether what is open has the slider of the sound.
     bool showsVolume() const {
@@ -229,6 +241,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void addItem(Menu menu, std::string name, const char *title, std::shared_ptr<morphglass::View> icon);
 
     Item &item(Menu menu);
+
+    // As the header has them, by one to a side, and around its ends.
+    void openBeside(int way);
+
+    // Of the panel that is open.
+    void setSource(const std::shared_ptr<morphglass::View> &source);
 
     double widthOf(const Item &item) const;
 
@@ -364,6 +382,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Where the panel opened from. It stays there while the icons move.
     std::shared_ptr<morphglass::View> anchor_;
     std::shared_ptr<morphglass::Label> applicationTitle_;
+    std::shared_ptr<morphglass::TimelineView> clock_;
+    // How it is written.
+    Appearance appearance_;
+    morphglass::CalendarLocale dates_;
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
     std::shared_ptr<morphglass::View> bluetoothIcon_;
@@ -387,6 +409,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<MediaTile> mediaTile_;
     // While there is a menu, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;
+    // Since the first of the menus that take each other's place, also when there was no picture.
+    bool hasAskedForDesktop_ = false;
 };
 
 } // namespace dewmorph

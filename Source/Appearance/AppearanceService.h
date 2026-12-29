@@ -12,15 +12,34 @@
 
 namespace dewmorph {
 
-// Whether the desktop is dark, which is a setting that its programs follow. The header follows it as they do.
+// What the desktop is set to look like, which its programs follow. The shell follows it as they do.
+struct Appearance {
+    // Nothing where the desktop has no such setting.
+    std::optional<bool> isDark{};
+    // As GNOME calls it, such as `blue`, or empty where there is none.
+    std::string accent{};
+    // Of the clock in the header. Its hours are in regionalDates().
+    bool uses24HourClock = true;
+    bool showsDate = true;
+    bool showsSeconds = false;
+    bool showsBatteryLevel = false;
+    // The one that the user chose, or empty.
+    std::filesystem::path wallpaper{};
+
+    bool operator==(const Appearance &) const = default;
+};
+
 class AppearanceService final : public SystemService {
     public:
-    // Nothing where the desktop has no such setting. Called on the main thread, whoever makes the change.
-    using Handler = std::function<void(std::optional<bool> isDark)>;
+    // Called on the main thread, whoever makes the change.
+    using Handler = std::function<void(const Appearance &)>;
 
     explicit AppearanceService(Handler changed) : handler_(std::make_shared<Handler>(std::move(changed))) {}
 
     void setDark(bool isDark);
+
+    // What is not as it was.
+    void set(const Appearance &wanted);
 
     protected:
     void open(GDBusConnection *bus) override;
@@ -32,8 +51,13 @@ class AppearanceService final : public SystemService {
 
     const std::shared_ptr<Handler> handler_;
     GSettings *settings_ = nullptr;
-    std::optional<bool> isDark_;
+    // Of the wallpaper.
+    GSettings *background_ = nullptr;
+    std::optional<Appearance> now_;
 };
+
+// Whether the user wants the hours up to 24, or nothing while it is for their region to say. From any thread.
+std::optional<bool> chosenClock();
 
 // The theme of icons that the user chose, or an empty name. From any thread.
 std::string iconThemeName();

@@ -1,0 +1,87 @@
+//
+//  Created by niihuel on 2026/12/29.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "Windows/WindowFrame.h"
+#include "Windows/BackgroundBlur.h"
+#include "Windows/BareWindow.h"
+#include "XDGShell.h"
+#include <wayland-client.h>
+
+namespace dewmorph {
+namespace {
+
+// How near the edge of the window makes it larger, in points.
+constexpr int edge = 5;
+constexpr float clearness = 0.72F;
+
+} // namespace
+
+WindowFrame::WindowFrame(
+    SDL_Window *window,
+    lightmorph::Size least,
+    morphglass::View &view,
+    const morphglass::Color &background,
+    std::function<bool(lightmorph::Point)> isGrip
+)
+    : window_(window), least_(least), isGrip_(std::move(isGrip)) {
+    view.setBackgroundColor(blurBehind(window) ? background.withAlphaComponent(clearness) : background);
+    SDL_SetWindowHitTest(window, partAt, this);
+    static constexpr wl_callback_listener shown{.done = [](void *frame, wl_callback *, uint32_t) {
+        static_cast<WindowFrame *>(frame)->loosen();
+    }};
+    shown_ = wl_surface_frame(surfaceOf(window));
+    wl_callback_add_listener(shown_, &shown, this);
+}
+
+WindowFrame::~WindowFrame() {
+    SDL_SetWindowHitTest(window_, nullptr, nullptr);
+    if (shown_) {
+        wl_callback_destroy(shown_);
+    }
+}
+
+SDL_HitTestResult WindowFrame::partAt(SDL_Window *window, const SDL_Point *point, void *frame) {
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(window, &width, &height);
+    const bool isLeft = point->x < edge;
+    const bool isRight = point->x >= width - edge;
+    if (point->y < edge) {
+        return isLeft    ? SDL_HITTEST_RESIZE_TOPLEFT
+               : isRight ? SDL_HITTEST_RESIZE_TOPRIGHT
+                         : SDL_HITTEST_RESIZE_TOP;
+    }
+    if (point->y >= height - edge) {
+        return isLeft    ? SDL_HITTEST_RESIZE_BOTTOMLEFT
+               : isRight ? SDL_HITTEST_RESIZE_BOTTOMRIGHT
+                         : SDL_HITTEST_RESIZE_BOTTOM;
+    }
+    if (isLeft || isRight) {
+        return isLeft ? SDL_HITTEST_RESIZE_LEFT : SDL_HITTEST_RESIZE_RIGHT;
+    }
+    const bool isGrip = static_cast<WindowFrame *>(frame)->isGrip_(
+        {static_cast<double>(point->x), static_cast<double>(point->y)}
+    );
+    return isGrip ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+}
+
+// Compositors float a window that has one size only, as a dialog, unless the user has a rule for it. Once it
+// is on the screen, which is when this comes, it has any.
+void WindowFrame::loosen() {
+    wl_callback_destroy(std::exchange(shown_, nullptr));
+    SDL_SetWindowResizable(window_, true);
+    SDL_SetWindowMinimumSize(window_, static_cast<int>(least_.width), static_cast<int>(least_.height));
+    // Or the compositor is told with the next thing that is drawn.
+    wl_surface_commit(surfaceOf(window_));
+    // SDL did not heed the size that the compositor had for it. This, which changes nothing else, has the
+    // compositor tell it again.
+    xdg_toplevel_unset_maximized(
+        static_cast<xdg_toplevel *>(SDL_GetPointerProperty(
+            SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nullptr
+        ))
+    );
+}
+
+} // namespace dewmorph

@@ -72,11 +72,12 @@ class ScreenSource final {
 };
 
 // What it shows now, the shell included. It keeps nothing. Null when it cannot be seen, or the compositor
-// does not answer in time: a menu that waits longer is late.
+// does not answer in time. It is a long one, since what waits comes without glass otherwise, and a compositor
+// that is that busy would not show it before either.
 std::shared_ptr<const morphglass::Image> pictureOf(
     SDL_Window *window,
     PictureSubject subject,
-    std::chrono::milliseconds patience = std::chrono::milliseconds(120)
+    std::chrono::milliseconds patience = std::chrono::milliseconds(500)
 );
 
 } // namespace dewmorph

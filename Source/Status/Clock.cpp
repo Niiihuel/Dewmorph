@@ -4,6 +4,8 @@
 //
 
 #include "Status/Clock.h"
+#include "Appearance/AppearanceService.h"
+#include <format>
 #include <langinfo.h>
 #include <locale.h>
 
@@ -11,13 +13,17 @@ namespace dewmorph {
 
 morphglass::CalendarLocale regionalDates() {
     morphglass::CalendarLocale dates;
+    const auto chosen = chosenClock();
     const locale_t region = newlocale(LC_TIME_MASK, "", nullptr);
     if (!region) {
+        dates.uses24HourClock = chosen.value_or(dates.uses24HourClock);
         return dates;
     }
     const std::string time = nl_langinfo_l(T_FMT, region);
-    dates.uses24HourClock = time.find("%r") == std::string::npos && time.find("%I") == std::string::npos &&
-                            time.find("%l") == std::string::npos;
+    dates.uses24HourClock = chosen.value_or(
+        time.find("%r") == std::string::npos && time.find("%I") == std::string::npos &&
+        time.find("%l") == std::string::npos
+    );
     // The one that comes first.
     const std::string date = nl_langinfo_l(D_FMT, region);
     const auto first = date.find_first_of("mbBdeyYFD", date.find('%'));
@@ -66,8 +72,19 @@ std::string faceText(std::chrono::local_seconds date, const morphglass::Calendar
     return time.substr(0, time.find_first_not_of("0123456789:"));
 }
 
-std::string clockText(std::chrono::local_seconds date, const morphglass::CalendarLocale &locale) {
-    return dateText(date, locale) + "  " + timeText(date, locale);
+std::string clockText(
+    std::chrono::local_seconds date,
+    const morphglass::CalendarLocale &locale,
+    bool showsDate,
+    bool showsSeconds
+) {
+    std::string time = timeText(date, locale);
+    if (showsSeconds) {
+        const auto seconds = date - std::chrono::floor<std::chrono::minutes>(date);
+        // Before whether it is the morning.
+        time.insert(faceText(date, locale).size(), std::format(":{:02}", seconds.count()));
+    }
+    return showsDate ? dateText(date, locale) + "  " + time : time;
 }
 
 std::string momentText(

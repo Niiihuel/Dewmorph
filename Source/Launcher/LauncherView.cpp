@@ -4,6 +4,7 @@
 //
 
 #include "Launcher/LauncherView.h"
+#include "Appearance/Accent.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
@@ -76,6 +77,23 @@ Color markColor() {
         return Color::withWhite(traits.userInterfaceStyle == UserInterfaceStyle::Dark ? 1 : 0, 0.14F);
     });
 }
+
+// The one that has the focus is the selected one, which is seen without a ring.
+class TileButton final : public Button {
+    public:
+    std::function<void()> focused;
+
+    void focusDidChange(bool isFocused) override {
+        Button::focusDidChange(isFocused);
+        if (isFocused) {
+            focused();
+        }
+    }
+
+    std::optional<FocusEffect> focusEffect() const override {
+        return {};
+    }
+};
 
 std::shared_ptr<View> makeLine() {
     const auto line = std::make_shared<View>();
@@ -230,12 +248,20 @@ LauncherView::Mode LauncherView::mode() const {
 }
 
 LauncherView::Tile LauncherView::makeTile(size_t application) {
-    const Tile tile{std::make_shared<Button>(), application};
+    const auto made = std::make_shared<TileButton>();
+    made->focused = [this, self = made.get()] {
+        const auto place =
+            std::ranges::find(shown_, self, [](const Tile &each) { return each.button.get(); });
+        if (place != shown_.end()) {
+            select(static_cast<size_t>(place - shown_.begin()));
+        }
+    };
+    const Tile tile{made, application};
     tile.button->setConfigurationUpdateHandler([this](const std::shared_ptr<Button> &button) {
         auto configuration = *button->configuration();
         const bool isPressed = hasRows_ && button->isHighlighted();
         configuration.foregroundColor = isPressed ? Color::white() : Color::label();
-        configuration.backgroundColor = isPressed ? Color::systemBlue()
+        configuration.backgroundColor = isPressed                                         ? accentColor()
                                         : button->isHighlighted() || button->isSelected() ? markColor()
                                                                                           : Color::clear();
         button->setConfiguration(configuration);

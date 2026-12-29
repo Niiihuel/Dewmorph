@@ -16,6 +16,8 @@
 #include <vector>
 
 namespace morphglass {
+class Button;
+class Image;
 class ListContentConfiguration;
 class Switch;
 class TextField;
@@ -38,6 +40,12 @@ struct MenuRow {
         Button,
         // `title` is what it asks for, and Return enters it.
         Password,
+        // Something that is on or off, with a switch at its end.
+        Switch,
+        // `value` is one of `options`, which a menu at its end has.
+        PopUp,
+        // `title`, and at its end `view`, which is a slider.
+        Slider,
         // `view`, from edge to edge.
         View
     };
@@ -56,6 +64,8 @@ struct MenuRow {
     std::optional<int> strength{};
     // Of a command, whose row is lower: a symbol at the start without a circle.
     std::string icon{};
+    // At the start, in place of a symbol.
+    std::shared_ptr<const morphglass::Image> image{};
     // Whether there is only the room of that symbol, for its text to line up with the others.
     bool hidesIcon = false;
     // Whether it is a command without a symbol.
@@ -69,6 +79,8 @@ struct MenuRow {
     // Of a button of its own at the end, that opens what there is to know.
     std::function<void()> details{};
     std::function<void(const std::string &)> enter{};
+    std::vector<std::string> options{};
+    std::function<void(size_t option)> choose{};
     // The first one of its row stays while the menu is open.
     std::shared_ptr<morphglass::View> view{};
 };
@@ -85,6 +97,9 @@ struct MenuSection {
 // the pages, and the popover goes to the size of the one that is seen.
 class MenuController final : public morphglass::ViewController, public morphglass::CollectionViewDelegate {
     public:
+    // A form is a page of a window: as large as it, with every section on a card.
+    enum class Style : uint8_t { Menu, Form };
+
     // The Control Center of macOS 26 and what opens from it.
     static constexpr double width = 308;
     // A context menu's, in the kit. Beyond it the rows are scrolled.
@@ -94,7 +109,13 @@ class MenuController final : public morphglass::ViewController, public morphglas
     // Of what lies on the glass, which it lets through, as the kit's tiles.
     static constexpr float cardAlpha = 0.5F;
 
-    explicit MenuController(double width = MenuController::width) : width_(width) {}
+    // Of the cards of a form, and of what is like them, on the background of a window.
+    static morphglass::Color formCardColor(bool isHovered);
+
+    static morphglass::Color formBackground();
+
+    explicit MenuController(double width = MenuController::width, Style style = Style::Menu)
+        : width_(width), style_(style) {}
 
     // The rows that were there and still are stay as they are, but for what changed in them.
     void setSections(const std::vector<MenuSection> &sections);
@@ -103,6 +124,9 @@ class MenuController final : public morphglass::ViewController, public morphglas
     const std::map<std::string, MenuRow> &rows() const {
         return rows_;
     }
+
+    // Brings a row of a form into view, and lights it for a moment.
+    void reveal(const std::string &id);
 
     // Of the row, or null while it is not on the screen.
     std::shared_ptr<morphglass::CollectionViewCell> cell(const std::string &id) const;
@@ -116,6 +140,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
 
     private:
     class Cell;
+    class FormCell;
     class PasswordField;
     // A section is known by its title, or by its place when it has none.
     using DataSource = morphglass::CollectionViewDiffableDataSource<std::string, std::string>;
@@ -123,6 +148,8 @@ class MenuController final : public morphglass::ViewController, public morphglas
     void configure(Cell &cell, const MenuRow &row);
 
     std::shared_ptr<morphglass::Switch> makeSwitch(const MenuRow &row);
+
+    std::shared_ptr<morphglass::Button> makePopUp(const MenuRow &row);
 
     std::shared_ptr<morphglass::View> makeField(const MenuRow &row);
 
@@ -149,15 +176,26 @@ class MenuController final : public morphglass::ViewController, public morphglas
     void
     didSelectItemAtIndexPath(morphglass::CollectionView &list, const morphglass::IndexPath &path) override;
 
+    bool isForm() const {
+        return style_ == Style::Form;
+    }
+
+    // Whether its sections are on cards.
+    bool hasCards() const {
+        return isPage_ || isForm();
+    }
+
     const double width_;
+    const Style style_;
     std::map<std::string, MenuRow> rows_;
     // Whether it goes back to another one.
     bool isPage_ = false;
     std::shared_ptr<morphglass::CollectionView> list_;
     EdgeFade fade_;
     std::shared_ptr<DataSource> data_;
-    // They outlive the cells that show them: what is written, and the movement of the switch.
-    std::shared_ptr<morphglass::Switch> switch_;
+    // They outlive the cells that show them: what is written, and the movement of the switches and the menus.
+    std::map<std::string, std::shared_ptr<morphglass::Switch>> switches_;
+    std::map<std::string, std::shared_ptr<morphglass::Button>> popUps_;
     std::shared_ptr<PasswordField> field_;
 };
 

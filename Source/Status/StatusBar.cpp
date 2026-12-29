@@ -5,18 +5,22 @@
 
 #include "Status/StatusBar.h"
 #include "ControlCenter/SliderRow.h"
+#include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/CollectionView/CollectionViewCell.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/TimelineView/TimelineView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Status/Clock.h"
+#include "Status/HeaderButton.h"
 #include "Status/StatusIcons.h"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <ranges>
 #include <utility>
@@ -39,6 +43,7 @@ constexpr double titleSize = 13;
 constexpr double widestTitle = 240;
 constexpr const char *desktopGroup = "Desktop";
 constexpr double tallestScreen = 10000;
+constexpr double widestScreen = 10000;
 constexpr double detailsFade = 0.2;
 // Of a menu that comes out of its icon and goes back into it.
 constexpr double smallScale = 0.3;
@@ -48,6 +53,17 @@ constexpr double openingBounce = 0.15;
 constexpr double closingDuration = 0.21;
 // Of the icon of what is off.
 constexpr double offAlpha = 0.4;
+
+class MenuPages final : public NavigationController {
+    public:
+    std::function<std::vector<KeyCommand>()> keys;
+
+    std::vector<KeyCommand> keyCommands() const override {
+        auto commands = NavigationController::keyCommands();
+        std::ranges::move(keys(), std::back_inserter(commands));
+        return commands;
+    }
+};
 
 std::shared_ptr<ImageView> makeSymbol(const char *name, double size) {
     const auto symbol = std::make_shared<ImageView>();
@@ -119,6 +135,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
         };
     };
     actions.session = closing(std::move(actions.session));
+    actions.openSettings = closing(std::move(actions.openSettings));
     actions.window = closing(std::move(actions.window));
     actions.notifications.open = closing(std::move(actions.notifications.open));
     actions.notifications.invoke = closing(std::move(actions.notifications.invoke));
@@ -135,12 +152,12 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
     bar->applicationTitle_ = makeTitle("", FontWeight::Bold);
     const auto time = makeTitle("", FontWeight::Medium);
-    const auto clock = TimelineView::create(
-        TimelineSchedule::everyMinute(),
-        time,
-        [self = bar.get(), time = time.get(), dates = regionalDates()](TimelineView::Date) {
+    bar->dates_ = regionalDates();
+    bar->clock_ = TimelineView::create(
+        TimelineSchedule::everyMinute(), time, [self = bar.get(), time = time.get()](TimelineView::Date) {
             const auto now = currentCalendarDate();
-            time->setText(clockText(now, dates));
+            const auto &looks = self->appearance_;
+            time->setText(clockText(now, self->dates_, looks.showsDate, looks.showsSeconds));
             if (self->quiet_ && now >= *self->quiet_) {
                 self->actions_.setDoNotDisturb({});
             }
@@ -183,7 +200,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     addControl(Menu::SecondPanel, "controls-2", "Control Center 2", "star.fill");
     add(Menu::ControlCenter, "controls", "Control Center", bar->controlsIcon_);
     add(Menu::Notifications, "notifications", "Notifications", bar->bell_);
-    add(Menu::Clock, "clock", "Clock", clock);
+    add(Menu::Clock, "clock", "Clock", bar->clock_);
     bar->applyHeader({});
     for (const auto menu :
          {Menu::System,
@@ -201,7 +218,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
 // shortcut: the icons are views over an empty button; make them its image once the kit has a battery and
 // symbols that show a value.
 void StatusBar::addItem(Menu menu, std::string name, const char *title, std::shared_ptr<View> icon) {
-    const auto button = std::make_shared<Button>();
+    const auto button = std::make_shared<HeaderButton>();
     ButtonConfiguration configuration;
     configuration.cornerRadius = ButtonConfiguration::capsule;
     button->setConfiguration(configuration);
@@ -343,6 +360,22 @@ void StatusBar::setNetwork(NetworkState state) {
     if (controls_) {
         controls_->setNetwork(network_);
     }
+}
+
+void StatusBar::setAppearance(const Appearance &appearance) {
+    setDark(appearance.isDark);
+    appearance_ = appearance;
+    dates_ = regionalDates();
+    batteryIcon_->setShowsLevel(appearance.showsBatteryLevel);
+    // It shows it at once.
+    clock_->setSchedule(
+        appearance.showsSeconds
+            ? TimelineSchedule::periodic(
+                  std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()), 1
+              )
+            : TimelineSchedule::everyMinute()
+    );
+    setNeedsLayout();
 }
 
 void StatusBar::setBluetooth(BluetoothState state) {
@@ -813,13 +846,14 @@ void StatusBar::follow() {
             desktop_->removeFromSuperview();
             desktop_.reset();
         }
+        hasAskedForDesktop_ = false;
         room_.grow(false);
         return;
     }
     // The picture is taken without them.
     const bool hasNotifications = room_.showsNotifications();
-    // A menu that takes another's place has that one's: the screen shows the menus too.
-    if (!desktop_) {
+    // A menu that takes another's place has that one's, or none as it: the screen shows the menus too.
+    if (!std::exchange(hasAskedForDesktop_, true)) {
         takeDesktop();
     }
     if (wanted_ == Menu::Notifications) {
@@ -837,12 +871,14 @@ void StatusBar::follow() {
         listed_ = shown_;
         update();
     }
-    navigation_ = std::make_shared<NavigationController>();
+    const auto pages = std::make_shared<MenuPages>();
+    pages->keys = [this] { return menuKeys(); };
+    navigation_ = pages;
     navigation_->setNavigationBarHidden(true);
     navigation_->setViewControllers({controls_ ? std::shared_ptr<ViewController>(controls_) : menu_});
     navigation_->setModalPresentationStyle(PresentationStyle::Popover);
     const auto popover = navigation_->popoverPresentationController();
-    popover->setSourceView(isEditing_ ? anchor_ : icon(*shown_));
+    setSource(isEditing_ ? anchor_ : icon(*shown_));
     popover->setPanelAlignment(
         isLeading(*shown_) ? PopoverPanelAlignment::Leading : PopoverPanelAlignment::Trailing
     );
@@ -865,6 +901,59 @@ void StatusBar::follow() {
         }
     });
     refresh();
+}
+
+void StatusBar::setSource(const std::shared_ptr<View> &source) {
+    const auto popover = navigation_->popoverPresentationController();
+    popover->setSourceView(source);
+    // The controls go to the edge of the screen, where the calendar is, and not under their icon.
+    popover->setSourceRect(
+        controls_ ? std::optional(lightmorph::Rect{0, 0, widestScreen, source->bounds().size.height})
+                  : std::nullopt
+    );
+}
+
+std::vector<KeyCommand> StatusBar::menuKeys() {
+    const auto window = this->window();
+    if (!wanted_ || isEditing_ || !window) {
+        return {};
+    }
+    std::vector<KeyCommand> keys;
+    const auto add = [&](Key key, std::function<void()> handler) {
+        // Before the list, which has no use for those to the sides.
+        keys.push_back(
+            {.key = key,
+             .modifiers = 0,
+             .handler = std::move(handler),
+             .wantsPriorityOverSystemBehavior = true}
+        );
+    };
+    auto &focus = window->focusSystem();
+    const auto focused = focus.focusedView();
+    if (!focused || (!controls_ && std::dynamic_pointer_cast<CollectionViewCell>(focused))) {
+        add(Key::Left, [this] { openBeside(-1); });
+        add(Key::Right, [this] { openBeside(1); });
+    }
+    if (!focused) {
+        add(Key::Down, [&focus] { focus.moveFocus(FocusHeading::Next); });
+        add(Key::Up, [&focus] { focus.moveFocus(FocusHeading::Previous); });
+    }
+    return keys;
+}
+
+void StatusBar::openBeside(int way) {
+    std::vector<const Item *> menus;
+    for (const Item &each : icons_) {
+        if (!each.button->isHidden() && (hasMenu(each.menu) || each.menu == Menu::Notifications)) {
+            menus.push_back(&each);
+        }
+    }
+    std::ranges::sort(menus, {}, [](const Item *each) { return each->button->frame().origin.x; });
+    const auto from = std::ranges::find(menus, *wanted_, &Item::menu);
+    if (from != menus.end()) {
+        const auto count = std::ssize(menus);
+        open(menus[static_cast<size_t>((from - menus.begin() + way + count) % count)]->menu);
+    }
 }
 
 void StatusBar::grow() {

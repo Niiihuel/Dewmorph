@@ -43,6 +43,23 @@ mergedHeader(const std::vector<HeaderPlace> &before, const std::vector<HeaderPla
     return merged;
 }
 
+std::vector<HeaderPlace> wholeHeader(const std::vector<HeaderPlace> &kept) {
+    // As StatusBar::create adds them.
+    static const std::vector<HeaderPlace> usual{
+        {"media", false},
+        {"screenshot", false},
+        {"display", false},
+        {"sound", false},
+        {"focus", false},
+        {"night-shift", false},
+        {"dark-mode", false},
+        {"bluetooth"},
+        {"battery"},
+        {"wifi"}
+    };
+    return mergedHeader(usual, kept);
+}
+
 void keep(const ControlLayout &layout, const std::filesystem::path &folder) {
     std::vector<std::pair<std::string, int64_t>> numbers;
     for (size_t panel = 0; panel < layout.panels.size(); ++panel) {

@@ -7,6 +7,7 @@
 #include "Bar/BarController.h"
 #include "Notifications/NotificationHistory.h"
 #include "Screenshots/MarkupView.h"
+#include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
 #include "Images/ImageFile.h"
@@ -38,6 +39,11 @@
 #include "Screenshots/ShapeRecognizer.h"
 #include "Screenshots/SoundTrack.h"
 #include "Services/Kept.h"
+#include "Settings/SettingsController.h"
+#include "Settings/SettingsViews.h"
+#include "Settings/Shortcuts.h"
+#include "Morphglass/Controllers/SearchController/SearchController.h"
+#include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Status/Clock.h"
 #include "Status/StatusIcons.h"
 #include "Morphglass/Views/Slider/Slider.h"
@@ -1116,6 +1122,10 @@ void clocks() {
     require(dateText(date, dates) == "Mon Dec 28", "The date of the lock screen is " + dateText(date, dates));
     dates.uses24HourClock = true;
     require(faceText(date, dates) == "21:05", "It has no 24 hours: " + faceText(date, dates));
+    require(
+        clockText(date, dates, false) == "21:05" && clockText(date, dates, false, true) == "21:05:59",
+        "The clock shows what the user took away: " + clockText(date, dates, false, true)
+    );
 }
 
 // The lock screen, without what locks the session.
@@ -1574,9 +1584,8 @@ void controls() {
         const auto shown = status.controls()->view();
         const auto origin = *shown->convertPointToView({}, desktop.bar->view());
         const auto size = shown->bounds().size;
-        const auto button = status.icon(Menu::ControlCenter);
-        const double right =
-            button->convertPointToView({button->bounds().size.width, 0}, desktop.bar->view())->x;
+        // Where the calendar opens.
+        const double right = desktop.bar->view()->bounds().size.width - 8;
         require(
             near(size.width, 308) && near(size.height, height) && near(origin.x + size.width, right) &&
                 origin.y >= BarController::height,
@@ -1666,7 +1675,7 @@ void controls() {
     desktop.scene.advance(0.6);
     requirePanel(272, "with only Wi-Fi");
 
-    // In its place, under the same icon.
+    // In its place.
     const auto right = [&](const std::shared_ptr<morphglass::View> &view) {
         return view->convertPointToView({view->bounds().size.width, 0}, desktop.bar->view())->x;
     };
@@ -1676,7 +1685,7 @@ void controls() {
     desktop.requireMenu(Menu::ControlCenter, "after the details of Wi-Fi are asked for");
     require(
         !status.controls() && desktop.asked == "scan" && status.menu()->cell("network home") &&
-            near(right(status.menu()->view()), right(status.icon(Menu::ControlCenter))),
+            near(right(status.menu()->view()), 1512 - 8),
         "The details of Wi-Fi are not in the place of the controls"
     );
     desktop.tap(status.menu()->cell("network work"));
@@ -1967,6 +1976,33 @@ void editing() {
     );
     require(near(stretch("Focus", 30), 64), "It does not go back to its size");
     require(near(stretch("Focus", 300), 144) && isAt("Focus", 0, 1), "It is not made wider");
+    // Under the pointer it stays by one of its sizes, and over the others.
+    {
+        using morphglass::PointerPhase;
+        const auto focus = tile("Focus");
+        const auto frame = focus->frame();
+        const auto grip = *status.controls()->view()->convertPointToView(
+            {frame.origin.x + frame.size.width - 8, frame.origin.y + frame.size.height - 8},
+            desktop.bar->view()
+        );
+        desktop.scene.send(PointerPhase::Began, grip);
+        std::vector<double> widths;
+        for (const double by : {-20, -40, -60, -90}) {
+            desktop.scene.send(PointerPhase::Moved, {grip.x + by, grip.y});
+            desktop.scene.advance(1);
+            widths.push_back(focus->bounds().size.width);
+        }
+        const auto all = status.controls()->view()->subviews();
+        require(
+            widths[0] < 144 && widths[1] > 136 && widths[2] < 72 && widths[3] < widths[2] &&
+                all[all.size() - 2] == focus,
+            "It stays between two sizes: " + std::to_string(widths[1]) + ", " + std::to_string(widths[2])
+        );
+        desktop.scene.send(PointerPhase::Moved, grip);
+        desktop.scene.send(PointerPhase::Ended, grip);
+        desktop.scene.advance(1.2);
+        require(near(focus->bounds().size.width, 144), "It does not go back to where it was");
+    }
     const auto badge = button("Remove Wi-Fi");
     const double radius = status.controls()->cornerRadius();
     require(
@@ -4963,6 +4999,264 @@ void sketches() {
     );
 }
 
+void keyboard() {
+    using Menu = StatusBar::Menu;
+    using morphglass::Key;
+    Desktop desktop(1512, 900);
+    StatusBar &status = desktop.status();
+    auto &focus = desktop.scene.window->focusSystem();
+    status.setNetwork({.isPresent = true, .isOn = true, .networks = {{.name = "Home", .isKnown = true}}});
+    status.setNotifications(
+        {{.id = 1, .arrival = 1, .entry = "a", .title = "One"},
+         {.id = 2, .arrival = 2, .entry = "b", .title = "Two"}}
+    );
+    const auto isWithin = [&](const std::shared_ptr<morphglass::View> &view) {
+        auto focused = focus.focusedView();
+        while (focused && focused != view) {
+            focused = focused->superview();
+        }
+        return focused != nullptr;
+    };
+
+    // From menu to menu, and into the one that is open.
+    desktop.bar->hear("menu");
+    desktop.scene.advance(0.8);
+    require(status.openMenu() == Menu::System && !focus.focusedView(), "The first menu does not open");
+    desktop.key(Key::Down);
+    require(isWithin(status.menu()->view()), "Down does not go into the menu");
+    desktop.key(Key::Left);
+    require(status.openMenu() == Menu::Clock, "Left does not go around the end of the header");
+    desktop.key(Key::Left);
+    require(status.notificationCenter() != nullptr, "The notifications are not beside the clock");
+
+    // Tab does not go to the header, which is before the cards.
+    desktop.key(Key::Tab);
+    const auto cards = status.notificationCenter()->cards();
+    require(isWithin(cards[0]), "Tab does not go to the first notification");
+    desktop.asked.clear();
+    desktop.key(Key::Delete);
+    require(
+        desktop.asked == "remove " + std::to_string(cards[0]->notification().id) && isWithin(cards[1]),
+        "Delete does not clear it and go on: " + desktop.asked
+    );
+    desktop.key(Key::Escape);
+    require(!status.openMenu(), "Escape does not close them");
+
+    // The controls have uses for the arrows once one is reached.
+    desktop.bar->hear("controls");
+    desktop.scene.advance(0.8);
+    desktop.key(Key::Tab);
+    const auto first = focus.focusedView();
+    desktop.key(Key::Down);
+    require(
+        first && status.openMenu() == Menu::ControlCenter && focus.focusedView() != first &&
+            isWithin(status.controls()->view()),
+        "The arrows do not go through the controls"
+    );
+    desktop.key(Key::Escape);
+
+    desktop.bar->hear("screenshot");
+    desktop.scene.advance(0.8);
+    desktop.key(Key::Tab);
+    require(isWithin(desktop.bar->capture()), "Tab does not go to the bar of the screenshots");
+}
+
+// A menu that comes without the picture for its glass is not followed by others that have it, with the first
+// one in it.
+void latePicture() {
+    using Menu = StatusBar::Menu;
+    Desktop desktop(1512, 900);
+    desktop.tap(desktop.status().icon(Menu::System));
+    desktop.status().open(Menu::Clock);
+    desktop.scene.advance(0.8);
+    require(desktop.pictured.size() == 1, "It is asked for again while there is a menu");
+    desktop.status().open({});
+    desktop.scene.advance(0.8);
+    desktop.status().open(Menu::Clock);
+    require(desktop.pictured.size() == 2, "The next time has no picture of its own");
+}
+
+void settings() {
+    namespace fs = std::filesystem;
+    using morphglass::Key;
+    // What is kept, and only what changed: the shell writes there too.
+    const fs::path folder = fs::temp_directory_path() / ("dewmorph-settings-" + std::to_string(getpid()));
+    const ShellSettings before = keptShellSettings(folder);
+    ShellSettings now = before;
+    now.idleMinutes = 10;
+    now.silent = {"Mail", "Another, with a comma"};
+    keep("NightShift", 1, folder);
+    keep(now, before, folder);
+    const ShellSettings after = keptShellSettings(folder);
+    fs::remove_all(folder);
+    require(before.idleMinutes == ShellSettings::usualIdleMinutes, "The screen does not go off at first");
+    require(
+        after.idleMinutes == 10 && after.silent == now.silent && after.isNightShift,
+        "The settings are not kept"
+    );
+
+    const auto niri = findShortcuts(
+        "Mod+Space repeat=false { spawn \"gapplication\" \"action\" \"io.github.niiihuel.Dewmorph\" "
+        "\"search\"; }\n"
+        "// Mod+X { spawn \"gapplication\" \"action\" \"io.github.niiihuel.Dewmorph\" \"lock\"; }\n"
+        "Mod+T { spawn \"kitty\"; }\n"
+    );
+    require(
+        niri.size() == 1 && niri.contains("search") && niri.at("search") == "Super + Space",
+        "The keys of niri are others"
+    );
+    const auto hyprland = findShortcuts("hl.bind(\"SUPER + SPACE\", hl.dsp.global(\"dewmorph:search\"))\n");
+    require(
+        hyprland.contains("search") && hyprland.at("search") == "Super + Space",
+        "The keys of Hyprland are others"
+    );
+    // Other keys go where the old ones were, and the rest of the file stays as the user has it.
+    const std::string spawned = R"({ spawn "gapplication" "action" "io.github.niiihuel.Dewmorph" ")";
+    const std::string ofNiri = "binds {\n    // mine\n    Mod+T     { spawn \"kitty\"; }\n    Mod+Space " +
+                               spawned + "search\"; }\n    Ctrl+Mod+A   " + spawned + "lock\"; }\n}\n";
+    const std::string ofHyprland = "hl.bind(\"SUPER + SPACE\", hl.dsp.event(\"dewmorph:search\")) -- mine\n";
+    require(
+        withShortcut(ofNiri, "search", "Super + Shift + K") ==
+                "binds {\n    // mine\n    Mod+T     { spawn \"kitty\"; }\n    Mod+Shift+K " + spawned +
+                    "search\"; }\n    Ctrl+Mod+A   " + spawned + "lock\"; }\n}\n" &&
+            withShortcut(ofNiri, "lock", "F9") ==
+                "binds {\n    // mine\n    Mod+T     { spawn \"kitty\"; }\n    Mod+Space " + spawned +
+                    "search\"; }\n    F9           " + spawned + "lock\"; }\n}\n" &&
+            withShortcut(ofNiri, "lock", "") ==
+                "binds {\n    // mine\n    Mod+T     { spawn \"kitty\"; }\n    Mod+Space " + spawned +
+                    "search\"; }\n}\n" &&
+            !withShortcut(ofNiri, "menu", "F9"),
+        "The keys of niri are not changed as they are written"
+    );
+    require(
+        withShortcut(ofHyprland, "search", "Super + Shift + K") ==
+            "hl.bind(\"SUPER + SHIFT + K\", hl.dsp.event(\"dewmorph:search\")) -- mine\n",
+        "The keys of Hyprland are not changed"
+    );
+    require(
+        findShortcuts(withNewShortcut(ofNiri, "menu", "Ctrl + F2", true)).at("menu") == "Ctrl + F2" &&
+            withNewShortcut(ofNiri, "menu", "Ctrl + F2", true)
+                .ends_with("Ctrl+F2 " + spawned + "menu\"; }\n}\n") &&
+            withNewShortcut("", "menu", "F2", true) == "binds {\n    F2 " + spawned + "menu\"; }\n}\n" &&
+            withNewShortcut("binds {\n    Mod+Q { quit; }\n}\n", "menu", "F2", true) ==
+                "binds {\n    F2 " + spawned + "menu\"; }\n    Mod+Q { quit; }\n}\n" &&
+            findShortcuts(withNewShortcut(ofHyprland, "menu", "Ctrl + F2", false)).size() == 2,
+        "New keys are not written"
+    );
+    require(
+        lineWithKeys(ofNiri, "Super + T") == 3 && lineWithKeys(ofNiri, "Super + Ctrl + A") == 5 &&
+            lineWithKeys(ofNiri, "Super + X") == 0 && lineWithKeys(ofHyprland, "Super + Space") == 1,
+        "It does not know which keys are in use"
+    );
+    require(
+        shortcutKeys('k', SDL_KMOD_LGUI | SDL_KMOD_RSHIFT) == "Super + Shift + K" &&
+            shortcutKeys(',', SDL_KMOD_LCTRL | SDL_KMOD_CAPS) == "Ctrl + Comma" &&
+            shortcutKeys(0xf1, SDL_KMOD_LALT) == "Alt + Ntilde" &&
+            shortcutKeys(SDLK_PRINTSCREEN, SDL_KMOD_NONE) == "Print" &&
+            shortcutKeys(SDLK_F13, SDL_KMOD_NONE) == "F13",
+        "The keys have other names"
+    );
+    require(
+        shortcutKeys('k', SDL_KMOD_LSHIFT).empty() && shortcutKeys(SDLK_RETURN, SDL_KMOD_NONE).empty() &&
+            shortcutKeys(SDLK_UNKNOWN, SDL_KMOD_LGUI).empty(),
+        "A letter cannot be written any more"
+    );
+    require(
+        placeTiles({true, false, false, true, false}, 4) ==
+            std::vector<TilePlace>{{0, 0, 2}, {2, 0}, {3, 0}, {0, 1, 2}, {2, 1}},
+        "The tiles leave holes"
+    );
+
+    Hands hands({760, 612});
+    std::string said;
+    ShellSettings shell;
+    std::shared_ptr<SettingsController> controller;
+    controller = std::make_shared<SettingsController>(
+        SettingsActions{
+            .status = {.scan = [] {}},
+            .changeAppearance =
+                [&](const auto &edit) {
+                    controller->change([&](SettingsState &state) { edit(state.appearance); });
+                },
+            .changeShell = [&](
+                               const auto &edit
+                           ) { controller->change([&](SettingsState &state) { edit(state.shell); }); },
+            .say = [&](const std::string &word) { said = word; },
+            .typeShortcut = [&](
+                                const std::string &word
+                            ) { controller->change([&](SettingsState &state) { state.typed = word; }); }
+        },
+        [&] { said = "closed"; }
+    );
+    hands.scene.window->setRootViewController(SettingsController::create(controller));
+    hands.scene.advance(0.8);
+    require(controller->tiles().size() == allPanes().size() && !controller->openPane(), "There are no tiles");
+
+    controller->change([](SettingsState &state) { state.network = {.isPresent = true, .isOn = true}; });
+    hands.scene.advance(0.8);
+
+    // With the keyboard: the button that closes, under it the first tile, into it and back.
+    hands.key(Key::Tab);
+    hands.key(Key::Return);
+    require(said == "closed", "The first button does not close");
+    said.clear();
+    hands.key(Key::Down);
+    hands.key(Key::Return);
+    require(controller->openPane() == allPanes().front().pane, "The first tile does not open");
+    hands.key(Key::Escape);
+    require(!controller->openPane() && !controller->page() && said.empty(), "Escape does not go back");
+
+    // The tiles let what is behind them be seen, so nothing of the page may be left there while it closes.
+    controller->open(Pane::Bar);
+    hands.scene.advance(1);
+    const auto closing = controller->page()->view();
+    require(closing->alpha() == 1, "The page is not seen");
+    morphglass::KeyEvent escape;
+    escape.key = Key::Escape;
+    escape.pressed = true;
+    hands.scene.scene->dispatchKey(escape);
+    hands.scene.advance(0.3);
+    require(closing->alpha() == 0, "The page is seen through its tile");
+    hands.scene.advance(1);
+    require(!closing->window(), "The page stays after it closes");
+    escape.pressed = false;
+    hands.scene.scene->dispatchKey(escape);
+
+    // As in the settings of a Mac: the name, and a slider that is not as wide as the row.
+    controller->change([](SettingsState &state) { state.brightness = 0.5; });
+    controller->open(Pane::Display);
+    hands.scene.advance(1);
+    const auto sliders = morphglass::testing::all<SliderRow>(controller->page()->view());
+    require(
+        sliders.size() == 1 &&
+            sliders.front()->bounds().size.width < controller->page()->view()->bounds().size.width / 2,
+        "The slider is as wide as its row"
+    );
+    hands.key(Key::Escape);
+
+    controller->open(Pane::Bar);
+    hands.scene.advance(1);
+    const auto toggles = morphglass::testing::all<morphglass::Switch>(controller->page()->view());
+    require(!toggles.empty(), "The bar has no switches");
+    const bool was = controller->state().appearance.uses24HourClock;
+    hands.tap(toggles.front());
+    require(controller->state().appearance.uses24HourClock != was, "A switch changes nothing");
+    hands.key(Key::Escape);
+
+    controller->open(Pane::Shortcuts);
+    hands.scene.advance(1);
+    hands.tap(controller->page()->cell("search"));
+    require(controller->state().typed == "search", "The keys of a word cannot be typed");
+    hands.key(Key::Escape);
+
+    const auto hits = findSettings("seconds", controller->state(), {});
+    require(
+        std::ranges::any_of(hits, [](const SettingsHit &hit) { return hit.pane == Pane::Bar; }) &&
+            findSettings("nothing of the kind", controller->state(), {}).empty(),
+        "The search finds something else"
+    );
+}
+
 int main() {
     // Not the settings of who runs this.
     setenv("GSETTINGS_BACKEND", "memory", true);
@@ -4989,6 +5283,9 @@ int main() {
         commands();
         controls();
         controlGrid();
+        keyboard();
+        latePicture();
+        settings();
         editing();
         movingAnywhere();
         captures();

@@ -7,6 +7,7 @@
 
 #include "Morphglass/Views/View/View.h"
 #include "Notifications/NotificationCard.h"
+#include <set>
 
 namespace dewmorph {
 
@@ -31,6 +32,11 @@ class BannersView final : public morphglass::View {
     // Do Not Disturb: only those that are urgent come.
     void setQuiet(bool isQuiet) {
         isQuiet_ = isQuiet;
+    }
+
+    // The programs whose notifications go to the notification center at once, but for those that are urgent.
+    void setSilent(std::set<std::string> programs) {
+        silent_ = std::move(programs);
     }
 
     // Those that wait were seen elsewhere, and do not come.
@@ -79,6 +85,7 @@ class BannersView final : public morphglass::View {
     uint64_t last_ = 0;
     bool isHeld_ = false;
     bool isQuiet_ = false;
+    std::set<std::string> silent_;
     std::vector<std::shared_ptr<NotificationCard>> banners_;
     // While there is any, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;

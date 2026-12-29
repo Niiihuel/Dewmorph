@@ -20,6 +20,7 @@ pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
 pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
 pkg_check_modules(RSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
 pkg_check_modules(WIREPLUMBER REQUIRED IMPORTED_TARGET wireplumber-0.5)
+pkg_check_modules(XKBCOMMON REQUIRED IMPORTED_TARGET xkbcommon)
 find_program(WAYLAND_SCANNER wayland-scanner REQUIRED)
 pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
 
@@ -71,6 +72,7 @@ add_custom_command(
     VERBATIM)
 
 add_library(DewmorphShell STATIC
+    Source/Appearance/Accent.cpp
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
     Source/Applications/ApplicationService.cpp
@@ -126,6 +128,12 @@ add_library(DewmorphShell STATIC
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp
     Source/Session/SessionService.cpp
+    Source/Settings/SettingsController.cpp
+    Source/Settings/SettingsPanes.cpp
+    Source/Settings/SettingsViews.cpp
+    Source/Settings/SettingsWindow.cpp
+    Source/Settings/ShellSettings.cpp
+    Source/Settings/Shortcuts.cpp
     Source/Status/Clock.cpp
     Source/Status/StatusBar.cpp
     Source/Status/StatusBarEditing.cpp
@@ -143,6 +151,7 @@ add_library(DewmorphShell STATIC
     Source/Windows/LockWindow.cpp
     Source/Windows/PointerImage.cpp
     Source/Windows/ScreenPicture.cpp
+    Source/Windows/WindowFrame.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
     "${protocols}/XDGShell.c"
@@ -164,7 +173,8 @@ add_library(DewmorphShell STATIC
     "${protocols}/BackgroundEffect.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
+    PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
+    CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 
 add_executable(Dewmorph Source/main.cpp)

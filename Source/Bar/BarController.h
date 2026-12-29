@@ -42,8 +42,12 @@ class BarController final : public morphglass::ViewController {
 
     void viewDidLayoutSubviews() override;
 
+    std::vector<morphglass::KeyCommand> keyCommands() const override;
+
     // Once its view is loaded. The menus ask for it too.
     void setDoNotDisturb(const Quiet &quiet);
+
+    void setAppearance(const Appearance &appearance);
 
     // As the user left them.
     void setCaptureOptions(CaptureOptions options) {
@@ -61,7 +65,9 @@ class BarController final : public morphglass::ViewController {
     // What a key of the user's asks for: `search` for the field that finds
     // applications and `applications` for all of them, which close it too, `screenshot`
     // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
-    // `screenshot-part` for the cross, and `lock` to lock the screen.
+    // `screenshot-part` for the cross, `controls` for the Control Center and `edit-controls` to change it,
+    // `menu` for the first one of the header, from which the arrows go to the others,
+    // `settings` for their window, and `lock` to lock the screen.
     void hear(const std::string &word);
 
     const std::shared_ptr<IslandView> &island() const {

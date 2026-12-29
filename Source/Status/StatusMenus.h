@@ -73,6 +73,7 @@ struct StatusActions {
     std::function<void(const std::string &id)> openApplication{};
     // The last ones that were opened, to keep them.
     std::function<void(const std::vector<std::string> &ids)> keepRecent{};
+    std::function<void()> openSettings{};
     // Opens the strip with the wallpapers. The header does this one too.
     std::function<void()> showWallpapers{};
     WallpaperActions wallpapers{};

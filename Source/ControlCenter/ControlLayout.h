@@ -43,6 +43,10 @@ bool isEmptyPanel(const ControlPlaces &places);
 std::vector<HeaderPlace>
 mergedHeader(const std::vector<HeaderPlace> &before, const std::vector<HeaderPlace> &now);
 
+// What was kept of the icons of the header, with those that were not told of where they are at first. The
+// names of those that the user can take away are all in it.
+std::vector<HeaderPlace> wholeHeader(const std::vector<HeaderPlace> &kept);
+
 void keep(const ControlLayout &layout, const std::filesystem::path &folder = keptFolder());
 
 ControlLayout keptControlLayout(const std::filesystem::path &folder = keptFolder());

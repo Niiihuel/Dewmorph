@@ -4,12 +4,18 @@
 //
 
 #include "Menus/MenuController.h"
+#include "Appearance/Accent.h"
+#include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
+#include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/CollectionViewCompositionalLayout/CollectionViewCompositionalLayout.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/ContentConfiguration/HostingConfiguration.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/Switch/Switch.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Status/StatusIcons.h"
@@ -41,6 +47,21 @@ constexpr double textAfterIcon = 8;
 constexpr double checkSymbol = 11;
 constexpr double lineMargin = 5;
 constexpr double cardRowMargin = 7;
+// Of a form: as wide as the settings of a Mac get, with what is small in it.
+constexpr double formWidth = 702;
+constexpr double formMargin = 22;
+// Its rows are twice as tall as the curve of a corner, which would be tighter where it did not fit.
+constexpr double formRadius = 13;
+constexpr double formRowMargin = 12;
+constexpr double formViewHeight = 40;
+constexpr double formGap = 12;
+constexpr double formIconWidth = 24;
+constexpr double formSmallText = 11;
+// What it has beside its symbols, which are the ones that end where the other rows do.
+constexpr double sliderEnd = 16;
+constexpr double imageSide = 26;
+constexpr double litTime = 1.2;
+constexpr float litAlpha = 0.35F;
 // A context menu's room for the corners, in the kit.
 constexpr double indicatorInset = 24;
 
@@ -60,8 +81,10 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.mark,
             row.isPage,
             row.details != nullptr,
-            row.kind != Kind::Title && row.isOn,
-            row.isEnabled
+            row.kind != Kind::Title && row.kind != Kind::Switch && row.isOn,
+            row.isEnabled,
+            row.image,
+            row.options
         );
     };
     return look(one) == look(other);
@@ -78,7 +101,7 @@ bool hasTitle(const std::optional<std::string> &section) {
 
 bool canBePressed(const MenuRow *row) {
     return row && row->isEnabled && row->kind != Kind::Title && row->kind != Kind::Password &&
-           (row->action || row->enter);
+           row->kind != Kind::Switch && (row->action || row->enter);
 }
 
 // Between the groups of commands.
@@ -101,7 +124,7 @@ class CircleView final : public View {
 std::shared_ptr<View> makeCircle(const MenuRow &row) {
     const auto circle = std::make_shared<View>();
     circle->layer()->setCornerRadius(circleSide / 2);
-    circle->setBackgroundColor(row.isOn ? Color::systemBlue() : Color::secondarySystemFill());
+    circle->setBackgroundColor(row.isOn ? accentColor() : Color::secondarySystemFill());
     circle->setTintColor(row.isOn ? Color::white() : Color::label());
     const lightmorph::Rect frame{0, 0, circleSide, circleSide};
     circle->setFrame(frame);
@@ -127,7 +150,10 @@ std::shared_ptr<View> makeCircle(const MenuRow &row) {
 } // namespace
 
 // The kit's, with the row under the pointer filled as in a menu.
-class MenuController::Cell final : public CollectionViewListCell {
+class MenuController::Cell : public CollectionViewListCell {
+    public:
+    explicit Cell(bool isForm = false) : isForm_(isForm) {}
+
     protected:
     void didMoveToWindow() override {
         CollectionViewListCell::didMoveToWindow();
@@ -141,16 +167,18 @@ class MenuController::Cell final : public CollectionViewListCell {
     void prepareForReuse() override {
         CollectionViewListCell::prepareForReuse();
         isHovered_ = false;
+        isLit_ = false;
     }
 
     // The list rounds its cards as those of a phone.
     void applyLayoutAttributes(const CollectionViewLayoutAttributes &attributes) override {
         auto own = attributes;
         if (attributes.cornerRadius() > 0) {
+            const double radius = isForm_ ? formRadius : rowRadius;
             const auto list = std::make_shared<ListLayoutAttributes>(*attributes.listAttributes());
-            list->cornerRadius = rowRadius;
+            list->cornerRadius = radius;
             own.setListAttributes(list);
-            own.setCornerRadius(rowRadius);
+            own.setCornerRadius(radius);
         }
         CollectionViewListCell::applyLayoutAttributes(own);
     }
@@ -163,8 +191,11 @@ class MenuController::Cell final : public CollectionViewListCell {
             background.cornerRadius = rowRadius;
             background.backgroundColor = isFilled ? Color::tertiarySystemFill() : Color::clear();
         } else {
-            background.backgroundColor = (isFilled ? Color::systemGray4() : Color::systemGroupedBackground())
-                                             .withAlphaComponent(cardAlpha);
+            background.backgroundColor =
+                isLit_    ? accentColor().withAlphaComponent(litAlpha)
+                : isForm_ ? formCardColor(isFilled)
+                          : (isFilled ? Color::systemGray4() : Color::systemGroupedBackground())
+                                .withAlphaComponent(cardAlpha);
         }
         setBackgroundConfiguration(background);
     }
@@ -172,14 +203,34 @@ class MenuController::Cell final : public CollectionViewListCell {
     public:
     bool canBeHovered = false;
 
+    void light() {
+        isLit_ = true;
+        setNeedsUpdateConfiguration();
+        litTimer_ = Timer::create(litTime, false, [weak = weak_from_this()](Timer &) {
+            if (const auto cell = std::static_pointer_cast<Cell>(weak.lock())) {
+                cell->isLit_ = false;
+                cell->setNeedsUpdateConfiguration();
+            }
+        });
+    }
+
     private:
     void hover(HoverGestureRecognizer &gesture) {
         isHovered_ = gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
         setNeedsUpdateConfiguration();
     }
 
+    const bool isForm_;
     std::shared_ptr<HoverGestureRecognizer> hover_;
+    std::shared_ptr<Timer> litTimer_;
     bool isHovered_ = false;
+    bool isLit_ = false;
+};
+
+// The list makes its cells by their class.
+class MenuController::FormCell final : public Cell {
+    public:
+    FormCell() : Cell(true) {}
 };
 
 // It can be written in as soon as it is there.
@@ -198,6 +249,21 @@ class MenuController::PasswordField final : public TextField {
     }
 };
 
+Color MenuController::formCardColor(bool isHovered) {
+    return Color::dynamic([isHovered](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark
+                   ? Color::white().withAlphaComponent(isHovered ? 0.13F : 0.08F)
+                   : Color::white().withAlphaComponent(isHovered ? 0.85F : 0.56F);
+    });
+}
+
+Color MenuController::formBackground() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(0.086F, 0.094F, 0.118F)
+                                                                     : Color(0.933F, 0.941F, 0.961F);
+    });
+}
+
 void MenuController::viewDidLoad() {
     ViewController::viewDidLoad();
     // The sizes of a menu: 15 points, and 12 for what is small.
@@ -211,8 +277,9 @@ void MenuController::viewDidLoad() {
     list_ = std::make_shared<CollectionView>(std::make_shared<CollectionViewCompositionalLayout>(
         [self](size_t index, const CollectionLayoutEnvironment &environment) {
             const auto menu = self();
-            const bool isPage = menu && menu->isPage_;
-            const bool isCard = isPage && index > 0;
+            const bool isForm = menu && menu->isForm();
+            const bool isPage = menu && menu->hasCards();
+            const bool isCard = isPage && (index > 0 || isForm);
             CollectionLayoutListConfiguration list(
                 isCard ? CollectionLayoutListAppearance::InsetGrouped
                        : CollectionLayoutListAppearance::Sidebar
@@ -224,7 +291,7 @@ void MenuController::viewDidLoad() {
                 list.headerMode = CollectionLayoutListHeaderMode::Supplementary;
                 list.headerTopPadding = 0;
             } else {
-                list.headerTopPadding = margin;
+                list.headerTopPadding = isForm && index > 0 ? formGap : margin;
             }
             const auto section = CollectionLayoutSection::list(list, environment);
             const auto next = menu ? menu->data_->sectionIdentifierForIndex(index + 1) : std::nullopt;
@@ -234,6 +301,13 @@ void MenuController::viewDidLoad() {
                 insets.bottom = 0;
             } else if (isCard) {
                 insets.bottom = margin;
+            }
+            if (isForm) {
+                const double width = environment.container.contentSize.width;
+                const double side = std::max(formMargin, (width - formWidth) / 2);
+                insets.leading = side;
+                insets.trailing = side;
+                insets.bottom = !next ? formMargin : hasTitle(next) ? formGap - margin : 0;
             }
             section->setContentInsets(insets);
             return section;
@@ -247,21 +321,28 @@ void MenuController::viewDidLoad() {
     list_->setDelegate(self());
     view()->addSubview(list_);
 
-    const CollectionView::CellRegistration<Cell, std::string> cells(
-        [self](Cell &cell, const IndexPath &, const std::string &id) {
-            if (const auto menu = self()) {
-                // What it shows is new, and does not come from anywhere.
-                View::performWithoutAnimation([&] {
-                    menu->configure(cell, menu->rows_.at(id));
-                    cell.layoutIfNeeded();
-                });
+    const auto fill = [self](Cell &cell, const IndexPath &, const std::string &id) {
+        if (const auto menu = self()) {
+            // What it shows is new, and does not come from anywhere.
+            View::performWithoutAnimation([&] {
+                menu->configure(cell, menu->rows_.at(id));
+                cell.layoutIfNeeded();
+            });
+        }
+    };
+    const CollectionView::CellRegistration<Cell, std::string> cells(fill);
+    const CollectionView::CellRegistration<FormCell, std::string> formCells(fill);
+    data_ = DataSource::make(
+        list_,
+        [cells, formCells, isForm = isForm()](
+            CollectionView &list, const IndexPath &path, const std::string &id
+        ) -> std::shared_ptr<CollectionViewCell> {
+            if (isForm) {
+                return list.dequeueConfiguredReusableCell(formCells, path, id);
             }
+            return list.dequeueConfiguredReusableCell(cells, path, id);
         }
     );
-    data_ =
-        DataSource::make(list_, [cells](CollectionView &list, const IndexPath &path, const std::string &id) {
-            return list.dequeueConfiguredReusableCell(cells, path, id);
-        });
     const CollectionView::SupplementaryRegistration<CollectionViewListCell> headers(
         CollectionElementKindSectionHeader,
         [self](CollectionViewListCell &cell, const std::string &, const IndexPath &path) {
@@ -297,7 +378,7 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         cell.setAccessories({});
         HostingConfiguration whole(row.view);
         whole.verticalMargin = 0;
-        whole.minimumHeight = 0;
+        whole.minimumHeight = isForm() ? formViewHeight : 0;
         whole.ignoresMargins = true;
         cell.setContentConfiguration(std::make_shared<HostingConfiguration>(whole));
         return;
@@ -312,10 +393,10 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     }
     const bool isCommand = !row.icon.empty() || row.isPlain;
     const bool isProperty = row.kind == Kind::Property;
-    const bool isInCard = isPage_ && row.kind != Kind::Back && !row.title.empty();
+    const bool isInCard = hasCards() && row.kind != Kind::Back && !row.title.empty();
     // The kit's own for a cell has the least height of a row.
     auto content = isCommand || isInCard ? ListContentConfiguration() : cell.defaultContentConfiguration();
-    const double vertical = isInCard ? cardRowMargin : 4;
+    const double vertical = isForm() ? formRowMargin : isInCard ? cardRowMargin : 4;
     content.directionalLayoutMargins = {vertical, 0, vertical, 0};
     if (!row.title.empty()) {
         content.text = row.title;
@@ -331,7 +412,13 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         content.secondaryText = row.detail;
         content.secondaryTextProperties.numberOfLines = 0;
     }
-    if (isCommand) {
+    if (isForm()) {
+        content.textProperties.font = Font::systemFont(commandText);
+        if (!isProperty) {
+            content.secondaryTextProperties.font = Font::systemFont(formSmallText);
+            content.secondaryTextProperties.color = Color::secondaryLabel();
+        }
+    } else if (isCommand) {
         content.directionalLayoutMargins = {commandMargin, 0, commandMargin, 0};
         content.textProperties.font = Font::systemFont(commandText);
     }
@@ -342,14 +429,21 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
                 ImageSymbolConfiguration::withPointSize(checkSymbol, ImageSymbolWeight::Semibold);
         }
         content.imageProperties.tintColor = row.hidesIcon ? Color::clear() : Color::label();
-        content.imageProperties.reservedLayoutSize = {iconWidth, 0};
+        content.imageProperties.reservedLayoutSize = {isForm() ? formIconWidth : iconWidth, 0};
         content.imageToTextPadding = textAfterIcon;
     }
+    if (row.image) {
+        content.image = row.image;
+        content.imageProperties.maximumSize = {imageSide, imageSide};
+        content.imageProperties.reservedLayoutSize = {imageSide, imageSide};
+        content.imageToTextPadding = textAfterCircle;
+    }
     if (row.kind == Kind::Title || row.kind == Kind::Back) {
-        content.textProperties.font = Font::preferredFont(FontTextStyle::Headline);
+        content.textProperties.font = isForm() ? Font::systemFont(commandText, FontWeight::Semibold)
+                                               : Font::preferredFont(FontTextStyle::Headline);
     } else if (row.kind == Kind::Button) {
         content.textProperties.font = Font::systemFont(commandText);
-        content.textProperties.color = Color::tintColor();
+        content.textProperties.color = accentColor();
     }
     if (!row.isEnabled) {
         content.textProperties.color = Color::tertiaryLabel();
@@ -373,10 +467,21 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     if (row.strength || !row.symbol.empty()) {
         add(makeCircle(row), CellAccessoryPlacement::Leading);
     }
-    if (!row.value.empty() && !isProperty) {
+    if (row.kind == Kind::Slider) {
+        add(row.view, CellAccessoryPlacement::Trailing).reservedLayoutWidth =
+            row.view->sizeThatFits({0, 0}).width - 2 * sliderEnd;
+    } else if (row.kind == Kind::PopUp) {
+        add(makePopUp(row), CellAccessoryPlacement::Trailing);
+    } else if (!row.value.empty() && isForm() && !isProperty) {
+        const auto value = std::make_shared<Label>();
+        value->setText(row.value);
+        value->setFont(Font::systemFont(commandText));
+        value->setTextColor(Color::secondaryLabel());
+        add(value, CellAccessoryPlacement::Trailing);
+    } else if (!row.value.empty() && !isProperty) {
         accessories.push_back(CellAccessory::label(row.value));
     }
-    if (row.kind == Kind::Title && row.action) {
+    if ((row.kind == Kind::Title && row.action) || row.kind == Kind::Switch) {
         const auto toggle = makeSwitch(row);
         add(toggle, CellAccessoryPlacement::Trailing).reservedLayoutWidth =
             toggle->sizeThatFits({}).width * switchScale;
@@ -419,14 +524,13 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
 }
 
 std::shared_ptr<Switch> MenuController::makeSwitch(const MenuRow &row) {
-    if (!switch_) {
-        switch_ = std::make_shared<Switch>();
-        // As a Mac has them.
-        switch_->setOnTintColor(Color::systemBlue());
-        switch_->setTransform(lightmorph::Transform3D::scale(switchScale, switchScale));
-        switch_->setOn(row.isOn);
-        switch_->setAccessibilityLabel(row.title);
-        switch_->addAction(
+    auto &toggle = switches_[row.id];
+    if (!toggle) {
+        toggle = std::make_shared<Switch>();
+        toggle->setTransform(lightmorph::Transform3D::scale(switchScale, switchScale));
+        toggle->setOn(row.isOn);
+        toggle->setAccessibilityLabel(row.title);
+        toggle->addAction(
             [weak = weak_from_this(), id = row.id](const auto &) {
                 if (const auto menu = std::static_pointer_cast<MenuController>(weak.lock())) {
                     const auto action = menu->rows_.at(id).action;
@@ -436,7 +540,42 @@ std::shared_ptr<Switch> MenuController::makeSwitch(const MenuRow &row) {
             ControlEvent::ValueChanged
         );
     }
-    return switch_;
+    // As a Mac has them.
+    toggle->setOnTintColor(accentColor());
+    toggle->setEnabled(row.isEnabled);
+    return toggle;
+}
+
+std::shared_ptr<Button> MenuController::makePopUp(const MenuRow &row) {
+    auto &button = popUps_[row.id];
+    if (!button) {
+        button = std::make_shared<Button>();
+        button->setShowsMenuAsPrimaryAction(true);
+    }
+    auto configuration = ButtonConfiguration();
+    configuration.title = row.value;
+    configuration.titleFont = Font::systemFont(commandText);
+    configuration.foregroundColor = Color::secondaryLabel();
+    // For the ring of the focus.
+    configuration.contentInsets = {3, 6, 3, 4};
+    configuration.indicator = ButtonConfiguration::Indicator::Popup;
+    button->setConfiguration(configuration);
+    button->setAccessibilityLabel(row.title);
+    button->setAccessibilityValue(row.value);
+    std::vector<std::shared_ptr<MenuElement>> choices;
+    for (size_t index = 0; index < row.options.size(); ++index) {
+        const auto choice =
+            Action::create(row.options[index], [weak = weak_from_this(), id = row.id, index](auto &&...) {
+                if (const auto menu = std::static_pointer_cast<MenuController>(weak.lock())) {
+                    const auto choose = menu->rows_.at(id).choose;
+                    choose(index);
+                }
+            });
+        choice->setState(row.options[index] == row.value ? MenuElementState::On : MenuElementState::Off);
+        choices.push_back(choice);
+    }
+    button->setMenu(Menu::create(std::move(choices)));
+    return button;
 }
 
 std::shared_ptr<View> MenuController::makeField(const MenuRow &row) {
@@ -477,7 +616,7 @@ void MenuController::viewDidLayoutSubviews() {
          safe.top,
          std::max(0.0, size.width - safe.left - safe.right),
          // The popover goes a little beyond as it grows, and the list would scroll with it.
-         std::clamp(size.height - safe.top - safe.bottom, 0.0, maximumHeight)}
+         std::clamp(size.height - safe.top - safe.bottom, 0.0, isForm() ? size.height : maximumHeight)}
     );
     resize();
 }
@@ -493,6 +632,10 @@ void MenuController::viewDidAppear(bool animated) {
 
 void MenuController::resize() {
     list_->layoutIfNeeded();
+    if (isForm()) {
+        updateFade();
+        return;
+    }
     // The list has its new size at the end of the animation, and its layout at once.
     const double height = list_->collectionViewLayout()->collectionViewContentSize().height;
     setPreferredContentSize({width_, std::min(height, maximumHeight)});
@@ -501,7 +644,8 @@ void MenuController::resize() {
 
 void MenuController::updateFade() {
     // As it grows it is lower than its rows for a moment.
-    fade_.update(*view(), *list_, list_->contentSize().height > maximumHeight);
+    const double most = isForm() ? list_->bounds().size.height : maximumHeight;
+    fade_.update(*view(), *list_, list_->contentSize().height > most);
 }
 
 void MenuController::setSections(const std::vector<MenuSection> &sections) {
@@ -519,20 +663,21 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
             if (known != rows_.end() && !looksLike(known->second, row)) {
                 changed.push_back(row.id);
             }
-            if (row.kind == Kind::Title && switch_ && switch_->isOn() != row.isOn) {
-                switch_->setOn(row.isOn, true);
+            if (const auto toggle = switches_.find(row.id);
+                toggle != switches_.end() && toggle->second->isOn() != row.isOn) {
+                toggle->second->setOn(row.isOn, true);
             }
             rows_.insert_or_assign(row.id, row);
         }
     }
     snapshot.reconfigureItems(changed);
     const bool isShown = root->window() != nullptr;
-    if (!isShown) {
+    if (!isShown && !isForm()) {
         // The room that it measures its rows in.
         root->setFrame({0, 0, width_, maximumHeight});
         root->layoutIfNeeded();
     }
-    if (isShown) {
+    if (isShown && !isForm()) {
         // The list makes no rows while others move, so it is already as tall as it may get.
         View::performWithoutAnimation([&] {
             const auto frame = list_->frame();
@@ -548,11 +693,25 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
         }
     };
     data_->apply(snapshot, isShown && !root->traitCollection().accessibilityReduceMotion, finish);
-    std::erase_if(rows_, [&](const auto &each) { return !snapshot.indexOfItem(each.first); });
+    const auto isGone = [&](const auto &each) { return !snapshot.indexOfItem(each.first); };
+    std::erase_if(rows_, isGone);
+    std::erase_if(switches_, isGone);
+    std::erase_if(popUps_, isGone);
     if (field_ && !rows_.contains(field_->row)) {
         field_.reset();
     }
     resize();
+}
+
+void MenuController::reveal(const std::string &id) {
+    if (const auto path = data_->indexPathForItemIdentifier(id)) {
+        list_->layoutIfNeeded();
+        list_->scrollToItemAtIndexPath(*path, CollectionViewScrollPosition::CenteredVertically, false);
+        list_->layoutIfNeeded();
+        if (const auto cell = std::dynamic_pointer_cast<Cell>(this->cell(id))) {
+            cell->light();
+        }
+    }
 }
 
 std::shared_ptr<CollectionViewCell> MenuController::cell(const std::string &id) const {

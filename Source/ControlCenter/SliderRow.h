@@ -26,7 +26,8 @@ class SliderRow final : public morphglass::View {
     // The one that is dragged stays under the pointer.
     void setValue(double value);
 
-    // A narrow one has only the first symbol, as on a Mac.
+    // As wide as it may be, or as at the end of a row of the settings. A narrow one has only the first
+    // symbol, as on a Mac.
     lightmorph::Size sizeThatFits(lightmorph::Size available) const override;
 
     protected:

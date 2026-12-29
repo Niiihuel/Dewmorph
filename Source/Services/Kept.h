@@ -5,8 +5,11 @@
 
 #pragma once
 
+#include "Services/SystemBus.h"
 #include <cstdint>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,5 +32,22 @@ void keep(
     const std::filesystem::path &folder = keptFolder(),
     const std::vector<std::pair<std::string, std::string>> &texts = {}
 );
+
+// Tells of what is kept, whoever does it: the settings are a program of their own.
+class KeptWatch final : public SystemService {
+    public:
+    // Called on the main thread after each change, also after those of this program.
+    explicit KeptWatch(std::function<void()> changed)
+        : handler_(std::make_shared<std::function<void()>>(std::move(changed))) {}
+
+    protected:
+    void open(GDBusConnection *bus) override;
+
+    void close() override;
+
+    private:
+    const std::shared_ptr<std::function<void()>> handler_;
+    GFileMonitor *monitor_ = nullptr;
+};
 
 } // namespace dewmorph

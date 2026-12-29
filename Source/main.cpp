@@ -15,7 +15,6 @@
 #include "Display/NightLight.h"
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
-#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
@@ -28,6 +27,8 @@
 #include "Services/Kept.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
+#include "Settings/SettingsWindow.h"
+#include "Settings/ShellSettings.h"
 #include "Tray/TrayService.h"
 #include "Wallpaper/DesktopWallpaper.h"
 #include "Windows/CompositorService.h"
@@ -39,17 +40,17 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
+#include <optional>
 #include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
 
-// What is kept from one time to the next.
-constexpr const char *quietName = "DoNotDisturbUntil";
-constexpr const char *nightShiftName = "NightShift";
-
 // Without the user: the screen dims, and then it is locked, which turns it off a little later.
-const std::vector<std::chrono::seconds> idleTimes{std::chrono::seconds(290), std::chrono::minutes(5)};
+std::vector<std::chrono::seconds> idleTimes(int minutes) {
+    return {std::chrono::minutes(minutes) - std::chrono::seconds(10), std::chrono::minutes(minutes)};
+}
 
 SDL_Rect pixels(const lightmorph::Rect &rect) {
     return {
@@ -108,7 +109,17 @@ int runShell() {
         bar->status()->setNotifications(all);
         bar->banners()->setNotifications(all);
     });
-    dewmorph::AppearanceService appearance([&bar](const auto &isDark) { bar->status()->setDark(isDark); });
+    dewmorph::AppearanceService appearance([&bar, &wallpapers](const dewmorph::Appearance &now) {
+        bar->setAppearance(now);
+        wallpapers.follow(now.wallpaper);
+    });
+    // What was last read of it, or written to it.
+    dewmorph::ShellSettings settings = dewmorph::keptShellSettings();
+    const auto keep = [&settings](const auto &change) {
+        const auto before = settings;
+        change(settings);
+        dewmorph::keep(settings, before);
+    };
     dewmorph::ActionService actions([&bar](const std::string &word) { bar->hear(word); });
     dewmorph::TrayService tray([&bar](const auto &items) { bar->status()->setTray(items); });
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
@@ -134,7 +145,9 @@ int runShell() {
                 });
             },
         .point = dewmorph::showPointer,
-        .keep = [](const dewmorph::CaptureOptions &options) { dewmorph::keep(options); },
+        .keep = [keep](
+                    const dewmorph::CaptureOptions &options
+                ) { keep([&](auto &now) { now.capture = options; }); },
         .chooseFolder = [&screenshots](auto chosen) { screenshots.chooseFolder(std::move(chosen)); },
         .picture =
             [&panel](const dewmorph::CaptureTarget &target, bool showsPointer) {
@@ -213,13 +226,18 @@ int runShell() {
             .setDark = [&appearance](bool isDark) { appearance.setDark(isDark); },
             .setNightShift = [&nightLight](bool on) { nightLight->setOn(on); },
             .setDoNotDisturb =
-                [](const dewmorph::Quiet &quiet) {
-                    dewmorph::keep(quietName, quiet ? quiet->time_since_epoch().count() : 0);
-                },
+                [keep](const dewmorph::Quiet &quiet) { keep([&](auto &now) { now.quiet = quiet; }); },
             .capture = std::move(captureActions),
-            .placeControls = [](const dewmorph::ControlLayout &layout) { dewmorph::keep(layout); },
+            .placeControls = [keep](
+                                 const dewmorph::ControlLayout &layout
+                             ) { keep([&](auto &now) { now.layout = layout; }); },
             .openApplication = [&applications](const auto &id) { applications->open(id); },
             .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); },
+            .openSettings =
+                [&compositor] {
+                    compositor->focus(dewmorph::settingsIdentifier);
+                    dewmorph::openSettings();
+                },
             .wallpapers =
                 {.find = [&wallpapers](auto found) { wallpapers.find(std::move(found)); },
                  .prepare = [&wallpapers](const auto &file) { wallpapers.prepare(file); },
@@ -269,13 +287,13 @@ int runShell() {
         [&bar](const std::string &word) { bar->hear(word); }
     );
     nightLight = std::make_unique<dewmorph::NightLight>(
-        [&bar](const auto &isOn) {
+        [&bar, keep](const auto &isOn) {
             bar->status()->setNightShift(isOn);
             if (isOn) {
-                dewmorph::keep(nightShiftName, *isOn);
+                keep([&](auto &now) { now.isNightShift = *isOn; });
             }
         },
-        dewmorph::kept(nightShiftName)
+        settings.isNightShift
     );
     cameras = std::make_unique<dewmorph::CameraService>([&bar](const auto &programs) {
         bar->status()->setCameraPrograms(programs);
@@ -284,24 +302,46 @@ int runShell() {
     applications = std::make_unique<dewmorph::ApplicationService>([&bar](const auto &all) {
         bar->setApplications(all);
     });
-    const std::chrono::local_seconds quiet{std::chrono::seconds(dewmorph::kept(quietName))};
-    if (quiet > morphglass::currentCalendarDate()) {
-        bar->setDoNotDisturb(quiet);
-    }
-    bar->status()->setControlLayout(dewmorph::keptControlLayout());
-    bar->setCaptureOptions(dewmorph::keptCaptureOptions());
+    bar->setDoNotDisturb(settings.quiet);
+    bar->status()->setControlLayout(settings.layout);
+    bar->setCaptureOptions(settings.capture);
+    bar->banners()->setSilent(settings.silent);
+    std::optional<dewmorph::IdleWatch> idle;
+    std::function<void()> watchIdle;
+    // What the window of the settings changes.
+    dewmorph::KeptWatch keptWatch([&] {
+        const auto before = std::exchange(settings, dewmorph::keptShellSettings());
+        if (settings.quiet != before.quiet) {
+            bar->setDoNotDisturb(settings.quiet);
+        }
+        if (settings.isNightShift != before.isNightShift) {
+            nightLight->setOn(settings.isNightShift);
+        }
+        if (settings.layout != before.layout) {
+            bar->status()->setControlLayout(settings.layout);
+        }
+        if (settings.capture != before.capture) {
+            bar->setCaptureOptions(settings.capture);
+        }
+        if (settings.silent != before.silent) {
+            bar->banners()->setSilent(settings.silent);
+        }
+        if (settings.idleMinutes != before.idleMinutes) {
+            watchIdle();
+        }
+    });
     auto system = std::make_unique<dewmorph::SystemBus>(std::vector<dewmorph::SystemService *>{
         &battery, &network, &bluetooth, &receivers, &session, &brightness
     });
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions},
+        std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions, &keptWatch},
         G_BUS_TYPE_SESSION
     );
     bool isIdle = false;
     bool isOff = false;
-    const dewmorph::IdleWatch idle(panel->window(), idleTimes, true, [&](size_t passed) {
+    const auto leave = [&](size_t passed) {
         brightness.setDimmed(passed > 0);
-        isIdle = passed == idleTimes.size();
+        isIdle = passed > 1;
         if (!isIdle) {
             if (std::exchange(isOff, false)) {
                 compositor->setScreensOn(true);
@@ -320,7 +360,9 @@ int runShell() {
         } else {
             session.lock(end);
         }
-    });
+    };
+    watchIdle = [&] { idle.emplace(panel->window(), idleTimes(settings.idleMinutes), true, leave); };
+    watchIdle();
     host->run();
     // Its screen is gone, and there is no other, as with the lid closed: the computer may be about to sleep,
     // with nobody left to lock it.
@@ -412,6 +454,9 @@ int main(int count, char **words) {
     }
     if (count == 2 && std::string_view(words[1]) == "wallpaper") {
         return dewmorph::drawWallpaper();
+    }
+    if (count == 2 && std::string_view(words[1]) == "settings") {
+        return dewmorph::showSettings();
     }
     if (count == 3 && std::string_view(words[1]) == "markup") {
         return dewmorph::markUp(words[2]);

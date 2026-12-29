@@ -4,6 +4,7 @@
 //
 
 #include "Appearance/AppearanceService.h"
+#include "Status/Clock.h"
 #include <algorithm>
 #include <filesystem>
 #include <utility>
@@ -14,6 +15,11 @@ namespace {
 constexpr const char *schemeKey = "color-scheme";
 constexpr const char *themeKey = "gtk-theme";
 constexpr const char *darkScheme = "prefer-dark";
+constexpr const char *accentKey = "accent-color";
+constexpr const char *clockKey = "clock-format";
+constexpr const char *dateKey = "clock-show-date";
+constexpr const char *secondsKey = "clock-show-seconds";
+constexpr const char *batteryKey = "show-battery-percentage";
 
 // GNOME's, which the portal gives to the programs of every desktop. Null where they are not installed: to ask
 // for them would end the program.
@@ -31,6 +37,15 @@ GSettings *desktopSettings(const char *name = "org.gnome.desktop.interface", con
 std::string text(GSettings *settings, const char *key) {
     g_autofree char *value = g_settings_get_string(settings, key);
     return value;
+}
+
+// To ask for one that an older desktop does not know would end the program.
+bool knows(GSettings *settings, const char *key) {
+    GSettingsSchema *schema = nullptr;
+    g_object_get(settings, "settings-schema", &schema, nullptr);
+    const bool isKnown = g_settings_schema_has_key(schema, key);
+    g_settings_schema_unref(schema);
+    return isKnown;
 }
 
 constexpr const char *lightKey = "picture-uri";
@@ -84,6 +99,15 @@ void chooseWallpaper(const std::filesystem::path &file) {
     g_settings_sync();
 }
 
+std::optional<bool> chosenClock() {
+    g_autoptr(GSettings) settings = desktopSettings();
+    if (!settings || !knows(settings, clockKey)) {
+        return std::nullopt;
+    }
+    g_autoptr(GVariant) chosen = g_settings_get_user_value(settings, clockKey);
+    return chosen ? std::optional(text(settings, clockKey) == "24h") : std::nullopt;
+}
+
 std::string themeFor(bool isDark, const std::string &theme, const std::vector<std::string> &folders) {
     const std::string ending = "-dark";
     std::string other = theme;
@@ -100,28 +124,75 @@ std::string themeFor(bool isDark, const std::string &theme, const std::vector<st
 }
 
 void AppearanceService::open(GDBusConnection *) {
+    const auto changed = +[](GSettings *, const char *, AppearanceService *self) { self->read(); };
     settings_ = desktopSettings();
-    if (settings_) {
-        const auto changed = +[](GSettings *, const char *, AppearanceService *self) { self->read(); };
-        g_signal_connect(settings_, "changed::color-scheme", G_CALLBACK(changed), this);
+    background_ = desktopSettings("org.gnome.desktop.background", darkKey);
+    for (GSettings *each : {settings_, background_}) {
+        if (each) {
+            g_signal_connect(each, "changed", G_CALLBACK(changed), this);
+        }
     }
     read();
 }
 
 void AppearanceService::close() {
-    if (settings_) {
-        g_signal_handlers_disconnect_by_data(settings_, this);
-        g_object_unref(std::exchange(settings_, nullptr));
+    for (GSettings **each : {&settings_, &background_}) {
+        if (*each) {
+            g_signal_handlers_disconnect_by_data(*each, this);
+            g_clear_object(each);
+        }
     }
     read();
 }
 
 void AppearanceService::read() {
-    const auto isDark = settings_ ? std::optional(text(settings_, schemeKey) == darkScheme) : std::nullopt;
-    if (isDark != isDark_) {
-        isDark_ = isDark;
-        performOnMainThread([handler = handler_, isDark] { (*handler)(isDark); });
+    Appearance now;
+    if (settings_) {
+        const auto isOn = [this](const char *key, bool otherwise) {
+            return knows(settings_, key) ? g_settings_get_boolean(settings_, key) != 0 : otherwise;
+        };
+        now.isDark = text(settings_, schemeKey) == darkScheme;
+        now.accent = knows(settings_, accentKey) ? text(settings_, accentKey) : "";
+        now.uses24HourClock = regionalDates().uses24HourClock;
+        now.showsDate = isOn(dateKey, now.showsDate);
+        now.showsSeconds = isOn(secondsKey, now.showsSeconds);
+        now.showsBatteryLevel = isOn(batteryKey, now.showsBatteryLevel);
     }
+    now.wallpaper = chosenWallpaper();
+    if (now_ != now) {
+        now_ = now;
+        performOnMainThread([handler = handler_, now] { (*handler)(now); });
+    }
+}
+
+void AppearanceService::set(const Appearance &wanted) {
+    perform([this, wanted] {
+        if (!settings_ || !now_) {
+            return;
+        }
+        // Each change is read as it is made.
+        const Appearance before = *now_;
+        if (wanted.isDark && wanted.isDark != before.isDark) {
+            setDark(*wanted.isDark);
+        }
+        if (wanted.accent != before.accent && knows(settings_, accentKey)) {
+            g_settings_set_string(settings_, accentKey, wanted.accent.c_str());
+        }
+        if (wanted.uses24HourClock != before.uses24HourClock && knows(settings_, clockKey)) {
+            g_settings_set_string(settings_, clockKey, wanted.uses24HourClock ? "24h" : "12h");
+        }
+        for (const auto &[key, field] :
+             {std::pair(dateKey, &Appearance::showsDate),
+              std::pair(secondsKey, &Appearance::showsSeconds),
+              std::pair(batteryKey, &Appearance::showsBatteryLevel)}) {
+            if (wanted.*field != before.*field && knows(settings_, key)) {
+                g_settings_set_boolean(settings_, key, wanted.*field);
+            }
+        }
+        if (!wanted.wallpaper.empty() && wanted.wallpaper != before.wallpaper) {
+            chooseWallpaper(wanted.wallpaper);
+        }
+    });
 }
 
 void AppearanceService::setDark(bool isDark) {

@@ -5,6 +5,7 @@
 
 #include "Status/StatusIcons.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
+#include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include <algorithm>
 
@@ -31,6 +32,9 @@ constexpr double chargeInset = 2;
 constexpr double chargeRadius = 2;
 const lightmorph::Rect terminal{23, 4, 1.4, 4};
 constexpr double lowLevel = 0.2;
+// The numbers of the battery, and the room after them.
+constexpr double levelSize = 12;
+constexpr double levelGap = 4;
 
 // hyprland_short.svg, in absolute points: where it starts, its curves, and the box that they take.
 constexpr double logoStart[]{681.6, 325.1};
@@ -194,22 +198,29 @@ void ControlsIcon::layoutSubviews() {
 std::shared_ptr<BatteryIcon> BatteryIcon::create() {
     std::shared_ptr<BatteryIcon> icon(new BatteryIcon());
     icon->setUserInteractionEnabled(false);
+    icon->level_ = std::make_shared<Label>();
+    icon->level_->setFont(Font::systemFont(levelSize, FontWeight::Medium));
+    icon->level_->setTextColor(Color::white());
+    icon->level_->setHidden(true);
+    icon->addSubview(icon->level_);
+    icon->battery_ = std::make_shared<View>();
+    icon->addSubview(icon->battery_);
     const auto outline = ShapeView::create(Shape::roundedRectangle(bodyRadius), std::nullopt);
     outline->setStroke(Color::white().withAlphaComponent(0.5));
     StrokeStyle line;
     line.isInside = true;
     outline->setStrokeStyle(line);
     outline->setFrame(body);
-    icon->addSubview(outline);
+    icon->battery_->addSubview(outline);
     const auto end = std::make_shared<View>();
     end->setBackgroundColor(Color::white().withAlphaComponent(0.5));
     end->layer()->setCornerRadius(terminal.size.width / 2);
     end->setFrame(terminal);
-    icon->addSubview(end);
+    icon->battery_->addSubview(end);
     icon->charge_ = std::make_shared<View>();
     icon->charge_->layer()->setCornerRadius(chargeRadius);
     icon->charge_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    icon->addSubview(icon->charge_);
+    icon->battery_->addSubview(icon->charge_);
 
     // White over a black one that is a little larger, to be seen over any level.
     icon->bolt_ = std::make_shared<View>();
@@ -227,7 +238,7 @@ std::shared_ptr<BatteryIcon> BatteryIcon::create() {
         );
         icon->bolt_->addSubview(bolt);
     }
-    icon->addSubview(icon->bolt_);
+    icon->battery_->addSubview(icon->bolt_);
     icon->setLevel(1, false, false);
     return icon;
 }
@@ -244,6 +255,25 @@ void BatteryIcon::setLevel(double level, bool isPluggedIn, bool savesPower) {
                                             : Color::white()
     );
     bolt_->setHidden(!isPluggedIn);
+    level_->setText(std::to_string(std::lround(level * 100)) + "%");
+    setNeedsLayout();
+}
+
+void BatteryIcon::setShowsLevel(bool shows) {
+    level_->setHidden(!shows);
+    setNeedsLayout();
+}
+
+lightmorph::Size BatteryIcon::sizeThatFits(lightmorph::Size) const {
+    const double room = level_->isHidden() ? 0 : std::ceil(level_->sizeThatFits({100, 100}).width) + levelGap;
+    return {room + size.width, size.height};
+}
+
+void BatteryIcon::layoutSubviews() {
+    View::layoutSubviews();
+    const auto fitting = level_->sizeThatFits({100, 100});
+    level_->setFrame({0, (size.height - fitting.height) / 2, std::ceil(fitting.width), fitting.height});
+    battery_->setFrame({sizeThatFits({}).width - size.width, 0, size.width, size.height});
 }
 
 std::shared_ptr<View> makeStopIcon(double side) {

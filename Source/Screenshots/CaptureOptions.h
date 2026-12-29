@@ -39,6 +39,8 @@ struct CaptureOptions {
     std::string microphone{};
     // The one of the last time, in points of the screen. Empty before the first.
     lightmorph::Rect part{};
+
+    bool operator==(const CaptureOptions &) const = default;
 };
 
 // What is taken, once the user has chosen it.

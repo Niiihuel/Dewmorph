@@ -36,6 +36,9 @@ class WallpaperService final {
     // It grows from this place of the screen.
     void show(const std::filesystem::path &file, const lightmorph::Rect &from);
 
+    // The user chose it elsewhere, as in the settings.
+    void follow(const std::filesystem::path &file);
+
     // Nobody is choosing any more.
     void end();
 

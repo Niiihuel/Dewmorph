@@ -1,0 +1,67 @@
+//
+//  Created by niihuel on 2026/12/29.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "Settings/ShellSettings.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
+#include <algorithm>
+#include <sstream>
+
+namespace dewmorph {
+namespace {
+
+constexpr const char *quietName = "DoNotDisturbUntil";
+constexpr const char *nightShiftName = "NightShift";
+constexpr const char *idleName = "IdleMinutes";
+constexpr const char *silentName = "SilentPrograms";
+
+} // namespace
+
+ShellSettings keptShellSettings(const std::filesystem::path &folder) {
+    ShellSettings settings{
+        .isNightShift = kept(nightShiftName, folder) != 0,
+        .layout = keptControlLayout(folder),
+        .capture = keptCaptureOptions(folder)
+    };
+    const std::chrono::local_seconds quiet{std::chrono::seconds(kept(quietName, folder))};
+    if (quiet > morphglass::currentCalendarDate()) {
+        settings.quiet = quiet;
+    }
+    // Never without an end: the picture of an idle screen stays in it.
+    if (const int64_t minutes = kept(idleName, folder); minutes > 0) {
+        settings.idleMinutes = static_cast<int>(std::min<int64_t>(minutes, 60));
+    }
+    std::istringstream silent(keptText(silentName, folder));
+    for (std::string name; std::getline(silent, name);) {
+        settings.silent.insert(name);
+    }
+    return settings;
+}
+
+void keep(const ShellSettings &now, const ShellSettings &before, const std::filesystem::path &folder) {
+    if (now.quiet != before.quiet) {
+        keep(quietName, now.quiet ? now.quiet->time_since_epoch().count() : 0, folder);
+    }
+    if (now.isNightShift != before.isNightShift) {
+        keep(nightShiftName, now.isNightShift, folder);
+    }
+    if (now.layout != before.layout) {
+        keep(now.layout, folder);
+    }
+    if (now.capture != before.capture) {
+        keep(now.capture, folder);
+    }
+    if (now.idleMinutes != before.idleMinutes) {
+        keep(idleName, now.idleMinutes, folder);
+    }
+    if (now.silent != before.silent) {
+        std::string names;
+        for (const std::string &name : now.silent) {
+            names += name + "\n";
+        }
+        keep({}, folder, {{silentName, names}});
+    }
+}
+
+} // namespace dewmorph
