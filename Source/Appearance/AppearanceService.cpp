@@ -33,6 +33,16 @@ std::string text(GSettings *settings, const char *key) {
     return value;
 }
 
+constexpr const char *lightKey = "picture-uri";
+constexpr const char *darkKey = "picture-uri-dark";
+
+// Where the wallpaper of now is, for who has them to let go. Null where they are not installed.
+std::pair<GSettings *, const char *> wallpaperSetting() {
+    g_autoptr(GSettings) looks = desktopSettings();
+    const bool isDark = looks && text(looks, schemeKey) == darkScheme;
+    return {desktopSettings("org.gnome.desktop.background", darkKey), isDark ? darkKey : lightKey};
+}
+
 } // namespace
 
 std::string iconThemeName() {
@@ -41,16 +51,37 @@ std::string iconThemeName() {
 }
 
 std::filesystem::path wallpaper() {
-    constexpr const char *darkKey = "picture-uri-dark";
-    g_autoptr(GSettings) looks = desktopSettings();
-    g_autoptr(GSettings) settings = desktopSettings("org.gnome.desktop.background", darkKey);
+    const auto [settings, key] = wallpaperSetting();
     if (!settings) {
         return {};
     }
-    const bool isDark = looks && text(looks, schemeKey) == darkScheme;
-    const std::string address = text(settings, isDark ? darkKey : "picture-uri");
+    const std::string address = text(settings, key);
+    g_object_unref(settings);
     g_autofree char *path = g_filename_from_uri(address.c_str(), nullptr, nullptr);
     return path ? path : "";
+}
+
+std::filesystem::path chosenWallpaper() {
+    const auto [settings, key] = wallpaperSetting();
+    if (!settings) {
+        return {};
+    }
+    g_autoptr(GVariant) chosen = g_settings_get_user_value(settings, key);
+    g_object_unref(settings);
+    return chosen ? wallpaper() : "";
+}
+
+void chooseWallpaper(const std::filesystem::path &file) {
+    const auto [settings, key] = wallpaperSetting();
+    if (!settings) {
+        return;
+    }
+    g_autofree char *address = g_filename_to_uri(file.c_str(), nullptr, nullptr);
+    for (const char *each : {lightKey, darkKey}) {
+        g_settings_set_string(settings, each, address);
+    }
+    g_object_unref(settings);
+    g_settings_sync();
 }
 
 std::string themeFor(bool isDark, const std::string &theme, const std::vector<std::string> &folders) {

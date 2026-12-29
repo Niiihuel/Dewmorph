@@ -9,6 +9,7 @@
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Network/NetworkService.h"
+#include "Wallpaper/WallpaperView.h"
 #include "Status/StatusIcons.h"
 #include <functional>
 
@@ -31,6 +32,8 @@ class LockView final : public morphglass::View {
     struct Look {
         // Null for colors of its own.
         std::shared_ptr<const morphglass::Image> wallpaper;
+        // What plays it, for one that moves.
+        WallpaperView::Opener player{};
         // Of the user. Null for a symbol.
         std::shared_ptr<const morphglass::Image> face;
         std::string name{};
@@ -106,6 +109,8 @@ class LockView final : public morphglass::View {
     std::shared_ptr<morphglass::View> scenery_;
     std::shared_ptr<morphglass::View> dark_;
     std::shared_ptr<morphglass::View> wallpaper_;
+    // The same, or null for colors.
+    std::shared_ptr<WallpaperView> picture_;
     std::shared_ptr<morphglass::TimelineView> clock_;
     std::shared_ptr<morphglass::Label> date_;
     // The glass, which is cut by the time.

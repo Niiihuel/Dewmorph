@@ -53,7 +53,8 @@ double rowsHeight(size_t buttons) {
 
 } // namespace
 
-std::shared_ptr<View> makeBackdrop(const std::string &group, const std::shared_ptr<const Image> &picture) {
+std::shared_ptr<BackdropSourceView>
+makeBackdrop(const std::string &group, const std::shared_ptr<const Image> &picture) {
     const auto image = std::make_shared<ImageView>(picture);
     const auto source = BackdropSourceView::create(group);
     const auto size = picture->size();

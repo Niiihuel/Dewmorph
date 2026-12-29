@@ -47,6 +47,9 @@
 #include "Tests/Support/ComponentScene.h"
 #include "Tests/Support/ScrollInput.h"
 #include "Tests/Support/TestMediaPlayer.h"
+#include "Wallpaper/Wallpaper.h"
+#include "Wallpaper/WallpaperView.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include <SDL3/SDL.h>
 #include <array>
 #include <filesystem>
@@ -138,6 +141,8 @@ struct Desktop : Hands {
     ControlPlaces placed;
     ControlLayout layout;
     std::vector<std::string> recent;
+    WallpaperActions::Found foundWallpapers;
+    lightmorph::Rect shownFrom;
     bool captures = false;
     bool isTall = false;
     std::shared_ptr<const morphglass::Image> picture;
@@ -281,7 +286,16 @@ struct Desktop : Hands {
                         placed = changed.panels[0];
                     },
                 .openApplication = [this](const auto &id) { asked = "application " + id; },
-                .keepRecent = [this](const auto &ids) { recent = ids; }
+                .keepRecent = [this](const auto &ids) { recent = ids; },
+                .wallpapers =
+                    {.find = [this](auto found) { foundWallpapers = std::move(found); },
+                     .prepare = [this](const auto &file) { asked = "prepare " + file.string(); },
+                     .show =
+                         [this](const auto &file, const auto &from) {
+                             asked = "show " + file.string();
+                             shownFrom = from;
+                         },
+                     .end = [this] { asked = "end"; }}
             },
             [this](const std::vector<lightmorph::Rect> &parts) {
                 input = parts[0];
@@ -4008,6 +4022,220 @@ void launcher() {
     require(!desktop.bar->launcher() && desktop.bar->capture(), "A screenshot does not take its place");
 }
 
+std::shared_ptr<const morphglass::Image> plain(size_t width, size_t height, uint32_t color) {
+    return morphglass::Image::fromSource(
+        std::make_shared<Pixels>(width, height, std::vector<uint32_t>(width * height, color), true)
+    );
+}
+
+// Those that there are in a folder, and what is seen through the glass once there is another.
+void wallpapers() {
+    const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-" + std::to_string(getpid()));
+    std::filesystem::create_directories(folder / "all");
+    const auto write = [&](const char *name, const std::vector<uint8_t> &bytes) {
+        std::ofstream(folder / "all" / name, std::ios::binary)
+            .write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    };
+    const auto png = encode(*plain(1600, 900, 0xff0000ff));
+    for (const char *name :
+         {"duna-kxoqdm.png", "casa-en-el-lago-x621xo.png", "un-bosque.PNG", "Marea.live.png"}) {
+        write(name, png);
+    }
+    write("Marea.live.mp4", {0});
+    write("broken.jpg", {1, 2, 3});
+    write("notes.txt", {'a'});
+    auto found = findWallpapers(folder / "all");
+    std::string names;
+    for (const Wallpaper &one : found) {
+        names += one.name + (one.video.empty() ? "," : "*,");
+    }
+    require(names == "Marea*,Broken,Casa en el lago,Duna,Un bosque,", "The wallpapers are " + names);
+    const auto kept = folder / "small";
+    std::filesystem::create_directories(kept);
+    std::ofstream(kept / "old.png") << "of another time";
+    loadSmall(found, kept);
+    require(found.size() == 4, "What is not a picture is a wallpaper");
+    require(
+        near(found[0].small->pixelSize().width, 768) && near(found[0].small->pixelSize().height, 432),
+        "The small ones are not small"
+    );
+    const auto files = std::distance(std::filesystem::directory_iterator(kept), {});
+    require(files == 4, "What is kept of them is not what there is: " + std::to_string(files));
+    std::filesystem::remove_all(folder / "all");
+    require(findWallpapers(folder / "all").empty(), "There are some without a folder");
+    std::filesystem::remove_all(folder);
+
+    // A window at the left of a desktop of blue, which becomes red.
+    std::vector<uint32_t> values(8, 0xffff0000);
+    values[0] = values[4] = 0xff00ff00;
+    const auto screen = morphglass::Image::fromSource(std::make_shared<Pixels>(4, 2, values, true));
+    const auto bytesOf = [](const morphglass::Image &image) {
+        std::vector<uint8_t> bytes;
+        image.source()->rasterize(4, 2, {4, 2}, bytes);
+        return bytes;
+    };
+    const auto blue = plain(16, 9, 0xffff0000);
+    const auto red = plain(9, 16, 0xff0000ff);
+    const auto after = bytesOf(*repainted(*screen, blue, *red));
+    require(after[0] == 0 && after[1] == 255 && after[4] == 255 && after[6] == 0, "The window is not kept");
+    require(bytesOf(*repainted(*screen, nullptr, *red))[0] == 255, "What is not known is kept");
+}
+
+// One that moves on the desktop rests after a while, and one of the lock screen does not.
+void livingWallpaper() {
+    morphglass::testing::ComponentScene scene({1440, 900});
+    const auto media = std::make_shared<morphglass::testing::Media>();
+    int opened = 0;
+    const auto view = WallpaperView::create(plain(16, 9, 0xffff0000), [&] {
+        ++opened;
+        return media;
+    });
+    view->setFrame({0, 0, 1440, 900});
+    scene.root->view()->addSubview(view);
+    scene.advance(0.5);
+    require(opened == 0, "It is read before it is needed");
+    view->play();
+    scene.advance(20);
+    require(opened == 1 && media->playing && media->muted && media->isRepeating(), "It does not go on");
+    view->playAndRest();
+    scene.advance(2);
+    require(media->playing, "It rests at once");
+    int going = 0;
+    for (int frame = 0; frame < 120; ++frame) {
+        scene.advance();
+        going += media->playing;
+    }
+    // Half a second as it is, and from there on to less than half of the frames.
+    require(going > 80 && going < 105, "It does not slow down: " + std::to_string(going) + " of 120");
+    scene.advance(1.5);
+    require(!media->playing && !view->isPlaying(), "It never rests");
+    view->playAndRest();
+    scene.advance(1);
+    require(media->playing && opened == 1, "It does not move again");
+    view->pause();
+    scene.advance(1);
+    require(!media->playing, "It does not stop");
+    view->removeFromSuperview();
+
+    const auto lock = LockView::create(
+        {.wallpaper = plain(16, 9, 0xffff0000), .player = [&] { return media; }, .face = nullptr},
+        [](const auto &) {}
+    );
+    lock->setFrame({0, 0, 1440, 900});
+    scene.root->view()->addSubview(lock);
+    lock->arrive([] {});
+    scene.advance(20);
+    require(media->playing, "It rests on the lock screen");
+    lock->setDark(true);
+    scene.advance(1.2);
+    require(!media->playing, "It goes on with the screen off");
+    lock->setDark(false);
+    scene.advance(0.1);
+    require(media->playing, "It does not go on with the user back");
+}
+
+// The strip that chooses the wallpaper.
+void wallpaperStrip() {
+    using Key = morphglass::Key;
+    Desktop desktop(1440, 900);
+    desktop.picture = plain(1440, 900, 0xff204060);
+    const auto say = [&](const char *word) {
+        desktop.bar->hear(word);
+        desktop.scene.advance(1);
+    };
+    const auto strip = [&]() -> WallpaperStrip & {
+        require(desktop.bar->wallpapers() != nullptr, "The strip is not there");
+        return *desktop.bar->wallpapers();
+    };
+    std::vector<Wallpaper> all;
+    for (int index = 0; index < 25; ++index) {
+        const std::string name = std::to_string(index);
+        all.push_back({.file = name, .name = name, .small = plain(16, 9, 0xff0000ff)});
+    }
+    say("wallpapers");
+    require(desktop.captures && desktop.isTall && !strip().selected(), "It does not have the keyboard");
+    const auto panel = strip().panel()->frame();
+    require(
+        near(panel.origin.x, 130) && near(panel.size.width, 1180) &&
+            near(panel.origin.y + panel.size.height, 900 - 26),
+        "It is not at the foot of the screen"
+    );
+    desktop.key(Key::Return);
+    require(desktop.asked.empty(), "There is something to choose before there is anything");
+    desktop.foundWallpapers(all, "3");
+    desktop.scene.advance(1);
+    require(strip().selected()->name == "3", "The one of the desktop is not selected");
+    require(desktop.asked == "prepare 3", "It is not read ahead: " + desktop.asked);
+    require(near(strip().openCard().size.width, 346), "Its card is not open");
+    desktop.key(Key::Left);
+    desktop.key(Key::Right);
+    desktop.key(Key::Right);
+    desktop.key(Key::Return);
+    require(desktop.asked == "show 4", "It is not chosen: " + desktop.asked);
+    const auto card = strip().openCard();
+    require(
+        near(desktop.shownFrom.origin.x, card.origin.x, 2) && near(desktop.shownFrom.size.height, 216) &&
+            desktop.shownFrom.origin.y > panel.origin.y,
+        "It does not grow from its card: " + std::to_string(desktop.shownFrom.origin.x) + ", " +
+            std::to_string(desktop.shownFrom.origin.y) + ", " + std::to_string(card.origin.x) + ", " +
+            std::to_string(desktop.shownFrom.size.height)
+    );
+    require(desktop.bar->wallpapers() != nullptr, "It does not stay to try others");
+    desktop.key(Key::End);
+    desktop.scene.advance(1);
+    require(
+        strip().selected()->name == "24" &&
+            strip().openCard().origin.x + 346 <= panel.origin.x + panel.size.width - 15,
+        "The last one is not whole"
+    );
+    desktop.key(Key::Right);
+    require(strip().selected()->name == "24", "There is one after the last one");
+    desktop.key(Key::Home);
+    desktop.wheel({700, 760}, {0, -48});
+    require(strip().selected()->name == "1", "The wheel goes to " + strip().selected()->name);
+    desktop.wheel({700, 760}, {-96, 0});
+    require(strip().selected()->name == "3", "The trackpad goes to " + strip().selected()->name);
+    desktop.wheel({700, 760}, {0, 480});
+    require(strip().selected()->name == "0", "It goes before the first one");
+
+    // A press opens another card, and one on the open one chooses it.
+    desktop.press({panel.origin.x + 16 + 346 + 8 + 20, 760});
+    desktop.scene.advance(1);
+    require(strip().selected()->name == "1", "A press does not select " + strip().selected()->name);
+    desktop.press({panel.origin.x + 16 + 66 + 100, 760});
+    desktop.scene.advance(1);
+    require(desktop.asked == "show 1", "A press does not choose: " + desktop.asked);
+
+    require(strip().kinds()->isHidden(), "There are kinds with a single one");
+    all[7].video = "7.mp4";
+    desktop.foundWallpapers(all, "");
+    desktop.scene.advance(0.1);
+    const auto live = strip().kinds()->segmentFrames()[1];
+    const auto kinds = *strip().kinds()->convertPointToView({}, desktop.bar->view());
+    desktop.press({kinds.x + live.origin.x + live.size.width / 2, kinds.y + live.size.height / 2});
+    desktop.scene.advance(1);
+    require(!strip().kinds()->isHidden() && strip().selected()->name == "7", "Those that move are not apart");
+    desktop.foundWallpapers({}, "");
+    desktop.scene.advance(1);
+    require(!strip().selected(), "One that is gone stays");
+
+    desktop.press({700, 300});
+    desktop.scene.advance(1);
+    require(
+        !desktop.bar->wallpapers() && !desktop.captures && !desktop.isTall && desktop.asked == "end",
+        "A press beside it does not close it"
+    );
+    say("wallpapers");
+    desktop.key(Key::Escape);
+    desktop.scene.advance(1);
+    require(!desktop.bar->wallpapers(), "Escape does not close it");
+    say("search");
+    say("wallpapers");
+    require(!desktop.bar->launcher() && desktop.bar->wallpapers(), "It does not take the place of the field");
+    say("wallpapers");
+    require(!desktop.bar->wallpapers(), "The word does not close it");
+}
+
 // The pictures of files, and the icons that programs bring.
 void pictures() {
     const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-" + std::to_string(getpid()));
@@ -4776,6 +5004,9 @@ int main() {
         edges();
         messages();
         pictures();
+        wallpapers();
+        livingWallpaper();
+        wallpaperStrip();
         tray();
         traySent();
     } catch (const std::exception &error) {

@@ -15,6 +15,7 @@
 #include "Network/NetworkService.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
+#include "Wallpaper/Wallpaper.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/LockWindow.h"
@@ -42,8 +43,10 @@ constexpr unsigned leavingTime = 4;
 
 using Check = std::function<PasswordAnswer(const std::string &password)>;
 
-LockView::Look lookOf(const passwd *user, const std::filesystem::path &picture) {
-    LockView::Look look{.wallpaper = loadImage(picture), .face = nullptr};
+LockView::Look lookOf(const passwd *user, const std::filesystem::path &picture, bool moves) {
+    LockView::Look look{
+        .wallpaper = loadImage(picture), .player = playerOf(moves ? videoOf(picture) : ""), .face = nullptr
+    };
     if (user) {
         const std::string all = user->pw_gecos ? user->pw_gecos : "";
         // The name is followed by a telephone and others.
@@ -245,12 +248,13 @@ int lockScreen() {
         return EXIT_FAILURE;
     }
     auto &session = *new (memory) Session;
-    for (;;) {
+    // Not after one that ended by itself, in case it was the video: nobody could enter.
+    for (bool moves = true;; moves = false) {
         const pid_t shown = fork();
         if (shown == 0) {
             return showLock(
                 session,
-                lookOf(getpwuid(getuid()), wallpaper()),
+                lookOf(getpwuid(getuid()), wallpaper(), moves),
                 [](const auto &password) { return checkPassword(password); },
                 false
             );
@@ -290,7 +294,7 @@ int loginScreen(const std::string &user, const std::vector<std::string> &command
     const auto picture = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "wallpaper";
     return showLock(
         session,
-        lookOf(getpwnam(user.c_str()), picture),
+        lookOf(getpwnam(user.c_str()), picture, false),
         [&](const auto &password) { return signIn(user, password, command); },
         true
     );

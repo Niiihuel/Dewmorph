@@ -50,6 +50,7 @@ void BarController::viewDidLoad() {
     };
     statusActions_.takeScreenshot = [this] { hear("screenshot"); };
     statusActions_.showApplications = [this] { hear("applications"); };
+    statusActions_.showWallpapers = [this] { hear("wallpapers"); };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
     );
@@ -61,8 +62,8 @@ void BarController::viewDidLoad() {
     addKey(morphglass::Key::Escape, [this] {
         if (capture_ && !capture_->isWaiting()) {
             capture_->cancel();
-        } else if (launcher_ && launcher_->isIn()) {
-            launcher_->cancel();
+        } else if (overlay_ && overlay_->isIn()) {
+            overlay_->cancel();
         } else {
             status_->open({});
         }
@@ -96,13 +97,13 @@ void BarController::viewDidLayoutSubviews() {
     if (capture_ && view()->bounds().size.height > panelHeight) {
         capture_->enter(view()->bounds().size);
     }
-    if (launcher_ && view()->bounds().size.height > panelHeight) {
-        launcher_->enter(view()->bounds().size);
+    if (overlay_ && view()->bounds().size.height > panelHeight) {
+        overlay_->enter(view()->bounds().size);
     }
 }
 
 void BarController::updateHeight() {
-    room_.grow(hasMenu_ || thumbnail_ || capture_ || launcher_);
+    room_.grow(hasMenu_ || thumbnail_ || capture_ || overlay_);
 }
 
 void BarController::performLater(std::function<void()> work) {
@@ -120,14 +121,21 @@ void BarController::hear(const std::string &word) {
         statusActions_.session(SessionAction::Lock);
         return;
     }
-    if (const bool browses = word == "applications"; browses || word == "search") {
-        if (launcher_) {
-            closeLauncher(true);
+    if (const bool isStrip = word == "wallpapers"; isStrip || word == "applications" || word == "search") {
+        const auto open = [this, isStrip, browses = word == "applications"] {
+            isStrip ? openWallpapers() : openLauncher(browses);
+        };
+        if (overlay_ && isStrip == (wallpapers_ != nullptr)) {
+            closeOverlay(true);
+        } else if (overlay_) {
+            // Not in the picture for the glass.
+            closeOverlay(false);
+            performLater(open);
         } else if (hasMenu_) {
-            afterMenu_ = [this, browses] { performLater([this, browses] { openLauncher(browses); }); };
+            afterMenu_ = [this, open] { performLater(open); };
             status_->open({});
         } else if (!capture_ && !laterTimer_) {
-            openLauncher(browses);
+            open();
         }
         return;
     }
@@ -136,8 +144,8 @@ void BarController::hear(const std::string &word) {
             constexpr auto center = StatusBar::Menu::Notifications;
             status_->open(status_->openMenu() == center ? std::nullopt : std::optional(center));
         };
-        if (launcher_) {
-            closeLauncher(false);
+        if (overlay_) {
+            closeOverlay(false);
             performLater(toggle);
         } else if (!capture_ && !laterTimer_) {
             toggle();
@@ -159,7 +167,7 @@ void BarController::hear(const std::string &word) {
         afterMenu_ = [this, kind] { openCapture(*kind); };
         status_->open({});
     } else {
-        closeLauncher(false);
+        closeOverlay(false);
         openCapture(*kind);
     }
 }
@@ -171,13 +179,33 @@ void BarController::setApplications(std::vector<Application> applications) {
     }
 }
 
-void BarController::openLauncher(bool browses) {
+std::shared_ptr<const morphglass::Image> BarController::pictureForOverlay() {
     // With what the notifications hide, as for a menu.
     const lightmorph::Rect whole{0, 0, view()->bounds().size.width, tallestScreen};
     const auto picture = banners_->cleared(room_.picture(whole), whole.origin);
     banners_->setHeld(true);
+    return picture;
+}
+
+void BarController::openWallpapers() {
+    const auto &actions = statusActions_.wallpapers;
+    WallpaperStrip::Handlers handlers;
+    handlers.prepare = actions.prepare;
+    handlers.show = actions.show;
+    handlers.close = [this] { closeOverlay(true); };
+    const bool hasWindow = !status_->application().name.empty();
+    wallpapers_ = WallpaperStrip::create(pictureForOverlay(), view(), hasWindow, std::move(handlers));
+    actions.find([strip = std::weak_ptr(wallpapers_)](auto all, const auto &current) {
+        if (const auto shown = strip.lock()) {
+            shown->setWallpapers(std::move(all), current);
+        }
+    });
+    openOverlay(wallpapers_);
+}
+
+void BarController::openLauncher(bool browses) {
     launcher_ = LauncherView::create(
-        picture,
+        pictureForOverlay(),
         view(),
         {.open =
              [this](const std::string &id) {
@@ -186,36 +214,46 @@ void BarController::openLauncher(bool browses) {
                  recent_.resize(std::min(recent_.size(), LauncherView::columns));
                  statusActions_.keepRecent(recent_);
                  // The windows have the keyboard again first, for the new one to take it.
-                 closeLauncher(true);
+                 closeOverlay(true);
                  statusActions_.openApplication(id);
              },
-         .close = [this] { closeLauncher(true); }}
+         .close = [this] { closeOverlay(true); }}
     );
     launcher_->setApplications(applications_, recent_);
     if (browses) {
         launcher_->browse();
     }
-    view()->addSubview(launcher_);
+    openOverlay(launcher_);
+}
+
+void BarController::openOverlay(std::shared_ptr<Overlay> overlay) {
+    overlay_ = std::move(overlay);
+    view()->addSubview(overlay_);
     room_.capture(true);
     updateHeight();
     view()->setNeedsLayout();
 }
 
-void BarController::closeLauncher(bool isSlow) {
-    if (!launcher_ || (isSlow && !launcher_->isIn())) {
+void BarController::closeOverlay(bool isSlow) {
+    if (!overlay_ || (isSlow && !overlay_->isIn())) {
         return;
     }
     room_.capture(false);
-    const auto remove = [this, leaving = std::weak_ptr(launcher_)] {
-        if (launcher_ && launcher_ == leaving.lock()) {
-            launcher_->removeFromSuperview();
+    if (wallpapers_) {
+        statusActions_.wallpapers.end();
+    }
+    const auto remove = [this, leaving = std::weak_ptr(overlay_)] {
+        if (overlay_ && overlay_ == leaving.lock()) {
+            overlay_->removeFromSuperview();
+            overlay_.reset();
             launcher_.reset();
+            wallpapers_.reset();
             banners_->setHeld(false);
             updateHeight();
         }
     };
     if (isSlow) {
-        launcher_->leave(remove);
+        overlay_->leave(remove);
     } else {
         remove();
     }

@@ -41,6 +41,11 @@ std::string iconThemeName();
 // The picture behind the windows, as the settings of the desktop have it, or an empty path. From any thread.
 std::filesystem::path wallpaper();
 
+// The same, or an empty path while the user has not chosen any.
+std::filesystem::path chosenWallpaper();
+
+void chooseWallpaper(const std::filesystem::path &file);
+
 // The one that goes with it among the themes of the older programs, which are light or dark by themselves:
 // "Name" and "Name-dark". It is the same when there is no other in the folders.
 std::string themeFor(bool isDark, const std::string &theme, const std::vector<std::string> &folders);

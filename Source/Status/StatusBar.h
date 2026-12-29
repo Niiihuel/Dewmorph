@@ -87,6 +87,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setApplication(ApplicationState state);
 
+    const ApplicationState &application() const {
+        return application_;
+    }
+
     void setBattery(BatteryState state);
 
     void setNetwork(NetworkState state);

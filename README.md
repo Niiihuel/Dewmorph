@@ -45,6 +45,8 @@ It is as the one of a Mac: a line by hand, arrows, lines, rectangles and ovals, 
 
 The applications are found as with Spotlight in macOS 26 and 27. A field of glass comes over the middle of the screen, and grows into a list as something is typed: by the name, its words, the name in English, that of the program and its keywords, without regard for capital letters or accents. The rest of the name is written after what is typed, Return opens the one that is selected, and the arrows go to the others. With nothing typed, the arrow down, or the button that appears beside the field when the pointer moves, opens all of them in a grid, with the last ones that were opened over the others. In both, a press on a kind, as "Creativity", leaves only its own. Escape forgets what was typed, and then closes. "Applications", in the menu of the logo, opens the grid too. What is for a terminal opens in the first one that is installed.
 
+The wallpaper is chosen in a strip of glass at the foot of the screen, from "Wallpapers" in the menu of the logo: a narrow card for each picture of `Wallpapers`, in the folder of pictures, of which the one that is selected is open. The idea is that of [skwd-wall](https://github.com/liixini/skwd-wall). The arrows, the wheel or a press go to another, and Return or a press on the open one puts it on the desktop, where it grows from its card behind the windows. The strip stays, to try others, until Escape or a press beside it. A picture with a video of the same name beside it, as `Sea.jpg` and `Sea.mp4`, moves: in its card, on the lock screen, and on the desktop for five seconds after it is chosen and each time that the screen is unlocked, slowing down until it rests. With Reduce Motion it does not. Until one is chosen Dewmorph draws none, and another program can; from then on it does, on the screen of the header. The choice is in the settings of GNOME (`org.gnome.desktop.background`), and the small pictures of the cards in `~/.cache/dewmorph/wallpapers`.
+
 The lock screen is that of macOS 26: the date and the time on glass over the wallpaper, and at the foot the user. A key or a press asks for the password, and a wrong one shakes the field. It comes over what the screen showed, drawing back to its place, and leaves the same way over the windows as they are then, or only fades with Reduce Motion. It is a program of its own, `dewmorph lock`, so the session stays locked if the header ends, and it starts again if it is what ends. After 290 seconds without the user the light of the screen goes down, at 5 minutes it is locked, and 30 seconds later it fades to black and the screens are off, until a key or the pointer. What plays a video keeps them on through Wayland (`idle-inhibit`), and not a program that only asks `org.freedesktop.ScreenSaver`. It is locked, and black, before the computer sleeps too, whoever makes it sleep, and when the last screen goes, as with the lid closed. With more than one screen, the others are black, and it comes and goes at once. The wallpaper is that of the settings of GNOME (`org.gnome.desktop.background`), or colors without one, and the picture of the user that of AccountsService or `~/.face`.
 
 It can be the login screen too, with [greetd](https://git.sr.ht/~kennylevinsen/greetd) and niri: `sudo Greeter/install.sh niri` leaves a copy in `/usr/local/lib/dewmorph` to enter niri, or another session of `/usr/share/wayland-sessions`, as who runs it. It is run again after building, to enter another session, or for a new wallpaper. When it fails, the login screen of before comes.
@@ -54,6 +56,7 @@ The keys are for the compositor to tell, in its configuration. In Hyprland, the 
 ```lua
 hl.bind("SUPER + SPACE", hl.dsp.event("dewmorph:search"))                -- the field that finds the applications
 hl.bind("SUPER + A", hl.dsp.event("dewmorph:applications"))              -- all of them
+hl.bind("SUPER + W", hl.dsp.event("dewmorph:wallpapers"))                -- the strip of the wallpapers
 hl.bind("SUPER + N", hl.dsp.event("dewmorph:notifications"))             -- the notification center, or away with it
 hl.bind("SUPER + SHIFT + 3", hl.dsp.event("dewmorph:screenshot-screen")) -- the whole screen, at once
 hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cross that draws a part; the space bar changes it for a window
@@ -67,11 +70,21 @@ The others, as niri, run a command with the same names:
 Mod+Space { spawn "gapplication" "action" "io.github.niiihuel.Dewmorph" "search"; }
 ```
 
+In niri each workspace has its own wallpaper, which goes with it. For a single one that stays still behind them all, also in the overview:
+
+```kdl
+layout { background-color "transparent"; }
+layer-rule {
+    match namespace="^dewmorph-wallpaper$"
+    place-within-backdrop true
+}
+```
+
 A program cannot see what is behind its own window, so as a menu opens the shell takes a picture of that part of the screen for the glass to bend (`Source/Windows/ScreenPicture.cpp`). That one stays in memory while there is a menu and goes nowhere else. It needs a compositor with `wlr-screencopy`, as Sway, Hyprland and niri; with others the menus are of the system's thick material. What moves behind an open menu does not move in its glass.
 
 ## Build and run
 
-It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, GLib (GIO), PAM, librsvg, libcurl 7.85, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
+It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, GLib (GIO), PAM, librsvg, libcurl 7.85, the libraries of FFmpeg 7.1, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
 
 ```sh
 cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release
@@ -120,6 +133,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Services` | The threads where the services listen, D-Bus, and what is kept from one time to the next |
 | `Source/Applications` | The installed applications: their icons and names, what they are for, how they are found, and opening them |
 | `Source/Launcher` | The field that finds the applications, and all of them |
+| `Source/Wallpaper` | The wallpapers of the user, the strip that chooses one, and what draws it on the desktop |
 | `Source/Images` | Pictures from files and from memory |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 

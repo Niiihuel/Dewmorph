@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Applications/ApplicationService.h"
+#include "Bar/Overlay.h"
 #include "Menus/EdgeFade.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include <functional>
@@ -24,7 +25,7 @@ namespace dewmorph {
 // Finds the applications, as Spotlight in macOS 26 and 27: a field of glass that grows down into a list of
 // what is found while something is typed, or into all of the applications, with their kinds and the ones that
 // were opened last. It covers the screen while it is there, and a press beside the glass closes it.
-class LauncherView final : public morphglass::View, public morphglass::ScrollViewDelegate {
+class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate {
     public:
     // Of all the applications, of which the first row has those that were opened last.
     static constexpr size_t columns = 7;
@@ -49,18 +50,12 @@ class LauncherView final : public morphglass::View, public morphglass::ScrollVie
     // From the field to all of the applications.
     void browse();
 
-    // The size of the screen, once the panel of the desktop has it.
-    void enter(lightmorph::Size room);
+    void enter(lightmorph::Size room) override;
 
-    void leave(std::function<void()> completion);
+    void leave(std::function<void()> completion) override;
 
-    // Whether it is not on its way out.
-    bool isIn() const {
-        return isIn_;
-    }
-
-    // What Escape does: it forgets what was typed, or closes.
-    void cancel();
+    // It forgets what was typed, or closes.
+    void cancel() override;
 
     // Those that are shown, in their order.
     std::vector<std::string> shown() const;
@@ -133,7 +128,6 @@ class LauncherView final : public morphglass::View, public morphglass::ScrollVie
 
     Handlers handlers_;
     std::vector<Application> applications_;
-    bool isIn_ = false;
     bool browses_ = false;
     bool isHovered_ = false;
     // Whether the applications are styled as rows.

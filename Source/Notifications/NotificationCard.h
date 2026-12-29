@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Notifications/NotificationService.h"
 #include <optional>
@@ -31,7 +32,7 @@ std::shared_ptr<View> makeGlass(const std::optional<std::string> &group) {
 
 // What the glass of this group has behind it: a picture of the screen from its corner on, which is not drawn.
 // It goes behind all that the panel of the desktop has.
-std::shared_ptr<morphglass::View>
+std::shared_ptr<morphglass::BackdropSourceView>
 makeBackdrop(const std::string &group, const std::shared_ptr<const morphglass::Image> &picture);
 
 // Its text is that of the notifications, and it has no background until it is pressed but for `color`.

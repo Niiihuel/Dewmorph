@@ -6,6 +6,8 @@ project(Dewmorph VERSION 0.0.1 LANGUAGES C CXX)
 # once that is published.
 set(DEWMORPH_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-dewmorph" CACHE PATH "Checkout of Morphglass")
 set(MORPHGLASS_BUILD_SDL ON)
+# Over what a build from before has kept.
+set(MORPHGLASS_BUILD_FFMPEG ON CACHE BOOL "" FORCE)
 set(MORPHGLASS_BUILD_TESTS OFF)
 set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 add_subdirectory("${DEWMORPH_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
@@ -130,6 +132,10 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Tray/TrayService.cpp
+    Source/Wallpaper/DesktopWallpaper.cpp
+    Source/Wallpaper/Wallpaper.cpp
+    Source/Wallpaper/WallpaperStrip.cpp
+    Source/Wallpaper/WallpaperView.cpp
     Source/Windows/BackgroundBlur.cpp
     Source/Windows/BareWindow.cpp
     Source/Windows/CompositorService.cpp
@@ -158,7 +164,7 @@ add_library(DewmorphShell STATIC
     "${protocols}/BackgroundEffect.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
+    PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 
 add_executable(Dewmorph Source/main.cpp)

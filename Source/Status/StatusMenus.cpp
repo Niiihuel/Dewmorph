@@ -161,7 +161,11 @@ std::vector<MenuSection> systemMenu(
               {.id = "applications",
                .title = "Applications",
                .icon = "square.grid.2x2.fill",
-               .action = actions.showApplications}}},
+               .action = actions.showApplications},
+              {.id = "wallpapers",
+               .title = "Wallpapers",
+               .icon = "photo.fill",
+               .action = actions.showWallpapers}}},
         {.title = "",
          .rows =
              {row(SessionAction::Sleep, "moon.fill", false),

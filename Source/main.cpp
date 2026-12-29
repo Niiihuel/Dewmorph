@@ -29,6 +29,7 @@
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
+#include "Wallpaper/DesktopWallpaper.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/PointerImage.h"
@@ -86,7 +87,8 @@ int runShell() {
     std::unique_ptr<dewmorph::ApplicationService> applications;
     dewmorph::ScreenshotService screenshots;
     std::unique_ptr<dewmorph::ScreenRecorder> recorder;
-    dewmorph::SessionService session;
+    dewmorph::WallpaperService wallpapers;
+    dewmorph::SessionService session({}, [&wallpapers] { wallpapers.wake(); });
     std::shared_ptr<BarController> bar;
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->status()->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
@@ -210,7 +212,12 @@ int runShell() {
             .capture = std::move(captureActions),
             .placeControls = [](const dewmorph::ControlLayout &layout) { dewmorph::keep(layout); },
             .openApplication = [&applications](const auto &id) { applications->open(id); },
-            .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); }
+            .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); },
+            .wallpapers =
+                {.find = [&wallpapers](auto found) { wallpapers.find(std::move(found)); },
+                 .prepare = [&wallpapers](const auto &file) { wallpapers.prepare(file); },
+                 .show = [&wallpapers](const auto &file, const auto &from) { wallpapers.show(file, from); },
+                 .end = [&wallpapers] { wallpapers.end(); }}
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -391,6 +398,9 @@ int keepShell() {
 int main(int count, char **words) {
     if (count == 2 && std::string_view(words[1]) == "lock") {
         return dewmorph::lockScreen();
+    }
+    if (count == 2 && std::string_view(words[1]) == "wallpaper") {
+        return dewmorph::drawWallpaper();
     }
     if (count == 3 && std::string_view(words[1]) == "markup") {
         return dewmorph::markUp(words[2]);

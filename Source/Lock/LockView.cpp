@@ -130,10 +130,8 @@ void LockView::build(const Look &look) {
     addSubview(dark_);
     setAway(true);
     if (look.wallpaper) {
-        const auto picture = std::make_shared<ImageView>(look.wallpaper);
-        picture->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
-        picture->setClipsToBounds(true);
-        wallpaper_ = picture;
+        picture_ = WallpaperView::create(look.wallpaper, look.player);
+        wallpaper_ = picture_;
     } else {
         wallpaper_ = makeColors();
     }
@@ -280,6 +278,9 @@ void LockView::setAway(bool isAway) {
 }
 
 void LockView::arrive(std::function<void()> then) {
+    if (picture_) {
+        picture_->play();
+    }
     View::animate(
         passage,
         [this] { setAway(false); },
@@ -297,12 +298,18 @@ void LockView::leave(std::function<void()> then) {
 
 void LockView::setDark(bool isDark, std::function<void()> then) {
     const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
+    if (picture_ && !isDark) {
+        picture_->play();
+    }
     View::animate(
         isDark ? dusk : dawn,
         0,
         options,
         [&] { dark_->setAlpha(isDark ? 1 : 0); },
-        [then = std::move(then)](bool isFinished) {
+        [this, isDark, then = std::move(then)](bool isFinished) {
+            if (isFinished && isDark && picture_) {
+                picture_->pause();
+            }
             if (isFinished && then) {
                 then();
             }

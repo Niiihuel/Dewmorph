@@ -17,6 +17,7 @@
 #include "Screenshots/CaptureOptions.h"
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
+#include "Wallpaper/Wallpaper.h"
 #include "Windows/CompositorService.h"
 #include <chrono>
 #include <filesystem>
@@ -72,6 +73,9 @@ struct StatusActions {
     std::function<void(const std::string &id)> openApplication{};
     // The last ones that were opened, to keep them.
     std::function<void(const std::vector<std::string> &ids)> keepRecent{};
+    // Opens the strip with the wallpapers. The header does this one too.
+    std::function<void()> showWallpapers{};
+    WallpaperActions wallpapers{};
 };
 
 // What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
