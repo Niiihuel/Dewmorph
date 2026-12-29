@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <functional>
 #include <list>
+#include <memory>
 
 struct ext_session_lock_manager_v1;
 struct ext_session_lock_surface_v1;
@@ -39,8 +40,12 @@ class LockWindow final {
 
     using Handler = std::function<void(State)>;
 
-    // Locks the session. Null when it cannot, which is reported; `changed` tells whether it had been asked.
+    // The window, before anything is locked. Null when it cannot be, which is reported.
     static std::unique_ptr<LockWindow> create(Handler changed);
+
+    // When there is no screen, as with the lid closed, locks the session and waits for one. The session is
+    // still locked then, for who is started next. False, at once, when there is a screen or it cannot.
+    static bool lockWithoutScreen(const Handler &changed);
 
     ~LockWindow();
 
@@ -50,6 +55,13 @@ class LockWindow final {
 
     SDL_Window *window() const {
         return bare_->window();
+    }
+
+    // Asks for the lock, and waits until the window can be drawn. False when the compositor does not want it.
+    bool lock();
+
+    bool hasOneScreen() const {
+        return screens_.size() == 1;
     }
 
     void unlock();

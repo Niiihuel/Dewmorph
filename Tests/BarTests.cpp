@@ -1116,6 +1116,24 @@ void lockScreen() {
     view->setFrame({0, 0, 1440, 900});
     scene.root->view()->addSubview(view);
     scene.advance(0.1);
+    int arrivals = 0;
+    view->arrive([&arrivals] { ++arrivals; });
+    scene.advance(0.3);
+    require(arrivals == 0, "It is all there at once");
+    scene.advance(0.4);
+    require(arrivals == 1, "It does not tell that nothing of the desktop is left");
+    int nights = 0;
+    const auto dark = [&nights] { ++nights; };
+    view->setDark(true, dark);
+    scene.advance(0.5);
+    view->setDark(false);
+    scene.advance(2);
+    require(nights == 0, "The screen goes off with the user back");
+    view->setDark(true, dark);
+    scene.advance(1.2);
+    require(nights == 1, "The screen never goes off");
+    view->setDark(false);
+    scene.advance(1);
     const auto &field = *view->field();
     const auto press = [&](Key key, uint32_t modifiers = 0) {
         morphglass::KeyEvent event;
@@ -1161,6 +1179,10 @@ void lockScreen() {
     view->setBattery({.isPresent = true, .level = 0.61});
     view->setNetwork({.isPresent = true, .isOn = true});
     scene.advance();
+    bool hasLeft = false;
+    view->leave([&hasLeft] { hasLeft = true; });
+    scene.advance(1);
+    require(hasLeft, "It never leaves");
 }
 
 // With rules of its own: a wrong password here would count for those of the user.

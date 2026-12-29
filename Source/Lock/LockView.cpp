@@ -48,6 +48,11 @@ constexpr double chargeGap = 5;
 constexpr double wifiSize = 15;
 constexpr double textHeight = 40;
 constexpr double fade = 0.2;
+// The Mac's could not be measured: these two are by eye.
+constexpr double passage = 0.5;
+constexpr double awayScale = 1.08;
+constexpr double dusk = 1;
+constexpr double dawn = 0.4;
 constexpr double shakeReach = 10;
 constexpr double shakeStep = 0.07;
 
@@ -113,6 +118,17 @@ std::shared_ptr<LockView> LockView::create(const Look &look, Handler entered) {
 }
 
 void LockView::build(const Look &look) {
+    desktop_ = std::make_shared<ImageView>();
+    desktop_->setBackgroundColor(Color::black());
+    addSubview(desktop_);
+    scenery_ = std::make_shared<View>();
+    addSubview(scenery_);
+    dark_ = std::make_shared<View>();
+    dark_->setBackgroundColor(Color::black());
+    dark_->setUserInteractionEnabled(false);
+    dark_->setAlpha(0);
+    addSubview(dark_);
+    setAway(true);
     if (look.wallpaper) {
         const auto picture = std::make_shared<ImageView>(look.wallpaper);
         picture->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
@@ -121,7 +137,7 @@ void LockView::build(const Look &look) {
     } else {
         wallpaper_ = makeColors();
     }
-    addSubview(wallpaper_);
+    scenery_->addSubview(wallpaper_);
 
     const auto face = std::make_shared<View>();
     face->setUserInteractionEnabled(false);
@@ -141,7 +157,7 @@ void LockView::build(const Look &look) {
         }
     );
     clock_->setUserInteractionEnabled(false);
-    addSubview(clock_);
+    scenery_->addSubview(clock_);
 
     face_ = std::make_shared<ImageView>(
         look.face
@@ -152,21 +168,21 @@ void LockView::build(const Look &look) {
     face_->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
     face_->setClipsToBounds(true);
     face_->layer()->setCornerRadius(faceSide / 2);
-    addSubview(face_);
+    scenery_->addSubview(face_);
     name_ = makeText(nameSize, FontWeight::Semibold);
     name_->setText(look.name);
-    addSubview(name_);
+    scenery_->addSubview(name_);
     hint_ = makeText(hintSize, FontWeight::Semibold);
     hint_->setText("Enter Password");
     hint_->setAlpha(hintAlpha);
-    addSubview(hint_);
+    scenery_->addSubview(hint_);
     message_ = makeText(hintSize, FontWeight::Medium);
-    addSubview(message_);
+    scenery_->addSubview(message_);
 
     panel_ = std::make_shared<VisualEffectView>(GlassEffect::effectWithStyle(GlassEffectStyle::Regular));
     panel_->setContinuousCornerRadius(fieldSize.height / 2);
     panel_->setAlpha(0);
-    addSubview(panel_);
+    scenery_->addSubview(panel_);
     const auto field = std::make_shared<Field>();
     field->setSecureTextEntry(true);
     field->setBorderStyle(TextFieldBorderStyle::None);
@@ -202,7 +218,7 @@ void LockView::build(const Look &look) {
           std::static_pointer_cast<View>(wifi_)}) {
         icon->setTintColor(Color::white());
         icon->setHidden(true);
-        addSubview(icon);
+        scenery_->addSubview(icon);
     }
 }
 
@@ -213,6 +229,11 @@ void LockView::layoutSubviews() {
     const auto place = [&](const std::shared_ptr<View> &view, double center, double height) {
         view->setFrame({0, center - height / 2, size.width, height});
     };
+    desktop_->setFrame(bounds());
+    dark_->setFrame(bounds());
+    // It may be drawing back.
+    scenery_->setBounds(bounds());
+    scenery_->setCenter({size.width / 2, size.height / 2});
     wallpaper_->setFrame(bounds());
     clock_->setFrame(bounds());
     place(date_, dateCenter, textHeight);
@@ -246,6 +267,47 @@ void LockView::didMoveToWindow() {
     if (window()) {
         field_->becomeFirstResponder();
     }
+}
+
+void LockView::setDesktop(const std::shared_ptr<const Image> &desktop) {
+    desktop_->setImage(desktop);
+}
+
+void LockView::setAway(bool isAway) {
+    const double scale = isAway && !traitCollection().accessibilityReduceMotion ? awayScale : 1;
+    scenery_->setAlpha(isAway ? 0 : 1);
+    scenery_->setTransform(lightmorph::Transform3D::scale(scale, scale, 1));
+}
+
+void LockView::arrive(std::function<void()> then) {
+    View::animate(
+        passage,
+        [this] { setAway(false); },
+        [this, then = std::move(then)](bool) {
+            desktop_->setImage(nullptr);
+            then();
+        }
+    );
+}
+
+void LockView::leave(std::function<void()> then) {
+    desktop_->setHidden(true);
+    View::animate(passage, [this] { setAway(true); }, [then = std::move(then)](bool) { then(); });
+}
+
+void LockView::setDark(bool isDark, std::function<void()> then) {
+    const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
+    View::animate(
+        isDark ? dusk : dawn,
+        0,
+        options,
+        [&] { dark_->setAlpha(isDark ? 1 : 0); },
+        [then = std::move(then)](bool isFinished) {
+            if (isFinished && then) {
+                then();
+            }
+        }
+    );
 }
 
 void LockView::setBattery(const BatteryState &state) {

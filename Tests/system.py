@@ -162,6 +162,7 @@ def pair(path, invocation):
 def sleep():
     """As logind does it: it tells, waits for who asked for a delay, sleeps for a second, and tells again."""
     def tell(is_going):
+        objects[LOGIND_PATH][f"{LOGIND}.Manager"]["PreparingForSleep"] = V("b", is_going)
         bus.emit_signal(None, LOGIND_PATH, f"{LOGIND}.Manager", "PrepareForSleep", V("(b)", (is_going,)))
 
     def wait(count=[0]):
@@ -319,7 +320,7 @@ for index, (alias, icon, connected, battery, paired) in enumerate([
     add(f"{ADAPTER}/dev_{index}", **interfaces)
 
 add("/", org_freedesktop_Avahi_Server={})
-add(LOGIND_PATH, **{f"{LOGIND}.Manager": {}})
+add(LOGIND_PATH, **{f"{LOGIND}.Manager": {"PreparingForSleep": V("b", False)}})
 add(f"{LOGIND_PATH}/session/auto", **{f"{LOGIND}.Session": {}})
 
 for name in (UPOWER, PROFILES, NM, "org.bluez", LOGIND, "org.freedesktop.Avahi"):

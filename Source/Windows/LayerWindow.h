@@ -15,14 +15,23 @@ struct zwlr_layer_surface_v1;
 
 namespace dewmorph {
 
-// A panel of the desktop: a transparent window that lies along the top edge of a screen, over the windows.
-// Everything runs on the main thread.
+// A part of the desktop: a transparent window that the compositor puts in its place, and not among the
+// others. Everything runs on the main thread.
 class LayerWindow final {
     public:
+    enum class Place : uint8_t {
+        // Along the top edge of a screen, over the windows.
+        Panel,
+        // The same, over the panels and what is in the full screen too.
+        Cover,
+        // All of the screen, behind the windows, whatever its height. It never takes the pointer.
+        Desktop
+    };
+
     // Null when the session's compositor has no layer shell, as GNOME's, which is reported. `name` tells the
-    // panel from others in the compositor's own settings. The windows keep out of its first `reserved`
-    // points, and lie under the rest of its height.
-    static std::unique_ptr<LayerWindow> create(const char *name, int height, int reserved);
+    // panel from others in the compositor's own settings. The windows keep out of the first `reserved` points
+    // of a panel, and lie under the rest of its height.
+    static std::unique_ptr<LayerWindow> create(const char *name, Place place, int height, int reserved = -1);
 
     ~LayerWindow();
 
@@ -47,7 +56,7 @@ class LayerWindow final {
     private:
     LayerWindow() = default;
 
-    bool open(const char *name, int height, int reserved);
+    bool open(const char *name, Place place, int height, int reserved);
 
     void updateInput();
 

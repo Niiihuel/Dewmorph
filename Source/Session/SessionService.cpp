@@ -65,19 +65,51 @@ void SessionService::open(GDBusConnection *bus) {
            const char *,
            GVariant *arguments,
            gpointer data) {
-            auto &self = *static_cast<SessionService *>(data);
             gboolean isGoing = FALSE;
             g_variant_get(arguments, "(b)", &isGoing);
-            if (isGoing) {
-                self.lockNow([&self](bool) { self.letSleep(); });
-            } else {
-                self.delaySleep();
-            }
+            static_cast<SessionService *>(data)->prepareSleep(isGoing);
         },
         this,
         nullptr
     );
-    delaySleep();
+    // It may be what this was started for.
+    const dbus::Value reply(g_dbus_connection_call_sync(
+        bus,
+        logind,
+        managerPath,
+        "org.freedesktop.DBus.Properties",
+        "Get",
+        g_variant_new("(ss)", manager, "PreparingForSleep"),
+        G_VARIANT_TYPE("(v)"),
+        G_DBUS_CALL_FLAGS_NONE,
+        patience,
+        ending(),
+        nullptr
+    ));
+    g_autoptr(GVariant) isGoing = nullptr;
+    if (reply) {
+        g_variant_get(reply.get(), "(v)", &isGoing);
+    }
+    if (dbus::isTrue(isGoing)) {
+        prepareSleep(true);
+    } else {
+        delaySleep();
+    }
+}
+
+void SessionService::prepareSleep(bool isGoing) {
+    if (!isGoing) {
+        delaySleep();
+    }
+    if (sleeps_) {
+        performOnMainThread([this, isGoing] { sleeps_(isGoing); });
+    } else if (isGoing) {
+        lockNow([this](bool) { letSleep(); });
+    }
+}
+
+void SessionService::allowSleep() {
+    SystemService::perform([this] { letSleep(); });
 }
 
 void SessionService::close() {
@@ -185,6 +217,9 @@ void SessionService::lockerSaid(const char *line) {
         endWaiting();
     } else if (said == lockerUnlocked) {
         isLocked_ = false;
+        if (unlocked_) {
+            performOnMainThread(unlocked_);
+        }
     }
     readLocker();
 }

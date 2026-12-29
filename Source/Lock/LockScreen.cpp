@@ -14,13 +14,17 @@
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Services/SystemBus.h"
+#include "Session/SessionService.h"
 #include "Windows/CompositorService.h"
+#include "Windows/LayerWindow.h"
 #include "Windows/LockWindow.h"
+#include "Windows/ScreenPicture.h"
 #include <atomic>
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <optional>
 #include <pwd.h>
 #include <sys/mman.h>
 #include <sys/wait.h>
@@ -33,6 +37,8 @@ namespace {
 
 // Nobody looks at a locked screen for long, and what does not move on it wears an OLED out.
 constexpr std::chrono::seconds lightTime{30};
+// In seconds, for what takes less than one.
+constexpr unsigned leavingTime = 4;
 
 using Check = std::function<PasswordAnswer(const std::string &password)>;
 
@@ -58,14 +64,108 @@ void tell(const char *what) {
     std::fflush(stdout);
 }
 
-// `isNeeded` is true from when the session may be locked until it is not.
-int showLock(std::atomic<bool> &isNeeded, const LockView::Look &look, const Check &check) {
+// What a locker leaves to the next one, since it may end at any time.
+struct Session {
+    // From when it may be locked until it is not.
+    std::atomic<bool> isLocked = false;
+    // The password was right, and it only has to be unlocked.
+    std::atomic<bool> isOpen = false;
+};
+
+// What it has fills it. A controller keeps its view for good, and the lock's goes from one to another.
+class Holder final : public morphglass::View {
+    protected:
+    void layoutSubviews() override {
+        View::layoutSubviews();
+        for (const auto &view : subviews()) {
+            view->setFrame(bounds());
+        }
+    }
+};
+
+std::shared_ptr<morphglass::ViewController> controllerOf(const std::shared_ptr<LockView> &view) {
+    const auto holder = std::make_shared<Holder>();
+    holder->addSubview(view);
+    const auto controller = std::make_shared<morphglass::ViewController>();
+    controller->setView(holder);
+    return controller;
+}
+
+// Unlocks the session, and what the lock showed goes over the windows as they are now.
+void unlock(LockWindow &window, const std::shared_ptr<LockView> &view) {
+    // Nobody could enter if this did not end. The next locker unlocks at once.
+    alarm(leavingTime);
+    SDL_Rect screen{};
+    const bool isCovered =
+        window.hasOneScreen() && SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window.window()), &screen);
+    const auto cover =
+        isCovered ? LayerWindow::create("dewmorph-unlock", LayerWindow::Place::Cover, screen.h) : nullptr;
+    if (cover) {
+        cover->setInputRects({});
+        morphglass::SDLHost::Options options;
+        options.window = cover->window();
+        options.appearanceOverride = morphglass::UserInterfaceStyle::Dark;
+        if (const auto host = morphglass::SDLHost::create(options, [&] { return controllerOf(view); })) {
+            // The host draws at once what is exposed: it has to be there before the windows are.
+            SDL_Event exposed{};
+            exposed.window.type = SDL_EVENT_WINDOW_EXPOSED;
+            exposed.window.windowID = SDL_GetWindowID(cover->window());
+            SDL_PushEvent(&exposed);
+            wl_display_roundtrip(displayOf(cover->window()));
+            window.unlock();
+            view->leave([&host] { host->close(); });
+            host->run();
+        }
+    }
+    window.unlock();
+}
+
+int showLock(Session &shared, const LockView::Look &look, const Check &check, bool isLogin) {
     std::shared_ptr<morphglass::SDLHost> host;
-    const auto window = LockWindow::create([&host, &isNeeded](LockWindow::State state) {
+    std::shared_ptr<LockView> view;
+    bool isIdle = false;
+    bool isSleeping = false;
+    bool isDark = false;
+    // At the end of it.
+    bool isBlack = false;
+    bool hasArrived = false;
+    std::optional<SessionService> session;
+    CompositorService compositor([](const auto &) {}, [](const auto &) {});
+    const auto settle = [&] {
+        if (isBlack && isIdle) {
+            compositor.setScreensOn(false);
+        }
+        if (isBlack && isSleeping) {
+            session->allowSleep();
+        }
+        // What waits for this may put the computer to sleep, with what is on the screen.
+        if (hasArrived && (isBlack || !isSleeping)) {
+            tell(lockerLocked);
+            hasArrived = false;
+        }
+    };
+    const auto updateDark = [&] {
+        if (const bool wanted = isIdle || isSleeping; wanted != isDark) {
+            isDark = wanted;
+            isBlack = false;
+            view->setDark(isDark, [&, wanted] {
+                isBlack = wanted;
+                settle();
+            });
+        }
+        settle();
+    };
+    const bool isFirst = !shared.isLocked;
+    const auto window = LockWindow::create([&](LockWindow::State state) {
         using State = LockWindow::State;
-        isNeeded = state != State::Unlocked;
-        if (state == State::Locked || state == State::Unlocked) {
-            tell(state == State::Locked ? lockerLocked : lockerUnlocked);
+        shared.isLocked = state != State::Unlocked;
+        if (state == State::Unlocked) {
+            tell(lockerUnlocked);
+        } else if (state == State::Locked && view) {
+            view->arrive([&] {
+                hasArrived = true;
+                settle();
+            });
         }
         if (host && (state == State::Unlocked || state == State::Lost)) {
             host->close();
@@ -74,8 +174,11 @@ int showLock(std::atomic<bool> &isNeeded, const LockView::Look &look, const Chec
     if (!window) {
         return EXIT_FAILURE;
     }
-    std::shared_ptr<LockView> view;
-    const auto controller = std::make_shared<morphglass::ViewController>();
+    if (shared.isOpen) {
+        const bool isLocked = window->lock();
+        window->unlock();
+        return isLocked ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     morphglass::SDLHost::Options options;
     options.window = window->window();
     options.appearanceOverride = morphglass::UserInterfaceStyle::Dark;
@@ -84,28 +187,52 @@ int showLock(std::atomic<bool> &isNeeded, const LockView::Look &look, const Chec
             std::thread([&, password] {
                 performOnMainThread([&, answer = check(password)] {
                     if (answer.isRight) {
-                        window->unlock();
+                        shared.isOpen = true;
+                        host->close();
                     } else {
                         view->refuse(answer.message);
                     }
                 });
             }).detach();
         });
-        controller->setView(view);
-        return controller;
+        return controllerOf(view);
     });
     if (!host) {
         return EXIT_FAILURE;
     }
+    // shortcut: with more screens nothing tells which of them SDL takes the picture of, and it comes from
+    // black; ask for that of the window when the others show more than black.
+    if (isFirst && !isLogin && window->hasOneScreen()) {
+        // Larger than any screen.
+        view->setDesktop(pictureOf(window->window(), {.part = {0, 0, 1 << 16, 1 << 16}}));
+    }
+    // The last thing, since some compositors show nothing from here to the first frame.
+    if (!window->lock()) {
+        return EXIT_FAILURE;
+    }
+    session.emplace([&](bool isGoing) {
+        isSleeping = isGoing;
+        updateDark();
+    });
     BatteryService battery([&view](const auto &state) { view->setBattery(state); });
     NetworkService network([&view](const auto &state) { view->setNetwork(state); });
-    CompositorService compositor([](const auto &) {}, [](const auto &) {});
-    SystemBus system({&battery, &network});
-    const IdleWatch idle(window->window(), {lightTime}, false, [&compositor](size_t passed) {
-        compositor.setScreensOn(passed == 0);
+    SystemBus system({&battery, &network, &*session});
+    const IdleWatch idle(window->window(), {lightTime}, false, [&](size_t passed) {
+        isIdle = passed > 0;
+        if (!isIdle) {
+            compositor.setScreensOn(true);
+        }
+        updateDark();
     });
     host->run();
-    return isNeeded ? EXIT_FAILURE : EXIT_SUCCESS;
+    if (shared.isOpen) {
+        if (isLogin) {
+            window->unlock();
+        } else {
+            unlock(*window, view);
+        }
+    }
+    return shared.isLocked ? EXIT_FAILURE : EXIT_SUCCESS;
 }
 
 } // namespace
@@ -113,46 +240,60 @@ int showLock(std::atomic<bool> &isNeeded, const LockView::Look &look, const Chec
 int lockScreen() {
     // The header may be gone when it is told of something.
     std::signal(SIGPIPE, SIG_IGN);
-    void *shared =
-        mmap(nullptr, sizeof(std::atomic<bool>), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (shared == MAP_FAILED) {
+    void *memory = mmap(nullptr, sizeof(Session), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (memory == MAP_FAILED) {
         return EXIT_FAILURE;
     }
-    auto &isNeeded = *new (shared) std::atomic<bool>(false);
+    auto &session = *new (memory) Session;
     for (;;) {
         const pid_t shown = fork();
         if (shown == 0) {
-            return showLock(isNeeded, lookOf(getpwuid(getuid()), wallpaper()), [](const auto &password) {
-                return checkPassword(password);
-            });
+            return showLock(
+                session,
+                lookOf(getpwuid(getuid()), wallpaper()),
+                [](const auto &password) { return checkPassword(password); },
+                false
+            );
         }
         int status = EXIT_FAILURE;
         while (shown > 0 && waitpid(shown, &status, 0) < 0 && errno == EINTR) {
         }
-        if (!isNeeded) {
-            return WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILURE;
+        const int result = WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILURE;
+        if (session.isLocked) {
+            // The compositor has to know that the other one is gone.
+            sleep(1);
+            // Or it ended itself, and there is nothing to lock.
+            if (countScreens() < 0) {
+                return EXIT_FAILURE;
+            }
+            std::fprintf(stderr, "Dewmorph: what locks the screen ended, and starts again\n");
+        } else if (result == EXIT_SUCCESS) {
+            return result;
         }
-        // The compositor has to know that the other one is gone.
-        sleep(1);
-        // Or it ended itself, and there is nothing to lock.
-        wl_display *display = wl_display_connect(nullptr);
-        if (!display) {
-            return EXIT_FAILURE;
+        const bool wasWithoutScreen = LockWindow::lockWithoutScreen([&session](LockWindow::State state) {
+            session.isLocked = state != LockWindow::State::Unlocked;
+            if (state == LockWindow::State::Locked) {
+                tell(lockerLocked);
+            }
+        });
+        if (!wasWithoutScreen && !session.isLocked) {
+            return result;
         }
-        wl_display_disconnect(display);
-        std::fprintf(stderr, "Dewmorph: what locks the screen ended, and starts again\n");
     }
 }
 
 int loginScreen(const std::string &user, const std::vector<std::string> &command) {
     // Nobody is in yet: when it fails, it is for who runs it to show another login screen.
-    std::atomic<bool> isNeeded = false;
+    Session session;
     std::error_code error;
     // The folder of the user is closed to it, and the installer leaves their wallpaper here.
     const auto picture = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "wallpaper";
-    return showLock(isNeeded, lookOf(getpwnam(user.c_str()), picture), [&](const auto &password) {
-        return signIn(user, password, command);
-    });
+    return showLock(
+        session,
+        lookOf(getpwnam(user.c_str()), picture),
+        [&](const auto &password) { return signIn(user, password, command); },
+        true
+    );
 }
 
 } // namespace dewmorph

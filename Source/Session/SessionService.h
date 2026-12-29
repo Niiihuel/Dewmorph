@@ -18,7 +18,18 @@ enum class SessionAction : uint8_t { Sleep, Restart, ShutDown, Lock, LogOut };
 // computer sleeps, whoever makes it sleep.
 class SessionService final : public SystemService {
     public:
+    // On the main thread: the computer is about to sleep, for which it waits a few seconds for allowSleep(),
+    // or it is awake again.
+    using SleepHandler = std::function<void(bool isGoing)>;
+
+    // Locks the screen before the computer sleeps, or leaves it to `sleeps`. `unlocked` is called on the main
+    // thread as the desktop is seen again.
+    explicit SessionService(SleepHandler sleeps = {}, std::function<void()> unlocked = {})
+        : sleeps_(std::move(sleeps)), unlocked_(std::move(unlocked)) {}
+
     ~SessionService() override;
+
+    void allowSleep();
 
     void perform(SessionAction action);
 
@@ -46,11 +57,15 @@ class SessionService final : public SystemService {
 
     void endWaiting();
 
+    void prepareSleep(bool isGoing);
+
     // logind waits for a moment to sleep while this has its file.
     void delaySleep();
 
     void letSleep();
 
+    const SleepHandler sleeps_;
+    const std::function<void()> unlocked_;
     GDBusConnection *bus_ = nullptr;
     unsigned sleeping_ = 0;
     int delay_ = -1;

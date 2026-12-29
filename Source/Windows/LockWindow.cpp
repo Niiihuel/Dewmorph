@@ -27,6 +27,57 @@ std::unique_ptr<LockWindow> LockWindow::create(Handler changed) {
     return window->open() ? std::move(window) : nullptr;
 }
 
+bool LockWindow::lockWithoutScreen(const Handler &changed) {
+    struct Session {
+        const Handler &changed;
+        ext_session_lock_manager_v1 *manager = nullptr;
+        bool hasScreen = false;
+        bool isRefused = false;
+    } session{changed};
+
+    wl_display *display = wl_display_connect(nullptr);
+    if (!display) {
+        return false;
+    }
+    static constexpr wl_registry_listener globals{
+        .global =
+            [](void *data, wl_registry *registry, uint32_t name, const char *interface, uint32_t) {
+                auto &session = *static_cast<Session *>(data);
+                if (std::strcmp(interface, wl_output_interface.name) == 0) {
+                    session.hasScreen = true;
+                } else if (std::strcmp(interface, ext_session_lock_manager_v1_interface.name) == 0) {
+                    session.manager = static_cast<ext_session_lock_manager_v1 *>(
+                        wl_registry_bind(registry, name, &ext_session_lock_manager_v1_interface, 1)
+                    );
+                }
+            },
+        .global_remove = [](void *, wl_registry *, uint32_t) {},
+    };
+    wl_registry_add_listener(wl_display_get_registry(display), &globals, &session);
+    wl_display_roundtrip(display);
+    const bool isAlone = !session.hasScreen && session.manager;
+    if (isAlone) {
+        changed(State::Asked);
+        static constexpr ext_session_lock_v1_listener listener{
+            .locked = [](void *data,
+                         ext_session_lock_v1 *) { static_cast<Session *>(data)->changed(State::Locked); },
+            .finished = [](void *data,
+                           ext_session_lock_v1 *) { static_cast<Session *>(data)->isRefused = true; },
+        };
+        ext_session_lock_v1_add_listener(
+            ext_session_lock_manager_v1_lock(session.manager), &listener, &session
+        );
+        while (!session.hasScreen && !session.isRefused && wl_display_dispatch(display) >= 0) {
+        }
+        if (session.isRefused) {
+            changed(State::Unlocked);
+        }
+    }
+    // Without unlocking it, for which the compositor keeps it locked.
+    wl_display_disconnect(display);
+    return isAlone && !session.isRefused;
+}
+
 LockWindow::~LockWindow() {
     for (Screen &screen : screens_) {
         release(screen);
@@ -71,6 +122,10 @@ bool LockWindow::open() {
     if (screens_.empty()) {
         return fail("There is no screen to lock");
     }
+    return true;
+}
+
+bool LockWindow::lock() {
     handler_(State::Asked);
     static constexpr ext_session_lock_v1_listener listener{
         .locked = [](void *self,
@@ -83,6 +138,7 @@ bool LockWindow::open() {
         cover(screen);
     }
     // Nothing may be drawn before the compositor tells the size.
+    wl_display *display = displayOf(window());
     while (!isConfigured_ && lock_) {
         if (wl_display_dispatch(display) < 0) {
             return fail("The connection to the compositor was lost");

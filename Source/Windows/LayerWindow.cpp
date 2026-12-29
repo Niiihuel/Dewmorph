@@ -47,9 +47,9 @@ constexpr wl_registry_listener registryListener{
 
 } // namespace
 
-std::unique_ptr<LayerWindow> LayerWindow::create(const char *name, int height, int reserved) {
+std::unique_ptr<LayerWindow> LayerWindow::create(const char *name, Place place, int height, int reserved) {
     std::unique_ptr<LayerWindow> window(new LayerWindow());
-    return window->open(name, height, reserved) ? std::move(window) : nullptr;
+    return window->open(name, place, height, reserved) ? std::move(window) : nullptr;
 }
 
 LayerWindow::~LayerWindow() {
@@ -62,7 +62,7 @@ LayerWindow::~LayerWindow() {
     }
 }
 
-bool LayerWindow::open(const char *name, int height, int reserved) {
+bool LayerWindow::open(const char *name, Place place, int height, int reserved) {
     height_ = height;
     reserved_ = reserved;
     bare_ = BareWindow::create(name, height, true);
@@ -83,18 +83,24 @@ bool LayerWindow::open(const char *name, int height, int reserved) {
         return fail("The compositor has no layer shell (wlr-layer-shell), which panels need");
     }
 
-    surface_ =
-        zwlr_layer_shell_v1_get_layer_surface(shell, surface, nullptr, ZWLR_LAYER_SHELL_V1_LAYER_TOP, name);
+    const bool isDesktop = place == Place::Desktop;
+    const auto layer = isDesktop               ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+                       : place == Place::Cover ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
+                                               : ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+    surface_ = zwlr_layer_shell_v1_get_layer_surface(shell, surface, nullptr, layer, name);
     zwlr_layer_shell_v1_destroy(shell);
     static constexpr zwlr_layer_surface_v1_listener listener{.configure = configure, .closed = closed};
     zwlr_layer_surface_v1_add_listener(surface_, &listener, this);
     zwlr_layer_surface_v1_set_anchor(
         surface_,
         ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-            ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
+            ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | (isDesktop ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : 0)
     );
-    zwlr_layer_surface_v1_set_size(surface_, 0, static_cast<uint32_t>(height));
+    zwlr_layer_surface_v1_set_size(surface_, 0, isDesktop ? 0 : static_cast<uint32_t>(height));
     zwlr_layer_surface_v1_set_exclusive_zone(surface_, reserved);
+    if (isDesktop) {
+        updateInput();
+    }
     // Nothing may be drawn before the compositor answers this with the size.
     wl_surface_commit(surface);
     while (!configured_ && !closed_) {
@@ -137,7 +143,7 @@ void LayerWindow::updateInput() {
     }
     wl_region *region = wl_compositor_create_region(compositor_);
     // Wider than any screen.
-    wl_region_add(region, 0, 0, 1 << 16, reserved_);
+    wl_region_add(region, 0, 0, 1 << 16, std::max(reserved_, 0));
     for (const SDL_FRect &rect : inputRects_) {
         const int left = static_cast<int>(std::floor(rect.x));
         const int top = static_cast<int>(std::floor(rect.y));

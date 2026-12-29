@@ -38,8 +38,22 @@ class LockView final : public morphglass::View {
 
     using Handler = std::function<void(const std::string &password)>;
 
-    // `entered` gets what is to be checked. Nothing else is taken until refuse().
+    // `entered` gets what is to be checked. Nothing else is taken until refuse(). It is not seen until
+    // arrive().
     static std::shared_ptr<LockView> create(const Look &look, Handler entered);
+
+    // What the screen showed, for this to come over it. Black otherwise.
+    void setDesktop(const std::shared_ptr<const morphglass::Image> &desktop);
+
+    // As the Mac's, it draws back to its place as it appears. The desktop is not kept after. `then` is
+    // called at the end.
+    void arrive(std::function<void()> then);
+
+    // The other way around, over what is behind the window.
+    void leave(std::function<void()> then);
+
+    // Fades all to black, or back. `then` is not called when it is asked for the other before the end.
+    void setDark(bool isDark, std::function<void()> then = {});
 
     void setBattery(const BatteryState &state);
 
@@ -73,6 +87,8 @@ class LockView final : public morphglass::View {
 
     void build(const Look &look);
 
+    void setAway(bool isAway);
+
     void setAsking(bool isAsking);
 
     void enter();
@@ -85,6 +101,10 @@ class LockView final : public morphglass::View {
 
     Handler entered_;
     bool isAsking_ = false;
+    std::shared_ptr<morphglass::ImageView> desktop_;
+    // All of the lock screen, over the desktop.
+    std::shared_ptr<morphglass::View> scenery_;
+    std::shared_ptr<morphglass::View> dark_;
     std::shared_ptr<morphglass::View> wallpaper_;
     std::shared_ptr<morphglass::TimelineView> clock_;
     std::shared_ptr<morphglass::Label> date_;

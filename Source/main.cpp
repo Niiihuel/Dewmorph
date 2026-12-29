@@ -33,6 +33,13 @@
 #include "Windows/LayerWindow.h"
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenPicture.h"
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 
@@ -63,21 +70,11 @@ dewmorph::PictureSubject subjectOf(const dewmorph::CaptureTarget &target, bool s
     };
 }
 
-} // namespace
-
-int main(int count, char **words) {
+int runShell() {
     using dewmorph::BarController;
-    if (count == 2 && std::string_view(words[1]) == "lock") {
-        return dewmorph::lockScreen();
-    }
-    if (count == 3 && std::string_view(words[1]) == "markup") {
-        return dewmorph::markUp(words[2]);
-    }
-    if (count > 3 && std::string_view(words[1]) == "greet") {
-        return dewmorph::loginScreen(words[2], {words + 3, words + count});
-    }
-    const auto panel =
-        dewmorph::LayerWindow::create("dewmorph-bar", BarController::panelHeight, BarController::height);
+    const auto panel = dewmorph::LayerWindow::create(
+        "dewmorph-bar", dewmorph::LayerWindow::Place::Panel, BarController::panelHeight, BarController::height
+    );
     if (!panel) {
         return 1;
     }
@@ -307,6 +304,16 @@ int main(int count, char **words) {
         }
     });
     host->run();
+    // Its screen is gone, and there is no other, as with the lid closed: the computer may be about to sleep,
+    // with nobody left to lock it.
+    if (dewmorph::countScreens() == 0) {
+        bool isDone = false;
+        session.lock([&isDone](bool) { isDone = true; });
+        for (int left = 300; !isDone && left > 0; --left) {
+            SDL_PumpEvents();
+            SDL_Delay(10);
+        }
+    }
     // Before the bar they tell. A video that was going on is kept.
     recorder.reset();
     sessionBus.reset();
@@ -318,4 +325,78 @@ int main(int count, char **words) {
     media.reset();
     audio.reset();
     return 0;
+}
+
+// The process of the shell.
+volatile std::sig_atomic_t shell = 0;
+volatile std::sig_atomic_t isAskedToEnd = 0;
+
+// Without the shell nothing locks the session or turns the screens off, and no compositor starts it again. It
+// ends too when the screen of the header is gone.
+int keepShell() {
+    struct sigaction end{};
+    end.sa_handler = [](int signal) {
+        isAskedToEnd = 1;
+        if (shell > 0) {
+            kill(shell, signal);
+        }
+    };
+    struct sigaction usual{};
+    usual.sa_handler = SIG_DFL;
+    sigaction(SIGTERM, &end, nullptr);
+    sigaction(SIGINT, &end, nullptr);
+    int result = EXIT_FAILURE;
+    for (bool isFirst = true;; isFirst = false) {
+        int screens = 0;
+        while (!isAskedToEnd && (screens = dewmorph::countScreens()) == 0) {
+            sleep(1);
+        }
+        // The compositor has ended. At first it is for the shell to tell what is missing.
+        if (isAskedToEnd || (screens < 0 && !isFirst)) {
+            return result;
+        }
+        if (!isFirst) {
+            std::fprintf(stderr, "Dewmorph: the shell ended, and starts again\n");
+        }
+        const auto start = std::chrono::steady_clock::now();
+        const pid_t started = fork();
+        if (started == 0) {
+            sigaction(SIGTERM, &usual, nullptr);
+            sigaction(SIGINT, &usual, nullptr);
+            return runShell();
+        }
+        shell = started;
+        if (isAskedToEnd && started > 0) {
+            kill(started, SIGTERM);
+        }
+        int status = EXIT_FAILURE;
+        while (started > 0 && waitpid(started, &status, 0) < 0 && errno == EINTR) {
+        }
+        shell = 0;
+        result = WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILURE;
+        const bool wasShort = std::chrono::steady_clock::now() - start < std::chrono::seconds(5);
+        // It cannot be here, as in a compositor without a layer shell.
+        if (isFirst && wasShort && WIFEXITED(status) && result != EXIT_SUCCESS) {
+            return result;
+        }
+        // One that falls as it starts would take all of the processor.
+        for (unsigned left = wasShort ? 10 : 1; left > 0 && !isAskedToEnd;) {
+            left = sleep(left);
+        }
+    }
+}
+
+} // namespace
+
+int main(int count, char **words) {
+    if (count == 2 && std::string_view(words[1]) == "lock") {
+        return dewmorph::lockScreen();
+    }
+    if (count == 3 && std::string_view(words[1]) == "markup") {
+        return dewmorph::markUp(words[2]);
+    }
+    if (count > 3 && std::string_view(words[1]) == "greet") {
+        return dewmorph::loginScreen(words[2], {words + 3, words + count});
+    }
+    return keepShell();
 }

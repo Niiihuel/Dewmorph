@@ -71,6 +71,10 @@ void BrightnessService::open(GDBusConnection *bus) {
 }
 
 void BrightnessService::close() {
+    // Or it stays dimmed, and is taken for the usual one the next time.
+    if (usualLevel_) {
+        write(*std::exchange(usualLevel_, std::nullopt));
+    }
     if (changes_) {
         g_source_destroy(changes_);
         g_source_unref(std::exchange(changes_, nullptr));
@@ -127,7 +131,7 @@ void BrightnessService::write(double level) {
         g_variant_new(
             "(ssu)", "backlight", screen_.filename().c_str(), static_cast<guint32>(std::max(value, 1.0))
         ),
-        ending()
+        nullptr
     );
 }
 
