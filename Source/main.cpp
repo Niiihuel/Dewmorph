@@ -15,6 +15,7 @@
 #include "Display/NightLight.h"
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
+#include "Media/MediaSound.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
@@ -164,11 +165,27 @@ int runShell() {
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
         audio->setVolume(nodes, volume);
     };
+    // The waveform is of what the island shows, and of nothing else that sounds.
+    std::string heardPlayer;
+    std::vector<dewmorph::MediaItem> players;
+    std::vector<dewmorph::AudioPlayback> playbacks;
+    const auto listen = [&] {
+        const auto item = std::ranges::find(players, heardPlayer, &dewmorph::MediaItem::player);
+        if (audio) {
+            audio->listen(item == players.end() ? std::nullopt : dewmorph::soundOf(*item, playbacks));
+        }
+    };
     const dewmorph::MediaActions mediaActions{
         .setPlaying = [&media](const auto &player, bool playing) { media->setPlaying(player, playing); },
         .skip = [&media](const auto &player, bool forward) { media->skip(player, forward); },
         .seek = [&media](const auto &player, double time) { media->seek(player, time); },
-        .setVolume = {}
+        .setVolume = {},
+        .listen =
+            [&](const std::string &player) {
+                heardPlayer = player;
+                listen();
+            },
+        .levels = [&audio] { return audio ? audio->levels() : dewmorph::SoundLevels::Levels{}; }
     };
     dewmorph::CaptureActions captureActions{
         .findWindows =
@@ -320,11 +337,14 @@ int runShell() {
     if (!host) {
         return 1;
     }
-    audio = std::make_unique<dewmorph::AudioService>([&bar](const dewmorph::AudioState &state) {
+    audio = std::make_unique<dewmorph::AudioService>([&](const dewmorph::AudioState &state) {
+        playbacks = state.playbacks;
+        listen();
         bar->status()->setAudio(state);
         bar->island()->setAudio(state, bar->status()->showsVolume());
     });
-    media = std::make_unique<dewmorph::MediaService>([&bar](const std::vector<dewmorph::MediaItem> &items) {
+    media = std::make_unique<dewmorph::MediaService>([&](const std::vector<dewmorph::MediaItem> &items) {
+        players = items;
         bar->island()->setMedia(items, bar->status()->controls() != nullptr);
         bar->status()->setMedia(items);
     });

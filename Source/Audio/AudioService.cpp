@@ -10,13 +10,17 @@
 #include "Applications/ApplicationIcon.h"
 #include "Services/ServiceLoop.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <fstream>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string_view>
 #include <utility>
 #include <wp/wp.h>
-#include <pipewire/core.h>
+#include <pipewire/pipewire.h>
+#include <spa/param/audio/format-utils.h>
 
 namespace dewmorph {
 namespace {
@@ -55,6 +59,33 @@ AudioStream describe(WpPipewireObject *node) {
     }
     return stream;
 }
+
+// A process and those that started it, up to that of the system.
+std::vector<uint32_t> family(uint32_t process) {
+    std::vector<uint32_t> all;
+    while (process > 1 && all.size() < 16) {
+        all.push_back(process);
+        std::string line;
+        std::getline(std::ifstream("/proc/" + std::to_string(process) + "/stat"), line);
+        // The name goes before it, in parentheses and with anything in it.
+        const size_t name = line.rfind(')');
+        char state = 0;
+        process = 0;
+        if (name != std::string::npos) {
+            std::sscanf(line.c_str() + name + 1, " %c %u", &state, &process);
+        }
+    }
+    return all;
+}
+
+uint64_t numberOf(const std::string &text) {
+    return std::strtoull(text.c_str(), nullptr, 10);
+}
+
+// As long as what most programs ask for, so that nothing wakes up more often.
+constexpr const char *hearingLatency = "1024/48000";
+// After it, what was heard is no longer so.
+constexpr std::chrono::milliseconds longestSilence{200};
 
 } // namespace
 
@@ -97,7 +128,114 @@ class AudioService::Connection {
         });
     }
 
+    void listen(std::optional<uint32_t> node) {
+        loop_.perform([this, node] {
+            if (heardNode_ != node) {
+                heardNode_ = node;
+                hear();
+            }
+        });
+    }
+
+    SoundLevels::Levels levels() {
+        const std::scoped_lock lock(levelsLock_);
+        return Clock::now() - heardAt_ < longestSilence ? levels_ : SoundLevels::Levels{};
+    }
+
     private:
+    using Clock = std::chrono::steady_clock;
+
+    // Only that sound: without `node.dont-fallback` it would be given the microphone once it ends.
+    void hear() {
+        if (hearing_) {
+            spa_hook_remove(&hearingHook_);
+            pw_stream_destroy(std::exchange(hearing_, nullptr));
+        }
+        sound_ = {};
+        {
+            const std::scoped_lock lock(levelsLock_);
+            heardAt_ = {};
+        }
+        if (!heardNode_ || !nodes_) {
+            return;
+        }
+        g_autoptr(WpPipewireObject) node = static_cast<WpPipewireObject *>(wp_object_manager_lookup(
+            nodes_, WP_TYPE_NODE, WP_CONSTRAINT_TYPE_G_PROPERTY, "bound-id", "=u", *heardNode_, nullptr
+        ));
+        const std::string serial = node ? property(node, "object.serial") : "";
+        if (serial.empty()) {
+            return;
+        }
+        // clang-format off
+        hearing_ = pw_stream_new(
+            wp_core_get_pw_core(core_),
+            "Dewmorph",
+            pw_properties_new(
+                PW_KEY_MEDIA_TYPE, "Audio",
+                PW_KEY_MEDIA_CATEGORY, "Capture",
+                PW_KEY_MEDIA_NAME, "Waveform",
+                PW_KEY_APP_NAME, "Dewmorph",
+                PW_KEY_TARGET_OBJECT, serial.c_str(),
+                PW_KEY_NODE_DONT_RECONNECT, "true",
+                "node.dont-fallback", "true",
+                PW_KEY_NODE_PASSIVE, "true",
+                PW_KEY_NODE_LATENCY, hearingLatency,
+                nullptr
+            )
+        );
+        // clang-format on
+        if (!hearing_) {
+            return;
+        }
+        static constexpr pw_stream_events events{
+            .version = PW_VERSION_STREAM_EVENTS,
+            .param_changed =
+                [](void *self, uint32_t id, const spa_pod *format) {
+                    spa_audio_info_raw info{};
+                    if (id == SPA_PARAM_Format && format && spa_format_audio_raw_parse(format, &info) >= 0) {
+                        static_cast<Connection *>(self)->hearingRate_ = info.rate;
+                    }
+                },
+            .process = [](void *self) { static_cast<Connection *>(self)->takeSound(); }
+        };
+        pw_stream_add_listener(hearing_, &hearingHook_, &events, this);
+        uint8_t room[512];
+        spa_pod_builder builder = SPA_POD_BUILDER_INIT(room, sizeof(room));
+        spa_audio_info_raw info{};
+        info.format = SPA_AUDIO_FORMAT_F32;
+        info.channels = 1;
+        info.position[0] = SPA_AUDIO_CHANNEL_MONO;
+        const spa_pod *formats[]{spa_format_audio_raw_build(&builder, SPA_PARAM_EnumFormat, &info)};
+        // Without the flag for it, the sound comes on this thread.
+        pw_stream_connect(
+            hearing_,
+            PW_DIRECTION_INPUT,
+            PW_ID_ANY,
+            static_cast<pw_stream_flags>(PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS),
+            formats,
+            1
+        );
+    }
+
+    void takeSound() {
+        while (pw_buffer *buffer = pw_stream_dequeue_buffer(hearing_)) {
+            const spa_data &data = buffer->buffer->datas[0];
+            if (data.data && data.chunk) {
+                const uint32_t offset = std::min(data.chunk->offset, data.maxsize);
+                const uint32_t size = std::min(data.chunk->size, data.maxsize - offset);
+                sound_.add(
+                    {reinterpret_cast<const float *>(static_cast<const uint8_t *>(data.data) + offset),
+                     size / sizeof(float)},
+                    hearingRate_
+                );
+            }
+            pw_stream_queue_buffer(hearing_, buffer);
+        }
+        const std::scoped_lock lock(levelsLock_);
+        levels_ = sound_.levels();
+        heardAt_ = Clock::now();
+    }
+
     bool open() {
         wp_init(static_cast<WpInitFlags>(WP_INIT_PIPEWIRE | WP_INIT_SPA_TYPES));
         cancellable_ = g_cancellable_new();
@@ -126,6 +264,14 @@ class AudioService::Connection {
         }
         wp_object_manager_request_object_features(nodes_, WP_TYPE_NODE, WP_PIPEWIRE_OBJECT_FEATURES_MINIMAL);
         g_signal_connect_swapped(nodes_, "objects-changed", G_CALLBACK(changed), this);
+        g_signal_connect(
+            nodes_,
+            "object-added",
+            G_CALLBACK(+[](WpObjectManager *, GObject *node, Connection *self) {
+                g_signal_connect_swapped(node, "state-changed", G_CALLBACK(changed), self);
+            }),
+            this
+        );
         wp_core_install_object_manager(core_, nodes_);
         captures_ = wp_object_manager_new();
         for (const char *mediaClass :
@@ -170,6 +316,9 @@ class AudioService::Connection {
                 g_clear_object(plugin);
             }
         }
+        // The next time its nodes are others.
+        heardNode_.reset();
+        hear();
         for (WpObjectManager **manager : {&nodes_, &captures_}) {
             if (*manager) {
                 g_signal_handlers_disconnect_by_data(*manager, this);
@@ -298,6 +447,9 @@ class AudioService::Connection {
             if (!isOutput && (property(node, "media.class") == "Audio/Sink" || !isApplication(node))) {
                 continue;
             }
+            if (!isOutput) {
+                state.playbacks.push_back(playbackOf(id, node));
+            }
             AudioStream stream = describe(node);
             stream.nodes = {id};
             if (!readVolume(id, stream)) {
@@ -329,6 +481,23 @@ class AudioService::Connection {
         readCaptures(state);
         readInputs(state);
         return state;
+    }
+
+    AudioPlayback playbackOf(uint32_t id, WpPipewireObject *node) {
+        AudioPlayback playback{
+            .node = id,
+            .order = numberOf(property(node, "object.serial")),
+            .title = property(node, "media.name"),
+            .role = property(node, "media.role"),
+            .isRunning = wp_node_get_state(WP_NODE(node), nullptr) == WP_NODE_STATE_RUNNING
+        };
+        AudioStream stream = describe(node);
+        playback.names = std::move(stream.iconNames);
+        playback.names.push_back(std::move(stream.name));
+        if (const uint64_t process = numberOf(property(node, "application.process.id"))) {
+            playback.processes = family(static_cast<uint32_t>(process));
+        }
+        return playback;
     }
 
     void readInputs(AudioState &state) {
@@ -433,6 +602,17 @@ class AudioService::Connection {
     std::map<uint32_t, std::string> outputNames_;
     std::map<std::string, std::optional<std::string>> programNames_;
     AudioState published_;
+
+    // What it hears.
+    std::optional<uint32_t> heardNode_;
+    pw_stream *hearing_ = nullptr;
+    spa_hook hearingHook_{};
+    double hearingRate_ = 0;
+    SoundLevels sound_;
+
+    std::mutex levelsLock_;
+    SoundLevels::Levels levels_{};
+    Clock::time_point heardAt_;
 };
 
 AudioService::AudioService(Handler changed) : connection_(std::make_unique<Connection>(std::move(changed))) {}
@@ -449,6 +629,14 @@ void AudioService::setMuted(std::vector<uint32_t> nodes, bool isMuted) {
 
 void AudioService::setOutput(uint32_t node) {
     connection_->setOutput(node);
+}
+
+void AudioService::listen(std::optional<uint32_t> node) {
+    connection_->listen(node);
+}
+
+SoundLevels::Levels AudioService::levels() const {
+    return connection_->levels();
 }
 
 std::string bluetoothAddress(const std::string &node) {

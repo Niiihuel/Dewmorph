@@ -211,6 +211,8 @@ class IslandView final : public morphglass::View {
     // As the service orders them.
     std::vector<std::shared_ptr<MediaView>> media_;
     std::shared_ptr<MediaView> current_;
+    // Another song began, and its name is not shown yet.
+    bool isAnnouncing_ = false;
     bool turned_ = false;
 
     // The timer and the video.

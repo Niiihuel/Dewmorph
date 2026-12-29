@@ -257,6 +257,29 @@ class MediaService::Connection {
                 }
             });
         }
+        g_dbus_connection_call(
+            bus_,
+            busName,
+            "/org/freedesktop/DBus",
+            busName,
+            "GetConnectionUnixProcessID",
+            g_variant_new("(s)", player.item.player.c_str()),
+            G_VARIANT_TYPE("(u)"),
+            G_DBUS_CALL_FLAGS_NONE,
+            -1,
+            player.cancellable,
+            [](GObject *bus, GAsyncResult *result, gpointer data) {
+                // A player that is gone cancelled this.
+                g_autoptr(GVariant) reply =
+                    g_dbus_connection_call_finish(G_DBUS_CONNECTION(bus), result, nullptr);
+                if (reply) {
+                    auto &player = *static_cast<Player *>(data);
+                    g_variant_get(reply, "(u)", &player.item.process);
+                    player.connection->changed();
+                }
+            },
+            &player
+        );
         read(player);
     }
 
@@ -380,14 +403,17 @@ class MediaService::Connection {
         if (address.empty()) {
             player.loader = {};
             player.item.artwork = nullptr;
+            player.item.awaitsArtwork = false;
             return;
         }
         // The picture there was stays until this one comes.
+        player.item.awaitsArtwork = true;
         player.loader = std::jthread([this, name = player.item.player, address](const std::stop_token &stop) {
             auto artwork = loadArtwork(address, stop);
             loop_.perform([this, name, address, artwork = std::move(artwork)] {
                 if (Player *player = find(name); player && player->artworkAddress == address) {
                     player->item.artwork = artwork;
+                    player->item.awaitsArtwork = false;
                     changed();
                 }
             });

@@ -198,7 +198,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Between the first and the last one and the edges of the screen.
     static constexpr double edge = 8;
     // At each side of the middle, for the island at rest, with what plays and with what it says for a moment.
-    static constexpr double islandRoom = 136;
+    static constexpr double islandRoom = 171;
 
     // What a panel that opens from the icon is in line with.
     static lightmorph::Rect anchorOf(lightmorph::Rect icon) {

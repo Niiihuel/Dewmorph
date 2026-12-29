@@ -25,7 +25,7 @@ class MediaView final : public morphglass::View {
     enum class Mode : uint8_t { Hidden, Pill, Song, Card };
 
     static constexpr lightmorph::Size pillSize{168, 30};
-    static constexpr lightmorph::Size songSize{270, 48};
+    static constexpr lightmorph::Size songSize{340, 64};
     static constexpr double cardWidth = 326;
     static constexpr double tallestCard = 216;
 

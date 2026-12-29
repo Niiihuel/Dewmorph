@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Audio/SoundLevels.h"
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -56,6 +57,22 @@ struct AudioInput {
     bool operator==(const AudioInput &) const = default;
 };
 
+// One of the sounds that programs play.
+struct AudioPlayback {
+    uint32_t node = 0;
+    // Greater in those that began later.
+    uint64_t order = 0;
+    // The program, and those that started it.
+    std::vector<uint32_t> processes{};
+    std::vector<std::string> names{};
+    // What it is of, such as that of a tab, and what for, such as `Music`. Many do not say it.
+    std::string title{};
+    std::string role{};
+    bool isRunning = false;
+
+    bool operator==(const AudioPlayback &) const = default;
+};
+
 struct AudioState {
     // None while PipeWire is away.
     std::optional<AudioStream> output;
@@ -68,6 +85,7 @@ struct AudioState {
     std::vector<std::string> listeners{};
     std::vector<std::string> watchers{};
     std::vector<AudioInput> inputs{};
+    std::vector<AudioPlayback> playbacks{};
 
     bool operator==(const AudioState &) const = default;
 };
@@ -95,6 +113,12 @@ class AudioService final {
 
     // For everything that sounds, and from now on.
     void setOutput(uint32_t node);
+
+    // Hears only what this sound of a program has, or nothing. The program does not notice.
+    void listen(std::optional<uint32_t> node);
+
+    // Of what it hears now, from any thread. Zero without a sound.
+    SoundLevels::Levels levels() const;
 
     private:
     class Connection;

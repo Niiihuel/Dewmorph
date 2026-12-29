@@ -16,9 +16,10 @@ namespace {
 using namespace morphglass;
 
 constexpr double titleSize = 13;
-constexpr double artistSize = 12;
+constexpr double artistSize = 11;
+constexpr double lineGap = 2;
 // Between the names and what they have at their sides.
-constexpr double namesGap = 10;
+constexpr double namesGap = 12;
 
 // Something round, from the pill to the card.
 struct Place {
@@ -29,13 +30,13 @@ struct Place {
 };
 
 // Measured on videos of an iPhone, whose pill is 5.6 times as wide as it is tall, and in the card where
-// Morphglass has them.
+// Morphglass has them. The name of a song is as the island of Noctalia had it.
 constexpr Place pillArtwork{8, 5.5, 19, 5};
-constexpr Place songArtwork{10, 8, 32, 8};
+constexpr Place songArtwork{10, 10, 44, 10};
 constexpr Place cardArtwork{20, 20, 60, 10};
 // From the right edge.
 constexpr Place pillWaveform{25, 6.5, 17};
-constexpr Place songWaveform{34, 15, 18};
+constexpr Place songWaveform{38, 23, 18};
 constexpr Place cardWaveform{44, 33.5, 20};
 
 Place between(const Place &from, const Place &to, double progress) {
@@ -51,6 +52,7 @@ Place between(const Place &from, const Place &to, double progress) {
 
 std::shared_ptr<MediaView> MediaView::create(MediaItem item, std::shared_ptr<const MediaActions> actions) {
     std::shared_ptr<MediaView> view(new MediaView());
+    const auto levels = actions->levels;
     view->player_ = std::make_shared<ItemPlayer>(item, std::move(actions));
     view->setAnimatableData({0, 0});
 
@@ -67,7 +69,7 @@ std::shared_ptr<MediaView> MediaView::create(MediaItem item, std::shared_ptr<con
         view->names_->addSubview(name);
         return name;
     };
-    view->title_ = addName(titleSize, FontWeight::Semibold, 1);
+    view->title_ = addName(titleSize, FontWeight::Bold, 1);
     view->artist_ = addName(artistSize, FontWeight::Regular, 0.65F);
     view->namesHolder_ = RevealView::create(view->names_);
     view->artwork_ = std::make_shared<ImageView>();
@@ -76,6 +78,10 @@ std::shared_ptr<MediaView> MediaView::create(MediaItem item, std::shared_ptr<con
     view->artwork_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
     view->artworkHolder_ = RevealView::create(view->artwork_);
     view->waveform_ = WaveformView::create();
+    if (levels) {
+        view->waveform_->setLevelSource(levels);
+        view->card_->setWaveformLevelSource(levels);
+    }
     view->waveformHolder_ = RevealView::create(view->waveform_);
     for (const auto &holder : {view->namesHolder_, view->artworkHolder_, view->waveformHolder_}) {
         holder->setUserInteractionEnabled(false);
@@ -187,9 +193,10 @@ void MediaView::layoutSubviews() {
     const double room = songSize.width - left - songWaveform.x - namesGap;
     const double titleHeight = title_->sizeThatFits({room, 0}).height;
     const double artistHeight = artist_->text().empty() ? 0 : artist_->sizeThatFits({room, 0}).height;
-    const double top = (songSize.height - titleHeight - artistHeight) / 2;
+    const double gap = artistHeight > 0 ? lineGap : 0;
+    const double top = (songSize.height - titleHeight - gap - artistHeight) / 2;
     title_->setFrame({left, top, room, titleHeight});
-    artist_->setFrame({left, top + titleHeight, room, artistHeight});
+    artist_->setFrame({left, top + titleHeight + gap, room, artistHeight});
 
     const double song = animatableData()[0];
     const double progress = animatableData()[1];

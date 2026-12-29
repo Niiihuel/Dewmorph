@@ -5,6 +5,7 @@
 
 #include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
+#include "Media/MediaSound.h"
 #include "Notifications/NotificationHistory.h"
 #include "Services/CapsLock.h"
 #include "Screenshots/MarkupView.h"
@@ -531,6 +532,66 @@ MediaItem song(std::string player, bool playing = true) {
     return item;
 }
 
+// What the waveform shows is what sounds.
+void soundLevels() {
+    constexpr double rate = 48000;
+    const auto hear = [](SoundLevels &levels, double hertz, double strength, double seconds) {
+        std::vector<float> samples(1024);
+        for (size_t start = 0; static_cast<double>(start) < seconds * rate; start += samples.size()) {
+            for (size_t index = 0; index < samples.size(); ++index) {
+                const double time = static_cast<double>(start + index) / rate;
+                samples[index] = static_cast<float>(strength * std::sin(2 * std::numbers::pi * hertz * time));
+            }
+            levels.add(samples, rate);
+        }
+        return levels.levels();
+    };
+    const std::array<double, SoundLevels::bandCount> tones{80, 200, 500, 1200, 3000, 7000};
+    for (size_t band = 0; band < tones.size(); ++band) {
+        SoundLevels levels;
+        const auto heard = hear(levels, tones[band], 0.5, 1);
+        for (size_t index = 0; index < heard.size(); ++index) {
+            require(
+                index == band ? heard[index] > 0.9 : heard[index] < heard[band],
+                "A tone is not in its bar: " + std::to_string(band) + ", " + std::to_string(heard[index])
+            );
+        }
+    }
+    SoundLevels levels;
+    require(hear(levels, 500, 0.01, 1)[2] > 0.9, "What is played low is not seen");
+    require(hear(levels, 500, 0, 1)[2] < 0.01, "The silence moves the bars");
+    SoundLevels noise;
+    require(hear(noise, 500, 1e-5, 1)[2] < 0.01, "What nobody hears moves the bars");
+}
+
+// It is of the song or the video, and never of a call.
+void soundsOfPlayers() {
+    MediaItem item;
+    item.process = 100;
+    item.iconNames = {"org.mozilla.firefox", "Mozilla Firefox"};
+    item.title = "A video";
+    const AudioPlayback video{
+        .node = 1, .order = 1, .processes = {130, 100, 2}, .title = "A video - YouTube", .isRunning = true
+    };
+    const AudioPlayback other{
+        .node = 2, .order = 2, .processes = {200}, .names = {"Discord"}, .isRunning = true
+    };
+    AudioPlayback call{
+        .node = 3, .order = 3, .processes = {130, 100}, .role = "Communication", .isRunning = true
+    };
+    require(soundOf(item, {video, other, call}) == 1, "It hears a call, or another program");
+    require(!soundOf(item, {other, call}), "Without a video it hears something else");
+    call.role.clear();
+    require(soundOf(item, {video, call}) == 1, "It does not know a video by its name");
+    item.title = "Something else";
+    require(soundOf(item, {video, call}) == 3, "It does not take the last one that began");
+    AudioPlayback paused = video;
+    paused.isRunning = false;
+    require(!soundOf(item, {paused}), "It hears one that is paused");
+    const AudioPlayback sandboxed{.node = 4, .processes = {300}, .names = {"Firefox"}, .isRunning = true};
+    require(soundOf(item, {sandboxed, other}) == 4, "It does not know one in a sandbox by its name");
+}
+
 // Those with a symbol, whose words come from the compositor.
 void keysWithSymbols() {
     Desktop desktop;
@@ -910,12 +971,20 @@ void media() {
         desktop.scene.advance(0.8);
     };
     follow("Another");
-    desktop.requireIsland(Stage::Song, 270, 48, "when another song begins");
+    desktop.requireIsland(Stage::Song, 340, 64, "when another song begins");
     require(waveforms().size() == 1, "The card is there with the name of the song");
     desktop.scene.advance(1.5);
     require(island.stage() == Stage::Song, "The name of the song goes too soon");
-    desktop.scene.advance(1.5);
+    desktop.scene.advance(1.2);
     desktop.requireIsland(Stage::Media, 168, 30, "after the name of the song");
+    next.awaitsArtwork = true;
+    follow("One with a picture");
+    desktop.requireIsland(Stage::Media, 168, 30, "before the song has its picture");
+    next.awaitsArtwork = false;
+    follow("One with a picture");
+    desktop.requireIsland(Stage::Song, 340, 64, "once the song has its picture");
+    desktop.scene.advance(2.7);
+    desktop.requireIsland(Stage::Media, 168, 30, "after the name of the song with a picture");
     next.playing = false;
     follow("Another");
     next.playing = true;
@@ -4442,7 +4511,7 @@ void tray() {
         const auto icon = status.icon(menuOf(each.number));
         const auto frame = icon->frame();
         require(
-            icon->isHidden() || frame.origin.x >= 756 + 135 || frame.origin.x + frame.size.width <= 756 - 135,
+            icon->isHidden() || frame.origin.x >= 756 + 170 || frame.origin.x + frame.size.width <= 756 - 170,
             "One is under the island"
         );
         require(
@@ -6132,6 +6201,8 @@ int main() {
     try {
         rest();
         volume();
+        soundLevels();
+        soundsOfPlayers();
         keysWithSymbols();
         capitals();
         notices();

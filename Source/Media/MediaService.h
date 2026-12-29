@@ -20,12 +20,16 @@ struct MediaItem {
 
     // Its name in D-Bus, which no other has.
     std::string player;
+    // Zero until it is known.
+    uint32_t process = 0;
     // What its icon may be called, the likeliest first.
     std::vector<std::string> iconNames;
     std::string title;
     std::string artist;
     // Null until it arrives, and without one.
     std::shared_ptr<const Artwork> artwork;
+    // The picture is still that of the song before.
+    bool awaitsArtwork = false;
     bool playing = false;
     // It plays, or stopped a moment ago.
     bool recent = false;

@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Audio/SoundLevels.h"
 #include "Media/MediaService.h"
 #include "Morphglass/Media/MediaPlayer/MediaPlayer.h"
 #include <utility>
@@ -18,6 +19,9 @@ struct MediaActions {
     std::function<void(const std::string &player, double time)> seek;
     // Of the output.
     std::function<void(double volume)> setVolume;
+    // The one whose sound is seen, or none, and how strong that is now, for the waveforms.
+    std::function<void(const std::string &player)> listen{};
+    std::function<SoundLevels::Levels()> levels{};
 };
 
 // What one of them plays, as the views of the kit take it.

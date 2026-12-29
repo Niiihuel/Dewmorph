@@ -47,7 +47,7 @@ constexpr double noticeSize = 13;
 
 constexpr double closingDelay = 1.5;
 // There is more to read.
-constexpr double songDelay = 3;
+constexpr double songDelay = 2.5;
 // What the wheel moves before it counts.
 constexpr double turnDistance = 12;
 
@@ -284,7 +284,14 @@ void IslandView::setMedia(const std::vector<MediaItem> &items, bool isShown) {
     // Not over what the user opened, nor for a player that takes the place of another.
     const bool isNext = current_ && current_ == shown && playing(current_) && !title.empty() &&
                         !current_->item().title.empty() && current_->item().title != title;
-    if (isNext && !isShown && (!isOpen(stage_) || stage_ == Stage::Song)) {
+    // With its picture.
+    isAnnouncing_ = isNext || (isAnnouncing_ && current_ && current_ == shown && playing(current_));
+    if (isAnnouncing_ && !current_->item().awaitsArtwork) {
+        isAnnouncing_ = false;
+        if (isShown || (isOpen(stage_) && stage_ != Stage::Song)) {
+            present(stage_);
+            return;
+        }
         present(Stage::Song);
         closeLater();
         return;
@@ -509,6 +516,9 @@ void IslandView::updateRows() {
 void IslandView::present(Stage stage) {
     stage = available(stage);
     stage_ = stage;
+    if (actions_->listen) {
+        actions_->listen(current_ && current_->item().playing ? current_->item().player : "");
+    }
     const bool showsVolumes = stage == Stage::Volume || stage == Stage::Applications;
     volumes_->setUserInteractionEnabled(showsVolumes || stage == Stage::Light);
     players_->setUserInteractionEnabled(stage == Stage::Card);
