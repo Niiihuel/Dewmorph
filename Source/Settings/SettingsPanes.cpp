@@ -233,6 +233,7 @@ std::vector<MenuSection> shortcutSections(const SettingsState &state, const Sett
     for (const auto &[word, title] :
          {std::pair("search", "Search"),
           std::pair("applications", "Applications"),
+          std::pair("clipboard", "Clipboard"),
           std::pair("wallpapers", "Wallpapers"),
           std::pair("notifications", "Notification Center"),
           std::pair("controls", "Control Center"),

@@ -299,6 +299,7 @@ struct Desktop : Hands {
                     },
                 .openApplication = [this](const auto &id) { asked = "application " + id; },
                 .keepRecent = [this](const auto &ids) { recent = ids; },
+                .copy = [this](const auto &clipping) { asked = "copy " + *clipping.data; },
                 .wallpapers =
                     {.find = [this](auto found) { foundWallpapers = std::move(found); },
                      .prepare = [this](const auto &file) { asked = "prepare " + file.string(); },
@@ -4301,6 +4302,114 @@ void finding() {
     require(kept == std::vector<std::string>{"b.desktop", "a.desktop"}, "The last ones are not kept");
 }
 
+// What is read of what is copied, and for how long.
+void clippings() {
+    const std::string text = "text/plain;charset=utf-8";
+    require(
+        wantedType({"TEXT", "text/plain", "image/png", "text/plain;charset=UTF-8"}) ==
+            "text/plain;charset=UTF-8",
+        "A text is not taken as such"
+    );
+    require(wantedType({"text/html", "image/jpeg", "image/png"}) == "image/png", "A picture is not taken");
+    require(wantedType({"text/plain", "text/uri-list"}) == "text/uri-list", "Files are taken for a text");
+    require(!wantedType({"text/plain", "x-kde-passwordManagerHint"}), "A password is kept");
+    require(!wantedType({"text/html"}) && !wantedType({}), "What cannot be shown is taken");
+
+    require(clippingOf(text, "  two\n\twords ")->title == "two words", "The text is not in a line");
+    require(!clippingOf(text, " \n ") && !clippingOf("image/png", "no picture"), "Nothing is something");
+    require(clippingOf(text, "caf\xff")->data->size() == 4, "What is copied is changed");
+    require(g_utf8_validate(clippingOf(text, "caf\xff")->title.c_str(), -1, nullptr), "It cannot be shown");
+    std::string accents;
+    for (int index = 0; index < 5000; ++index) {
+        accents += "ñ";
+    }
+    const auto largest = clippingOf(text, accents);
+    require(
+        largest->title.size() == 400 && largest->words.size() == 4000, "A letter is cut, or the text is long"
+    );
+    const auto files = clippingOf("text/uri-list", "#x\r\nfile:///a/My%20File.txt\r\nfile:///b/two.txt\r\n");
+    require(files->title == "My File.txt and 1 more" && files->words == "My File.txt two.txt ", files->title);
+    const auto png = encode(*morphglass::Image::fromSource(
+        std::make_shared<Pixels>(200, 100, std::vector<uint32_t>(20000, 0xff3060c0), true), 1
+    ));
+    const auto picture = clippingOf("image/png", std::string(png.begin(), png.end()));
+    require(
+        picture && picture->title == "Image, 200 × 100" &&
+            picture->icon->size().width == 2 * Application::iconSide,
+        "The picture is not seen"
+    );
+
+    const auto now = std::chrono::system_clock::now();
+    std::vector<Clipping> all;
+    for (const char *each : {"one", "two", "one"}) {
+        remember(all, clippingOf(text, each), now);
+    }
+    require(all.size() == 2 && all[0].title == "one" && all[1].title == "two", "The same is there twice");
+    remember(all, clippingOf(text, "three"), now + std::chrono::hours(7));
+    remember(all, {}, now + std::chrono::hours(9));
+    require(all.size() == 1 && all[0].title == "three", "What is old stays");
+    for (int index = 0; index < 60; ++index) {
+        remember(all, clippingOf(text, "text " + std::to_string(index)), now);
+    }
+    require(all.size() == 50 && all[0].title == "text 59", "There are too many");
+    for (int index = 0; index < 10; ++index) {
+        remember(all, clippingOf(text, std::to_string(index) + std::string(10 << 20, 'a')), now);
+    }
+    require(all.size() == 6, "They take too much memory: " + std::to_string(all.size()));
+}
+
+// What was copied, in the list of the launcher.
+void clipboard() {
+    using Key = morphglass::Key;
+    Desktop desktop(1512, 900);
+    const auto say = [&](const char *word) {
+        desktop.bar->hear(word);
+        desktop.scene.advance(0.6);
+    };
+    const auto shown = [&] { return desktop.bar->launcher()->shown(); };
+    say("clipboard");
+    require(shown().empty() && desktop.bar->launcher()->showsClipboard(), "There is something at first");
+    const std::string text = "text/plain";
+    // The icon of the application where it was, however large.
+    const auto icon = morphglass::Image::fromSource(
+        std::make_shared<Pixels>(256, 256, std::vector<uint32_t>(size_t{256} * 256, 0xff3060c0), true), 1
+    );
+    desktop.status().setApplication({.name = "Notes", .icon = icon});
+    desktop.bar->addClipping(*clippingOf(text, "first"));
+    desktop.bar->addClipping(*clippingOf(text, "second one"));
+    desktop.scene.advance(0.6);
+    require(
+        shown() == std::vector<std::string>{"2", "1"} && desktop.bar->launcher()->selected() == "2",
+        "What is copied is not there, the last one first"
+    );
+    require(
+        std::ranges::all_of(
+            desktop.bar->launcher()->kindButtons(), [](const auto &each) { return each->isHidden(); }
+        ),
+        "It has the kinds of the applications"
+    );
+    desktop.bar->setApplications({{.id = "A", .name = "App"}});
+    require(shown().size() == 2, "The applications take its place");
+    morphglass::testing::all<morphglass::TextField>(desktop.bar->launcher()).front()->insertText("fir");
+    desktop.scene.advance(0.6);
+    require(shown() == std::vector<std::string>{"1"}, "It is not found");
+    desktop.key(Key::Return);
+    desktop.scene.advance(0.6);
+    require(desktop.asked == "copy first" && !desktop.bar->launcher(), "It is not copied: " + desktop.asked);
+    require(desktop.island().notice() == "Copied", "It does not say so");
+    say("clipboard");
+    require(shown() == std::vector<std::string>{"1", "2"}, "What was chosen is not the first");
+    say("search");
+    require(
+        desktop.bar->launcher() && !desktop.bar->launcher()->showsClipboard() && shown().empty(),
+        "The search does not take its place"
+    );
+    say("clipboard");
+    require(desktop.bar->launcher() && desktop.bar->launcher()->showsClipboard(), "It does not come back");
+    say("clipboard");
+    require(!desktop.bar->launcher(), "The same word does not close it");
+}
+
 void launcher() {
     using Kind = ApplicationKind;
     using Key = morphglass::Key;
@@ -5721,6 +5830,8 @@ int main() {
         sketches();
         captureOptions();
         finding();
+        clippings();
+        clipboard();
         launcher();
         soundOfVideos();
         windowsOfScreen();

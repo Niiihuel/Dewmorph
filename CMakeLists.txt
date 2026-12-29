@@ -35,6 +35,7 @@ set(toplevelList "${waylandProtocols}/staging/ext-foreign-toplevel-list/ext-fore
 set(idleNotify "${waylandProtocols}/staging/ext-idle-notify/ext-idle-notify-v1.xml")
 set(backgroundEffect "${waylandProtocols}/staging/ext-background-effect/ext-background-effect-v1.xml")
 set(sessionLock "${waylandProtocols}/staging/ext-session-lock/ext-session-lock-v1.xml")
+set(dataControl "${waylandProtocols}/staging/ext-data-control/ext-data-control-v1.xml")
 set(protocols "${CMAKE_CURRENT_BINARY_DIR}/Protocols")
 file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
@@ -47,6 +48,7 @@ add_custom_command(
         "${protocols}/IdleNotify.h" "${protocols}/IdleNotify.c"
         "${protocols}/SessionLock.h" "${protocols}/SessionLock.c"
         "${protocols}/BackgroundEffect.h" "${protocols}/BackgroundEffect.c"
+        "${protocols}/DataControl.h" "${protocols}/DataControl.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${layerShell}" "${protocols}/LayerShell.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${layerShell}" "${protocols}/LayerShell.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${xdgShell}" "${protocols}/XDGShell.h"
@@ -67,8 +69,10 @@ add_custom_command(
     COMMAND "${WAYLAND_SCANNER}" private-code "${sessionLock}" "${protocols}/SessionLock.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${backgroundEffect}" "${protocols}/BackgroundEffect.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${backgroundEffect}" "${protocols}/BackgroundEffect.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${dataControl}" "${protocols}/DataControl.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${dataControl}" "${protocols}/DataControl.c"
     DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}" "${copyCapture}" "${captureSource}"
-        "${toplevelList}" "${idleNotify}" "${sessionLock}" "${backgroundEffect}"
+        "${toplevelList}" "${idleNotify}" "${sessionLock}" "${backgroundEffect}" "${dataControl}"
     VERBATIM)
 
 add_library(DewmorphShell STATIC
@@ -81,6 +85,7 @@ add_library(DewmorphShell STATIC
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
+    Source/Clipboard/ClipboardService.cpp
     Source/ControlCenter/ControlCenterController.cpp
     Source/ControlCenter/ControlGrid.cpp
     Source/ControlCenter/ControlLayout.cpp
@@ -173,7 +178,9 @@ add_library(DewmorphShell STATIC
     "${protocols}/SessionLock.h"
     "${protocols}/SessionLock.c"
     "${protocols}/BackgroundEffect.h"
-    "${protocols}/BackgroundEffect.c")
+    "${protocols}/BackgroundEffect.c"
+    "${protocols}/DataControl.h"
+    "${protocols}/DataControl.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
     PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON

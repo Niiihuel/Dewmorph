@@ -50,6 +50,13 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     // From the field to all of the applications.
     void browse();
 
+    // What it has are not applications but what was copied, all of it in the list.
+    void showClipboard();
+
+    bool showsClipboard() const {
+        return isClipboard_;
+    }
+
     void enter(lightmorph::Size room) override;
 
     void leave(std::function<void()> completion) override;
@@ -129,6 +136,7 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     Handlers handlers_;
     std::vector<Application> applications_;
     bool browses_ = false;
+    bool isClipboard_ = false;
     bool isHovered_ = false;
     // Whether the applications are styled as rows.
     bool hasRows_ = false;

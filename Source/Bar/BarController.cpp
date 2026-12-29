@@ -183,11 +183,16 @@ void BarController::hear(const std::string &word) {
         statusActions_.openSettings();
         return;
     }
-    if (const bool isStrip = word == "wallpapers"; isStrip || word == "applications" || word == "search") {
-        const auto open = [this, isStrip, browses = word == "applications"] {
-            isStrip ? openWallpapers() : openLauncher(browses);
+    if (word == "wallpapers" || word == "clipboard" || word == "applications" || word == "search") {
+        const auto open = [this, word] {
+            word == "wallpapers"  ? openWallpapers()
+            : word == "clipboard" ? openClipboard()
+                                  : openLauncher(word == "applications");
         };
-        if (overlay_ && isStrip == (wallpapers_ != nullptr)) {
+        const bool isThere = word == "wallpapers"
+                                 ? wallpapers_ != nullptr
+                                 : launcher_ && launcher_->showsClipboard() == (word == "clipboard");
+        if (overlay_ && isThere) {
             closeOverlay(true);
         } else if (overlay_) {
             // Not in the picture for the glass.
@@ -242,7 +247,7 @@ void BarController::hear(const std::string &word) {
 
 void BarController::setApplications(std::vector<Application> applications) {
     applications_ = std::move(applications);
-    if (launcher_) {
+    if (launcher_ && !launcher_->showsClipboard()) {
         launcher_->setApplications(applications_, recent_);
     }
 }
@@ -294,6 +299,31 @@ void BarController::openLauncher(bool browses) {
     openOverlay(launcher_);
 }
 
+void BarController::openClipboard() {
+    launcher_ = LauncherView::create(
+        pictureForOverlay(),
+        view(),
+        {.open =
+             [this](const std::string &id) {
+                 const auto chosen = std::ranges::find(clippings_, id, [](const Clipping &each) {
+                     return std::to_string(each.number);
+                 });
+                 closeOverlay(true);
+                 // shortcut: it is pasted by hand, since no program tells whether it takes Ctrl+V or, as a
+                 // terminal, Ctrl+Shift+V. Type it with a virtual keyboard if that is ever missed.
+                 if (chosen != clippings_.end()) {
+                     statusActions_.copy(*chosen);
+                     island_->showNotice("doc.on.clipboard.fill", "Copied");
+                     remember(clippings_, *chosen, std::chrono::system_clock::now());
+                 }
+             },
+         .close = [this] { closeOverlay(true); }}
+    );
+    launcher_->showClipboard();
+    listClippings();
+    openOverlay(launcher_);
+}
+
 void BarController::setBattery(const BatteryState &state) {
     status_->setBattery(state);
     if (!state.isPresent || state.isPluggedIn) {
@@ -309,6 +339,35 @@ void BarController::setBattery(const BatteryState &state) {
             return;
         }
     }
+}
+
+void BarController::addClipping(Clipping one) {
+    one.number = ++lastClipping_;
+    if (!one.icon) {
+        one.icon = status_->application().icon;
+    }
+    remember(clippings_, std::move(one), std::chrono::system_clock::now());
+    if (launcher_ && launcher_->showsClipboard()) {
+        listClippings();
+    }
+}
+
+void BarController::listClippings() {
+    remember(clippings_, {}, std::chrono::system_clock::now());
+    std::vector<Application> rows;
+    for (const Clipping &each : clippings_) {
+        auto icon = each.icon;
+        if (icon) {
+            // As large as those of the applications, or as it is when it is smaller.
+            const auto size = icon->pixelSize();
+            const double scale = std::max(size.width, size.height) / Application::iconSide;
+            icon = morphglass::Image::fromSource(icon->source(), std::max(scale, 1.0));
+        }
+        rows.push_back(
+            {.id = std::to_string(each.number), .name = each.title, .words = each.words, .icon = icon}
+        );
+    }
+    launcher_->setApplications(std::move(rows), {});
 }
 
 void BarController::openOverlay(std::shared_ptr<Overlay> overlay) {

@@ -94,6 +94,7 @@ int runShell() {
     std::unique_ptr<dewmorph::NightLight> nightLight;
     std::unique_ptr<dewmorph::CameraService> cameras;
     std::unique_ptr<dewmorph::ApplicationService> applications;
+    std::unique_ptr<dewmorph::ClipboardService> clipboard;
     dewmorph::ScreenshotService screenshots;
     std::unique_ptr<dewmorph::ScreenRecorder> recorder;
     dewmorph::WallpaperService wallpapers;
@@ -253,6 +254,7 @@ int runShell() {
                              ) { keep([&](auto &now) { now.layout = layout; }); },
             .openApplication = [&applications](const auto &id) { applications->open(id); },
             .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); },
+            .copy = [&clipboard](const auto &clipping) { clipboard->copy(clipping); },
             .openSettings =
                 [&compositor] {
                     compositor->focus(dewmorph::settingsIdentifier);
@@ -323,6 +325,8 @@ int runShell() {
     applications = std::make_unique<dewmorph::ApplicationService>([&bar](const auto &all) {
         bar->setApplications(all);
     });
+    clipboard =
+        std::make_unique<dewmorph::ClipboardService>([&bar](const auto &one) { bar->addClipping(one); });
     bar->setDoNotDisturb(settings.quiet);
     bar->status()->setControlLayout(settings.layout);
     bar->setCaptureOptions(settings.capture);
@@ -408,6 +412,7 @@ int runShell() {
     recorder.reset();
     sessionBus.reset();
     system.reset();
+    clipboard.reset();
     applications.reset();
     cameras.reset();
     nightLight.reset();

@@ -65,7 +65,10 @@ class BarController final : public morphglass::ViewController {
     // It says so when there is little left of it. Once its view is loaded.
     void setBattery(const BatteryState &state);
 
-    // What a key of the user's asks for: `search` for the field that finds
+    // In the program in use. Once its view is loaded.
+    void addClipping(Clipping one);
+
+    // What a key of the user's asks for: `clipboard` for what was copied, `search` for the field that finds
     // applications and `applications` for all of them, which close it too, `screenshot`
     // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
     // `screenshot-part` for the cross, `controls` for the Control Center and `edit-controls` to change it,
@@ -129,6 +132,10 @@ class BarController final : public morphglass::ViewController {
 
     void openWallpapers();
 
+    void openClipboard();
+
+    void listClippings();
+
     void openOverlay(std::shared_ptr<Overlay> overlay);
 
     // At once, or as it came.
@@ -163,6 +170,9 @@ class BarController final : public morphglass::ViewController {
     std::vector<Application> applications_;
     // The newest first.
     std::vector<std::string> recent_;
+    // The same.
+    std::vector<Clipping> clippings_;
+    uint32_t lastClipping_ = 0;
     // That it has last told of, until it charges.
     double toldBattery_ = 1;
     // Null, or one of the two that follow, which are null without it.

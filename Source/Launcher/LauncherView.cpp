@@ -22,6 +22,7 @@ using namespace morphglass;
 
 constexpr const char *screenGroup = "Launcher";
 constexpr const char *applicationsSymbol = "square.grid.2x2.fill";
+constexpr const char *clipboardSymbol = "doc.on.clipboard";
 // All of this is measured on a video and on pictures of the one in macOS 27, in points.
 constexpr double barHeight = 54;
 constexpr double cornerRadius = barHeight / 2;
@@ -244,7 +245,10 @@ LauncherView::~LauncherView() {
 }
 
 LauncherView::Mode LauncherView::mode() const {
-    return browses_ ? Mode::Grid : field_->text().empty() && !kind_ ? Mode::Bar : Mode::List;
+    if (browses_) {
+        return Mode::Grid;
+    }
+    return field_->text().empty() && !kind_ && !isClipboard_ ? Mode::Bar : Mode::List;
 }
 
 LauncherView::Tile LauncherView::makeTile(size_t application) {
@@ -288,7 +292,10 @@ void LauncherView::style(const Tile &tile) const {
     configuration.image =
         shown.icon
             ? Image::fromSource(shown.icon->source(), shown.icon->scale() * Application::iconSide / side)
-            : Image::systemNamed(applicationsSymbol, ImageSymbolConfiguration::withPointSize(side * 2 / 3));
+            : Image::systemNamed(
+                  isClipboard_ ? clipboardSymbol : applicationsSymbol,
+                  ImageSymbolConfiguration::withPointSize(side * 2 / 3)
+              );
     // One that is not as large is in the middle of its place, with the name where the others have it.
     const auto size = configuration.image->size();
     const double slack = (side - (hasRows_ ? size.width : size.height)) / 2;
@@ -338,6 +345,14 @@ void LauncherView::browse() {
     update();
 }
 
+void LauncherView::showClipboard() {
+    isClipboard_ = true;
+    symbol_->setImage(
+        Image::systemNamed(clipboardSymbol, ImageSymbolConfiguration::withPointSize(symbolSize))
+    );
+    update();
+}
+
 void LauncherView::setKind(std::optional<ApplicationKind> kind) {
     kind_ = kind;
     update();
@@ -346,7 +361,7 @@ void LauncherView::setKind(std::optional<ApplicationKind> kind) {
 double LauncherView::placeKinds(const std::vector<size_t> &found, double width) {
     double x = margin;
     for (size_t index = 0; index < kinds_.size(); ++index) {
-        const bool isShown = !kind_ && std::ranges::any_of(found, [&](size_t each) {
+        const bool isShown = !kind_ && !isClipboard_ && std::ranges::any_of(found, [&](size_t each) {
             return applications_[each].kind == static_cast<ApplicationKind>(index);
         });
         kinds_[index]->setHidden(!isShown);
@@ -384,7 +399,7 @@ void LauncherView::update() {
         start += own;
     }
     field_->setContentInsets(start, margin + matchSide + kindGap);
-    field_->setPlaceholder(kind_ ? "" : isGrid ? "Applications" : "Search");
+    field_->setPlaceholder(kind_ ? "" : isGrid ? "Applications" : isClipboard_ ? "Clipboard" : "Search");
     field_->setFrame({0, 0, width, barHeight});
     match_->setFrame({width - margin - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
     line_->setFrame({margin, lineTop, width - 2 * margin, 1});
@@ -446,12 +461,17 @@ void LauncherView::update() {
     }
     line(tiles);
     y += rowMargin;
-    const bool isEmpty = found.empty() && !text.empty();
+    const bool isEmpty = found.empty() && (!text.empty() || isClipboard_);
     nothing_->setHidden(!isEmpty);
     if (isEmpty) {
-        nothing_->setConfiguration(
-            std::make_shared<ContentUnavailableConfiguration>(ContentUnavailableConfiguration::search(text))
-        );
+        auto words = ContentUnavailableConfiguration::search(text);
+        if (text.empty()) {
+            words = {};
+            words.image = Image::systemNamed(clipboardSymbol);
+            words.text = "Nothing Copied";
+            words.secondaryText = "What you copy is here for 8 hours.";
+        }
+        nothing_->setConfiguration(std::make_shared<ContentUnavailableConfiguration>(std::move(words)));
         y = largest.height - top;
         nothing_->setFrame({0, 0, width, y});
     }
@@ -516,7 +536,7 @@ void LauncherView::complete() {
     }
     const Application &one = applications_[shown_[*selected_].application];
     const auto rest = restOfName(one.name, text);
-    completion_->setText(rest ? *rest + " — Open" : " — " + one.name);
+    completion_->setText(rest ? *rest + (isClipboard_ ? " — Copy" : " — Open") : " — " + one.name);
     match_->setImage(one.icon);
     match_->setHidden(!rest);
     Label typed;
