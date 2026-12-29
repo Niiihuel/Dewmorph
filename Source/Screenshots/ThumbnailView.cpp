@@ -24,24 +24,32 @@ constexpr double shortestSide = 40;
 constexpr double margin = 16;
 constexpr double cornerRadius = 12;
 constexpr double border = 3;
-constexpr double duration = 5;
+// Longer than there, for its tools.
+constexpr double duration = 8;
+constexpr double toolHeight = 30;
+constexpr double toolWidth = 36;
+constexpr double toolSymbol = 14;
 // Of its width, for a drag to send it away.
 constexpr double farEnough = 0.25;
 
 } // namespace
 
 std::shared_ptr<ThumbnailView> ThumbnailView::create(
-    const std::shared_ptr<const Image> &picture, std::function<void()> open, std::function<void()> end
+    const std::shared_ptr<const Image> &picture,
+    std::function<void()> open,
+    const std::vector<Tool> &tools,
+    std::function<void()> end
 ) {
     std::shared_ptr<ThumbnailView> view(new ThumbnailView());
     view->end_ = std::move(end);
     const auto whole = picture->pixelSize();
     const double scale = longestSide / std::max(whole.width, whole.height);
     const lightmorph::Size size{
-        std::max(std::round(whole.width * scale), shortestSide),
+        std::max(std::round(whole.width * scale), std::max(shortestSide, toolWidth * double(tools.size()))),
         std::max(std::round(whole.height * scale), shortestSide)
     };
-    view->setBounds({0, 0, size.width + 2 * border, size.height + 2 * border});
+    const double foot = tools.empty() ? 0 : toolHeight;
+    view->setBounds({0, 0, size.width + 2 * border, size.height + 2 * border + foot});
     view->setBackgroundColor(Color::white());
     const auto &layer = view->layer();
     layer->setCornerRadius(cornerRadius);
@@ -59,18 +67,36 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
     image->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
     view->addSubview(image);
     const auto button = std::make_shared<Button>();
-    button->setFrame(view->bounds());
+    button->setFrame({0, 0, size.width + 2 * border, size.height + border});
     button->setAccessibilityLabel("Open Screenshot");
-    button->addAction(
-        [self = view.get(), open = std::move(open)](const auto &) {
-            open();
-            // It may take this away.
-            const auto end = self->end_;
-            end();
-        },
-        ControlEvent::TouchUpInside
-    );
-    view->addSubview(button);
+    view->add(button, std::move(open));
+    const double width = size.width / static_cast<double>(std::max<size_t>(tools.size(), 1));
+    for (size_t index = 0; index < tools.size(); ++index) {
+        const auto &tool = tools[index];
+        const auto one = std::make_shared<Button>();
+        ButtonConfiguration configuration;
+        configuration.image = Image::systemNamed(
+            tool.symbol, ImageSymbolConfiguration::withPointSize(toolSymbol, ImageSymbolWeight::Medium)
+        );
+        // On white in both appearances, as the border is.
+        configuration.foregroundColor = Color::withWhite(0.25F);
+        configuration.cornerRadius = cornerRadius - border;
+        configuration.contentInsets = {};
+        one->setConfiguration(configuration);
+        one->setConfigurationUpdateHandler([](const std::shared_ptr<Button> &button) {
+            auto configuration = *button->configuration();
+            configuration.backgroundColor = Color::withWhite(0, button->isHighlighted() ? 0.12F : 0);
+            button->setConfiguration(configuration);
+        });
+        one->setFrame(
+            {border + width * static_cast<double>(index),
+             size.height + 2 * border,
+             width,
+             toolHeight - border}
+        );
+        one->setAccessibilityLabel(tool.label);
+        view->add(one, tool.act);
+    }
     const auto hover = std::make_shared<HoverGestureRecognizer>();
     hover->addTarget(view, &ThumbnailView::hover);
     view->addGestureRecognizer(hover);
@@ -78,6 +104,19 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
     pan->addTarget(view, &ThumbnailView::drag);
     view->addGestureRecognizer(pan);
     return view;
+}
+
+void ThumbnailView::add(const std::shared_ptr<Button> &button, std::function<void()> act) {
+    button->addAction(
+        [this, act = std::move(act)](const auto &) {
+            act();
+            // It may take this away.
+            const auto end = end_;
+            end();
+        },
+        ControlEvent::TouchUpInside
+    );
+    addSubview(button);
 }
 
 void ThumbnailView::enter(lightmorph::Size room) {

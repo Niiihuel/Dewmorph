@@ -146,7 +146,21 @@ int main(int count, char **words) {
                 );
             },
         .stop = [&recorder] { recorder->stop(); },
-        .open = [&screenshots](const auto &file) { screenshots.open(file); }
+        .open = [&screenshots](const auto &file) { screenshots.open(file); },
+        .load = [&screenshots](
+                    const auto &file, double scale, auto loaded
+                ) { screenshots.load(file, scale, std::move(loaded)); },
+        .draw = [&screenshots](
+                    const auto &file, auto picture, auto markup
+                ) { screenshots.draw(file, std::move(picture), std::move(markup)); },
+        .share = [&screenshots](
+                     const auto &file, auto picture, auto markup, auto sharing
+                 ) { screenshots.share(file, std::move(picture), std::move(markup), sharing); },
+        .canMail = &dewmorph::ScreenshotService::canMail,
+        .signatures = [] { return dewmorph::keptSignatures(); },
+        .keepSignatures = [](const auto &signatures) { dewmorph::keep(signatures); },
+        .showInFolder = [&screenshots](const auto &file) { screenshots.showInFolder(file); },
+        .remove = [&screenshots](const auto &file) { screenshots.remove(file); }
     };
     if (dewmorph::currentCompositor() != dewmorph::Compositor::Hyprland) {
         captureActions.findWindows = nullptr;

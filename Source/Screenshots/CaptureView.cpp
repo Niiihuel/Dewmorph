@@ -11,11 +11,10 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
-#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
-#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
+#include "Notifications/NotificationCard.h"
 #include <algorithm>
 #include <cmath>
 
@@ -106,14 +105,8 @@ std::shared_ptr<CaptureView> CaptureView::create(
     }
     if (picture && kind == Kind::Bar) {
         // Under all that the panel has, since it hides it.
-        const auto image = std::make_shared<ImageView>(picture);
-        const auto source = BackdropSourceView::create(screenGroup);
-        const auto size = picture->size();
-        source->setFrame({0, 0, size.width, size.height});
-        image->setFrame({0, 0, size.width, size.height});
-        source->contentView()->addSubview(image);
-        presenter->view()->insertSubview(source, 0);
-        view->source_ = source;
+        view->source_ = makeBackdrop(screenGroup, picture);
+        presenter->view()->insertSubview(view->source_, 0);
     }
 
     for (int index = 0; index < 4; ++index) {

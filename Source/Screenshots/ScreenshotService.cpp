@@ -107,21 +107,46 @@ std::vector<uint8_t> encode(const Image &picture) {
     return result;
 }
 
-// On the main thread. The shell gives it to the programs for as long as nothing else is copied.
-bool copy(std::vector<uint8_t> png) {
-    using Bytes = std::vector<uint8_t>;
-    const char *type = "image/png";
-    return SDL_SetClipboardData(
-        [](void *data, const char *, size_t *size) -> const void * {
-            const auto &bytes = *static_cast<const Bytes *>(data);
-            *size = bytes.size();
-            return bytes.data();
-        },
-        [](void *data) { delete static_cast<Bytes *>(data); },
-        new Bytes(std::move(png)),
-        &type,
-        1
+// Through a program: a compositor takes nothing to paste from one without the keyboard, as the shell is by
+// then, but for a protocol that SDL does not have. It stays there when the shell ends, too.
+void copy(const std::vector<uint8_t> &png) {
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(GSubprocess) program = g_subprocess_new(
+        static_cast<GSubprocessFlags>(
+            G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_SILENCE |
+            G_SUBPROCESS_FLAGS_STDERR_SILENCE
+        ),
+        &error,
+        "wl-copy",
+        "--type",
+        "image/png",
+        nullptr
     );
+    g_autoptr(GBytes) bytes = g_bytes_new(png.data(), png.size());
+    if (!program || !g_subprocess_communicate(program, bytes, nullptr, nullptr, nullptr, &error)) {
+        std::fprintf(stderr, "Dewmorph: the screenshot is not copied: %s\n", error->message);
+    } else if (!g_subprocess_get_successful(program)) {
+        std::fprintf(stderr, "Dewmorph: the screenshot is not copied\n");
+    }
+}
+
+// Whole or not at all. Says whether it could, and reports why not.
+bool write(const std::vector<uint8_t> &png, const std::filesystem::path &file) {
+    if (png.empty()) {
+        std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", SDL_GetError());
+        return false;
+    }
+    std::error_code ignored;
+    std::filesystem::create_directories(file.parent_path(), ignored);
+    g_autoptr(GError) error = nullptr;
+    // It writes another one and puts it in its place: a disk can be full.
+    if (!g_file_set_contents(
+            file.c_str(), reinterpret_cast<const char *>(png.data()), static_cast<gssize>(png.size()), &error
+        )) {
+        std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", error->message);
+        return false;
+    }
+    return true;
 }
 
 void playShutter() {
@@ -169,18 +194,13 @@ void ScreenshotService::save(Screenshot screenshot, Handler saved) {
         performOnMainThread([saved, file, thumbnail = shrunk(picture, ThumbnailView::longestSide)] {
             saved(file, thumbnail);
         });
-        if (!screenshot.goesToClipboard) {
-            if (!writePicture(*picture, file)) {
-                performOnMainThread([saved, file] { saved(file, nullptr); });
-            }
-            return;
+        const std::vector<uint8_t> png = encode(*picture);
+        if (png.empty() || (!file.empty() && !write(png, file))) {
+            performOnMainThread([saved, file] { saved(file, nullptr); });
         }
-        performOnMainThread([saved, png = encode(*picture)] {
-            if (png.empty() || !copy(png)) {
-                std::fprintf(stderr, "Dewmorph: the screenshot is not copied: %s\n", SDL_GetError());
-                saved({}, nullptr);
-            }
-        });
+        if (!png.empty()) {
+            copy(png);
+        }
     });
 }
 
@@ -263,6 +283,108 @@ void ScreenshotService::open(const std::filesystem::path &file) {
     });
 }
 
+void ScreenshotService::load(
+    const std::filesystem::path &file,
+    double scale,
+    std::function<void(const std::shared_ptr<const Image> &picture)> loaded
+) {
+    loop_.perform([file, scale, loaded = std::move(loaded)] {
+        performOnMainThread([loaded, picture = Image::fromFile(file, scale)] { loaded(picture); });
+    });
+}
+
+void ScreenshotService::draw(
+    const std::filesystem::path &file, std::shared_ptr<const Image> picture, Markup markup
+) {
+    loop_.perform([file, picture = std::move(picture), markup = std::move(markup)] {
+        const auto drawn = flatten(picture, markup);
+        const std::vector<uint8_t> png = drawn ? encode(*drawn) : std::vector<uint8_t>();
+        write(png, file);
+        // It can be pasted even if the disk is full.
+        if (!png.empty()) {
+            copy(png);
+        }
+    });
+}
+
+void ScreenshotService::share(
+    const std::filesystem::path &file, std::shared_ptr<const Image> picture, Markup markup, Sharing sharing
+) {
+    loop_.perform([this, file, picture = std::move(picture), markup = std::move(markup), sharing] {
+        const auto drawn = flatten(picture, markup);
+        const std::vector<uint8_t> png = drawn ? encode(*drawn) : std::vector<uint8_t>();
+        if (png.empty()) {
+            return;
+        }
+        if (sharing == Sharing::Copy) {
+            copy(png);
+            return;
+        }
+        const auto folder = std::filesystem::path(g_get_user_runtime_dir()) / "dewmorph";
+        std::error_code ignored;
+        std::filesystem::create_directories(folder, ignored);
+        const auto sent = folder / file.filename();
+        if (!write(png, sent)) {
+            return;
+        }
+        if (sharing == Sharing::Open) {
+            open(sent);
+            return;
+        }
+        g_autoptr(GError) error = nullptr;
+        g_autoptr(GSubprocess) program = g_subprocess_new(
+            G_SUBPROCESS_FLAGS_STDOUT_SILENCE, &error, "xdg-email", "--attach", sent.c_str(), nullptr
+        );
+        if (!program) {
+            std::fprintf(stderr, "Dewmorph: the screenshot is not mailed: %s\n", error->message);
+        }
+    });
+}
+
+bool ScreenshotService::canMail() {
+    g_autofree char *program = g_find_program_in_path("xdg-email");
+    g_autoptr(GAppInfo) mail = g_app_info_get_default_for_uri_scheme("mailto");
+    return program && mail;
+}
+
+void ScreenshotService::showInFolder(const std::filesystem::path &file) {
+    loop_.perform([file] {
+        g_autoptr(GError) error = nullptr;
+        g_autofree char *uri = g_filename_to_uri(file.c_str(), nullptr, &error);
+        g_autoptr(GDBusConnection) bus = uri ? g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error) : nullptr;
+        const char *uris[]{uri, nullptr};
+        const dbus::Value reply(
+            bus ? g_dbus_connection_call_sync(
+                      bus,
+                      "org.freedesktop.FileManager1",
+                      "/org/freedesktop/FileManager1",
+                      "org.freedesktop.FileManager1",
+                      "ShowItems",
+                      g_variant_new("(^ass)", uris, ""),
+                      nullptr,
+                      G_DBUS_CALL_FLAGS_NONE,
+                      -1,
+                      nullptr,
+                      &error
+                  )
+                : nullptr
+        );
+        if (!reply) {
+            std::fprintf(stderr, "Dewmorph: the folder is not shown: %s\n", error->message);
+        }
+    });
+}
+
+void ScreenshotService::remove(const std::filesystem::path &file) {
+    loop_.perform([file] {
+        g_autoptr(GError) error = nullptr;
+        g_autoptr(GFile) one = g_file_new_for_path(file.c_str());
+        if (!g_file_trash(one, nullptr, &error)) {
+            std::fprintf(stderr, "Dewmorph: the screenshot is not in the trash: %s\n", error->message);
+        }
+    });
+}
+
 std::filesystem::path screenshotFolder() {
     const char *pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
     return (pictures ? std::filesystem::path(pictures)
@@ -340,22 +462,7 @@ std::shared_ptr<const Image> windowPicture(const Image &picture, double cornerRa
 }
 
 bool writePicture(const Image &picture, const std::filesystem::path &file) {
-    const std::vector<uint8_t> png = encode(picture);
-    if (png.empty()) {
-        std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", SDL_GetError());
-        return false;
-    }
-    std::error_code ignored;
-    std::filesystem::create_directories(file.parent_path(), ignored);
-    g_autoptr(GError) error = nullptr;
-    // It writes another one and puts it in its place: a disk can be full.
-    if (!g_file_set_contents(
-            file.c_str(), reinterpret_cast<const char *>(png.data()), static_cast<gssize>(png.size()), &error
-        )) {
-        std::fprintf(stderr, "Dewmorph: the screenshot is not kept: %s\n", error->message);
-        return false;
-    }
-    return true;
+    return write(encode(picture), file);
 }
 
 } // namespace dewmorph

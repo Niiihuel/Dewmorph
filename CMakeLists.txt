@@ -100,9 +100,14 @@ add_library(DewmorphShell STATIC
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationService.cpp
     Source/Privacy/CameraService.cpp
+    Source/Screenshots/Annotations.cpp
     Source/Screenshots/CaptureBar.cpp
     Source/Screenshots/CaptureOptions.cpp
     Source/Screenshots/CaptureView.cpp
+    Source/Screenshots/MarkupView.cpp
+    Source/Screenshots/ShapeRecognizer.cpp
+    Source/Screenshots/Signature.cpp
+    Source/Screenshots/SignaturePad.cpp
     Source/Screenshots/ScreenRecorder.cpp
     Source/Screenshots/ScreenshotService.cpp
     Source/Screenshots/ThumbnailView.cpp

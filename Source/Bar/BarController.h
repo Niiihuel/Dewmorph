@@ -10,6 +10,7 @@
 #include "Morphglass/Controllers/ViewController.h"
 #include "Notifications/BannersView.h"
 #include "Screenshots/CaptureView.h"
+#include "Screenshots/MarkupView.h"
 #include "Screenshots/ThumbnailView.h"
 #include "Status/StatusBar.h"
 
@@ -90,6 +91,11 @@ class BarController final : public morphglass::ViewController {
         return thumbnail_;
     }
 
+    // Null while it is closed.
+    const std::shared_ptr<MarkupView> &markup() const {
+        return markup_;
+    }
+
     private:
     void layoutIsland();
 
@@ -118,6 +124,11 @@ class BarController final : public morphglass::ViewController {
         const std::filesystem::path &file, const std::shared_ptr<const morphglass::Image> &thumbnail
     );
 
+    // To draw on the picture of the thumbnail, which stays until it is there.
+    void openMarkup(const std::filesystem::path &file);
+
+    void closeMarkup();
+
     // `isSlow` when it leaves as it came.
     void removeThumbnail(bool isSlow);
 
@@ -142,6 +153,12 @@ class BarController final : public morphglass::ViewController {
     bool isRecording_ = false;
     std::shared_ptr<ThumbnailView> thumbnail_;
     bool isThumbnailLeaving_ = false;
+    // The right edge of the screen without it, for the glass of the markup.
+    std::shared_ptr<const morphglass::Image> behindThumbnail_;
+    std::shared_ptr<MarkupView> markup_;
+    bool isMarkupComing_ = false;
+    // Where it was when the markup came.
+    lightmorph::Rect markupOrigin_{};
     lightmorph::Rect islandFrame_{};
 };
 

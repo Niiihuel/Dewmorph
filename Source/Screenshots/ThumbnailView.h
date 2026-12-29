@@ -9,6 +9,7 @@
 #include "Morphglass/Views/View/View.h"
 
 namespace morphglass {
+class Button;
 class HoverGestureRecognizer;
 class PanGestureRecognizer;
 class Timer;
@@ -17,15 +18,23 @@ class Timer;
 namespace dewmorph {
 
 // The screenshot that was just taken, small, in the corner of the screen for a moment, as on a Mac. A press
-// opens it, a drag to the edge sends it away, and it stays while the pointer is on it.
+// opens it, a drag to the edge sends it away, and it stays while the pointer is on it. What else can be done
+// with it is at its foot.
 class ThumbnailView final : public morphglass::View {
     public:
     static constexpr double longestSide = 180;
+
+    struct Tool {
+        const char *symbol;
+        const char *label;
+        std::function<void()> act;
+    };
 
     // `end` is called once, after its time or a press, for it to leave.
     static std::shared_ptr<ThumbnailView> create(
         const std::shared_ptr<const morphglass::Image> &picture,
         std::function<void()> open,
+        const std::vector<Tool> &tools,
         std::function<void()> end
     );
 
@@ -42,6 +51,9 @@ class ThumbnailView final : public morphglass::View {
 
     private:
     ThumbnailView() = default;
+
+    // Of the kit: what a press on it does, and then it leaves.
+    void add(const std::shared_ptr<morphglass::Button> &button, std::function<void()> act);
 
     void hover(morphglass::HoverGestureRecognizer &gesture);
 

@@ -15,6 +15,8 @@ namespace {
 constexpr double tallestScreen = 10000;
 // The compositor has a frame without what is gone from the panel by then.
 constexpr double laterDelay = 0.1;
+// With the thumbnail and its shadow, at most.
+constexpr double thumbnailRoom = 240;
 
 } // namespace
 
@@ -59,7 +61,9 @@ void BarController::viewDidLoad() {
         addKeyCommand({.key = key, .modifiers = 0, .handler = std::move(handler)});
     };
     addKey(morphglass::Key::Escape, [this] {
-        if (capture_ && !capture_->isWaiting()) {
+        if (markup_) {
+            markup_->cancel();
+        } else if (capture_ && !capture_->isWaiting()) {
             capture_->cancel();
         } else if (launcher_ && launcher_->isIn()) {
             launcher_->cancel();
@@ -68,7 +72,9 @@ void BarController::viewDidLoad() {
         }
     });
     addKey(morphglass::Key::Return, [this] {
-        if (capture_) {
+        if (markup_) {
+            markup_->finish();
+        } else if (capture_) {
             capture_->take();
         }
     });
@@ -77,6 +83,22 @@ void BarController::viewDidLoad() {
             capture_->changeCross();
         }
     });
+    for (const auto key : {morphglass::Key::Delete, morphglass::Key::ForwardDelete}) {
+        addKey(key, [this] {
+            if (markup_) {
+                markup_->removeChosen();
+            }
+        });
+    }
+    const auto addDrawingKey = [this](uint32_t modifiers, void (MarkupView::*act)()) {
+        addKeyCommand({.input = "z", .modifiers = modifiers, .handler = [this, act] {
+                           if (markup_) {
+                               (markup_.get()->*act)();
+                           }
+                       }});
+    };
+    addDrawingKey(morphglass::KeyCommand::Primary, &MarkupView::undo);
+    addDrawingKey(morphglass::KeyCommand::Primary | morphglass::InputModifier::Shift, &MarkupView::redo);
 }
 
 void BarController::viewDidLayoutSubviews() {
@@ -99,10 +121,13 @@ void BarController::viewDidLayoutSubviews() {
     if (launcher_ && view()->bounds().size.height > panelHeight) {
         launcher_->enter(view()->bounds().size);
     }
+    if (markup_ && view()->bounds().size.height > panelHeight) {
+        markup_->enter(view()->bounds().size, markupOrigin_);
+    }
 }
 
 void BarController::updateHeight() {
-    room_.grow(hasMenu_ || thumbnail_ || capture_ || launcher_);
+    room_.grow(hasMenu_ || thumbnail_ || capture_ || launcher_ || markup_);
 }
 
 void BarController::performLater(std::function<void()> work) {
@@ -118,6 +143,10 @@ void BarController::performLater(std::function<void()> work) {
 void BarController::hear(const std::string &word) {
     if (word == "lock") {
         statusActions_.session(SessionAction::Lock);
+        return;
+    }
+    // What is being drawn is not left for another thing.
+    if (markup_) {
         return;
     }
     if (const bool browses = word == "applications"; browses || word == "search") {
@@ -318,14 +347,33 @@ void BarController::showThumbnail(
     if (!captureOptions_.showsThumbnail || capture_) {
         return;
     }
+    const auto &actions = statusActions_.capture;
+    const bool canDraw = file.extension() == ".png";
+    if (canDraw) {
+        const lightmorph::Rect edge{
+            view()->bounds().size.width - thumbnailRoom, 0, thumbnailRoom, tallestScreen
+        };
+        behindThumbnail_ = banners_->cleared(room_.picture(edge), edge.origin);
+    }
+    std::vector<ThumbnailView::Tool> tools;
+    // One that was only copied is nowhere.
+    if (!file.empty()) {
+        if (canDraw) {
+            tools.push_back({"pencil", "Edit", [this, file] { openMarkup(file); }});
+        }
+        tools.push_back({"folder", "Show in Folder", [show = actions.showInFolder, file] { show(file); }});
+        tools.push_back({"trash", "Delete", [remove = actions.remove, file] { remove(file); }});
+    }
     thumbnail_ = ThumbnailView::create(
         thumbnail,
-        [this, file] {
-            // One that was copied is nowhere.
-            if (!file.empty()) {
+        [this, file, canDraw] {
+            if (canDraw) {
+                openMarkup(file);
+            } else if (!file.empty()) {
                 statusActions_.capture.open(file);
             }
         },
+        tools,
         [this] { removeThumbnail(true); }
     );
     view()->addSubview(thumbnail_);
@@ -333,8 +381,68 @@ void BarController::showThumbnail(
     view()->setNeedsLayout();
 }
 
+void BarController::openMarkup(const std::filesystem::path &file) {
+    isMarkupComing_ = true;
+    const double scale = view()->traitCollection().displayScale;
+    statusActions_.capture.load(file, scale, [this, file](const auto &picture) {
+        isMarkupComing_ = false;
+        // Something else may be open by now.
+        if (!picture || hasMenu_ || capture_ || launcher_ || markup_ || laterTimer_) {
+            removeThumbnail(true);
+            return;
+        }
+        const lightmorph::Rect whole{0, 0, view()->bounds().size.width, tallestScreen};
+        const auto screen = banners_->cleared(room_.picture(whole), whole.origin);
+        banners_->setHeld(true);
+        markup_ = MarkupView::create(
+            picture,
+            screen,
+            behindThumbnail_,
+            std::static_pointer_cast<ViewController>(shared_from_this()),
+            {.point = statusActions_.capture.point,
+             .done =
+                 [this, file, picture](Markup markup) {
+                     closeMarkup();
+                     if (markup != Markup{}) {
+                         statusActions_.capture.draw(file, picture, std::move(markup));
+                     }
+                 },
+             .remove =
+                 [this, file] {
+                     closeMarkup();
+                     statusActions_.capture.remove(file);
+                 },
+             .close = [this] { closeMarkup(); },
+             .share = [this, file, picture](
+                          Markup markup, Sharing sharing
+                      ) { statusActions_.capture.share(file, picture, std::move(markup), sharing); },
+             .canMail = statusActions_.capture.canMail,
+             .signatures = statusActions_.capture.signatures,
+             .keepSignatures = statusActions_.capture.keepSignatures}
+        );
+        markupOrigin_ = thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{};
+        view()->addSubview(markup_);
+        removeThumbnail(false);
+        room_.capture(true);
+        updateHeight();
+        view()->setNeedsLayout();
+    });
+}
+
+void BarController::closeMarkup() {
+    room_.capture(false);
+    markup_->leave([this, leaving = std::weak_ptr(markup_)] {
+        if (markup_ && markup_ == leaving.lock()) {
+            markup_->removeFromSuperview();
+            markup_.reset();
+            banners_->setHeld(false);
+            updateHeight();
+        }
+    });
+}
+
 void BarController::removeThumbnail(bool isSlow) {
-    if (!thumbnail_) {
+    if (!thumbnail_ || (isSlow && isMarkupComing_)) {
         return;
     }
     if (isSlow) {
@@ -347,6 +455,7 @@ void BarController::removeThumbnail(bool isSlow) {
         return;
     }
     isThumbnailLeaving_ = false;
+    behindThumbnail_.reset();
     thumbnail_->removeFromSuperview();
     thumbnail_.reset();
     updateHeight();
