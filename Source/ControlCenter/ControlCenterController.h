@@ -17,6 +17,7 @@ class Button;
 class ControlTile;
 class Label;
 class PanGestureRecognizer;
+class VisualEffectView;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -26,9 +27,6 @@ namespace dewmorph {
 class ControlCenterController final : public morphglass::ViewController,
                                       public morphglass::ContextMenuInteractionDelegate {
     public:
-    // Around its tiles, whose corners it follows.
-    static constexpr double cornerRadius = 40;
-
     // What the editing of the controls does out of the panel.
     struct Editing {
         // Told of the places after each change that the user makes to them.
@@ -80,8 +78,11 @@ class ControlCenterController final : public morphglass::ViewController,
     // Told over the tiles.
     void setCaptures(const std::vector<Capture> &captures);
 
-    // The controls do nothing while they are edited.
+    // The controls do nothing while they are edited, and have more room.
     void setEditing(bool isEditing);
+
+    // Around its tiles, whose corners it follows.
+    double cornerRadius() const;
 
     // Puts it where there is room, if it is not in the grid, when it comes to this point of the view.
     void put(Control control, lightmorph::Point point);
@@ -97,6 +98,8 @@ class ControlCenterController final : public morphglass::ViewController,
     protected:
     void viewDidLoad() override;
 
+    void viewDidAppear(bool animated) override;
+
     private:
     class SliderTile;
 
@@ -109,6 +112,10 @@ class ControlCenterController final : public morphglass::ViewController,
         bool isPresent = true;
         // Takes it away, or puts it back.
         std::shared_ptr<morphglass::Button> badge{};
+        // Around it while it is edited.
+        std::shared_ptr<morphglass::View> ring{};
+        // At its corner, to make it wider or narrower.
+        std::shared_ptr<morphglass::View> grip{};
     };
 
     void setPresent(Control control, bool isPresent);
@@ -118,7 +125,13 @@ class ControlCenterController final : public morphglass::ViewController,
 
     void layoutTiles();
 
+    // What the editing puts over a tile, whose frame may be that of the pointer.
+    void layoutMarks(Control control, lightmorph::Rect frame, bool isOther, bool isShown = true);
+
     void layoutSlots(double top);
+
+    // The rings light up and go out for as long as the controls are edited.
+    void pulse();
 
     void setResetting(bool isResetting);
 
@@ -136,6 +149,8 @@ class ControlCenterController final : public morphglass::ViewController,
     void drag(morphglass::PanGestureRecognizer &gesture);
 
     void follow(lightmorph::Point point);
+
+    void stretch(double by);
 
     const Editing editing_;
     std::map<Control, Tile> tiles_;
@@ -158,6 +173,8 @@ class ControlCenterController final : public morphglass::ViewController,
         std::optional<ControlPlace> to;
         // Its tile stays where it was then.
         bool isInHeader = false;
+        // By its grip, from this frame.
+        std::optional<lightmorph::Rect> stretched{};
     };
 
     std::optional<Drag> drag_;
@@ -165,6 +182,9 @@ class ControlCenterController final : public morphglass::ViewController,
     // The places of the grid that are free, and that of the one that is dragged.
     std::shared_ptr<morphglass::View> slots_;
     std::shared_ptr<morphglass::View> target_;
+    std::shared_ptr<morphglass::View> rings_;
+    // The badges and the grips, whose glass is taken at once.
+    std::shared_ptr<morphglass::VisualEffectView> marks_;
     // Over the ones that are not in the grid.
     std::shared_ptr<morphglass::Label> othersTitle_;
     std::shared_ptr<morphglass::View> editCapsule_;

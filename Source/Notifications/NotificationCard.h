@@ -29,13 +29,21 @@ std::shared_ptr<View> makeGlass(const std::optional<std::string> &group) {
                  : std::make_shared<View>(BlurEffect::effectWithStyle(BlurEffectStyle::SystemThickMaterial));
 }
 
+// What the glass of this group has behind it: a picture of the screen from its corner on, which is not drawn.
+// It goes behind all that the panel of the desktop has.
+std::shared_ptr<morphglass::View>
+makeBackdrop(const std::string &group, const std::shared_ptr<const morphglass::Image> &picture);
+
 // Its text is that of the notifications, and it has no background until it is pressed but for `color`.
 std::shared_ptr<morphglass::Button>
 makeCapsule(std::optional<std::string> title, double radius, morphglass::Color color);
 
 // With a spring, or at once with less motion.
 void animateCards(
-    const morphglass::View &view, const std::function<void()> &changes, std::function<void()> completion = {}
+    const morphglass::View &view,
+    const std::function<void()> &changes,
+    std::function<void()> completion = {},
+    double duration = 0.45
 );
 
 // A notification on glass. Those of one program lie in a pile, one behind the other, as on a Mac.

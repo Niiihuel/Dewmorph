@@ -86,7 +86,9 @@ void StatusBar::setEditing(bool isEditing) {
     controls_->setEditing(isEditing);
     const auto from = icon(*shown_);
     anchor_->setFrame(anchorOf(from->frame()));
-    navigation_->popoverPresentationController()->setSourceView(isEditing ? anchor_ : from);
+    const auto popover = navigation_->popoverPresentationController();
+    popover->setSourceView(isEditing ? anchor_ : from);
+    popover->setCornerRadius(controls_->cornerRadius());
     if (const size_t panel = *panelOf(shown_); !isEditing && panel && isEmptyPanel(layout_.panels[panel])) {
         open({});
     }

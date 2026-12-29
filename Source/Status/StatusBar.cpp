@@ -12,7 +12,6 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/TimelineView/TimelineView.h"
-#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Status/Clock.h"
 #include "Status/StatusIcons.h"
@@ -20,6 +19,7 @@
 #include <cmath>
 #include <map>
 #include <ranges>
+#include <utility>
 
 namespace dewmorph {
 namespace {
@@ -40,6 +40,12 @@ constexpr double widestTitle = 240;
 constexpr const char *desktopGroup = "Desktop";
 constexpr double tallestScreen = 10000;
 constexpr double detailsFade = 0.2;
+// Of a menu that comes out of its icon and goes back into it.
+constexpr double smallScale = 0.3;
+constexpr double openingDuration = 0.3;
+constexpr double openingBounce = 0.15;
+// The kit's, which fades it meanwhile.
+constexpr double closingDuration = 0.21;
 // Of the icon of what is off.
 constexpr double offAlpha = 0.4;
 
@@ -57,6 +63,28 @@ std::shared_ptr<View> makeLogo() {
         return makeHyprlandLogo(logoHeight);
     }
     return makeSymbol("drop.halffull", symbolSize);
+}
+
+// Moves a menu by its transform alone: with its center elsewhere its content would make room for the edges of
+// the screen.
+lightmorph::Transform3D atIcon(const PopoverPresentationController &popover) {
+    const auto panel = popover.presentedView();
+    const auto icon = popover.sourceView();
+    if (!icon || !panel->superview() || panel->traitCollection().accessibilityReduceMotion) {
+        return {};
+    }
+    const auto size = icon->bounds().size;
+    const auto from = icon->convertPointToView({size.width / 2, size.height}, panel->superview());
+    if (!from) {
+        return {};
+    }
+    const auto center = panel->center();
+    return lightmorph::concat(
+        lightmorph::Transform3D::scale(smallScale, smallScale),
+        lightmorph::Transform3D::translation(
+            (from->x - center.x) * (1 - smallScale), (from->y - center.y) * (1 - smallScale)
+        )
+    );
 }
 
 std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
@@ -719,6 +747,7 @@ void StatusBar::open(std::optional<Menu> menu) {
     if (menu) {
         room_.grow(true);
     }
+    grows_ = menu && !wanted_;
     wanted_ = menu;
     if (!panelOf(menu)) {
         setEditing(false);
@@ -753,6 +782,12 @@ void StatusBar::follow() {
                     bar->follow();
                 }
             });
+            if (!wanted_ && navigation_) {
+                const auto popover = navigation_->popoverPresentationController();
+                View::animate(closingDuration, [&] {
+                    popover->presentedView()->setTransform(atIcon(*popover));
+                });
+            }
         }
         return;
     }
@@ -817,16 +852,32 @@ void StatusBar::follow() {
     }
     // As near to the edges of the screen as the first icon and the last.
     popover->setPopoverLayoutMargins({0, edge, edge, edge});
-    popover->setCornerRadius(
-        controls_ ? ControlCenterController::cornerRadius : MenuController::cornerRadius
-    );
+    popover->setCornerRadius(controls_ ? controls_->cornerRadius() : MenuController::cornerRadius);
     popover->setDelegate(std::static_pointer_cast<StatusBar>(shared_from_this()));
     presenter->present(navigation_, true, [self](bool) {
         if (const auto bar = self()) {
+            bar->grow();
             bar->follow();
         }
     });
     refresh();
+}
+
+void StatusBar::grow() {
+    // One that takes another's place is there at once, for the pointer to go from one to the next.
+    if (!std::exchange(grows_, false) || shown_ != wanted_) {
+        return;
+    }
+    const auto popover = navigation_->popoverPresentationController();
+    const auto panel = popover->presentedView();
+    View::performWithoutAnimation([&] {
+        panel->setTransform(atIcon(*popover));
+        panel->setAlpha(0);
+    });
+    View::animateSpring(openingDuration, openingBounce, 0, 0, {}, [&] {
+        panel->setTransform({});
+        panel->setAlpha(1);
+    });
 }
 
 void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
@@ -896,15 +947,8 @@ void StatusBar::takeDesktop() {
     if (!picture) {
         return;
     }
-    const auto image = std::make_shared<ImageView>();
-    image->setImage(picture);
-    const auto source = BackdropSourceView::create(desktopGroup);
-    const auto size = picture->size();
-    source->setFrame({part.origin.x, part.origin.y, size.width, size.height});
-    image->setFrame({0, 0, size.width, size.height});
-    source->contentView()->addSubview(image);
-    presenter->view()->insertSubview(source, 0);
-    desktop_ = source;
+    desktop_ = makeBackdrop(desktopGroup, picture);
+    presenter->view()->insertSubview(desktop_, 0);
 }
 
 std::shared_ptr<View> StatusBar::icon(Menu menu) const {

@@ -12,6 +12,7 @@
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include <algorithm>
 #include <cmath>
 
@@ -52,6 +53,16 @@ double rowsHeight(size_t buttons) {
 
 } // namespace
 
+std::shared_ptr<View> makeBackdrop(const std::string &group, const std::shared_ptr<const Image> &picture) {
+    const auto image = std::make_shared<ImageView>(picture);
+    const auto source = BackdropSourceView::create(group);
+    const auto size = picture->size();
+    source->setFrame({0, 0, size.width, size.height});
+    image->setFrame(source->bounds());
+    source->contentView()->addSubview(image);
+    return source;
+}
+
 std::shared_ptr<Button> makeCapsule(std::optional<std::string> title, double radius, Color color) {
     const auto button = std::make_shared<Button>();
     ButtonConfiguration configuration;
@@ -69,7 +80,9 @@ std::shared_ptr<Button> makeCapsule(std::optional<std::string> title, double rad
     return button;
 }
 
-void animateCards(const View &view, const std::function<void()> &changes, std::function<void()> completion) {
+void animateCards(
+    const View &view, const std::function<void()> &changes, std::function<void()> completion, double duration
+) {
     if (view.traitCollection().accessibilityReduceMotion) {
         View::performWithoutAnimation(changes);
         if (completion) {
@@ -78,7 +91,7 @@ void animateCards(const View &view, const std::function<void()> &changes, std::f
         return;
     }
     const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
-    View::animateSpring(0.45, 0, 0, 0, options, changes, [completion = std::move(completion)](bool) {
+    View::animateSpring(duration, 0, 0, 0, options, changes, [completion = std::move(completion)](bool) {
         if (completion) {
             completion();
         }

@@ -33,6 +33,7 @@
 #include "Morphglass/Views/Slider/Slider.h"
 #include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/Views/WaveformView/WaveformView.h"
+#include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Tests/Support/ComponentScene.h"
 #include "Tests/Support/ScrollInput.h"
 #include "Tests/Support/TestMediaPlayer.h"
@@ -802,6 +803,45 @@ void icons() {
     desktop.scene.advance(0.6);
     desktop.requireMenu({}, "after the battery is taken out");
     require(!status.hitTest({1300, 100}), "What is under the bar cannot be pressed after a menu");
+}
+
+// A menu grows out of its icon and goes back into it, but for one that takes another's place.
+void menuMotion() {
+    using Menu = StatusBar::Menu;
+    Desktop desktop;
+    StatusBar &status = desktop.status();
+    status.setBattery({.isPresent = true, .level = 0.5});
+    status.setNetwork(wifi());
+    desktop.picture = morphglass::Image::systemNamed("wifi");
+    desktop.scene.advance();
+    const auto panel = [&] {
+        return status.menu()->navigationController()->popoverPresentationController()->presentedView();
+    };
+    // Of its width, as it is seen.
+    const auto scale = [&](const std::shared_ptr<morphglass::View> &view) {
+        const auto left = *view->convertPointToView({}, desktop.bar->view());
+        const auto right = *view->convertPointToView({view->bounds().size.width, 0}, desktop.bar->view());
+        return (right.x - left.x) / view->bounds().size.width;
+    };
+    desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::WiFi)));
+    desktop.scene.advance(0.08);
+    require(scale(panel()) > 0.2 && scale(panel()) < 0.95 && panel()->alpha() < 1, "It does not grow");
+    desktop.scene.advance(0.5);
+    require(near(scale(panel()), 1, 0.001) && panel()->alpha() == 1, "It is not whole");
+
+    desktop.scene.scene->dispatchHover(
+        {desktop.scene.centerOf(status.icon(Menu::Battery)), false, 0, desktop.scene.time}
+    );
+    desktop.scene.advance(0.08);
+    desktop.requireMenu(Menu::Battery, "after the pointer goes to it");
+    require(near(scale(panel()), 1, 0.001) && panel()->alpha() == 1, "Another one is not there at once");
+
+    const auto leaving = panel();
+    desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::Battery)));
+    desktop.scene.advance(0.08);
+    require(scale(leaving) < 0.95 && leaving->alpha() < 1, "It does not go back into its icon");
+    desktop.scene.advance(0.5);
+    desktop.requireMenu({}, "after it is gone");
 }
 
 // The menus are of glass while the screen can be seen, and of a material while it cannot.
@@ -1595,7 +1635,10 @@ void editing() {
     };
     const auto isAt = [&](const std::string &title, int column, int row) {
         const auto origin = tile(title)->frame().origin;
-        return near(origin.x, 8 + column * 76) && near(origin.y, 8 + row * 76);
+        const bool isEditing = button("Done") != nullptr;
+        const double room = isEditing ? 16 : 8;
+        const double pitch = isEditing ? 80 : 76;
+        return near(origin.x, room + column * pitch) && near(origin.y, room + row * pitch);
     };
     const auto height = [&] { return status.controls()->view()->bounds().size.height; };
     const auto drag = [&](const std::string &title, lightmorph::Point by) {
@@ -1611,8 +1654,24 @@ void editing() {
     desktop.asked.clear();
     press("Edit Controls");
     require(
-        near(height(), 500) && button("Done") && button("Remove Wi-Fi") && button("Remove Now Playing"),
+        near(height(), 528) && button("Done") && button("Remove Wi-Fi") && button("Remove Now Playing"),
         "The controls are not edited: " + std::to_string(height())
+    );
+    // Around each one, all at once.
+    const auto rings = [&] {
+        return morphglass::testing::all<morphglass::ShapeView>(status.controls()->view())
+            .front()
+            ->superview();
+    };
+    std::vector<double> glow;
+    for (int step = 0; step < 14; ++step) {
+        desktop.scene.advance(0.1);
+        glow.push_back(rings()->alpha());
+    }
+    require(
+        std::ranges::max(glow) > 0.9 && std::ranges::min(glow) < 0.35,
+        "The tiles do not glow: " + std::to_string(std::ranges::min(glow)) + " to " +
+            std::to_string(std::ranges::max(glow))
     );
     desktop.press(desktop.scene.centerOf(tile("Bluetooth")));
     require(desktop.asked.empty(), "They are used while they are edited: " + desktop.asked);
@@ -1625,6 +1684,31 @@ void editing() {
         desktop.placed.size() == 8 && desktop.placed.at(Control::Focus) == ControlPlace{0, 1, 2, 1} &&
             desktop.placed.at(Control::Bluetooth) == ControlPlace{0, 2, 2, 1},
         "Their places are not told"
+    );
+    // By the grip at its corner, to the nearest of its sizes.
+    const auto stretch = [&](const std::string &title, double by) {
+        const auto frame = tile(title)->frame();
+        const auto grip = *status.controls()->view()->convertPointToView(
+            {frame.origin.x + frame.size.width - 8, frame.origin.y + frame.size.height - 8},
+            desktop.bar->view()
+        );
+        desktop.scene.drag(grip, {grip.x + by, grip.y});
+        desktop.scene.advance(1.2);
+        return tile(title)->bounds().size.width;
+    };
+    require(
+        near(stretch("Focus", -60), 64) && isAt("Focus", 0, 1) &&
+            desktop.placed.at(Control::Focus) == ControlPlace{0, 1, 1, 1},
+        "It is not made narrower"
+    );
+    require(near(stretch("Focus", 30), 64), "It does not go back to its size");
+    require(near(stretch("Focus", 300), 144) && isAt("Focus", 0, 1), "It is not made wider");
+    const auto badge = button("Remove Wi-Fi");
+    const double radius = status.controls()->cornerRadius();
+    require(
+        std::hypot(radius - badge->center().x, radius - badge->center().y) + badge->bounds().size.width / 2 <
+            radius,
+        "The corner of the panel cuts a button"
     );
     // A little one goes back.
     desktop.placed.clear();
@@ -1640,7 +1724,7 @@ void editing() {
     require(desktop.placed.at(Control::NightShift).isRemoved, "The button does not take it away");
     // From under the others to a place, and to the first one with room.
     const auto others = tile("Night Shift")->frame();
-    drag("Night Shift", {8 + 3 * 76 - others.origin.x, 8 + 5 * 76 - others.origin.y});
+    drag("Night Shift", {16 + 3 * 80 - others.origin.x, 16 + 5 * 80 - others.origin.y});
     require(isAt("Night Shift", 3, 5), "It is not put where it is dragged to");
     press("Add Dark Mode");
     require(
@@ -1674,7 +1758,7 @@ void editing() {
     );
     choose("Dark Mode", "Medium");
     require(
-        near(tile("Dark Mode")->bounds().size.width, 140) && isAt("Dark Mode", 2, 2), "It is not made wide"
+        near(tile("Dark Mode")->bounds().size.width, 144) && isAt("Dark Mode", 2, 2), "It is not made wide"
     );
     choose("Bluetooth", "Remove");
     require(button("Add Bluetooth") != nullptr, "The menu does not take it away");
@@ -3464,6 +3548,7 @@ int main() {
         media();
         turns();
         icons();
+        menuMotion();
         glass();
         networks();
         pages();

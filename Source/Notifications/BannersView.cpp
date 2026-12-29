@@ -5,8 +5,6 @@
 
 #include "Notifications/BannersView.h"
 #include "Images/Pixels.h"
-#include "Morphglass/Views/ImageView/ImageView.h"
-#include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -215,13 +213,9 @@ void BannersView::takeDesktop() {
     if (!picture) {
         return;
     }
-    const auto image = std::make_shared<ImageView>();
-    image->setImage(picture);
-    const auto source = BackdropSourceView::create(desktopGroup);
+    const auto source = makeBackdrop(desktopGroup, picture);
     const auto size = picture->size();
     source->setFrame({x, 0, size.width, size.height});
-    image->setFrame({0, 0, size.width, size.height});
-    source->contentView()->addSubview(image);
     source->setUserInteractionEnabled(false);
     insertSubview(source, 0);
     desktop_ = source;
