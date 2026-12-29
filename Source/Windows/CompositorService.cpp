@@ -49,6 +49,11 @@ std::string askNiri(const std::string &what, const std::string &window) {
     return R"({"Action":{")" + what + R"(":{"id":)" + window + "}}}";
 }
 
+int numberOr(const Json &value, int otherwise) {
+    int result = 0;
+    return value && wp_spa_json_parse_int(value.get(), &result) ? result : otherwise;
+}
+
 // The two numbers of a list, or nothing.
 std::optional<std::pair<int, int>> pair(const Json &value) {
     std::pair<int, int> result;
@@ -168,24 +173,50 @@ void WindowList::read(const char *event) {
             if (id.empty()) {
                 return;
             }
-            windows_[id] = {.application = text(member(window, "app_id"))};
-            if (isTrue(member(window, "is_focused"))) {
-                focused_ = id;
-            }
+            windows_[id] = {
+                .application = text(member(window, "app_id")),
+                .workspace = number(member(window, "workspace_id"))
+            };
         };
         // Its name is that of the only member.
         if (const Json all = member(member(line, "WindowsChanged"), "windows");
             all && wp_spa_json_is_array(all.get())) {
             windows_.clear();
-            focused_.clear();
             forEachObject(all, add);
         } else if (const Json opened = member(line, "WindowOpenedOrChanged")) {
             add(member(opened, "window"));
         } else if (const Json closed = member(line, "WindowClosed")) {
             windows_.erase(number(member(closed, "id")));
-        } else if (const Json focused = member(line, "WindowFocusChanged")) {
-            focused_ = number(member(focused, "id"));
+        } else if (
+            const Json places = member(member(line, "WorkspacesChanged"), "workspaces");
+            places && wp_spa_json_is_array(places.get())
+        ) {
+            places_.clear();
+            forEachObject(places, [this](const Json &each) {
+                const std::string id = number(member(each, "id"));
+                places_[id] = {
+                    .index = numberOr(member(each, "idx"), 0),
+                    .screen = text(member(each, "output")),
+                    .window = number(member(each, "active_window_id"))
+                };
+                if (isTrue(member(each, "is_focused"))) {
+                    place_ = id;
+                }
+            });
+        } else if (const Json activated = member(line, "WorkspaceActivated")) {
+            if (isTrue(member(activated, "focused"))) {
+                place_ = number(member(activated, "id"));
+            }
+        } else if (const Json changed = member(line, "WorkspaceActiveWindowChanged")) {
+            if (const auto place = places_.find(number(member(changed, "workspace_id")));
+                place != places_.end()) {
+                place->second.window = number(member(changed, "active_window_id"));
+            }
         }
+        // Not the one that `WindowFocusChanged` tells: there is none while a menu of the header has the
+        // keyboard, and the menu would close with its application.
+        const auto place = places_.find(place_);
+        focused_ = place == places_.end() ? "" : place->second.window;
         return;
     }
     const std::string kind = text(member(line, "event"));
@@ -223,12 +254,61 @@ void WindowList::read(const char *windows, const char *focused) {
         const std::string mode = number(member(each, "fullscreen"));
         windows_[text(member(each, "address"))] = {
             .application = text(member(each, "class")),
+            .workspace = number(member(member(each, "workspace"), "id")),
             .isZoomed = mode == "1",
             .isFullScreen = mode == "2" || mode == "3"
         };
     });
     // It answers with nothing in the object when there is none.
     focused_ = text(member(window, "address"));
+}
+
+void WindowList::readWorkspaces(const char *all, const char *active) {
+    const Json list(wp_spa_json_new_wrap_string(all));
+    const Json current(wp_spa_json_new_wrap_string(active));
+    if (!wp_spa_json_is_array(list.get())) {
+        return;
+    }
+    places_.clear();
+    forEachObject(list, [this](const Json &each) {
+        // shortcut: without the ones that have a name in place of a number, which are under 0 as the special
+        // ones are; tell them apart by their name if someone uses them.
+        if (const int id = numberOr(member(each, "id"), 0); id > 0) {
+            places_[std::to_string(id)] = {.index = id, .screen = text(member(each, "monitor"))};
+        }
+    });
+    place_ = number(member(current, "id"));
+}
+
+std::vector<Workspace> WindowList::workspaces() const {
+    const auto current = places_.find(place_);
+    if (current == places_.end()) {
+        return {};
+    }
+    std::vector<Workspace> result;
+    for (const auto &[id, place] : places_) {
+        if (place.screen == current->second.screen) {
+            result.push_back(
+                {.id = id,
+                 .index = place.index,
+                 .isActive = id == place_,
+                 .hasWindows = std::ranges::any_of(windows_, [&](const auto &each) {
+                     return each.second.workspace == id;
+                 })}
+            );
+        }
+    }
+    std::ranges::sort(result, {}, &Workspace::index);
+    return result;
+}
+
+std::string WindowList::requestToGo(const std::string &workspace) const {
+    if (!places_.contains(workspace)) {
+        return "";
+    }
+    return compositor_ == Compositor::Hyprland
+               ? "dispatch hl.dsp.focus({ workspace = " + workspace + " })"
+               : R"({"Action":{"FocusWorkspace":{"reference":{"Id":)" + workspace + "}}}}";
 }
 
 const WindowList::Window *WindowList::focused() const {
@@ -344,6 +424,14 @@ class CompositorService::Connection {
         );
     }
 
+    void goToWorkspace(std::string id) {
+        loop_.perform([this, id = std::move(id)] {
+            if (const std::string request = windows_.requestToGo(id); !request.empty()) {
+                command(request);
+            }
+        });
+    }
+
     void findWindows(std::function<void(std::vector<DesktopWindow>)> found) {
         loop_.perform([this, found = std::move(found)] {
             const auto windows = ask("j/clients");
@@ -448,7 +536,7 @@ class CompositorService::Connection {
             self.windows_.read(line);
             self.publish();
         } else {
-            // Others tell of titles and workspaces.
+            // Others tell of titles.
             const std::string_view event(line);
             constexpr std::string_view word = "custom>>dewmorph:";
             if (event.starts_with(word)) {
@@ -459,7 +547,16 @@ class CompositorService::Connection {
                     }
                 });
             }
-            for (const char *each : {"activewindowv2>>", "openwindow>>", "closewindow>>", "fullscreen>>"}) {
+            for (const char *each :
+                 {"activewindowv2>>",
+                  "openwindow>>",
+                  "closewindow>>",
+                  "movewindowv2>>",
+                  "fullscreen>>",
+                  "workspacev2>>",
+                  "createworkspacev2>>",
+                  "destroyworkspacev2>>",
+                  "focusedmonv2>>"}) {
                 if (event.starts_with(each)) {
                     self.askForWindows();
                 }
@@ -477,8 +574,11 @@ class CompositorService::Connection {
                 isAsking_ = false;
                 const auto windows = ask("j/clients");
                 const auto focused = ask("j/activewindow");
-                if (socket_ && windows && focused) {
+                const auto workspaces = ask("j/workspaces");
+                const auto active = ask("j/activeworkspace");
+                if (socket_ && windows && focused && workspaces && active) {
                     windows_.read(windows->c_str(), focused->c_str());
+                    windows_.readWorkspaces(workspaces->c_str(), active->c_str());
                     publish();
                 }
             },
@@ -490,24 +590,32 @@ class CompositorService::Connection {
         ApplicationState state;
         if (const WindowList::Window *window = windows_.focused()) {
             // Its entry is a file, and windows tell of themselves many times a second.
-            const auto [name, isNew] = names_.try_emplace(window->application);
+            // shortcut: the icon stays when the theme changes; ask again then if it is ever noticed.
+            const auto [known, isNew] = known_.try_emplace(window->application);
             if (isNew) {
-                name->second = applicationName(window->application);
+                known->second = {
+                    applicationName(window->application), applicationIcon({window->application})
+                };
             }
             state = {
-                .name = name->second,
+                .name = known->second.first,
+                .icon = known->second.second,
                 .isZoomed = window->isZoomed,
                 .isFullScreen = window->isFullScreen,
                 .canMinimize = compositor_ == Compositor::AquaTide
             };
         }
-        if (state == published_ || loop_.isStopping()) {
+        auto workspaces = windows_.workspaces();
+        if ((state == published_ && workspaces == publishedWorkspaces_) || loop_.isStopping()) {
             return;
         }
         published_ = state;
-        performOnMainThread([handler = std::weak_ptr(handler_), state = std::move(state)] {
+        publishedWorkspaces_ = workspaces;
+        performOnMainThread([handler = std::weak_ptr(handler_),
+                             state = std::move(state),
+                             workspaces = std::move(workspaces)] {
             if (const auto changed = handler.lock()) {
-                (*changed)(state);
+                (*changed)(state, workspaces);
             }
         });
     }
@@ -526,8 +634,9 @@ class CompositorService::Connection {
     GDataInputStream *input_ = nullptr;
     WindowList windows_;
     bool isAsking_ = false;
-    std::map<std::string, std::string> names_;
+    std::map<std::string, std::pair<std::string, std::shared_ptr<const morphglass::Image>>> known_;
     ApplicationState published_;
+    std::vector<Workspace> publishedWorkspaces_;
 };
 
 CompositorService::CompositorService(Handler changed, WordHandler told) {
@@ -561,6 +670,12 @@ void CompositorService::perform(WindowAction action) {
 void CompositorService::focus(std::string application) {
     if (connection_) {
         connection_->focus(std::move(application));
+    }
+}
+
+void CompositorService::goToWorkspace(std::string id) {
+    if (connection_) {
+        connection_->goToWorkspace(std::move(id));
     }
 }
 

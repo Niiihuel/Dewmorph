@@ -139,6 +139,7 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusBarEditing.cpp
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
+    Source/Status/WorkspacesView.cpp
     Source/Tray/TrayService.cpp
     Source/Wallpaper/DesktopWallpaper.cpp
     Source/Wallpaper/Wallpaper.cpp

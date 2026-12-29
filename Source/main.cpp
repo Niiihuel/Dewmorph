@@ -204,6 +204,7 @@ int runShell() {
                     }
                 },
             .window = [&compositor](dewmorph::WindowAction action) { compositor->perform(action); },
+            .goToWorkspace = [&compositor](const auto &id) { compositor->goToWorkspace(id); },
             .setBrightness = [&brightness](double level) { brightness.setLevel(level); },
             .setVolume = setVolume,
             .setOutput = [&audio](uint32_t node) { audio->setOutput(node); },
@@ -279,8 +280,9 @@ int runShell() {
         bar->status()->setMedia(items);
     });
     compositor = std::make_unique<dewmorph::CompositorService>(
-        [&](const auto &application) {
+        [&](const auto &application, const auto &workspaces) {
             bar->status()->setApplication(application);
+            bar->status()->setWorkspaces(workspaces);
             hasWindow = !application.name.empty();
             updateWallpaper();
         },

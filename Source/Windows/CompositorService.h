@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Morphglass/Images/Image.h"
 #include "Scene/ImageContent.h"
 #include <cstdint>
 #include <functional>
@@ -24,6 +25,8 @@ Compositor currentCompositor();
 struct ApplicationState {
     // As people call it. None is in use without one.
     std::string name{};
+    // Null when it has none.
+    std::shared_ptr<const morphglass::Image> icon{};
     // Of its window in use. shortcut: never in niri, which does not tell; add it once its windows do.
     bool isZoomed = false;
     bool isFullScreen = false;
@@ -32,6 +35,17 @@ struct ApplicationState {
     bool canMinimize = false;
 
     bool operator==(const ApplicationState &) const = default;
+};
+
+struct Workspace {
+    // Its number for the compositor.
+    std::string id{};
+    // What its key has.
+    int index = 0;
+    bool isActive = false;
+    bool hasWindows = false;
+
+    bool operator==(const Workspace &) const = default;
 };
 
 // What can be asked for the window in use. To quit closes all the windows of its application.
@@ -61,6 +75,7 @@ class WindowList final {
     struct Window {
         // Its identifier in Wayland, which is that of its entry in the menus.
         std::string application;
+        std::string workspace{};
         bool isZoomed = false;
         bool isFullScreen = false;
     };
@@ -72,6 +87,16 @@ class WindowList final {
 
     // What Hyprland answers to `j/clients` and `j/activewindow`.
     void read(const char *windows, const char *focused);
+
+    // The same to `j/workspaces` and `j/activeworkspace`.
+    void readWorkspaces(const char *all, const char *active);
+
+    // Those of the screen in use, in their order. None where the compositor does not tell.
+    // shortcut: not in aqua-tide; read them when the shell is used in it.
+    std::vector<Workspace> workspaces() const;
+
+    // What to write to the compositor to go to one, or nothing.
+    std::string requestToGo(const std::string &workspace) const;
 
     // Null when no window is in use.
     const Window *focused() const;
@@ -87,6 +112,17 @@ class WindowList final {
     // By its number, or its address in Hyprland.
     std::map<std::string, Window> windows_;
     std::string focused_;
+
+    struct Place {
+        int index = 0;
+        std::string screen;
+        // The one that is in use when the workspace is. Only in niri.
+        std::string window{};
+    };
+
+    // The workspaces, and the one in use.
+    std::map<std::string, Place> places_;
+    std::string place_;
 };
 
 // What the compositor tells of the windows, on a thread of its own.
@@ -96,7 +132,7 @@ class WindowList final {
 class CompositorService final {
     public:
     // Called on the main thread.
-    using Handler = std::function<void(const ApplicationState &)>;
+    using Handler = std::function<void(const ApplicationState &, const std::vector<Workspace> &)>;
 
     // Too, with the word that a key of the user's says: in Hyprland, `hl.dsp.event("dewmorph:word")`.
     using WordHandler = std::function<void(const std::string &word)>;
@@ -112,6 +148,8 @@ class CompositorService final {
     void perform(WindowAction action);
 
     void focus(std::string application);
+
+    void goToWorkspace(std::string id);
 
     // On the main thread, with none where the compositor does not tell where they are.
     // shortcut: only in Hyprland; aqua-tide needs to tell of the place of its windows first.

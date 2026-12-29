@@ -133,7 +133,7 @@ int showLock(Session &shared, const LockView::Look &look, const Check &check, bo
     bool isBlack = false;
     bool hasArrived = false;
     std::optional<SessionService> session;
-    CompositorService compositor([](const auto &) {}, [](const auto &) {});
+    CompositorService compositor([](const auto &...) {}, [](const auto &) {});
     const auto settle = [&] {
         if (isBlack && isIdle) {
             compositor.setScreensOn(false);

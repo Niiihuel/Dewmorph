@@ -53,6 +53,7 @@ struct StatusActions {
     std::function<void(bool on)> search;
     std::function<void(SessionAction action)> session;
     std::function<void(WindowAction action)> window;
+    std::function<void(const std::string &id)> goToWorkspace{};
     std::function<void(double level)> setBrightness;
     std::function<void(const std::vector<uint32_t> &nodes, double volume)> setVolume;
     std::function<void(uint32_t node)> setOutput;
@@ -92,8 +93,6 @@ std::vector<MenuSection>
 confirmationPage(SessionAction action, const StatusActions &actions, std::function<void()> back);
 
 std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions);
-
-std::vector<MenuSection> windowMenu(const ApplicationState &state, const StatusActions &actions);
 
 // The month of today, and the others.
 std::vector<MenuSection> clockMenu();

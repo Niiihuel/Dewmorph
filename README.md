@@ -9,8 +9,8 @@ While something plays, the island has its artwork and a waveform in the color of
 A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:
 
 - The logo of the compositor, Hyprland, or a drop in others, with what the computer is, the settings, and to sleep, restart, shut down, lock the screen and log out. What closes the applications asks first, on a page of its own.
-- The name of the application in use, to quit it, which closes all its windows.
-- Window, to zoom the one in use, take it to the full screen and close it, and to minimize it where the compositor can.
+- A dot for each workspace of the screen in use, long for the one where the user is and dim for those without windows. A press goes to it. They are there in Hyprland and niri.
+- The icon of the application in use, to zoom its window, take it to the full screen and close it, to minimize it where the compositor can, and to quit the application, which closes all its windows.
 
 At the right are the clock, whose menu is a calendar and which writes the date as the region of `LC_TIME` does, and Bluetooth, the battery and Wi-Fi, each while the computer has it:
 
@@ -103,7 +103,7 @@ The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the 
 
 The one that is started keeps the shell running, and starts it again a moment later if it falls, or when the screen of the header is gone and there is another. To end it, end that one: `pkill -o -x dewmorph`.
 
-It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; niri and aqua-tide do too, and in others the header has neither of the two menus. niri does not tell whether a window is maximized or in the full screen, so the menu always offers to do it. The lock screen needs `ext-session-lock` and `ext-idle-notify`, which all three have. The screens are turned off in Hyprland, niri and aqua-tide only. Another program that locks when there is nobody, as `hypridle` or a shell beside this one, has to leave it to this one: whichever comes first locks.
+It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway, and not in GNOME. It is made for Hyprland, configured in Lua, which tells of the application in use and its window through its sockets; niri and aqua-tide do too, and in others the header does not have its menu. niri does not tell whether a window is maximized or in the full screen, so the menu always offers to do it. The lock screen needs `ext-session-lock` and `ext-idle-notify`, which all three have. The screens are turned off in Hyprland, niri and aqua-tide only. Another program that locks when there is nobody, as `hypridle` or a shell beside this one, has to leave it to this one: whichever comes first locks.
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
 

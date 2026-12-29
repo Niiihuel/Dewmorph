@@ -42,6 +42,7 @@
 #include "Settings/SettingsController.h"
 #include "Settings/SettingsViews.h"
 #include "Settings/Shortcuts.h"
+#include "Status/WorkspacesView.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Status/Clock.h"
@@ -209,6 +210,7 @@ struct Desktop : Hands {
                         asked = "window " + std::to_string(static_cast<int>(action));
                         wasOpen = status().openMenu().has_value();
                     },
+                .goToWorkspace = [this](const std::string &id) { asked = "workspace " + id; },
                 .setBrightness = [this](double level) { changedBrightness = level; },
                 .setVolume =
                     [this](const auto &nodes, double volume) {
@@ -1368,12 +1370,16 @@ void niri() {
     WindowList list(Compositor::Niri);
     using Requests = std::vector<std::string>;
     list.read(R"({"Ok":"Handled"})");
-    list.read(R"({"WorkspacesChanged":{"workspaces":[{"id":1,"is_focused":true}]}})");
+    list.read(R"({"WorkspacesChanged":{"workspaces":[
+        {"id":9,"idx":3,"output":"eDP-1","is_active":false,"is_focused":false,"active_window_id":null},
+        {"id":1,"idx":1,"output":"eDP-1","is_active":true,"is_focused":true,"active_window_id":14},
+        {"id":4,"idx":1,"output":"HDMI-1","is_active":true,"is_focused":false,"active_window_id":null},
+        {"id":15,"idx":2,"output":"eDP-1","is_active":false,"is_focused":false,"active_window_id":17}]}})");
     require(!list.focused(), "A workspace is a window");
     list.read(R"({"WindowsChanged":{"windows":[
-        {"id":14,"title":"a \"b\" [{c","app_id":"kitty","is_focused":true,"layout":{"tile_size":[1.0,2.0]}},
-        {"id":15,"title":null,"app_id":null,"is_focused":false},
-        {"id":16,"title":"","app_id":"kitty","is_focused":false}]}})");
+        {"id":14,"title":"a \"b\" [{c","app_id":"kitty","workspace_id":1,"layout":{"tile_size":[1.0,2.0]}},
+        {"id":15,"title":null,"app_id":null,"workspace_id":1},
+        {"id":16,"title":"","app_id":"kitty","workspace_id":1}]}})");
     require(list.focused() && list.focused()->application == "kitty", "The window in use is not read");
     require(
         list.requests(
@@ -1388,14 +1394,34 @@ void niri() {
             list.requestsToFocus("Kitty") == Requests{R"({"Action":{"FocusWindow":{"id":14}}})"},
         "niri is asked for something else"
     );
-    list.read(R"({"WindowOpenedOrChanged":{"window":{"id":17,"app_id":"firefox","is_focused":true}}})");
-    require(list.focused()->application == "firefox", "A window that opens is not in use");
-    list.read(R"({"WindowFocusChanged":{"id":16}})");
-    require(list.focused()->application == "kitty", "It does not go to another window");
-    list.read(R"({"WindowClosed":{"id":16}})");
-    require(!list.focused(), "A window that was closed stays");
-    list.read(R"({"WindowFocusChanged":{"id":14}})");
+    // As it tells while a menu of the header has the keyboard.
     list.read(R"({"WindowFocusChanged":{"id":null}})");
+    require(list.focused(), "The application goes when its menu opens");
+    list.read(R"({"WindowOpenedOrChanged":{"window":{"id":17,"app_id":"firefox","workspace_id":15}}})");
+    require(list.focused()->application == "kitty", "A window of another workspace is in use");
+    require(
+        list.workspaces() == std::vector<Workspace>{{"1", 1, true, true}, {"15", 2, false, true}, {"9", 3}},
+        "The workspaces are not those of the screen in use, in their order"
+    );
+    require(
+        list.requestToGo("15") == R"({"Action":{"FocusWorkspace":{"reference":{"Id":15}}}})" &&
+            list.requestToGo("70").empty(),
+        "It goes to another workspace"
+    );
+    list.read(R"({"WorkspaceActivated":{"id":4,"focused":false}})");
+    require(list.workspaces().size() == 3, "It goes to a screen that is not in use");
+    list.read(R"({"WorkspaceActivated":{"id":15,"focused":true}})");
+    require(
+        list.focused()->application == "firefox" && list.workspaces()[1].isActive &&
+            !list.workspaces()[0].isActive,
+        "It does not go to another workspace"
+    );
+    list.read(R"({"WindowClosed":{"id":17}})");
+    require(!list.focused() && !list.workspaces()[1].hasWindows, "A window that was closed stays");
+    list.read(R"({"WindowOpenedOrChanged":{"window":{"id":18,"app_id":"kitty","workspace_id":15}}})");
+    list.read(R"({"WorkspaceActiveWindowChanged":{"workspace_id":15,"active_window_id":18}})");
+    require(list.focused(), "A window that opens is not in use");
+    list.read(R"({"WorkspaceActiveWindowChanged":{"workspace_id":15,"active_window_id":null}})");
     require(!list.focused(), "A window is in use when none is");
 }
 
@@ -1453,6 +1479,16 @@ void hyprland() {
             list.requests(WindowAction::Minimize).empty(),
         "Hyprland is asked for something else"
     );
+    list.readWorkspaces(
+        R"([{"id":3,"name":"3","monitor":"eDP-1"},{"id":1,"name":"1","monitor":"eDP-1"},
+            {"id":-98,"name":"special:magic","monitor":"eDP-1"},{"id":2,"name":"2","monitor":"HDMI-1"}])",
+        R"({"id":3,"name":"3","monitor":"eDP-1"})"
+    );
+    require(
+        list.workspaces() == std::vector<Workspace>{{"1", 1, false, true}, {"3", 3, true}} &&
+            list.requestToGo("1") == "dispatch hl.dsp.focus({ workspace = 1 })",
+        "The workspaces of Hyprland are others"
+    );
     list.read("unknown request", active);
     require(list.focused(), "What cannot be read takes the windows away");
     list.read("[]", "{}");
@@ -1468,7 +1504,7 @@ void commands() {
     const auto x = [&](Menu menu) { return desktop.scene.centerOf(status.icon(menu)).x; };
     require(
         !status.icon(Menu::System)->isHidden() && !status.icon(Menu::Clock)->isHidden() &&
-            status.icon(Menu::Application)->isHidden() && status.icon(Menu::Window)->isHidden(),
+            status.icon(Menu::Application)->isHidden(),
         "There is an application before any is in use"
     );
     ApplicationState application{.name = "Notes", .canMinimize = true};
@@ -1476,10 +1512,30 @@ void commands() {
     status.setBattery({.isPresent = true, .level = 0.5});
     desktop.scene.advance();
     require(
-        x(Menu::System) < x(Menu::Application) && x(Menu::Application) < x(Menu::Window) &&
-            x(Menu::Window) < 500 && x(Menu::Battery) < x(Menu::Clock) && x(Menu::Battery) > 1000,
+        x(Menu::System) < x(Menu::Application) && x(Menu::Application) < 500 &&
+            x(Menu::Battery) < x(Menu::Clock) && x(Menu::Battery) > 1000,
         "The header is not in its order"
     );
+    status.setWorkspaces({{"7", 1, true, true}, {"8", 2, false, true}, {"9", 3}});
+    desktop.scene.advance(0.6);
+    const auto dot = [&](const std::string &id) { return status.workspaces()->dot(id); };
+    const auto dotX = [&](const std::string &id) { return desktop.scene.centerOf(dot(id)).x; };
+    require(
+        x(Menu::System) < dotX("7") && dotX("7") < dotX("8") && dotX("8") < dotX("9") &&
+            dotX("9") < x(Menu::Application) && dot("7")->bounds().size.width > dot("8")->bounds().size.width,
+        "The workspaces are not between the menus, with the one in use longer"
+    );
+    desktop.tap(dot("8"));
+    require(desktop.asked == "workspace 8", "A press does not go to a workspace");
+    desktop.asked.clear();
+    desktop.tap(status.icon(Menu::Application));
+    desktop.tap(dot("9"));
+    require(desktop.asked == "workspace 9", "A press does not go to a workspace from a menu");
+    desktop.requireMenu({}, "after going to a workspace");
+    desktop.asked.clear();
+    status.setWorkspaces({{"8", 1, true, true}});
+    desktop.scene.advance(0.6);
+    require(dot("8") && !dot("7") && !dot("9"), "A workspace that is gone stays");
     const auto requireAsked = [&](const std::string &action) {
         desktop.scene.advance(0.6);
         require(desktop.asked == action, "It asks for something else than " + action + ": " + desktop.asked);
@@ -1523,8 +1579,8 @@ void commands() {
         requireAsked(session(action));
     }
 
-    desktop.tap(status.icon(Menu::Window));
-    desktop.requireMenu(Menu::Window, "after the window's is pressed");
+    desktop.tap(status.icon(Menu::Application));
+    desktop.requireMenu(Menu::Application, "after the application's is pressed");
     application.isZoomed = true;
     status.setApplication(application);
     require(
@@ -1534,10 +1590,8 @@ void commands() {
     requireAsked(window(WindowAction::Minimize));
     application.canMinimize = false;
     status.setApplication(application);
-    desktop.tap(status.icon(Menu::Window));
-    require(!cell("Minimize") && cell("Zoom"), "It minimizes what cannot come back");
-    desktop.key(morphglass::Key::Escape);
     desktop.tap(status.icon(Menu::Application));
+    require(!cell("Minimize") && cell("Zoom"), "It minimizes what cannot come back");
     require(status.menu()->rows().at("Quit").title == "Quit Notes", "It does not tell what it quits");
     desktop.tap(cell("Quit"));
     requireAsked(window(WindowAction::Quit));

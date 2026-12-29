@@ -30,17 +30,17 @@ class BellIcon;
 class ControlsIcon;
 class SliderRow;
 class WiFiIcon;
+class WorkspacesView;
 
 // What the header has at its ends, each of which opens its menu in a popover: the menus of the system and of
-// the application in use at the left, and the icons and the clock at the right, which are dragged to another
-// place while the controls are edited. What is between them goes through.
+// the application in use at the left, with the workspaces between them, and the icons and the clock at the
+// right, which are dragged to another place while the controls are edited. What is between them goes through.
 class StatusBar final : public morphglass::View, public morphglass::PopoverPresentationController::Delegate {
     public:
     // From left to right, as they are at first.
     enum class Menu : uint32_t {
         System,
         Application,
-        Window,
         // While there is a video of the screen. Not a menu: it ends it.
         Recording,
         // Controls that are here once the user brings them. The sound and Do Not Disturb open from the
@@ -88,6 +88,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     create(StatusActions actions, Room room, const std::shared_ptr<morphglass::ViewController> &presenter);
 
     void setApplication(ApplicationState state);
+
+    void setWorkspaces(const std::vector<Workspace> &workspaces);
+
+    const std::shared_ptr<WorkspacesView> &workspaces() const {
+        return workspaces_;
+    }
 
     const ApplicationState &application() const {
         return application_;
@@ -381,7 +387,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<morphglass::PanGestureRecognizer> pan_;
     // Where the panel opened from. It stays there while the icons move.
     std::shared_ptr<morphglass::View> anchor_;
-    std::shared_ptr<morphglass::Label> applicationTitle_;
+    std::shared_ptr<morphglass::ImageView> applicationIcon_;
+    std::shared_ptr<WorkspacesView> workspaces_;
     std::shared_ptr<morphglass::TimelineView> clock_;
     // How it is written.
     Appearance appearance_;

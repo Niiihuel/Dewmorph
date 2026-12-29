@@ -65,7 +65,7 @@ std::optional<Control> StatusBar::controlOf(Menu menu) {
 }
 
 bool StatusBar::isLeading(Menu menu) {
-    return menu <= Menu::Window;
+    return menu <= Menu::Application;
 }
 
 void StatusBar::setEditing(bool isEditing) {

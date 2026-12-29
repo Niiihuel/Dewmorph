@@ -211,12 +211,8 @@ confirmationPage(SessionAction action, const StatusActions &actions, std::functi
 }
 
 std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions) {
-    MenuRow quit = windowRow("Quit", "xmark", WindowAction::Quit, actions);
+    MenuRow quit = windowRow("Quit", "power", WindowAction::Quit, actions);
     quit.title += " " + shown(state.name);
-    return {{.title = "", .rows = {std::move(quit)}}};
-}
-
-std::vector<MenuSection> windowMenu(const ApplicationState &state, const StatusActions &actions) {
     MenuRow zoom = windowRow("Zoom", "plus", WindowAction::Zoom, actions);
     zoom.mark = state.isZoomed ? Mark::Check : Mark::None;
     MenuRow full =
@@ -230,7 +226,8 @@ std::vector<MenuSection> windowMenu(const ApplicationState &state, const StatusA
     rows.push_back(std::move(full));
     return {
         {.title = "", .rows = std::move(rows)},
-        {.title = "", .rows = {windowRow("Close Window", "xmark", WindowAction::Close, actions)}}
+        {.title = "",
+         .rows = {windowRow("Close Window", "xmark", WindowAction::Close, actions), std::move(quit)}}
     };
 }
 

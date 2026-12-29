@@ -18,6 +18,7 @@
 #include "Status/Clock.h"
 #include "Status/HeaderButton.h"
 #include "Status/StatusIcons.h"
+#include "Status/WorkspacesView.h"
 #include <algorithm>
 #include <cmath>
 #include <iterator>
@@ -35,6 +36,7 @@ constexpr double bluetoothSize = 14;
 constexpr double bellSize = 13;
 constexpr double stopSize = 15;
 constexpr double logoHeight = 17;
+constexpr double applicationHeight = 19;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
 constexpr double controlSize = 13;
@@ -45,6 +47,7 @@ constexpr const char *desktopGroup = "Desktop";
 constexpr double tallestScreen = 10000;
 constexpr double widestScreen = 10000;
 constexpr double detailsFade = 0.2;
+constexpr double workspaceDuration = 0.35;
 // Of a menu that comes out of its icon and goes back into it.
 constexpr double smallScale = 0.3;
 constexpr double openingDuration = 0.3;
@@ -137,6 +140,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     actions.session = closing(std::move(actions.session));
     actions.openSettings = closing(std::move(actions.openSettings));
     actions.window = closing(std::move(actions.window));
+    actions.goToWorkspace = closing(std::move(actions.goToWorkspace));
     actions.notifications.open = closing(std::move(actions.notifications.open));
     actions.notifications.invoke = closing(std::move(actions.notifications.invoke));
     actions.tray.open = closing(std::move(actions.tray.open));
@@ -150,7 +154,9 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->bluetoothIcon_ = makeSymbol("bluetooth", bluetoothSize);
     bar->batteryIcon_ = BatteryIcon::create();
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
-    bar->applicationTitle_ = makeTitle("", FontWeight::Bold);
+    bar->applicationIcon_ = std::make_shared<ImageView>();
+    bar->workspaces_ = WorkspacesView::create(bar->actions_.goToWorkspace);
+    bar->addSubview(bar->workspaces_);
     const auto time = makeTitle("", FontWeight::Medium);
     bar->dates_ = regionalDates();
     bar->clock_ = TimelineView::create(
@@ -181,8 +187,7 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
         add(menu, name, title, makeSymbol(symbol, controlSize));
     };
     add(Menu::System, "system", "System", makeLogo());
-    add(Menu::Application, "application", "Application", bar->applicationTitle_);
-    add(Menu::Window, "window", "Window", makeTitle("Window", FontWeight::Medium));
+    add(Menu::Application, "application", "Application", bar->applicationIcon_);
     add(Menu::Recording, "recording", "Stop Recording", makeStopIcon(stopSize));
     addControl(Menu::Media, "media", "Now Playing", "music.note");
     addControl(Menu::Screenshot, "screenshot", "Screenshot", "camera.fill");
@@ -338,10 +343,21 @@ void StatusBar::setItem(Menu menu, bool isPresent, std::string value) {
 
 void StatusBar::setApplication(ApplicationState state) {
     application_ = std::move(state);
-    applicationTitle_->setText(application_.name);
+    const auto &icon = application_.icon;
+    applicationIcon_->setImage(
+        icon ? Image::fromSource(icon->source(), icon->pixelSize().height / applicationHeight)
+             : makeSymbol("square.grid.2x2.fill", symbolSize)->image()
+    );
     setNeedsLayout();
     setItem(Menu::Application, !application_.name.empty(), application_.name);
-    setItem(Menu::Window, !application_.name.empty(), "");
+}
+
+void StatusBar::setWorkspaces(const std::vector<Workspace> &workspaces) {
+    View::animateSpring(window() ? workspaceDuration : 0, 0, 0, 0, {}, [&] {
+        workspaces_->setWorkspaces(workspaces);
+        setNeedsLayout();
+        layoutIfNeeded();
+    });
 }
 
 void StatusBar::setBattery(BatteryState state) {
@@ -605,8 +621,6 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
             );
         case Menu::Application:
             return applicationMenu(application_, actions_);
-        case Menu::Window:
-            return windowMenu(application_, actions_);
         case Menu::Bluetooth:
             return bluetoothMenu(bluetooth_, actions_, [this](const std::string &device) {
                 openPage([this, device] { return deviceSections(device); });
@@ -1097,6 +1111,11 @@ void StatusBar::layoutSubviews() {
     for (const Item &item : icons_) {
         if (isLeading(item.menu)) {
             place(item);
+        }
+        if (item.menu == Menu::System) {
+            const double width = workspaces_->sizeThatFits({widestScreen, itemHeight}).width;
+            workspaces_->setFrame({left, (bounds().size.height - itemHeight) / 2, width, itemHeight});
+            left += width;
         }
     }
     for (const Item &item : icons_ | std::views::reverse) {
