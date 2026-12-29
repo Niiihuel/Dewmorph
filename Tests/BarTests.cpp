@@ -1367,6 +1367,44 @@ void menuMotion() {
     require(scale(leaving) < 0.95 && leaving->alpha() < 1, "It does not go back into its icon");
     desktop.scene.advance(0.5);
     desktop.requireMenu({}, "after it is gone");
+
+    // A press on another icon has both of them move, also after the notifications and in a hurry.
+    const auto press = [&](Menu menu) { desktop.scene.tap(desktop.scene.centerOf(status.icon(menu))); };
+    const auto requireGrowth = [&](Menu menu, const std::string &when) {
+        bool grew = false;
+        for (int step = 0; step < 60; ++step) {
+            desktop.scene.advance(1.0 / 60);
+            grew = grew || (status.menu() && status.openMenu() == menu && scale(panel()) > 0.2 &&
+                            scale(panel()) < 0.9);
+        }
+        require(grew, "It does not grow " + when);
+        desktop.requireMenu(menu, when);
+        require(near(scale(panel()), 1, 0.001) && panel()->alpha() == 1, "It is not whole " + when);
+    };
+    press(Menu::WiFi);
+    desktop.scene.advance(0.6);
+    const auto first = panel();
+    press(Menu::Battery);
+    desktop.scene.advance(0.08);
+    require(scale(first) < 0.95 && first->alpha() < 1, "The one before does not leave");
+    requireGrowth(Menu::Battery, "after another menu");
+    press(Menu::Notifications);
+    desktop.scene.advance(1);
+    require(status.notificationCenter() != nullptr, "The notifications do not come after a menu");
+    press(Menu::WiFi);
+    requireGrowth(Menu::WiFi, "after the notifications");
+    press(Menu::Notifications);
+    desktop.scene.advance(1);
+    press(Menu::Notifications);
+    desktop.scene.advance(0.05);
+    press(Menu::WiFi);
+    requireGrowth(Menu::WiFi, "while the notifications leave");
+    for (const Menu menu : {Menu::Battery, Menu::Notifications, Menu::WiFi, Menu::Battery}) {
+        press(menu);
+        desktop.scene.advance(0.05);
+    }
+    requireGrowth(Menu::Battery, "after many in a hurry");
+    require(status.notificationCenter() == nullptr, "The notifications stay under a menu");
 }
 
 // The menus are of glass while the screen can be seen, and of a material while it cannot.

@@ -318,7 +318,7 @@ void StatusBar::hover(HoverGestureRecognizer &gesture) {
     // From menu to menu.
     if (gesture.state() == GestureState::Began && !isEditing_ && wanted_ && wanted_ != Menu::Notifications &&
         hasMenu(over->menu)) {
-        open(over->menu);
+        open(over->menu, true);
     }
 }
 
@@ -836,7 +836,7 @@ void StatusBar::refresh() {
     }
 }
 
-void StatusBar::open(std::optional<Menu> menu) {
+void StatusBar::open(std::optional<Menu> menu, bool atOnce) {
     if (wanted_ == menu) {
         return;
     }
@@ -846,7 +846,7 @@ void StatusBar::open(std::optional<Menu> menu) {
     if (menu) {
         room_.grow(true);
     }
-    grows_ = menu && !wanted_;
+    grows_ = menu && !(wanted_ && atOnce);
     wanted_ = menu;
     if (!panelOf(menu)) {
         setEditing(false);
@@ -866,8 +866,8 @@ void StatusBar::follow() {
     const auto self = [weak = weak_from_this()] { return std::static_pointer_cast<StatusBar>(weak.lock()); };
     if (navigation_) {
         if (shown_ != wanted_) {
-            // Another one takes its place at once.
-            navigation_->dismiss(!wanted_, [self](bool completed) {
+            const bool isSlow = !wanted_ || grows_;
+            navigation_->dismiss(isSlow, [self](bool completed) {
                 if (const auto bar = self(); bar && completed) {
                     bar->navigation_.reset();
                     bar->menu_.reset();
@@ -881,7 +881,7 @@ void StatusBar::follow() {
                     bar->follow();
                 }
             });
-            if (!wanted_ && navigation_) {
+            if (isSlow && navigation_) {
                 const auto popover = navigation_->popoverPresentationController();
                 View::animate(closingDuration, [&] {
                     popover->presentedView()->setTransform(atIcon(*popover));
@@ -891,17 +891,29 @@ void StatusBar::follow() {
         return;
     }
     if (center_) {
-        if (wanted_ != Menu::Notifications) {
-            center_->leave(!wanted_, [self] {
-                if (const auto bar = self()) {
-                    bar->room_.seen();
-                    bar->center_->removeFromSuperview();
-                    bar->center_.reset();
-                    bar->follow();
-                }
-            });
+        if (wanted_ == Menu::Notifications) {
+            return;
         }
-        return;
+        const auto leaving = center_;
+        // It may be on its way out already, and then the first of these is the one that is called.
+        leaving->leave(!wanted_ || grows_, [self, weak = std::weak_ptr(leaving)] {
+            const auto bar = self();
+            const auto view = weak.lock();
+            if (!bar || !view) {
+                return;
+            }
+            bar->room_.seen();
+            view->removeFromSuperview();
+            if (bar->center_ == view) {
+                bar->center_.reset();
+                bar->follow();
+            }
+        });
+        if (!wanted_ || !grows_ || center_ != leaving) {
+            return;
+        }
+        // The next one does not wait for it.
+        center_.reset();
     }
     if (!wanted_) {
         if (desktop_) {
@@ -1014,12 +1026,11 @@ void StatusBar::openBeside(int way) {
     const auto from = std::ranges::find(menus, *wanted_, &Item::menu);
     if (from != menus.end()) {
         const auto count = std::ssize(menus);
-        open(menus[static_cast<size_t>((from - menus.begin() + way + count) % count)]->menu);
+        open(menus[static_cast<size_t>((from - menus.begin() + way + count) % count)]->menu, true);
     }
 }
 
 void StatusBar::grow() {
-    // One that takes another's place is there at once, for the pointer to go from one to the next.
     if (!std::exchange(grows_, false) || shown_ != wanted_) {
         return;
     }

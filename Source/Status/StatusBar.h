@@ -173,7 +173,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         return wanted_;
     }
 
-    void open(std::optional<Menu> menu);
+    // One that takes the place of another grows from its icon too, unless it is there `atOnce`, for who goes
+    // through them.
+    void open(std::optional<Menu> menu, bool atOnce = false);
 
     // While a menu is open, the arrows go into it, and to the ones beside it from what has nothing at its
     // sides.
