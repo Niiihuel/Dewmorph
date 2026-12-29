@@ -72,7 +72,6 @@ constexpr double markReach = 5;
 // A smaller line by hand is not chosen when it ends: the next one of a letter would take its handles.
 constexpr double leastChosen = 40;
 // Of a shape that comes to the middle, and at most this part of the picture.
-constexpr Size shapeSize{160, 110};
 constexpr double shapePart = 0.5;
 constexpr const char *emptyText = "Text";
 
@@ -90,7 +89,6 @@ constexpr double guideReach = 5;
 // Around the picture, for what its sides would cut from a handle.
 constexpr double bleed = 8;
 constexpr float outsideAlpha = 0.5F;
-constexpr double loupeSize = 130;
 constexpr double loupeZoom = 2;
 constexpr double signatureWidth = 200;
 constexpr Size signatureRow{230, 52};
@@ -135,6 +133,11 @@ Point middleOf(const Rect &box) {
 
 std::vector<Point> cornersOf(const Rect &box) {
     return {box.origin, {box.origin.x + box.size.width, box.origin.y + box.size.height}};
+}
+
+// Those that go from where a drag begins to where it ends.
+bool isShape(std::optional<Kind> kind) {
+    return kind >= Kind::Arrow && kind <= Kind::Loupe;
 }
 
 bool hasInside(Kind kind) {
@@ -668,14 +671,14 @@ void MarkupView::addTools() {
 
 void MarkupView::openShapes() {
     std::vector<Choice> choices;
-    const auto addShape = [&](const char *label, Kind kind, std::vector<Point> ends) {
-        choices.push_back({label, false, sample(kind, std::move(ends)), [this, kind] { insert(kind); }});
+    const auto addShape = [&](const char *label, Kind kind, Drawing drawing) {
+        choices.push_back({label, kind_ == kind, std::move(drawing), [this, kind] { setKind(kind); }});
     };
-    addShape("Arrow", Kind::Arrow, {{-7, 7}, {7, -7}});
-    addShape("Line", Kind::Line, {{-7, 7}, {7, -7}});
-    addShape("Rectangle", Kind::Rectangle, {{-8, -6}, {8, 6}});
-    addShape("Oval", Kind::Oval, {{-8, -6}, {8, 6}});
-    choices.push_back({"Loupe", false, symbol("magnifyingglass"), [this] { insert(Kind::Loupe); }});
+    addShape("Arrow", Kind::Arrow, sample(Kind::Arrow, {{-7, 7}, {7, -7}}));
+    addShape("Line", Kind::Line, sample(Kind::Line, {{-7, 7}, {7, -7}}));
+    addShape("Rectangle", Kind::Rectangle, sample(Kind::Rectangle, {{-8, -6}, {8, 6}}));
+    addShape("Oval", Kind::Oval, sample(Kind::Oval, {{-8, -6}, {8, 6}}));
+    addShape("Loupe", Kind::Loupe, symbol("magnifyingglass"));
     open(shapes_, choices.size(), choices);
 }
 
@@ -984,32 +987,6 @@ void MarkupView::setKind(Kind kind) {
     update();
 }
 
-void MarkupView::insert(Kind kind) {
-    endText();
-    kind_.reset();
-    frame_.reset();
-    selected_.reset();
-    const Rect seen = part();
-    const Point middle = middleOf(seen);
-    const bool isLoupe = kind == Kind::Loupe;
-    double across =
-        std::min((isLoupe ? loupeSize : shapeSize.width) / zoom_, seen.size.width * shapePart) / 2;
-    double down =
-        std::min((isLoupe ? loupeSize : shapeSize.height) / zoom_, seen.size.height * shapePart) / 2;
-    if (isLoupe) {
-        across = down = std::min(across, down);
-    }
-    drawn_ = Annotation{
-        .kind = kind,
-        .points = {{middle.x - across, middle.y + down}, {middle.x + across, middle.y - down}},
-        .color = color(),
-        .fill = hasInside(kind) ? fill_ : std::nullopt,
-        .size = sizeOf(kind, weight_),
-        .zoom = isLoupe ? loupeZoom : 1
-    };
-    keep();
-}
-
 void MarkupView::insert(Signature signature) {
     endText();
     kind_.reset();
@@ -1053,6 +1030,7 @@ void MarkupView::update() {
     for (const auto &[kind, button] : kinds_) {
         button->setSelected(kind == kind_);
     }
+    shapes_->setSelected(isShape(kind_));
     undo_->setEnabled(!past_.empty());
     revert_->setHidden(state_ == Markup{});
     cropNow_->setHidden(!frame_);
@@ -1173,6 +1151,8 @@ void MarkupView::cancel() {
     } else if (selected_) {
         selected_.reset();
         update();
+    } else if (isShape(kind_)) {
+        setKind(*kind_);
     } else if (state_ == Markup{}) {
         const auto close = handlers_.close;
         close();
@@ -1548,8 +1528,17 @@ void MarkupView::touchesBegan(const Touches &touches, const Event &) {
         place_ = selected_;
         drawn_ = state_.marks[*selected_];
     } else if (kind_) {
-        drawn_ =
-            Annotation{.kind = *kind_, .points = {grip_}, .color = color(), .size = sizeOf(*kind_, weight_)};
+        drawn_ = Annotation{
+            .kind = *kind_,
+            .points = {grip_},
+            .color = color(),
+            .fill = hasInside(*kind_) ? fill_ : std::nullopt,
+            .size = sizeOf(*kind_, weight_),
+            .zoom = kind_ == Kind::Loupe ? loupeZoom : 1
+        };
+        if (isShape(kind_)) {
+            drawn_->points.push_back(grip_);
+        }
     }
     update();
 }
@@ -1607,6 +1596,14 @@ void MarkupView::touchesMoved(const Touches &touches, const Event &event) {
                 align();
             }
         }
+    } else if (isShape(kind_)) {
+        Point by{point.x - grip_.x, point.y - grip_.y};
+        if (kind_ == Kind::Loupe) {
+            // It is round.
+            const double side = std::max(std::abs(by.x), std::abs(by.y));
+            by = {std::copysign(side, by.x), std::copysign(side, by.y)};
+        }
+        drawn_->points[1] = {grip_.x + by.x, grip_.y + by.y};
     } else {
         drawn_->points.push_back(point);
     }
@@ -1636,6 +1633,17 @@ void MarkupView::touchesEnded(const Touches &, const Event &) {
             place_.reset();
         }
         return;
+    }
+    if (!selected_ && isShape(kind_)) {
+        const Size size = boxOf(*drawn_).size;
+        if (std::max(size.width, size.height) < shortest) {
+            // A press alone draws nothing.
+            drawn_.reset();
+            update();
+            return;
+        }
+        // The next drag moves it.
+        kind_.reset();
     }
     std::optional<Guess> guess;
     if (!selected_ && kind_ == Kind::Pen && !isSmall(*drawn_)) {

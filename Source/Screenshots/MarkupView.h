@@ -26,8 +26,9 @@ namespace dewmorph {
 
 // A screenshot to draw on, as what a Mac opens from the thumbnail of one, which fills a window: the picture
 // under a bar with the tools, which take more rows where there is no room for them in one. A line by hand,
-// a highlighter, arrows and shapes, a loupe, texts, signatures, turns and a crop. A shape and a text come in
-// the middle, and all that is drawn can be chosen, moved, made larger and changed.
+// a highlighter, arrows and shapes, a loupe, texts, signatures, turns and a crop. A shape goes from where a
+// drag begins to where it ends, a text comes in the middle, and all that is drawn can be chosen, moved, made
+// larger and changed.
 class MarkupView final : public morphglass::View {
     public:
     struct Handlers {
@@ -181,9 +182,6 @@ class MarkupView final : public morphglass::View {
     // None with the one that there is.
     void setKind(Annotation::Kind kind);
 
-    // Of a shape, in the middle and chosen.
-    void insert(Annotation::Kind kind);
-
     void insertText();
 
     // The bar and the picture, with what is chosen and drawn now.
@@ -282,7 +280,7 @@ class MarkupView final : public morphglass::View {
     std::shared_ptr<morphglass::Button> remove_;
     std::weak_ptr<morphglass::ViewController> menu_;
 
-    // What a drag draws: by hand, or a crop. With none it moves what is there.
+    // What a drag draws: by hand, a crop, or one shape. With none it moves what is there.
     std::optional<Annotation::Kind> kind_ = Annotation::Kind::Pen;
     morphglass::Color color_;
     morphglass::Color highlight_;

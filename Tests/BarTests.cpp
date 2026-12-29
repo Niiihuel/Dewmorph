@@ -4491,13 +4491,22 @@ void drawing() {
     desktop.markup->undo();
     desktop.markup->undo();
 
-    // A shape comes to the middle, and is moved from there.
+    // A shape goes from where a drag begins to where it ends, and the next one moves it.
     choose("Shapes", "Rectangle");
+    desktop.hover(at(200, 100));
+    require(
+        marks().size() == 1 && button("Shapes")->isSelected() && desktop.pointer == Pointer::Cross,
+        "A shape is there before it is drawn"
+    );
+    desktop.press(at(200, 100));
+    require(marks().size() == 1 && button("Shapes")->isSelected(), "A press draws a shape");
+    drag(280, 150, 120, 50);
+    require(!button("Shapes")->isSelected(), "Another one is drawn after it");
     require(
         marks().size() == 2 && marks()[1].kind == Kind::Rectangle && !marks()[1].fill &&
             near(boxOf(marks()[1]).origin.x, 120) && near(boxOf(marks()[1]).origin.y, 50) &&
             near(boxOf(marks()[1]).size.width, 160),
-        "A rectangle is not in the middle"
+        "A rectangle is not where it is drawn"
     );
     choose("Fill Color", "Green");
     choose("Line Style", "Thin");
@@ -4519,6 +4528,7 @@ void drawing() {
     drag(390, 10, 300, 20);
     require(marks().size() == 2, "It draws with no tool");
     choose("Shapes", "Arrow");
+    drag(120, 150, 280, 50);
     require(marks()[2].kind == Kind::Arrow && !marks()[2].fill, "An arrow has something in it");
     drag(280, 50, 380, 20);
     require(
@@ -4526,6 +4536,7 @@ void drawing() {
     );
     // With Option it is a copy, which goes to the middle of the other one.
     choose("Shapes", "Oval");
+    drag(120, 50, 280, 150);
     const auto dragCopy = [&](lightmorph::Point from, lightmorph::Point to) {
         for (const auto &[phase, point] :
              {std::pair(morphglass::PointerPhase::Began, from),
@@ -4602,6 +4613,7 @@ void drawing() {
 
     // A loupe: one handle for its size, and one that goes around it for how much larger it shows.
     choose("Shapes", "Loupe");
+    drag(150, 50, 250, 110);
     const auto loupe = [&] { return marks().back(); };
     require(
         loupe().kind == Kind::Loupe && loupe().zoom == 2 && near(boxOf(loupe()).size.width, 100), "No loupe"
@@ -4745,6 +4757,9 @@ void drawing() {
     desktop.tap(button("Done"));
     require(desktop.asked == "done" && desktop.drawn.marks.size() == 4 && !desktop.markup, "It is not kept");
     open();
+    choose("Shapes", "Oval");
+    desktop.key(Key::Escape);
+    require(desktop.markup && !button("Shapes")->isSelected(), "Escape does not leave the shape alone");
     desktop.key(Key::Return);
     require(desktop.asked == "done" && desktop.drawn == Markup{}, "There is something on it");
     open();
