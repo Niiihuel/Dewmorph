@@ -7,6 +7,7 @@
 #include "Applications/ApplicationService.h"
 #include "DataControl.h"
 #include "Images/ImageFile.h"
+#include "Windows/BareWindow.h"
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -252,7 +253,7 @@ bool ClipboardService::open() {
     events_ = g_unix_fd_source_new(wl_display_get_fd(display_), condition);
     const GUnixFDSourceFunc came = [](int, GIOCondition, void *data) -> gboolean {
         auto &self = Listeners::of(data);
-        if (wl_display_dispatch(self.display_) < 0) {
+        if (!readEvents(self.display_)) {
             self.loop_.interrupt();
             return G_SOURCE_REMOVE;
         }

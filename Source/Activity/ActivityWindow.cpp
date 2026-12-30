@@ -62,7 +62,7 @@ int showActivity() {
         root->view()->setTintColor(accentColor());
         root->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
     });
-    CompositorService compositor([](const auto &, const auto &) {}, [](const auto &) {});
+    CompositorService compositor([](const auto &, const auto &) {}, [](const auto &...) {});
     // The icons, and what ends the programs.
     ServiceLoop files;
     ActivityActions actions{

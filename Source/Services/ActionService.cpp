@@ -4,6 +4,7 @@
 //
 
 #include "Services/ActionService.h"
+#include "Services/DBus.h"
 
 namespace dewmorph {
 namespace {
@@ -15,7 +16,40 @@ constexpr const char *description = R"(<node><interface name="org.freedesktop.Ap
 <arg type="a{sv}" direction="in"/></method>
 </interface></node>)";
 
+std::string busNameOf(const std::string &screen) {
+    std::string name = busName;
+    if (!screen.empty()) {
+        // Nothing else can be in one.
+        name += ".Screen_";
+        for (const char each : screen) {
+            name += g_ascii_isalnum(each) ? each : '_';
+        }
+    }
+    return name;
+}
+
 } // namespace
+
+void ActionService::tell(std::string screen, std::string word, std::function<void()> failed) {
+    perform([this, name = busNameOf(screen), word = std::move(word), failed = std::move(failed)] {
+        if (!bus_) {
+            performOnMainThread(failed);
+            return;
+        }
+        dbus::call(
+            bus_,
+            {name.c_str(), path, "org.freedesktop.Application"},
+            "ActivateAction",
+            g_variant_new("(sava{sv})", word.c_str(), nullptr, nullptr),
+            ending(),
+            [failed](GVariant *reply) {
+                if (!reply) {
+                    performOnMainThread(failed);
+                }
+            }
+        );
+    });
+}
 
 void ActionService::open(GDBusConnection *bus) {
     static constexpr GDBusInterfaceVTable methods{
@@ -40,7 +74,7 @@ void ActionService::open(GDBusConnection *bus) {
         g_dbus_connection_register_object(bus, path, node->interfaces[0], &methods, this, nullptr, nullptr);
     g_dbus_node_info_unref(node);
     name_ = g_bus_own_name_on_connection(
-        bus, busName, G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr
+        bus, busNameOf(screen_).c_str(), G_BUS_NAME_OWNER_FLAGS_NONE, nullptr, nullptr, nullptr, nullptr
     );
 }
 

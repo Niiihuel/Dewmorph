@@ -175,6 +175,7 @@ add_library(DewmorphShell STATIC
     Source/Windows/LayerWindow.cpp
     Source/Windows/LockWindow.cpp
     Source/Windows/PointerImage.cpp
+    Source/Windows/ScreenList.cpp
     Source/Windows/ScreenPicture.cpp
     Source/Windows/WindowFrame.cpp
     "${protocols}/LayerShell.h"

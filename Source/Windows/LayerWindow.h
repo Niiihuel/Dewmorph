@@ -7,6 +7,7 @@
 
 #include "Windows/BareWindow.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 struct wl_compositor;
@@ -30,8 +31,9 @@ class LayerWindow final {
 
     // Null when the session's compositor has no layer shell, as GNOME's, which is reported. `name` tells the
     // panel from others in the compositor's own settings. The windows keep out of the first `reserved` points
-    // of a panel, and lie under the rest of its height.
-    static std::unique_ptr<LayerWindow> create(const char *name, Place place, int height, int reserved = -1);
+    // of a panel, and lie under the rest of its height. `screen` is its name, or empty for the one in use.
+    static std::unique_ptr<LayerWindow>
+    create(const char *name, Place place, const std::string &screen, int height, int reserved = -1);
 
     ~LayerWindow();
 
@@ -56,7 +58,7 @@ class LayerWindow final {
     private:
     LayerWindow() = default;
 
-    bool open(const char *name, Place place, int height, int reserved);
+    bool open(const char *name, Place place, const std::string &screen, int height, int reserved);
 
     void updateInput();
 

@@ -66,6 +66,7 @@
 #include "Wallpaper/Wallpaper.h"
 #include "Wallpaper/WallpaperView.h"
 #include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
+#include "Windows/ScreenList.h"
 #include <SDL3/SDL.h>
 #include <array>
 #include <filesystem>
@@ -2076,7 +2077,14 @@ void niri() {
         "It goes to another workspace"
     );
     list.read(R"({"WorkspaceActivated":{"id":4,"focused":false}})");
-    require(list.workspaces().size() == 3, "It goes to a screen that is not in use");
+    require(
+        list.workspaces().size() == 3 && list.screen() == "eDP-1", "It goes to a screen that is not in use"
+    );
+    require(
+        list.workspaces("HDMI-1") == std::vector<Workspace>{{"4", 1, true}} &&
+            list.workspaces("eDP-1") == list.workspaces() && list.workspaces("DP-9").empty(),
+        "The other screen does not have its own"
+    );
     list.read(R"({"WorkspaceActivated":{"id":15,"focused":true}})");
     require(
         list.focused()->application == "firefox" && list.workspaces()[1].isActive &&
@@ -2149,7 +2157,12 @@ void hyprland() {
     list.readWorkspaces(
         R"([{"id":3,"name":"3","monitor":"eDP-1"},{"id":1,"name":"1","monitor":"eDP-1"},
             {"id":-98,"name":"special:magic","monitor":"eDP-1"},{"id":2,"name":"2","monitor":"HDMI-1"}])",
-        R"({"id":3,"name":"3","monitor":"eDP-1"})"
+        R"({"id":3,"name":"3","monitor":"eDP-1"})",
+        R"([{"name":"eDP-1","activeWorkspace":{"id":3}},{"name":"HDMI-1","activeWorkspace":{"id":2}}])"
+    );
+    require(
+        list.workspaces("HDMI-1") == std::vector<Workspace>{{"2", 2, true}} && list.screen() == "eDP-1",
+        "The other screen of Hyprland does not have its own"
     );
     require(
         list.workspaces() == std::vector<Workspace>{{"1", 1, false, true}, {"3", 3, true}} &&
@@ -2160,6 +2173,16 @@ void hyprland() {
     require(list.focused(), "What cannot be read takes the windows away");
     list.read("[]", "{}");
     require(!list.focused(), "Windows that are gone stay");
+}
+
+// Which one has what there is once.
+void screenNames() {
+    using Names = std::vector<std::string>;
+    require(mainScreen({"HDMI-A-1", "eDP-1"}, {}) == "eDP-1", "It is not that of the computer");
+    require(mainScreen({"DP-2", "DP-1"}, {}) == "DP-2", "It is not the first one");
+    require(mainScreen({"eDP-1", "DP-1"}, "DP-1") == "DP-1", "It goes to another one that comes");
+    require(mainScreen({"DP-1"}, "eDP-1") == "DP-1", "It stays on one that is gone");
+    require(mainScreen(Names{}, "eDP-1") == "eDP-1", "It is forgotten with the lid closed");
 }
 
 // The menus at the left, and the clock.
@@ -6794,6 +6817,7 @@ int main() {
         windows();
         niri();
         hyprland();
+        screenNames();
         commands();
         controls();
         controlGrid();

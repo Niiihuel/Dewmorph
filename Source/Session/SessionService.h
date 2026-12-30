@@ -22,10 +22,12 @@ class SessionService final : public SystemService {
     // or it is awake again.
     using SleepHandler = std::function<void(bool isGoing)>;
 
-    // Locks the screen before the computer sleeps, or leaves it to `sleeps`. `lockChanged` is called on the
-    // main thread as the desktop is covered, and as it is seen again.
-    explicit SessionService(SleepHandler sleeps = {}, std::function<void(bool isLocked)> lockChanged = {})
-        : sleeps_(std::move(sleeps)), lockChanged_(std::move(lockChanged)) {}
+    // Locks the screen before the computer sleeps, or leaves it to `sleeps`, unless another one is the guard.
+    // `lockChanged` is called on the main thread as the desktop is covered, and as it is seen again.
+    explicit SessionService(
+        SleepHandler sleeps = {}, std::function<void(bool isLocked)> lockChanged = {}, bool isGuard = true
+    )
+        : sleeps_(std::move(sleeps)), lockChanged_(std::move(lockChanged)), isGuard_(isGuard) {}
 
     ~SessionService() override;
 
@@ -68,6 +70,7 @@ class SessionService final : public SystemService {
 
     const SleepHandler sleeps_;
     const std::function<void(bool isLocked)> lockChanged_;
+    const bool isGuard_;
     GDBusConnection *bus_ = nullptr;
     unsigned sleeping_ = 0;
     int delay_ = -1;

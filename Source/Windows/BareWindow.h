@@ -45,6 +45,10 @@ wl_display *displayOf(SDL_Window *window);
 
 wl_surface *surfaceOf(SDL_Window *window);
 
+// What has come on a connection, without waiting for more: some of it is only for the library, and there may
+// be nothing after it for hours. False once the connection is lost.
+bool readEvents(wl_display *display);
+
 // How many screens the compositor has, which may be none with the lid closed, or -1 without a compositor.
 int countScreens();
 

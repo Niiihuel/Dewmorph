@@ -39,20 +39,26 @@
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/PointerImage.h"
+#include "Windows/ScreenList.h"
 #include "Windows/ScreenPicture.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <functional>
+#include <map>
 #include <optional>
+#include <string>
 #include <sys/wait.h>
 #include <unistd.h>
 
 namespace {
+
+constexpr const char *lockWord = "lock";
 
 // Without the user: the screen dims, then it is locked, which turns it off a little later, and at last the
 // computer hibernates on its battery.
@@ -107,10 +113,16 @@ void ring(bool isOn) {
     }
 }
 
-int runShell() {
+// On one screen. What there is once in the desktop is of the main one: the notifications, the icons of the
+// programs, the passwords, the lock and what is done when nobody is there.
+int runShell(const std::string &screen, bool isMain) {
     using dewmorph::BarController;
     const auto panel = dewmorph::LayerWindow::create(
-        "dewmorph-bar", dewmorph::LayerWindow::Place::Panel, BarController::panelHeight, BarController::height
+        "dewmorph-bar",
+        dewmorph::LayerWindow::Place::Panel,
+        screen,
+        BarController::panelHeight,
+        BarController::height
     );
     if (!panel) {
         return 1;
@@ -125,15 +137,19 @@ int runShell() {
     std::unique_ptr<dewmorph::AuthorizationService> authorization;
     dewmorph::ScreenshotService screenshots;
     std::unique_ptr<dewmorph::ScreenRecorder> recorder;
-    dewmorph::WallpaperService wallpapers;
+    dewmorph::WallpaperService wallpapers(screen);
     // One that moves does it while the desktop is in view.
     bool hasWindow = false;
     bool isLocked = false;
     const auto updateWallpaper = [&] { wallpapers.setPlaying(!hasWindow && !isLocked); };
-    dewmorph::SessionService session({}, [&](bool isNow) {
-        isLocked = isNow;
-        updateWallpaper();
-    });
+    dewmorph::SessionService session(
+        {},
+        [&](bool isNow) {
+            isLocked = isNow;
+            updateWallpaper();
+        },
+        isMain
+    );
     std::shared_ptr<BarController> bar;
     bool isOnBattery = false;
     dewmorph::BatteryService battery([&](const auto &state) {
@@ -169,7 +185,23 @@ int runShell() {
         change(settings);
         dewmorph::keep(settings, before);
     };
-    dewmorph::ActionService actions([&bar](const std::string &word) { bar->hear(word); });
+    // The main one hears them all, for the screen in use.
+    dewmorph::ActionService actions(
+        [&](const std::string &word) {
+            if (!isMain || word == lockWord || !compositor) {
+                bar->hear(word);
+                return;
+            }
+            compositor->findScreen([&, word](const std::string &used) {
+                if (used.empty() || used == screen) {
+                    bar->hear(word);
+                } else {
+                    actions.tell(used, word, [&bar, word] { bar->hear(word); });
+                }
+            });
+        },
+        isMain ? "" : screen
+    );
     dewmorph::TrayService tray([&bar](const auto &items) { bar->status()->setTray(items); });
     const auto setVolume = [&audio](const std::vector<uint32_t> &nodes, double volume) {
         audio->setVolume(nodes, volume);
@@ -264,8 +296,12 @@ int runShell() {
                             ) { bluetooth.setConnected(device, connected); },
             .search = [&bluetooth](bool on) { bluetooth.search(on); },
             .session =
-                [&compositor, &session](dewmorph::SessionAction action) {
+                [&](dewmorph::SessionAction action) {
                     using Action = dewmorph::SessionAction;
+                    if (action == Action::Lock && !isMain) {
+                        actions.tell("", lockWord, [] {});
+                        return;
+                    }
                     if (!(action == Action::Lock && compositor->lock()) &&
                         !(action == Action::Sleep && compositor->sleep())) {
                         session.perform(action);
@@ -294,7 +330,16 @@ int runShell() {
                  .show = [&tray](uint32_t item, int row) { tray.show(item, row); },
                  .choose = [&tray](uint32_t item, int row) { tray.choose(item, row); }},
             .setDark = [&appearance](bool isDark) { appearance.setDark(isDark); },
-            .setNightShift = [&nightLight](bool on) { nightLight->setOn(on); },
+            .setNightShift =
+                [&, keep](bool on) {
+                    if (nightLight) {
+                        nightLight->setOn(on);
+                        return;
+                    }
+                    // The main one sees it there.
+                    keep([&](auto &now) { now.isNightShift = on; });
+                    bar->status()->setNightShift(on);
+                },
             .setDoNotDisturb =
                 [keep](const dewmorph::Quiet &quiet) { keep([&](auto &now) { now.quiet = quiet; }); },
             .capture = std::move(captureActions),
@@ -371,17 +416,27 @@ int runShell() {
             hasWindow = !application.name.empty();
             updateWallpaper();
         },
-        [&bar](const std::string &word) { bar->hear(word); }
-    );
-    nightLight = std::make_unique<dewmorph::NightLight>(
-        [&bar, keep](const auto &isOn) {
-            bar->status()->setNightShift(isOn);
-            if (isOn) {
-                keep([&](auto &now) { now.isNightShift = *isOn; });
+        [&](const std::string &word, const std::string &used) {
+            // All of them hear it.
+            if (word == lockWord || used.empty() ? isMain : used == screen) {
+                bar->hear(word);
             }
         },
-        settings.isNightShift
+        screen
     );
+    if (isMain) {
+        nightLight = std::make_unique<dewmorph::NightLight>(
+            [&bar, keep](const auto &isOn) {
+                bar->status()->setNightShift(isOn);
+                if (isOn) {
+                    keep([&](auto &now) { now.isNightShift = *isOn; });
+                }
+            },
+            settings.isNightShift
+        );
+    } else {
+        bar->status()->setNightShift(settings.isNightShift);
+    }
     cameras = std::make_unique<dewmorph::CameraService>([&bar](const auto &programs) {
         bar->status()->setCameraPrograms(programs);
     });
@@ -389,21 +444,24 @@ int runShell() {
     applications = std::make_unique<dewmorph::ApplicationService>([&bar](const auto &all) {
         bar->setApplications(all);
     });
-    authorization = std::make_unique<dewmorph::AuthorizationService>(dewmorph::AuthorizationService::Handlers{
-        .asked = [&bar](const auto &request) { bar->setAuthorization(request); },
-        .refused =
-            [&bar](const std::string &message) {
-                if (bar->authorization()) {
-                    bar->authorization()->refuse(message);
-                }
-            },
-        .faced =
-            [&bar](bool isKnown) {
-                if (bar->authorization()) {
-                    bar->authorization()->showFace(isKnown);
-                }
-            }
-    });
+    if (isMain) {
+        authorization =
+            std::make_unique<dewmorph::AuthorizationService>(dewmorph::AuthorizationService::Handlers{
+                .asked = [&bar](const auto &request) { bar->setAuthorization(request); },
+                .refused =
+                    [&bar](const std::string &message) {
+                        if (bar->authorization()) {
+                            bar->authorization()->refuse(message);
+                        }
+                    },
+                .faced =
+                    [&bar](bool isKnown) {
+                        if (bar->authorization()) {
+                            bar->authorization()->showFace(isKnown);
+                        }
+                    }
+            });
+    }
     clipboard =
         std::make_unique<dewmorph::ClipboardService>([&bar](const auto &one) { bar->addClipping(one); });
     bar->setDoNotDisturb(settings.quiet);
@@ -419,7 +477,11 @@ int runShell() {
             bar->setDoNotDisturb(settings.quiet);
         }
         if (settings.isNightShift != before.isNightShift) {
-            nightLight->setOn(settings.isNightShift);
+            if (nightLight) {
+                nightLight->setOn(settings.isNightShift);
+            } else {
+                bar->status()->setNightShift(settings.isNightShift);
+            }
         }
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);
@@ -430,17 +492,21 @@ int runShell() {
         if (settings.silent != before.silent) {
             bar->banners()->setSilent(settings.silent);
         }
-        if (settings.idleMinutes != before.idleMinutes) {
+        if (isMain && settings.idleMinutes != before.idleMinutes) {
             watchIdle();
         }
     });
-    auto system = std::make_unique<dewmorph::SystemBus>(std::vector<dewmorph::SystemService *>{
-        &battery, &network, &bluetooth, &receivers, &session, &brightness, &capsLock, &drives
-    });
-    auto sessionBus = std::make_unique<dewmorph::SystemBus>(
-        std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions, &keptWatch},
-        G_BUS_TYPE_SESSION
-    );
+    std::vector<dewmorph::SystemService *> ofSystem{
+        &battery, &network, &bluetooth, &receivers, &session, &brightness, &drives
+    };
+    std::vector<dewmorph::SystemService *> ofSession{&appearance, &actions, &keptWatch};
+    if (isMain) {
+        ofSystem.push_back(&capsLock);
+        ofSession.push_back(&notifications);
+        ofSession.push_back(&tray);
+    }
+    auto system = std::make_unique<dewmorph::SystemBus>(std::move(ofSystem));
+    auto sessionBus = std::make_unique<dewmorph::SystemBus>(std::move(ofSession), G_BUS_TYPE_SESSION);
     bool isIdle = false;
     bool isOff = false;
     const auto leave = [&](size_t passed) {
@@ -475,11 +541,13 @@ int runShell() {
         }
     };
     watchIdle = [&] { idle.emplace(panel->window(), idleTimes(settings.idleMinutes), true, leave); };
-    watchIdle();
+    if (isMain) {
+        watchIdle();
+    }
     host->run();
     // Its screen is gone, and there is no other, as with the lid closed: the computer may be about to sleep,
     // with nobody left to lock it.
-    if (dewmorph::countScreens() == 0) {
+    if (isMain && dewmorph::countScreens() == 0) {
         bool isDone = false;
         session.lock([&isDone](bool) { isDone = true; });
         for (int left = 300; !isDone && left > 0; --left) {
@@ -502,63 +570,131 @@ int runShell() {
     return 0;
 }
 
-// The process of the shell.
-volatile std::sig_atomic_t shell = 0;
 volatile std::sig_atomic_t isAskedToEnd = 0;
 
-// Without the shell nothing locks the session or turns the screens off, and no compositor starts it again. It
-// ends too when the screen of the header is gone.
-int keepShell() {
-    struct sigaction end{};
-    end.sa_handler = [](int signal) {
-        isAskedToEnd = 1;
-        if (shell > 0) {
-            kill(shell, signal);
-        }
-    };
+struct Shell {
+    // 0 while it does not run.
+    pid_t process = 0;
+    bool isMain = false;
+    // It was told to end, to be the main one.
+    bool isLeaving = false;
+    std::chrono::steady_clock::time_point started{};
+    // Not again before this.
+    std::chrono::steady_clock::time_point next{};
+};
+
+// Keeps one on each screen, as they come and go. Without them nothing locks the session or turns the screens
+// off, and no compositor starts them again.
+int keepShells() {
+    using Clock = std::chrono::steady_clock;
+    auto screens = dewmorph::ScreenList::connect();
+    if (!screens) {
+        // It tells what is missing.
+        return runShell("", true);
+    }
+    // They only come while this waits.
+    constexpr std::array watched{SIGTERM, SIGINT, SIGCHLD};
+    sigset_t blocked;
+    sigset_t before;
+    sigemptyset(&blocked);
+    struct sigaction heard{};
+    heard.sa_handler = [](int signal) { isAskedToEnd = isAskedToEnd || signal != SIGCHLD; };
     struct sigaction usual{};
     usual.sa_handler = SIG_DFL;
-    sigaction(SIGTERM, &end, nullptr);
-    sigaction(SIGINT, &end, nullptr);
+    for (const int signal : watched) {
+        sigaddset(&blocked, signal);
+        sigaction(signal, &heard, nullptr);
+    }
+    sigprocmask(SIG_BLOCK, &blocked, &before);
+
+    std::map<std::string, Shell> shells;
+    std::optional<std::string> main;
     int result = EXIT_FAILURE;
-    for (bool isFirst = true;; isFirst = false) {
-        int screens = 0;
-        while (!isAskedToEnd && (screens = dewmorph::countScreens()) == 0) {
-            sleep(1);
+    bool hasStarted = false;
+    // Whether one of them told that it cannot be here, as in a compositor without a layer shell.
+    bool isHopeless = false;
+    const auto read = [&](int options) {
+        int status = 0;
+        for (pid_t ended = 0; (ended = waitpid(-1, &status, options)) > 0;) {
+            const auto found =
+                std::ranges::find_if(shells, [&](const auto &each) { return each.second.process == ended; });
+            if (found == shells.end()) {
+                continue;
+            }
+            Shell &shell = found->second;
+            const int code = WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILURE;
+            const bool wasShort = Clock::now() - shell.started < std::chrono::seconds(5);
+            if (shell.isMain) {
+                result = code;
+                isHopeless =
+                    isHopeless || (!hasStarted && wasShort && WIFEXITED(status) && code != EXIT_SUCCESS);
+                hasStarted = true;
+            }
+            // One that falls as it starts would take all of the processor.
+            shell.next = Clock::now() + std::chrono::seconds(shell.isLeaving ? 0 : wasShort ? 10 : 1);
+            shell.process = 0;
+            shell.isLeaving = false;
         }
-        // The compositor has ended. At first it is for the shell to tell what is missing.
-        if (isAskedToEnd || (screens < 0 && !isFirst)) {
-            return result;
+    };
+    for (bool isThere = true; isThere && !isAskedToEnd && !isHopeless;) {
+        const auto names = screens->names();
+        if (!names.empty()) {
+            main = dewmorph::mainScreen(names, main);
         }
-        if (!isFirst) {
-            std::fprintf(stderr, "Dewmorph: the shell ended, and starts again\n");
+        // Those without a screen end by themselves: the main one may have to lock the session first.
+        std::erase_if(shells, [&](const auto &each) {
+            return !each.second.process && std::ranges::find(names, each.first) == names.end();
+        });
+        const auto now = Clock::now();
+        std::optional<Clock::time_point> next;
+        for (const std::string &name : names) {
+            Shell &shell = shells[name];
+            const bool isMain = name == main;
+            if (shell.process) {
+                if (shell.isMain != isMain && !std::exchange(shell.isLeaving, true)) {
+                    kill(shell.process, SIGTERM);
+                }
+                continue;
+            }
+            if (shell.next > now) {
+                next = std::min(next.value_or(shell.next), shell.next);
+                continue;
+            }
+            if (shell.started != Clock::time_point{}) {
+                std::fprintf(stderr, "Dewmorph: the shell of %s starts again\n", name.c_str());
+            }
+            const pid_t started = fork();
+            if (started == 0) {
+                screens->abandon();
+                for (const int signal : watched) {
+                    sigaction(signal, &usual, nullptr);
+                }
+                sigprocmask(SIG_SETMASK, &before, nullptr);
+                return runShell(name, isMain);
+            }
+            shell.isMain = isMain;
+            shell.started = now;
+            shell.process = std::max(started, 0);
+            if (started < 0) {
+                shell.next = now + std::chrono::seconds(10);
+                next = std::min(next.value_or(shell.next), shell.next);
+            }
         }
-        const auto start = std::chrono::steady_clock::now();
-        const pid_t started = fork();
-        if (started == 0) {
-            sigaction(SIGTERM, &usual, nullptr);
-            sigaction(SIGINT, &usual, nullptr);
-            return runShell();
+        timespec left{};
+        if (next) {
+            const auto time = std::chrono::ceil<std::chrono::milliseconds>(*next - now);
+            left = {.tv_sec = time.count() / 1000, .tv_nsec = time.count() % 1000 * 1'000'000};
         }
-        shell = started;
-        if (isAskedToEnd && started > 0) {
-            kill(started, SIGTERM);
-        }
-        int status = EXIT_FAILURE;
-        while (started > 0 && waitpid(started, &status, 0) < 0 && errno == EINTR) {
-        }
-        shell = 0;
-        result = WIFEXITED(status) ? WEXITSTATUS(status) : EXIT_FAILURE;
-        const bool wasShort = std::chrono::steady_clock::now() - start < std::chrono::seconds(5);
-        // It cannot be here, as in a compositor without a layer shell.
-        if (isFirst && wasShort && WIFEXITED(status) && result != EXIT_SUCCESS) {
-            return result;
-        }
-        // One that falls as it starts would take all of the processor.
-        for (unsigned left = wasShort ? 10 : 1; left > 0 && !isAskedToEnd;) {
-            left = sleep(left);
+        isThere = screens->wait(next ? &left : nullptr);
+        read(WNOHANG);
+    }
+    for (const auto &[name, shell] : shells) {
+        if (shell.process) {
+            kill(shell.process, SIGTERM);
         }
     }
+    read(0);
+    return result;
 }
 
 } // namespace
@@ -570,8 +706,8 @@ int main(int count, char **words) {
     if (count == 2 && std::string_view(words[1]) == "face") {
         return static_cast<int>(dewmorph::checkFace());
     }
-    if (count == 2 && std::string_view(words[1]) == "wallpaper") {
-        return dewmorph::drawWallpaper();
+    if ((count == 2 || count == 3) && std::string_view(words[1]) == "wallpaper") {
+        return dewmorph::drawWallpaper(count == 3 ? words[2] : "");
     }
     if (count == 2 && std::string_view(words[1]) == "settings") {
         return dewmorph::showSettings();
@@ -585,5 +721,5 @@ int main(int count, char **words) {
     if (count > 3 && std::string_view(words[1]) == "greet") {
         return dewmorph::loginScreen(words[2], {words + 3, words + count});
     }
-    return keepShell();
+    return keepShells();
 }

@@ -76,6 +76,11 @@ wl_display *displayOf(SDL_Window *window) {
     ));
 }
 
+bool readEvents(wl_display *display) {
+    return (wl_display_prepare_read(display) != 0 || wl_display_read_events(display) >= 0) &&
+           wl_display_dispatch_pending(display) >= 0;
+}
+
 int countScreens() {
     wl_display *display = wl_display_connect(nullptr);
     if (!display) {

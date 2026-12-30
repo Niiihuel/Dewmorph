@@ -162,9 +162,8 @@ void listen(const std::shared_ptr<DesktopView> &view) {
 
 } // namespace
 
-// shortcut: one screen, as the header; have one of these for each when the header is on all of them.
-int drawWallpaper() {
-    const auto window = LayerWindow::create("dewmorph-wallpaper", LayerWindow::Place::Desktop, 1);
+int drawWallpaper(const std::string &screen) {
+    const auto window = LayerWindow::create("dewmorph-wallpaper", LayerWindow::Place::Desktop, screen, 1);
     if (!window) {
         return EXIT_FAILURE;
     }
@@ -188,7 +187,7 @@ int drawWallpaper() {
     std::_Exit(EXIT_SUCCESS);
 }
 
-WallpaperService::WallpaperService() {
+WallpaperService::WallpaperService(std::string screen) : screen_(std::move(screen)) {
     loop_.start(
         [this] {
             chosen_ = chosenWallpaper();
@@ -281,7 +280,9 @@ void WallpaperService::start() {
     g_autoptr(GError) error = nullptr;
     g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
     g_subprocess_launcher_take_stdin_fd(launcher, ends[1]);
-    program_ = g_subprocess_launcher_spawn(launcher, &error, "/proc/self/exe", "wallpaper", nullptr);
+    program_ = g_subprocess_launcher_spawn(
+        launcher, &error, "/proc/self/exe", "wallpaper", screen_.c_str(), nullptr
+    );
     if (!program_) {
         std::fprintf(stderr, "Dewmorph: the wallpaper cannot be drawn: %s\n", error->message);
         hangUp();

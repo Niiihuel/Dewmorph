@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <list>
 // The protocol has an argument of this name, which C++ keeps for itself.
 #define namespace name
 #include "LayerShell.h"
@@ -23,7 +24,31 @@ bool fail(const char *what) {
     return false;
 }
 
+struct Screen {
+    wl_output *output = nullptr;
+    std::string name{};
+};
+
+constexpr wl_output_listener screenListener{
+    .geometry = [](void *,
+                   wl_output *,
+                   int32_t,
+                   int32_t,
+                   int32_t,
+                   int32_t,
+                   int32_t,
+                   const char *,
+                   const char *,
+                   int32_t) {},
+    .mode = [](void *, wl_output *, uint32_t, int32_t, int32_t, int32_t) {},
+    .done = [](void *, wl_output *) {},
+    .scale = [](void *, wl_output *, int32_t) {},
+    .name = [](void *data, wl_output *, const char *name) { static_cast<Screen *>(data)->name = name; },
+    .description = [](void *, wl_output *, const char *) {},
+};
+
 struct Globals {
+    std::list<Screen> &screens;
     zwlr_layer_shell_v1 *layerShell = nullptr;
     wl_compositor *compositor = nullptr;
 };
@@ -37,6 +62,10 @@ void bindGlobal(void *data, wl_registry *registry, uint32_t name, const char *in
     } else if (std::strcmp(interface, wl_compositor_interface.name) == 0) {
         globals.compositor =
             static_cast<wl_compositor *>(wl_registry_bind(registry, name, &wl_compositor_interface, 1));
+    } else if (std::strcmp(interface, wl_output_interface.name) == 0 && version >= 4) {
+        // Older ones have no name.
+        auto *output = static_cast<wl_output *>(wl_registry_bind(registry, name, &wl_output_interface, 4));
+        wl_output_add_listener(output, &screenListener, &globals.screens.emplace_back(output));
     }
 }
 
@@ -47,9 +76,10 @@ constexpr wl_registry_listener registryListener{
 
 } // namespace
 
-std::unique_ptr<LayerWindow> LayerWindow::create(const char *name, Place place, int height, int reserved) {
+std::unique_ptr<LayerWindow>
+LayerWindow::create(const char *name, Place place, const std::string &screen, int height, int reserved) {
     std::unique_ptr<LayerWindow> window(new LayerWindow());
-    return window->open(name, place, height, reserved) ? std::move(window) : nullptr;
+    return window->open(name, place, screen, height, reserved) ? std::move(window) : nullptr;
 }
 
 LayerWindow::~LayerWindow() {
@@ -62,7 +92,7 @@ LayerWindow::~LayerWindow() {
     }
 }
 
-bool LayerWindow::open(const char *name, Place place, int height, int reserved) {
+bool LayerWindow::open(const char *name, Place place, const std::string &screen, int height, int reserved) {
     height_ = height;
     reserved_ = reserved;
     bare_ = BareWindow::create(name, height, true);
@@ -72,9 +102,14 @@ bool LayerWindow::open(const char *name, Place place, int height, int reserved) 
     wl_display *display = displayOf(window());
     wl_surface *surface = bare_->surface();
     content_ = surface;
-    Globals globals;
+    // For as long as the program runs: the compositor may tell the surface of any of them, and SDL falls with
+    // one that is gone. Each stays where it is, since its output has it.
+    static std::list<Screen> known;
+    Globals globals{.screens = known};
     wl_registry *registry = wl_display_get_registry(display);
     wl_registry_add_listener(registry, &registryListener, &globals);
+    // The second one brings the names of the screens.
+    wl_display_roundtrip(display);
     wl_display_roundtrip(display);
     wl_registry_destroy(registry);
     compositor_ = globals.compositor;
@@ -83,11 +118,17 @@ bool LayerWindow::open(const char *name, Place place, int height, int reserved) 
         return fail("The compositor has no layer shell (wlr-layer-shell), which panels need");
     }
 
+    const auto wanted = std::ranges::find(globals.screens, screen, &Screen::name);
+    if (!screen.empty() && wanted == globals.screens.end()) {
+        return fail("The screen of the panel is gone");
+    }
     const bool isDesktop = place == Place::Desktop;
     const auto layer = isDesktop               ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
                        : place == Place::Cover ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
                                                : ZWLR_LAYER_SHELL_V1_LAYER_TOP;
-    surface_ = zwlr_layer_shell_v1_get_layer_surface(shell, surface, nullptr, layer, name);
+    surface_ = zwlr_layer_shell_v1_get_layer_surface(
+        shell, surface, screen.empty() ? nullptr : wanted->output, layer, name
+    );
     zwlr_layer_shell_v1_destroy(shell);
     static constexpr zwlr_layer_surface_v1_listener listener{.configure = configure, .closed = closed};
     zwlr_layer_surface_v1_add_listener(surface_, &listener, this);
@@ -168,9 +209,7 @@ void LayerWindow::configure(
     self.configured_ = true;
 }
 
-// The screen is gone.
-// shortcut: this ends the shell, and one panel shows on one screen; keep a panel for each screen when the
-// kit's host can run more than one window.
+// The screen is gone, and this program is only for it.
 void LayerWindow::closed(void *data, zwlr_layer_surface_v1 *) {
     auto &self = *static_cast<LayerWindow *>(data);
     self.closed_ = true;

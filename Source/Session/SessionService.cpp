@@ -50,6 +50,9 @@ SessionService::~SessionService() {
 
 void SessionService::open(GDBusConnection *bus) {
     bus_ = bus;
+    if (!isGuard_) {
+        return;
+    }
     sleeping_ = g_dbus_connection_signal_subscribe(
         bus,
         logind,
@@ -113,10 +116,10 @@ void SessionService::allowSleep() {
 }
 
 void SessionService::close() {
-    if (bus_) {
+    if (sleeping_) {
         g_dbus_connection_signal_unsubscribe(bus_, std::exchange(sleeping_, 0));
-        bus_ = nullptr;
     }
+    bus_ = nullptr;
     letSleep();
 }
 

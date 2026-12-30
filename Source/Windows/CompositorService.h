@@ -116,12 +116,15 @@ class WindowList final {
     // What Hyprland answers to `j/clients` and `j/activewindow`.
     void read(const char *windows, const char *focused);
 
-    // The same to `j/workspaces` and `j/activeworkspace`.
-    void readWorkspaces(const char *all, const char *active);
+    // The same to `j/workspaces`, `j/activeworkspace` and `j/monitors`.
+    void readWorkspaces(const char *all, const char *active, const char *screens = "[]");
 
-    // Those of the screen in use, in their order. None where the compositor does not tell.
+    // The name of the one in use, or nothing where the compositor does not tell.
+    std::string screen() const;
+
+    // Those of a screen, or of the one in use, in their order. None where the compositor does not tell.
     // shortcut: not in aqua-tide; read them when the shell is used in it.
-    std::vector<Workspace> workspaces() const;
+    std::vector<Workspace> workspaces(const std::string &screen = {}) const;
 
     // What to write to the compositor to go to one, or nothing.
     std::string requestToGo(const std::string &workspace) const;
@@ -159,6 +162,8 @@ class WindowList final {
     // The workspaces, and the one in use.
     std::map<std::string, Place> places_;
     std::string place_;
+    // The one that each screen shows, by its name.
+    std::map<std::string, std::string> shown_;
 };
 
 // What the compositor tells of the windows, on a thread of its own.
@@ -170,10 +175,12 @@ class CompositorService final {
     // Called on the main thread.
     using Handler = std::function<void(const ApplicationState &, const std::vector<Workspace> &)>;
 
-    // Too, with the word that a key of the user's says: in Hyprland, `hl.dsp.event("dewmorph:word")`.
-    using WordHandler = std::function<void(const std::string &word)>;
+    // Too, with the word that a key of the user's says, and the screen in use: in Hyprland,
+    // `hl.dsp.event("dewmorph:word")`.
+    using WordHandler = std::function<void(const std::string &word, const std::string &screen)>;
 
-    explicit CompositorService(Handler changed, WordHandler told);
+    // The workspaces are those of the screen of this name, or of the one in use.
+    explicit CompositorService(Handler changed, WordHandler told, std::string screen = {});
 
     ~CompositorService();
 
@@ -192,6 +199,9 @@ class CompositorService final {
     void findApplications(std::function<void(std::map<uint32_t, std::string>)> found);
 
     void goToWorkspace(std::string id);
+
+    // The one in use, on the main thread, or nothing where the compositor does not tell.
+    void findScreen(std::function<void(const std::string &screen)> found);
 
     // On the main thread, with none where the compositor does not tell where they are.
     // `picture` is what the screen shows, or null.

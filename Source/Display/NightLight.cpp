@@ -5,6 +5,7 @@
 
 #include "Display/NightLight.h"
 #include "GammaControl.h"
+#include "Windows/BareWindow.h"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -83,7 +84,7 @@ bool NightLight::open() {
     );
     const GUnixFDSourceFunc read = [](int, GIOCondition, void *data) -> gboolean {
         auto &self = *static_cast<NightLight *>(data);
-        if (wl_display_dispatch(self.display_) < 0) {
+        if (!readEvents(self.display_)) {
             self.loop_.interrupt();
             return G_SOURCE_REMOVE;
         }

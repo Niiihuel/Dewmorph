@@ -103,7 +103,7 @@ void unlock(LockWindow &window, const std::shared_ptr<LockView> &view) {
     const bool isCovered =
         window.hasOneScreen() && SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window.window()), &screen);
     const auto cover =
-        isCovered ? LayerWindow::create("dewmorph-unlock", LayerWindow::Place::Cover, screen.h) : nullptr;
+        isCovered ? LayerWindow::create("dewmorph-unlock", LayerWindow::Place::Cover, "", screen.h) : nullptr;
     if (cover) {
         cover->setInputRects({});
         morphglass::SDLHost::Options options;
@@ -135,7 +135,7 @@ int showLock(Session &shared, const LockView::Look &look, const Check &check, bo
     bool isBlack = false;
     bool hasArrived = false;
     std::optional<SessionService> session;
-    CompositorService compositor([](const auto &...) {}, [](const auto &) {});
+    CompositorService compositor([](const auto &...) {}, [](const auto &...) {});
     const auto settle = [&] {
         if (isBlack && isIdle) {
             compositor.setScreensOn(false);

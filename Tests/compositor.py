@@ -11,6 +11,8 @@ import threading
 windows = {number: {"class": name, "title": 'A "title" of [{many', "zoomed": False, "full": False, "minimized": False}
            for number, name in ((7, "kitty"), (8, "org.example.Notes"), (9, "kitty"))}
 focused = 7
+# The workspaces, with the screen of each, and the one in use.
+places, place = {1: "HEADLESS-1", 2: "HEADLESS-1", 3: "HEADLESS-2"}, 1
 listeners, lock = [], threading.Lock()
 hyprland = "HYPRLAND_INSTANCE_SIGNATURE" in os.environ
 
@@ -89,6 +91,7 @@ class HyprlandEvents(socketserver.StreamRequestHandler):
 
 class HyprlandRequests(socketserver.BaseRequestHandler):
     def handle(self):
+        global place
         request = self.request.recv(8192).decode()
         with lock:
             answer = "unknown request"
@@ -97,9 +100,17 @@ class HyprlandRequests(socketserver.BaseRequestHandler):
             elif request == "j/activewindow":
                 answer = json.dumps(describe(focused) if focused else {})
             elif request == "j/workspaces":
-                answer = json.dumps([{"id": each, "name": str(each), "monitor": "HEADLESS-1"} for each in (1, 2)])
+                answer = json.dumps([{"id": each, "name": str(each), "monitor": screen}
+                                     for each, screen in places.items()])
             elif request == "j/activeworkspace":
-                answer = json.dumps({"id": 1, "name": "1", "monitor": "HEADLESS-1"})
+                answer = json.dumps({"id": place, "name": str(place), "monitor": places[place]})
+            elif request == "j/monitors":
+                answer = json.dumps([{"name": screen, "activeWorkspace": {"id": place if places[place] == screen else each}}
+                                     for screen, each in (("HEADLESS-1", 1), ("HEADLESS-2", 3))])
+            elif asked := re.fullmatch(r"dispatch hl\.dsp\.focus\(\{ workspace = (\d) \}\)", request):
+                place = int(asked[1])
+                tell(f"focusedmonv2>>{places[place]},{place}")
+                answer = "ok"
             elif asked := re.fullmatch(r'dispatch hl\.dsp\.window\.(close|fullscreen)\(\{ window = "address:0x(\w+)"'
                                        r'(?:, mode = "(maximized|fullscreen)", action = "toggle")? \}\)', request):
                 print(request, flush=True)
