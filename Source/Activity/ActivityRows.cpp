@@ -27,6 +27,8 @@ double valueOf(const ActivityRow &row, Resource resource) {
             return row.graphics;
         case Resource::Disk:
             return row.disk;
+        case Resource::Network:
+            return row.network;
         default:
             return row.processor;
     }
@@ -37,6 +39,7 @@ void add(ActivityRow &row, const ProcessUse &process) {
     row.memory += process.memory;
     row.graphics = std::min(1.0, row.graphics + process.graphics);
     row.disk += process.disk;
+    row.network += process.network;
     row.processes.push_back(process);
 }
 

@@ -79,10 +79,13 @@ add_custom_command(
 
 add_library(DewmorphShell STATIC
     Source/Activity/ActivityController.cpp
+    Source/Activity/ActivityDetails.cpp
+    Source/Activity/ActivityPanel.cpp
     Source/Activity/ActivityReader.cpp
     Source/Activity/ActivityRows.cpp
     Source/Activity/ActivityViews.cpp
     Source/Activity/ActivityWindow.cpp
+    Source/Activity/NetworkReader.cpp
     Source/Appearance/Accent.cpp
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp

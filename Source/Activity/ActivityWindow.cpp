@@ -74,10 +74,8 @@ int showActivity() {
                 }
                 files.perform([&activity, row, isForced] {
                     std::string problem;
-                    for (const auto
-                             &[id, parent, start, name, entry, isOwn, processor, memory, graphics, disk] :
-                         isForced ? row.processes : firstOnes(row.processes)) {
-                        const std::string each = endProcess(id, start, isForced);
+                    for (const ProcessUse &process : isForced ? row.processes : firstOnes(row.processes)) {
+                        const std::string each = endProcess(process.id, process.start, isForced);
                         problem = problem.empty() ? each : problem;
                     }
                     if (!problem.empty()) {

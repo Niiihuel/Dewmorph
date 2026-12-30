@@ -33,23 +33,19 @@ constexpr double cardMargin = 14;
 constexpr double symbolSide = 16;
 constexpr double titleTop = 11;
 constexpr double titleHeight = 18;
-constexpr double valueTop = 31;
+constexpr double valueTop = 33;
 constexpr double valueHeight = 28;
-constexpr double detailTop = 59;
 constexpr double detailHeight = 15;
-constexpr double chartTop = 80;
+// Under the words, and to the sides up to the edge.
+constexpr double chartShare = 0.42;
+// Under this a card has no room for its chart.
+constexpr double leastWithChart = 150;
 // The times that are kept, of two seconds each.
 constexpr size_t chartLength = 60;
-constexpr double barGap = 3;
-constexpr double widestBar = 9;
-constexpr double coresShare = 0.46;
-// Under this a card has no room for the cores.
-constexpr double leastWithCores = 210;
-constexpr double coreTime = 0.4;
 
 constexpr double headerHeight = 32;
 constexpr double rowHeight = 32;
-constexpr double rowMargin = 14;
+constexpr double rowMargin = 20;
 constexpr double rowInset = 6;
 constexpr double rowRadius = 9;
 constexpr double iconSide = 20;
@@ -57,6 +53,10 @@ constexpr double arrowSide = 18;
 constexpr double indent = 22;
 constexpr double gap = 8;
 constexpr double columnGap = 14;
+constexpr double heatMargin = 7;
+constexpr double heatRadius = 7;
+// What is hardly anything has no color.
+constexpr double leastHeat = 0.09;
 constexpr const char *cellName = "row";
 
 struct Column {
@@ -70,15 +70,9 @@ constexpr std::array columns{
     Column{Resource::Processor, "CPU", 66},
     Column{Resource::Memory, "Memory", 78},
     Column{Resource::Graphics, "GPU", 66},
-    Column{Resource::Disk, "Disk", 86}
+    Column{Resource::Disk, "Disk", 78},
+    Column{Resource::Network, "Network", 78}
 };
-
-std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
-    const auto label = std::make_shared<Label>();
-    label->setFont(Font::systemFont(size, weight));
-    label->setTextColor(color);
-    return label;
-}
 
 std::shared_ptr<const Image> symbol(const std::string &name, double size, ImageSymbolWeight weight) {
     return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, weight));
@@ -103,25 +97,91 @@ std::string textOf(const ActivityRow &row, Resource resource) {
             return row.memory ? sizeText(static_cast<double>(row.memory)) : "–";
         case Resource::Graphics:
             return row.graphics > 0 ? percentText(row.graphics) : "–";
+        case Resource::Network:
+            return row.network > 0 ? sizeText(row.network) + "/s" : "–";
         default:
             return row.disk > 0 ? sizeText(row.disk) + "/s" : "–";
     }
 }
 
+// How much of a lot it is, from 0 to 1: what is little is told apart too.
+double heatOf(const ActivityRow &row, Resource resource) {
+    constexpr double muchMemory = 4.0 * 1024 * 1024 * 1024;
+    constexpr double muchTraffic = 20.0 * 1024 * 1024;
+    const double part = resource == Resource::Processor  ? row.processor
+                        : resource == Resource::Memory   ? static_cast<double>(row.memory) / muchMemory
+                        : resource == Resource::Graphics ? row.graphics
+                        : resource == Resource::Disk     ? row.disk / muchTraffic
+                                                         : row.network / muchTraffic;
+    return std::sqrt(std::clamp(part, 0.0, 1.0));
+}
+
 } // namespace
+
+std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
+    const auto label = std::make_shared<Label>();
+    label->setFont(Font::systemFont(size, weight));
+    label->setTextColor(color);
+    return label;
+}
+
+std::shared_ptr<Chart> makeChart() {
+    const auto chart = Chart::create();
+    chart->setXAxis(std::vector<AxisMarks>{});
+    chart->setYAxis(std::vector<AxisMarks>{});
+    chart->setLegend({.isHidden = true});
+    chart->setXScale({.domain = {0, static_cast<int>(chartLength) - 1}});
+    chart->setUserInteractionEnabled(false);
+    chart->setAccessibilityElementsHidden(true);
+    return chart;
+}
+
+double mostOf(const ActivityCard::Levels &levels) {
+    double most = 0;
+    for (const auto &each : levels) {
+        most = std::max(most, *std::ranges::max_element(each));
+    }
+    return most;
+}
+
+std::vector<ChartMark>
+chartMarks(const CardLook &look, const ActivityCard::Levels &levels, double lineWidth) {
+    std::vector<ChartMark> marks;
+    const size_t first = chartLength - levels.size();
+    for (size_t line = levels.empty() ? 0 : levels.front().size(); line-- > 0;) {
+        const Color color = line ? look.secondColor : look.color;
+        for (const auto kind : {ChartMarkKind::Area, ChartMarkKind::Line}) {
+            for (size_t index = 0; index < levels.size(); ++index) {
+                ChartMark mark{.kind = kind};
+                mark.x = {.label = "Time", .value = first + index};
+                mark.y = {.label = look.title, .value = levels[index][line]};
+                mark.series = {.label = "Line", .value = std::to_string(line)};
+                // One is behind the other, and not on top of it.
+                mark.stacking = MarkStackingMethod::Unstacked;
+                mark.interpolation = InterpolationMethod::monotone();
+                if (kind == ChartMarkKind::Area) {
+                    mark.foregroundStyle = Gradient::linear(
+                        {{color.withAlphaComponent(0.34), 0}, {color.withAlphaComponent(0.03), 1}}
+                    );
+                    mark.alignsStyleWithPlot = true;
+                } else {
+                    mark.foregroundStyle = color;
+                    mark.lineStyle =
+                        StrokeStyle{.lineWidth = lineWidth, .lineJoin = lightmorph::path::LineJoin::Round};
+                }
+                marks.push_back(std::move(mark));
+            }
+        }
+    }
+    return marks;
+}
 
 std::shared_ptr<ActivityCard> ActivityCard::create(const CardLook &look) {
     std::shared_ptr<ActivityCard> card(new ActivityCard(look));
     card->layer()->setCornerRadius(cardRadius);
     card->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
     card->setClipsToBounds(true);
-    card->chart_ = Chart::create();
-    card->chart_->setXAxis(std::vector<AxisMarks>{});
-    card->chart_->setYAxis(std::vector<AxisMarks>{});
-    card->chart_->setLegend({.isHidden = true});
-    card->chart_->setXScale({.domain = {0, static_cast<int>(chartLength) - 1}});
-    card->chart_->setUserInteractionEnabled(false);
-    card->chart_->setAccessibilityElementsHidden(true);
+    card->chart_ = makeChart();
     card->addSubview(card->chart_);
     card->symbol_ = std::make_shared<ImageView>();
     card->symbol_->setImage(symbol(look.symbol, 13, ImageSymbolWeight::Semibold));
@@ -130,14 +190,11 @@ std::shared_ptr<ActivityCard> ActivityCard::create(const CardLook &look) {
     card->addSubview(card->symbol_);
     card->title_ = makeLabel(12, FontWeight::Semibold, Color::secondaryLabel());
     card->title_->setText(look.title);
-    card->value_ = makeLabel(23, FontWeight::Semibold, Color::label());
+    card->value_ = makeLabel(21, FontWeight::Semibold, Color::label());
     card->detail_ = makeLabel(11, FontWeight::Regular, Color::secondaryLabel());
     for (const auto &label : {card->title_, card->value_, card->detail_}) {
         card->addSubview(label);
     }
-    card->coreView_ = std::make_shared<View>();
-    card->coreView_->setUserInteractionEnabled(false);
-    card->addSubview(card->coreView_);
     card->setAccessibilityLabel(look.title);
     card->stateDidChange();
     return card;
@@ -151,97 +208,31 @@ AccessibilityTraits ActivityCard::accessibilityRole() const {
     return AccessibilityTraits::Button;
 }
 
-void ActivityCard::add(
-    const std::string &value, const std::string &detail, double level, std::optional<double> most
-) {
-    value_->setText(value);
-    detail_->setText(detail);
-    setAccessibilityValue(value + ", " + detail);
-    levels_.push_back(level);
+void ActivityCard::add(const ResourceUse &use) {
+    value_->setText(use.value);
+    detail_->setText(use.detail);
+    setAccessibilityValue(use.value + ", " + use.detail);
+    levels_.push_back(use.levels);
     if (levels_.size() > chartLength) {
         levels_.pop_front();
     }
-    std::vector<ChartMark> marks;
-    const size_t first = chartLength - levels_.size();
-    for (const auto kind : {ChartMarkKind::Area, ChartMarkKind::Line}) {
-        for (size_t index = 0; index < levels_.size(); ++index) {
-            ChartMark mark{.kind = kind};
-            mark.x = {.label = "Time", .value = first + index};
-            mark.y = {.label = look_.title, .value = levels_[index]};
-            mark.interpolation = InterpolationMethod::monotone();
-            if (kind == ChartMarkKind::Area) {
-                mark.foregroundStyle = Gradient::linear(
-                    {{look_.color.withAlphaComponent(0.34), 0}, {look_.color.withAlphaComponent(0.04), 1}}
-                );
-                mark.alignsStyleWithPlot = true;
-            } else {
-                mark.foregroundStyle = look_.color;
-                mark.lineStyle = StrokeStyle{.lineWidth = 1.5, .lineJoin = lightmorph::path::LineJoin::Round};
-            }
-            marks.push_back(std::move(mark));
-        }
-    }
-    // What is hardly anything does not look like a lot.
-    constexpr double least = 256 * 1024;
-    chart_->setYScale(
-        {.domain = {0, most.value_or(std::max(least, *std::ranges::max_element(levels_)) * 1.1)}}
-    );
-    chart_->setMarks(std::move(marks));
-}
-
-void ActivityCard::setCores(const std::vector<double> &cores) {
-    cores_ = cores;
-    while (coreBars_.size() < cores.size()) {
-        const auto track = std::make_shared<View>();
-        track->setBackgroundColor(look_.color.withAlphaComponent(0.16));
-        track->setClipsToBounds(true);
-        const auto bar = std::make_shared<View>();
-        bar->setBackgroundColor(look_.color);
-        track->addSubview(bar);
-        coreView_->addSubview(track);
-        coreBars_.push_back(bar);
-    }
-    View::animate(coreTime, [this] { placeCores(); });
-}
-
-void ActivityCard::placeCores() {
-    const auto size = coreView_->bounds().size;
-    if (coreBars_.empty() || size.width <= 0) {
-        return;
-    }
-    const auto count = static_cast<double>(coreBars_.size());
-    const double width = std::clamp((size.width + barGap) / count - barGap, 1.0, widestBar);
-    double x = size.width - count * (width + barGap) + barGap;
-    for (size_t index = 0; index < coreBars_.size(); ++index) {
-        const auto track = coreBars_[index]->superview();
-        const Rect frame{x, 0, width, size.height};
-        View::performWithoutAnimation([&] {
-            track->setFrame(frame);
-            track->layer()->setCornerRadius(width / 2);
-        });
-        const double height = size.height * (index < cores_.size() ? cores_[index] : 0);
-        coreBars_[index]->setFrame({0, size.height - height, width, height});
-        x += width + barGap;
-    }
+    const bool isOfBytes = look_.resource == Resource::Disk || look_.resource == Resource::Network;
+    chart_->setYScale({.domain = {0, isOfBytes ? chartEnd(mostOf(levels_)) : 1}});
+    chart_->setMarks(chartMarks(look_, levels_, 1.5));
 }
 
 void ActivityCard::layoutSubviews() {
     Control::layoutSubviews();
     const auto size = bounds().size;
-    const bool showsCores = !coreBars_.empty() && size.width >= leastWithCores;
-    const double cores = showsCores ? size.width * coresShare : 0;
-    const double text = std::max(0.0, size.width - 2 * cardMargin - cores);
+    const double text = std::max(0.0, size.width - 2 * cardMargin);
     symbol_->setFrame({cardMargin, titleTop + (titleHeight - symbolSide) / 2, symbolSide, symbolSide});
     const double titleX = cardMargin + symbolSide + 6;
     title_->setFrame({titleX, titleTop, std::max(0.0, cardMargin + text - titleX), titleHeight});
     value_->setFrame({cardMargin, valueTop, text, valueHeight});
-    detail_->setFrame({cardMargin, detailTop, text, detailHeight});
-    chart_->setFrame({0, chartTop, size.width, std::max(0.0, size.height - chartTop)});
-    coreView_->setHidden(!showsCores);
-    coreView_->setFrame(
-        {size.width - cardMargin - cores, titleTop + 3, cores, detailTop + detailHeight - titleTop - 3}
-    );
-    placeCores();
+    detail_->setFrame({cardMargin, valueTop + valueHeight, text, detailHeight});
+    chart_->setHidden(size.width < leastWithChart);
+    const double chart = size.width * chartShare;
+    chart_->setFrame({size.width - chart, titleTop, chart, std::max(0.0, size.height - titleTop)});
 }
 
 void ActivityCard::stateDidChange() {
@@ -275,7 +266,12 @@ class ActivityTable::Row final : public View {
         addSubview(icon_);
         name_ = makeLabel(13, FontWeight::Regular, Color::label());
         addSubview(name_);
+        count_ = makeLabel(11, FontWeight::Regular, Color::tertiaryLabel());
+        addSubview(count_);
         for (size_t index = 0; index < columns.size(); ++index) {
+            heats_.push_back(std::make_shared<View>());
+            heats_.back()->layer()->setCornerRadius(heatRadius);
+            addSubview(heats_.back());
             values_.push_back(makeLabel(12, FontWeight::Regular, Color::secondaryLabel()));
             values_.back()->setTextAlignment(TextAlignment::Right);
             addSubview(values_.back());
@@ -287,6 +283,11 @@ class ActivityTable::Row final : public View {
         isProgram_ = row.isProgram;
         name_->setText(row.title);
         name_->setTextColor(row.isProgram ? Color::secondaryLabel() : Color::label());
+        count_->setText(
+            row.isProgram              ? std::to_string(row.processes.front().id)
+            : row.processes.size() > 1 ? std::to_string(row.processes.size())
+                                       : ""
+        );
         icon_->setImage(row.isProgram ? nullptr : table_.handlers_.icon(row));
         arrow_->setHidden(row.isProgram);
         arrow_->setAccessibilityLabel(
@@ -297,9 +298,19 @@ class ActivityTable::Row final : public View {
         );
         for (size_t index = 0; index < columns.size(); ++index) {
             const Resource resource = columns[index].resource;
-            values_[index]->setText(textOf(row, resource));
+            const std::string text = textOf(row, resource);
+            const double heat = heatOf(row, resource);
+            values_[index]->setText(text);
+            const auto color = table_.colors_.find(resource);
+            heats_[index]->setBackgroundColor(
+                heat < leastHeat || color == table_.colors_.end()
+                    ? Color::clear()
+                    : color->second.withAlphaComponent(static_cast<float>(0.06 + 0.4 * heat))
+            );
             values_[index]->setTextColor(
-                resource == table_.sort_.resource ? Color::label() : Color::secondaryLabel()
+                text == "–"                         ? Color::tertiaryLabel()
+                : resource == table_.sort_.resource ? Color::label()
+                                                    : Color::secondaryLabel()
             );
         }
         setNeedsLayout();
@@ -320,9 +331,18 @@ class ActivityTable::Row final : public View {
         const double icon = start + arrowSide + 4;
         icon_->setFrame({icon, (size.height - iconSide) / 2, iconSide, iconSide});
         const double name = icon + iconSide + gap + (isProgram_ ? indent - iconSide + 8 : 0);
-        name_->setFrame({name, 0, std::max(0.0, frames.front().origin.x - columnGap - name), size.height});
+        const double room = std::max(0.0, frames.front().origin.x - columnGap - name);
+        const double count = std::ceil(count_->sizeThatFits({}).width);
+        const double text = std::min(room, std::ceil(name_->sizeThatFits({}).width));
+        // The name goes first.
+        count_->setHidden(text + gap + count > room);
+        name_->setFrame({name, 0, text, size.height});
+        count_->setFrame({name + text + gap, 0, count, size.height});
         for (size_t index = 0; index < values_.size(); ++index) {
             values_[index]->setFrame(frames[index]);
+            // As wide as its column, for them to be one under the other.
+            const Rect &frame = frames[index];
+            heats_[index]->setFrame({frame.origin.x, 4, frame.size.width + heatMargin, size.height - 8});
         }
     }
 
@@ -334,6 +354,9 @@ class ActivityTable::Row final : public View {
     std::shared_ptr<ImageView> arrowImage_;
     std::shared_ptr<ImageView> icon_;
     std::shared_ptr<Label> name_;
+    // How many programs it has, or the number of the one that it is.
+    std::shared_ptr<Label> count_;
+    std::vector<std::shared_ptr<View>> heats_;
     std::vector<std::shared_ptr<Label>> values_;
 };
 
@@ -519,6 +542,10 @@ std::shared_ptr<Control> ActivityTable::title(Resource resource) const {
 const ActivityRow *ActivityTable::selected() const {
     const auto found = std::ranges::find(rows_, selected_, &ActivityRow::key);
     return found == rows_.end() ? nullptr : &*found;
+}
+
+void ActivityTable::setColors(std::map<Resource, Color> colors) {
+    colors_ = std::move(colors);
 }
 
 void ActivityTable::select(const std::string &key) {

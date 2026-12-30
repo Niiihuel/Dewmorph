@@ -22,9 +22,9 @@ constexpr double margin = 18;
 constexpr double topMargin = 8;
 constexpr double barMargin = 8;
 constexpr double gap = 12;
-constexpr double cardHeight = 128;
-// The first one has the cores too, and is as wide as this many of the others.
-constexpr double firstShare = 1.8;
+constexpr double cardHeight = 88;
+// Under this the table needs the room of the panel.
+constexpr double leastWithPanel = 620;
 
 // Without these the session ends.
 bool isVital(const ProcessUse &process) {
@@ -61,23 +61,25 @@ ActivityController::ActivityController(ActivityActions actions) : actions_(std::
 
 void ActivityController::viewDidLoad() {
     ViewController::viewDidLoad();
+    std::map<Resource, Color> colors;
     for (const CardLook &look :
          {CardLook{Resource::Processor, "cpu", "CPU", Color::systemBlue()},
           CardLook{Resource::Memory, "memorychip", "Memory", Color::systemGreen()},
           CardLook{Resource::Graphics, "cube", "GPU", Color::systemPurple()},
-          CardLook{Resource::Disk, "internaldrive", "Disk", Color::systemOrange()},
-          CardLook{Resource::Network, "arrow.up.arrow.down", "Network", Color::systemPink()}}) {
+          CardLook{Resource::Disk, "internaldrive", "Disk", Color::systemOrange(), Color::systemTeal()},
+          CardLook{
+              Resource::Network, "arrow.up.arrow.down", "Network", Color::systemPink(), Color::systemIndigo()
+          }}) {
         const auto card = ActivityCard::create(look);
-        // What each application sends is only for an administrator to know.
-        if (look.resource == Resource::Network) {
-            card->setUserInteractionEnabled(false);
-        }
         card->addAction(
             [this, resource = look.resource](const auto &) { sortBy(resource); }, ControlEvent::TouchUpInside
         );
         view()->addSubview(card);
         cards_.push_back(card);
+        colors[look.resource] = look.color;
     }
+    panel_ = ActivityPanel::create();
+    view()->addSubview(panel_);
     table_ = ActivityTable::create(
         {.sort = [this](Resource resource) { sortBy(resource); },
          .expand =
@@ -102,6 +104,7 @@ void ActivityController::viewDidLoad() {
              );
          }}
     );
+    table_->setColors(std::move(colors));
     view()->addSubview(table_);
     nothing_ = std::make_shared<Label>();
     nothing_->setText("No Results");
@@ -128,17 +131,21 @@ void ActivityController::viewDidLayoutSubviews() {
     const auto safe = view()->safeAreaInsets();
     const auto size = view()->bounds().size;
     const double inner = std::max(0.0, size.width - 2 * margin);
-    const auto others = static_cast<double>(cards_.size() - 1);
-    const double unit = std::max(0.0, (inner - others * gap) / (others + firstShare));
+    const auto count = static_cast<double>(cards_.size());
+    const double width = std::max(0.0, (inner - (count - 1) * gap) / count);
     double x = margin;
-    const double top = safe.top + topMargin;
+    double top = safe.top + topMargin;
     for (const auto &card : cards_) {
-        const double width = card == cards_.front() ? unit * firstShare : unit;
         card->setFrame({x, top, width, cardHeight});
         x += width + gap;
     }
-    const double below = top + cardHeight + gap;
-    table_->setFrame({margin, below, inner, std::max(0.0, size.height - below - margin)});
+    top += cardHeight + gap;
+    panel_->setHidden(size.height < leastWithPanel);
+    panel_->setFrame({margin, top, inner, ActivityPanel::height});
+    if (!panel_->isHidden()) {
+        top += ActivityPanel::height + gap;
+    }
+    table_->setFrame({margin, top, inner, std::max(0.0, size.height - top - margin)});
     nothing_->setFrame(table_->frame());
 }
 
@@ -149,46 +156,12 @@ void ActivityController::show(ComputerUse use, const std::map<uint32_t, std::str
             actions_.findLook(group.application);
         }
     }
-    const auto rate = [](double bytes) { return sizeText(bytes) + "/s"; };
-    // Of two cards, the one that works.
-    const auto busiest = std::ranges::max_element(use.graphics, {}, &ComputerUse::Graphics::use);
-    const bool hasGraphics = busiest != use.graphics.end();
-    const double graphics = hasGraphics ? busiest->use : 0;
-    const auto total = static_cast<double>(use.memoryTotal);
-    const auto memory = static_cast<double>(use.memory);
     for (const auto &card : cards_) {
-        switch (card->look().resource) {
-            case Resource::Processor:
-                card->add(
-                    percentText(use.processor),
-                    std::to_string(use.processes.size()) + " programs",
-                    use.processor,
-                    1
-                );
-                card->setCores(use.cores);
-                break;
-            case Resource::Memory:
-                card->add(sizeText(memory), "of " + sizeText(total), total > 0 ? memory / total : 0, 1);
-                break;
-            case Resource::Graphics:
-                card->add(
-                    hasGraphics ? percentText(graphics) : "–", hasGraphics ? busiest->name : "", graphics, 1
-                );
-                break;
-            case Resource::Disk:
-                card->add(
-                    rate(use.diskRead + use.diskWritten),
-                    use.diskWritten > use.diskRead ? "mostly written" : "mostly read",
-                    use.diskRead + use.diskWritten,
-                    std::nullopt
-                );
-                break;
-            default:
-                card->add(
-                    rate(use.received), rate(use.sent) + " sent", use.received + use.sent, std::nullopt
-                );
-        }
+        const Resource resource = card->look().resource;
+        uses_[resource] = resourceUse(resource, use);
+        card->add(uses_[resource]);
     }
+    showPanel();
     update();
 }
 
@@ -204,7 +177,19 @@ void ActivityController::sortBy(Resource resource) {
     // Names begin at the first one, and what is used at the most.
     const bool isFirst = resource == Resource::Name;
     sort_ = {resource, sort_.resource == resource ? !sort_.isAscending : isFirst};
+    if (!isFirst && shown_ != resource) {
+        shown_ = resource;
+        showPanel();
+    }
     update();
+}
+
+void ActivityController::showPanel() {
+    const auto card =
+        std::ranges::find_if(cards_, [this](const auto &each) { return each->look().resource == shown_; });
+    if (const auto use = uses_.find(shown_); card != cards_.end() && use != uses_.end()) {
+        panel_->show((*card)->look(), use->second, (*card)->levels());
+    }
 }
 
 void ActivityController::update() {
@@ -215,7 +200,7 @@ void ActivityController::update() {
     table_->setRows(activityRows(groups_, sort_, expanded_, text, names_), sort_);
     nothing_->setHidden(text.empty() || !table_->rows().empty());
     for (const auto &card : cards_) {
-        card->setSelected(card->look().resource == sort_.resource);
+        card->setSelected(card->look().resource == shown_);
     }
     updateButton();
 }

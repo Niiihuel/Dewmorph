@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Activity/ActivityPanel.h"
 #include "Activity/ActivityViews.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
@@ -19,10 +20,11 @@ struct ActivityActions {
     std::function<void()> close;
 };
 
-// What uses the computer: a card for each resource, and under them the applications.
+// What uses the computer: a card for each resource, all that is known of one of them, and under them the
+// applications.
 class ActivityController final : public morphglass::ViewController, public morphglass::SearchResultsUpdating {
     public:
-    static constexpr lightmorph::Size usualSize{940, 660};
+    static constexpr lightmorph::Size usualSize{1080, 800};
     static constexpr lightmorph::Size leastSize{620, 420};
 
     // The first of a navigation controller, which it is given in.
@@ -49,6 +51,10 @@ class ActivityController final : public morphglass::ViewController, public morph
         return cards_;
     }
 
+    const std::shared_ptr<ActivityPanel> &panel() const {
+        return panel_;
+    }
+
     const std::shared_ptr<ActivityTable> &table() const {
         return table_;
     }
@@ -69,6 +75,9 @@ class ActivityController final : public morphglass::ViewController, public morph
 
     void sortBy(Resource resource);
 
+    // The one of the panel.
+    void showPanel();
+
     void update();
 
     void updateButton();
@@ -76,12 +85,16 @@ class ActivityController final : public morphglass::ViewController, public morph
     ActivityActions actions_;
     std::vector<ActivityGroup> groups_;
     ActivitySort sort_;
+    // It stays while the table is sorted by the names.
+    Resource shown_ = Resource::Processor;
+    std::map<Resource, ResourceUse> uses_;
     std::set<std::string> expanded_;
     std::map<std::string, std::string> names_;
     std::map<std::string, std::shared_ptr<const morphglass::Image>> icons_;
     // Those that were asked for.
     std::set<std::string> known_;
     std::vector<std::shared_ptr<ActivityCard>> cards_;
+    std::shared_ptr<ActivityPanel> panel_;
     std::shared_ptr<ActivityTable> table_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;

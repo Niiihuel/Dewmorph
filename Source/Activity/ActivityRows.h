@@ -49,6 +49,7 @@ struct ActivityRow {
     uint64_t memory = 0;
     double graphics = 0;
     double disk = 0;
+    double network = 0;
     // Those that end with it.
     std::vector<ProcessUse> processes{};
 };

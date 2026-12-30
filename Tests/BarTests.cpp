@@ -4,6 +4,7 @@
 //
 
 #include "Activity/ActivityController.h"
+#include "Activity/NetworkReader.h"
 #include "Appearance/AppearanceService.h"
 #include "Bar/BarController.h"
 #include "Media/MediaSound.h"
@@ -75,6 +76,9 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <netinet/in.h>
+#include <sys/stat.h>
+#include <arpa/inet.h>
 #include <thread>
 #include <unistd.h>
 
@@ -6206,8 +6210,16 @@ void usage() {
     write(root / "sys/class/drm/card1/device/gpu_busy_percent", "42\n");
     write(
         root / "proc/meminfo",
-        "MemTotal: 1000 kB\nMemFree: 1 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n"
+        "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n"
+        "AnonPages: 200 kB\nShmem: 50 kB\n"
     );
+    write(root / "sys/block/zram0/mm_stat", "4000 1000 1500 0 0 0 0 0 0\n");
+    write(root / "sys/class/hwmon/hwmon3/name", "k10temp\n");
+    write(root / "sys/class/hwmon/hwmon3/temp1_input", "53250\n");
+    write(root / "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "3400000\n");
+    write(root / "proc/uptime", "93600.5 1.0\n");
+    write(root / "proc/loadavg", "1.52 3.84 3.85 1/1211 108965\n");
+    write(root / "proc/cpuinfo", "model name\t: AMD Ryzen 9 270 w/ Radeon 780M Graphics\n");
     computer(100, 900, 0, 0);
     const auto programs = [&](int ticks) {
         writeProcess(root, 2, 0, "kthreadd", 0, 0);
@@ -6254,6 +6266,37 @@ void usage() {
         "A program is another"
     );
 
+    const auto factOf = [&](const std::string &title) {
+        const auto facts = resourceUse(Resource::Processor, now).facts;
+        const auto found = std::ranges::find(facts, title, &ResourceUse::Fact::title);
+        return found == facts.end() ? std::string("missing") : found->value;
+    };
+    require(
+        now.processorName == "AMD Ryzen 9 270" && factOf("Temperature") == "53 °C" &&
+            factOf("Speed") == "3.4 GHz" && factOf("Threads") == "1211" && factOf("On For") == "1 d 2 h",
+        "The numbers of the processor are others"
+    );
+    const auto parts = resourceUse(Resource::Memory, now).parts;
+    require(
+        now.compressed == 1500 && parts.size() == 4 && near(parts[0].share, 0.25) &&
+            near(parts[1].share, 0.35) && near(parts[2].share, 0.3) && near(parts[3].share, 0.1),
+        "The memory is shared out in another way"
+    );
+    require(
+        chartEnd(0) == 100 * 1024 && chartEnd(150 * 1024) == 200 * 1024 && chartEnd(500 * 1024) == 2 << 20 &&
+            chartEnd(3 << 20) == 4 << 20,
+        "The chart ends somewhere else"
+    );
+    // A card that sleeps has nothing to tell but that.
+    ComputerUse cards;
+    cards.graphics = {{.name = "NVIDIA", .isAsleep = true}, {.name = "AMD", .use = 0}};
+    require(
+        resourceUse(Resource::Graphics, cards).detail == "AMD" &&
+            resourceUse(Resource::Graphics, cards).facts.back().value == "Asleep" &&
+            resourceUse(Resource::Graphics, {}).value == "–",
+        "The card that sleeps is the one shown"
+    );
+
     // Its window has another name than its entry in the first one, and the second has none open.
     const auto groups = groupProcesses(now.processes, {{50, "Terminal"}});
     const auto rows = [&](const ActivitySort &sort,
@@ -6285,6 +6328,48 @@ void usage() {
         "The numbers are written in another way"
     );
 
+    // What goes through a connection of this program with itself.
+    const int listener = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    const int one = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t length = sizeof(address);
+    auto *place = reinterpret_cast<sockaddr *>(&address);
+    require(
+        bind(listener, place, length) == 0 && listen(listener, 1) == 0 &&
+            getsockname(listener, place, &length) == 0 && connect(one, place, length) == 0,
+        "There is no connection"
+    );
+    const int other = accept(listener, nullptr, nullptr);
+    std::vector<char> bytes(5000, 'a');
+    require(send(one, bytes.data(), bytes.size(), 0) == 5000, "It cannot send");
+    require(recv(other, bytes.data(), bytes.size(), MSG_WAITALL) == 5000, "It does not come");
+    struct stat ofOne{};
+    struct stat ofOther{};
+    fstat(one, &ofOne);
+    fstat(other, &ofOther);
+    const auto connections = readConnections(true);
+    // The kernel counts the greeting too.
+    require(
+        connections.contains(ofOne.st_ino) && connections.contains(ofOther.st_ino) &&
+            connections.at(ofOther.st_ino).received == 5000 && connections.at(ofOne.st_ino).sent >= 5000 &&
+            connections.at(ofOne.st_ino).sent <= 5001 && !readConnections().contains(ofOne.st_ino),
+        "What goes through a connection is another thing"
+    );
+    for (const int each : {listener, one, other}) {
+        close(each);
+    }
+    std::string report =
+        "Adding local address\n\nRefreshing:\n/usr/bin/a/12/1000\t9\t9\n\nRefreshing:\n"
+        "/usr/bin/a --b=/c/12/1000\t0.5\t1.5\nunknown TCP/0/0\t3\t3\nno\n\nRefreshing:\n/x/7";
+    std::map<int, double> sums;
+    PacketWatcher::take(report, sums);
+    require(
+        sums == std::map<int, double>{{12, 2048}} && report == "\nRefreshing:\n/x/7",
+        "The report is read in another way"
+    );
+
     // One of these tests, which waits to be ended.
     const pid_t child = fork();
     if (child == 0) {
@@ -6305,7 +6390,7 @@ void usage() {
 
 void usageWindow() {
     using morphglass::Key;
-    Hands hands({940, 660});
+    Hands hands({1080, 800});
     std::vector<std::pair<std::string, bool>> ended;
     std::vector<std::string> looks;
     const auto activity = std::make_shared<ActivityController>(ActivityActions{
@@ -6379,15 +6464,16 @@ void usageWindow() {
     hands.key(Key::Up);
     require(activity->table()->selected()->title == "One", "The arrows go too far");
 
-    // A press on a card sorts by it, and another one turns it around. The network has no order.
+    // A press on a card sorts by it, and another one turns it around.
     hands.tap(cards[1]);
     require(titles() == Titles{"Other", "One", "System"} && cards[1]->isSelected(), "The card does not sort");
     hands.tap(cards[1]);
     require(titles() == Titles{"One", "Other", "System"}, "It does not turn around");
     hands.tap(activity->table()->title(Resource::Name));
-    require(
-        !cards[1]->isSelected() && titles() == Titles{"One", "Other", "System"}, "The title does not sort"
-    );
+    require(titles() == Titles{"One", "Other", "System"}, "The title does not sort");
+    require(cards[1]->isSelected() && activity->panel()->title() == "Memory", "The names have a panel");
+    hands.tap(cards[4]);
+    require(activity->panel()->title() == "Network", "The card does not show its panel");
 
     // What is of the system is not to be ended.
     ended.clear();
