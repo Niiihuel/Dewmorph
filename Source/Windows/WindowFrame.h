@@ -45,13 +45,19 @@ class WindowFrame final {
     private:
     static SDL_HitTestResult partAt(SDL_Window *window, const SDL_Point *point, void *frame);
 
+    // Does the next of these once what is drawn next is on the screen.
+    void awaitFrame();
+
     void loosen();
+
+    void askForSize();
 
     SDL_Window *const window_;
     const lightmorph::Size least_;
     const std::function<bool(lightmorph::Point)> isGrip_;
     // Until it is on the screen.
     wl_callback *shown_ = nullptr;
+    bool isLoose_ = false;
 };
 
 } // namespace dewmorph

@@ -69,11 +69,7 @@ WindowFrame::WindowFrame(
     : window_(window), least_(least), isGrip_(std::move(isGrip)) {
     view.setBackgroundColor(blurBehind(window) ? background.withAlphaComponent(clearness) : background);
     SDL_SetWindowHitTest(window, partAt, this);
-    static constexpr wl_callback_listener shown{.done = [](void *frame, wl_callback *, uint32_t) {
-        static_cast<WindowFrame *>(frame)->loosen();
-    }};
-    shown_ = wl_surface_frame(surfaceOf(window));
-    wl_callback_add_listener(shown_, &shown, this);
+    awaitFrame();
 }
 
 WindowFrame::~WindowFrame() {
@@ -108,16 +104,32 @@ SDL_HitTestResult WindowFrame::partAt(SDL_Window *window, const SDL_Point *point
     return isGrip ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
 }
 
+void WindowFrame::awaitFrame() {
+    static constexpr wl_callback_listener shown{.done = [](void *frame, wl_callback *, uint32_t) {
+        auto &self = *static_cast<WindowFrame *>(frame);
+        wl_callback_destroy(std::exchange(self.shown_, nullptr));
+        self.isLoose_ ? self.askForSize() : self.loosen();
+    }};
+    shown_ = wl_surface_frame(surfaceOf(window_));
+    wl_callback_add_listener(shown_, &shown, this);
+}
+
 // Compositors float a window that has one size only, as a dialog, unless the user has a rule for it. Once it
 // is on the screen, which is when this comes, it has any.
 void WindowFrame::loosen() {
-    wl_callback_destroy(std::exchange(shown_, nullptr));
+    isLoose_ = true;
     SDL_SetWindowResizable(window_, true);
     SDL_SetWindowMinimumSize(window_, static_cast<int>(least_.width), static_cast<int>(least_.height));
-    // Or the compositor is told with the next thing that is drawn.
-    wl_surface_commit(surfaceOf(window_));
-    // SDL did not heed the size that the compositor had for it. This, which changes nothing else, has the
-    // compositor tell it again.
+    // The compositor is told with the next thing that is drawn, which is now. To commit from here would cut in on
+    // the thread that draws, and what it was halfway through is an error that closes the program.
+    SDL_Event drawing{.window = {.type = SDL_EVENT_WINDOW_EXPOSED, .windowID = SDL_GetWindowID(window_)}};
+    SDL_PushEvent(&drawing);
+    awaitFrame();
+}
+
+// SDL did not heed the size that the compositor had for it. This, which changes nothing else, has the
+// compositor tell it again, once it knows that the window has any.
+void WindowFrame::askForSize() {
     xdg_toplevel_unset_maximized(
         static_cast<xdg_toplevel *>(SDL_GetPointerProperty(
             SDL_GetWindowProperties(window_), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nullptr
