@@ -164,7 +164,7 @@ With two graphics cards Lightmorph takes the dedicated one. To draw with the int
 
 `cd packaging/arch && makepkg -si` builds and installs the packages: `dewmorph`, the shell alone; `dewmorph-files`, the file manager (`xdg-mime default io.github.niiihuel.Dewmorph.Files.desktop inode/directory` makes it the one that opens folders); `dewmorph-player` and `dewmorph-viewer`, for the videos and for the pictures and documents, which are made the usual ones in the same way; `dewmorph-calculator` and `dewmorph-editor`, the calculator and the editor of text; `dewmorph-greeter` and `dewmorph-faceid`, the login screen and the face, which `sudo dewmorph-greeter niri` and `sudo dewmorph-faceid` set up; and `dewmorph-desktop`, with niri, kitty and Neovim, and a clean configuration of niri in `/usr/share/dewmorph/niri.kdl`.
 
-`packaging/repository/publish.sh <folder>` makes a repository of pacman with those packages, signed with the key `DEWMORPH_KEY`, and `--upload` publishes it as a release of GitHub. The `install.sh` that it leaves there adds it to a computer, whose updates bring those of Dewmorph from then on.
+`packaging/repository/build.sh` makes the packages of what is committed without the traces of the computer where it runs, and `packaging/repository/publish.sh <folder>` makes a repository of pacman with them, signed with the key `DEWMORPH_KEY`, and `--upload` publishes it as a release of GitHub. The `install.sh` that it leaves there adds it to a computer, whose updates bring those of Dewmorph from then on.
 
 ## Tests
 
