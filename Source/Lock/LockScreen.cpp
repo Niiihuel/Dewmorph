@@ -16,6 +16,7 @@
 #include "Network/NetworkService.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
+#include "Vulkan/Device.h"
 #include "Wallpaper/Wallpaper.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
@@ -115,6 +116,11 @@ void unlock(LockWindow &window, const std::shared_ptr<LockView> &view) {
             exposed.window.type = SDL_EVENT_WINDOW_EXPOSED;
             exposed.window.windowID = SDL_GetWindowID(cover->window());
             SDL_PushEvent(&exposed);
+            // A compositor shows a frame only once the GPU is done with it, and unlocks without waiting for
+            // that: the windows would be seen for a moment before this covers them. The second answer comes
+            // after it has taken the frame.
+            host->device()->waitUntilIdle();
+            wl_display_roundtrip(displayOf(cover->window()));
             wl_display_roundtrip(displayOf(cover->window()));
             window.unlock();
             view->leave([&host] { host->close(); });
