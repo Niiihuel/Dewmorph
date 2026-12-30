@@ -258,8 +258,9 @@ Color MenuController::formCardColor(bool isHovered) {
 }
 
 Color MenuController::formBackground() {
+    // The dark one is the gray of what a window of a Mac has in it, #1E1E1E.
     return Color::dynamic([](const TraitCollection &traits) {
-        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(0.086F, 0.094F, 0.118F)
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(0.118F, 0.118F, 0.118F)
                                                                      : Color(0.933F, 0.941F, 0.961F);
     });
 }
