@@ -8,7 +8,8 @@ server=@SERVER@
 
 main() {
     [ "$(id -u)" -eq 0 ] || { echo 'Run it with sudo' >&2; exit 1; }
-    local file found
+    local found
+    # Not of the function: the trap comes after it.
     file=$(mktemp)
     trap 'rm -f "$file"' EXIT
     curl -fsSL "$server/dewmorph.gpg" -o "$file"
