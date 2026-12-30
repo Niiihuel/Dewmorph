@@ -32,6 +32,8 @@ constexpr double rowHeight = 26;
 constexpr double rowMargin = 22;
 constexpr double rowInset = 10;
 constexpr double rowRadius = 6;
+// Above and below what is behind a row, for that of the next one not to touch it.
+constexpr double rowGap = 1;
 constexpr double iconSide = 18;
 constexpr double arrowSide = 18;
 constexpr double indent = 22;
@@ -199,37 +201,57 @@ class ActivityTable::Row final : public View {
 class ActivityTable::Cell final : public TableViewCell {
     public:
     std::shared_ptr<Row> row;
-    bool isOdd = false;
 
-    protected:
-    void didMoveToWindow() override {
-        TableViewCell::didMoveToWindow();
-        if (!hover_) {
-            hover_ = std::make_shared<HoverGestureRecognizer>();
-            hover_->addTarget(std::static_pointer_cast<Cell>(shared_from_this()), &Cell::hover);
-            addGestureRecognizer(hover_);
+    // It comes and goes softly under the pointer, and at once in a row that takes the place of another.
+    void setHovered(bool isHovered, bool isAnimated) {
+        isHovered_ = isHovered;
+        const auto apply = [this] { plate_->setAlpha(isHovered_ && !isSelected() ? 1 : 0); };
+        if (isAnimated) {
+            View::animate(isHovered ? 0.08 : 0.18, apply);
+        } else {
+            View::performWithoutAnimation(apply);
         }
     }
 
+    double hover() const {
+        return plate_->alpha();
+    }
+
+    void install() {
+        plate_ = std::make_shared<View>();
+        plate_->setUserInteractionEnabled(false);
+        plate_->layer()->setCornerRadius(rowRadius);
+        plate_->setBackgroundColor(Color::quaternarySystemFill());
+        plate_->setAlpha(0);
+        insertSubview(plate_, 0);
+    }
+
+    // What is selected shows where the keyboard is.
+    std::optional<FocusEffect> focusEffect() const override {
+        return isSelected() ? std::nullopt : TableViewCell::focusEffect();
+    }
+
+    protected:
     void updateConfiguration(const CellConfigurationState &state) override {
         TableViewCell::updateConfiguration(state);
         auto background = BackgroundConfiguration::clear();
         background.cornerRadius = rowRadius;
-        background.backgroundInsets = {0, rowInset, 0, rowInset};
-        background.backgroundColor = state.isSelected ? accentColor().withAlphaComponent(0.3)
-                                     : isHovered_ || state.isHighlighted ? Color::tertiarySystemFill()
-                                     : isOdd                             ? Color::quaternarySystemFill()
-                                                                         : Color::clear();
+        background.backgroundInsets = {rowGap, rowInset, rowGap, rowInset};
+        background.backgroundColor = state.isSelected      ? accentColor().withAlphaComponent(0.3)
+                                     : state.isHighlighted ? Color::tertiarySystemFill()
+                                                           : Color::clear();
         setBackgroundConfiguration(background);
+        plate_->setAlpha(isHovered_ && !state.isSelected ? 1 : 0);
+    }
+
+    void layoutSubviews() override {
+        TableViewCell::layoutSubviews();
+        const auto size = bounds().size;
+        plate_->setFrame({rowInset, rowGap, size.width - 2 * rowInset, size.height - 2 * rowGap});
     }
 
     private:
-    void hover(HoverGestureRecognizer &gesture) {
-        isHovered_ = gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
-        setNeedsUpdateConfiguration();
-    }
-
-    std::shared_ptr<HoverGestureRecognizer> hover_;
+    std::shared_ptr<View> plate_;
     bool isHovered_ = false;
 };
 
@@ -264,6 +286,23 @@ class ActivityTable::List final : public TableView {
         return true;
     }
 
+    void hover(HoverGestureRecognizer &gesture) {
+        const bool isOver =
+            gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
+        const auto point = isOver ? gesture.locationInView(shared_from_this()) : std::nullopt;
+        const auto place = point ? indexPathForRowAtPoint(*point) : std::nullopt;
+        const auto row = place ? std::optional(place->item) : std::nullopt;
+        if (row == table_.hovered_) {
+            return;
+        }
+        table_.hovered_ = row;
+        for (const IndexPath &path : indexPathsForVisibleRows()) {
+            if (const auto cell = std::static_pointer_cast<Cell>(cellForRowAtIndexPath(path))) {
+                cell->setHovered(path.item == row, true);
+            }
+        }
+    }
+
     private:
     ActivityTable &table_;
 };
@@ -287,7 +326,8 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
             hosting->minimumHeight = rowHeight;
             cell->setContentConfiguration(hosting);
         }
-        cell->isOdd = indexPath.item % 2;
+        // The pointer stays where it is when the rows are others.
+        cell->setHovered(indexPath.item == table_.hovered_, false);
         cell->setNeedsUpdateConfiguration();
         show(*cell, table_.rows_[indexPath.item]);
         return cell;
@@ -338,8 +378,16 @@ std::shared_ptr<ActivityTable> ActivityTable::create(Handlers handlers) {
     std::shared_ptr<ActivityTable> table(new ActivityTable);
     table->handlers_ = std::move(handlers);
     table->content_ = std::make_shared<Content>(*table);
-    table->list_ = std::make_shared<List>(*table);
-    table->list_->registerCell(cellName, [] { return std::make_shared<Cell>(); });
+    const auto list = std::make_shared<List>(*table);
+    const auto hover = std::make_shared<HoverGestureRecognizer>();
+    hover->addTarget(list, &List::hover);
+    list->addGestureRecognizer(hover);
+    table->list_ = list;
+    table->list_->registerCell(cellName, [] {
+        const auto cell = std::make_shared<Cell>();
+        cell->install();
+        return cell;
+    });
     table->list_->setRowHeight(rowHeight);
     table->list_->setSeparatorStyle(TableViewCellSeparatorStyle::None);
     // The kit gives its own background to a list that has none, which `clear` is.
@@ -444,6 +492,12 @@ void ActivityTable::showSelection() {
     if (list_->indexPathForSelectedRow() != place) {
         list_->selectRowAtIndexPath(place, false, TableViewScrollPosition::None);
     }
+}
+
+double ActivityTable::hover(size_t row) const {
+    const auto cell =
+        std::static_pointer_cast<Cell>(list_->cellForRowAtIndexPath(IndexPath::forItem(row, 0)));
+    return cell ? cell->hover() : 0;
 }
 
 void ActivityTable::layoutSubviews() {

@@ -56,6 +56,9 @@ class ActivityTable final : public morphglass::View {
     // Of a column.
     std::shared_ptr<morphglass::Control> title(Resource resource) const;
 
+    // How much of what is under the pointer that row has.
+    double hover(size_t row) const;
+
     protected:
     void layoutSubviews() override;
 
@@ -80,6 +83,8 @@ class ActivityTable final : public morphglass::View {
     std::vector<ActivityRow> rows_;
     ActivitySort sort_;
     std::string selected_;
+    // The place of the row under the pointer.
+    std::optional<size_t> hovered_;
     std::vector<Resource> resources_;
     std::shared_ptr<Content> content_;
     std::shared_ptr<morphglass::TableView> list_;

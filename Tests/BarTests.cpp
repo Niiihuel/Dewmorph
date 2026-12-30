@@ -7122,6 +7122,19 @@ void usageWindow() {
         return activity->table()->list()->cellForRowAtIndexPath(morphglass::IndexPath::forItem(row, 0));
     };
 
+    // The row under the pointer has a plate, also when the rows are others, and no other one does.
+    const auto table = activity->table();
+    hands.scene.scene->dispatchHover({hands.scene.centerOf(cell(1)), false, 0, hands.scene.time});
+    hands.scene.advance(0.5);
+    require(
+        table->hover(1) == 1 && table->hover(0) == 0 && table->hover(2) == 0,
+        "Other rows are under the pointer"
+    );
+    table->setRows({table->rows()[0], table->rows()[1]}, {});
+    hands.scene.advance(0.1);
+    require(table->hover(1) == 1 && table->hover(0) == 0, "The pointer is lost as the rows change");
+    show(0.5, 0.1);
+
     // The one that is selected is so where it goes.
     hands.tap(cell(0));
     require(
