@@ -1,6 +1,6 @@
 # Maintainer: niihuel
 # `makepkg -si` here builds the shell of this checkout, with the Morphglass and the Lightmorph named below.
-# shortcut: from the checkout, and with its version; take a tag of the repository as the source once it is public.
+# shortcut: from the checkout, and with its version; take a tag of the repository as the source once it has them.
 pkgbase=dewmorph
 pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-greeter dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
