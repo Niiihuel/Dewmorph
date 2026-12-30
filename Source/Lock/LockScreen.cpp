@@ -316,7 +316,11 @@ int loginScreen(const std::string &user, const std::vector<std::string> &command
     Session session;
     std::error_code error;
     // The folder of the user is closed to it, and the installer leaves their wallpaper here.
-    const auto picture = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "wallpaper";
+    // greeter-session tells where: the program there can be a link to the package's.
+    const char *folder = std::getenv("DEWMORPH_GREETER_DIR");
+    const auto picture = (folder ? std::filesystem::path(folder)
+                                 : std::filesystem::read_symlink("/proc/self/exe", error).parent_path()) /
+                         "wallpaper";
     return showLock(
         session,
         lookOf(getpwnam(user.c_str()), picture, false),

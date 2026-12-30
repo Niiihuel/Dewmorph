@@ -1,6 +1,6 @@
 #!/bin/bash
 # install.sh: lets Dewmorph know its user by the face, with Biopass (https://github.com/phucvinh57/biopass):
-#   sudo FaceID/install.sh          in the lock screen
+#   sudo FaceID/install.sh          in the lock screen (`sudo dewmorph-faceid` from the package)
 #   sudo FaceID/install.sh admin    also when a program asks for an administrator, once a face is saved
 #   sudo FaceID/install.sh undo     neither, as before
 # The password is always taken too. It does not change how one logs in, nor sudo.
@@ -64,7 +64,7 @@ password   include      system-auth
 session    include      system-auth
 TEXT
     systemctl daemon-reload
-    echo "A face grants the rights of an administrator now. To go back: sudo FaceID/install.sh undo"
+    echo "A face grants the rights of an administrator now. To go back: sudo $0 undo"
     ;;
 undo)
     rm -f "$face" "$admin" "$unit"

@@ -50,7 +50,7 @@ It is as the one of a Mac: a line by hand, arrows, lines, rectangles and ovals, 
 
 "System Settings…", in the menu of the logo, opens a window with a tile for each thing that can be changed, as those of the Control Center, which tells how it is and grows into its page: Wi-Fi, Bluetooth, the light or dark appearance and the accent color, the sound, the screen, the notifications, the wallpaper, what the header shows, the lock screen, the battery, the screenshots, the keys and what the computer is. A small screen at the top of some shows what they do. The magnifying glass, or Ctrl+F, finds a setting by its name and goes to it, and the button at the other side, or Ctrl+W, closes the window. What is changed there is seen at once in the shell, and the other way around: what other programs follow is in the settings of GNOME (`org.gnome.desktop.interface`: the appearance, the accent color, the clock and the percentage of the battery), and the rest in `~/.local/state/dewmorph/kept.ini`. A program that is turned off in the notifications tells only in the notification center. A press on one of the keys waits for others to be typed, which the compositor does not get meanwhile: Escape leaves it as it was and Backspace takes it away. They are written in the file of niri or Hyprland that has them, of which a copy is left beside it the first time (`.before-dewmorph`), unless something else there has the same ones, or niri does not accept the file. It is a program of its own, `dewmorph settings`, with one window at a time, that the compositor puts where it wants: `io.github.niiihuel.Dewmorph.Settings` is its name for a rule.
 
-"Activity", in the same menu, is the window for what uses the computer. Above there are the resources, the processor, the memory, the graphics, the disk and the network, to choose with the pointer or with Ctrl and a number from 1 to 5. The list has the applications by what they use of it, from the most, and the title of a column changes the order. Each one has all the programs that it started, which the arrow shows, and after them are those that are of none: "Background", of the user, and "System". The strip under the list has a chart of the last two minutes and the numbers of the resource, as its temperature and its speed. Delete, "Quit" or the other button of the mouse end the one that is selected, and ask first: "Quit" closes the windows of an application, for it to ask about what is not saved, and "Force Quit" ends all of its programs at once. Those of the system are only seen. The magnifying glass, or Ctrl+F, finds an application or a program by its name. The part of the processor is of all the cores together, so 100% is the whole computer, and the memory is without what a program shares with others. A card of NVIDIA that sleeps is not woken to ask it. The network of each application is what goes through its connections of TCP, which the kernel tells to anyone. It is a program of its own, `dewmorph activity`, and `io.github.niiihuel.Dewmorph.Activity` is its name for a rule.
+"Activity", in the same menu, is the window for what uses the computer. At its side there are the resources, the processor, the memory, the graphics, the disk and the network, with what is used of each, to choose with the pointer or with Ctrl and a number from 1 to 5. Of the one that is chosen there is a chart of the last two minutes, which tells what there was under the pointer, another of its parts, as each core or what the memory is used for, and its numbers, as its temperature and its speed. The list has the applications by what they use of it, from the most, and the title of a column changes the order. Each one has all the programs that it started, which the arrow shows, and after them are those that are of none: "Background", of the user, and "System". "Info", or Ctrl+I, tells all that is known of the one that is selected: what it uses, who started it and when, and its file. Delete, "Quit" or the other button of the mouse end the one that is selected, and ask first: "Quit" closes the windows of an application, for it to ask about what is not saved, and "Force Quit" ends all of its programs at once. Those of the system are only seen. The magnifying glass, or Ctrl+F, finds an application or a program by its name. The part of the processor is of all the cores together, so 100% is the whole computer, and the memory is without what a program shares with others. A card of NVIDIA that sleeps is not woken to ask it. The network of each application is what goes through its connections of TCP, which the kernel tells to anyone. It is a program of its own, `dewmorph activity`, and `io.github.niiihuel.Dewmorph.Activity` is its name for a rule.
 
 Calls and some videos go through UDP, which only an administrator can see by application, as what the system sends. "Activity" has them too with [nethogs](https://github.com/raboof/nethogs), once it is given the permission:
 
@@ -60,6 +60,12 @@ sudo setcap cap_net_admin,cap_net_raw,cap_dac_read_search,cap_sys_ptrace+ep /usr
 ```
 
 From then on any program of the computer can run `nethogs` and see which programs use the network and where they connect to. `sudo setcap -r /usr/bin/nethogs` takes it back, and so does a new version of it, after which the second line is needed again.
+
+`dewmorph-files` is the file manager, laid out as the Finder. The places are at its side, and the files are seen as icons, a list, columns or a gallery, with Ctrl and a number from 1 to 4. Ctrl+T and Ctrl+W open and close a tab and Ctrl+Tab goes to the next one, Space looks at a file without opening it, Ctrl+I has what is known of it, Ctrl+F finds in the folder and in those inside, and Ctrl+Z undoes what was done last. Files are dragged to a folder, to a place or to another window, and with Ctrl held they are copied.
+
+`dewmorph-player` plays a video in a window with nothing else: its controls and its title come with the pointer and leave with it. Space plays and pauses, the arrows go back and forward and change the sound, M silences it and F fills the screen. The screen stays on only while a video moves.
+
+`dewmorph-viewer` has the pictures and the PDF documents, as the Preview of a Mac. The arrows go to the next picture of the folder or to the next page, Ctrl with + and - changes the size, Ctrl+0 is its own size and Ctrl+9 the whole of it, Ctrl+R turns it, Ctrl+B has the thumbnails at the side and Ctrl+I what is known of it. The text of a document is selected with the pointer and copied with Ctrl+C, and Ctrl+F finds a word, with Ctrl+G for the next one. Nothing is written to the files.
 
 All of it can be used with the keyboard. Tab and Shift+Tab go through what is open, the arrows to what is at a side, and Space or Return press it. In a menu of the header, left and right go to the ones beside it, and down goes into it. Delete clears the notification that has the ring. What comes by itself, as the island, the notifications as they arrive and the small picture of a screenshot, does not take the keyboard from the application in use: what they do is in the Control Center, in the notification center and in the folder.
 
@@ -93,6 +99,7 @@ hl.bind("SUPER + SHIFT + 4", hl.dsp.event("dewmorph:screenshot-part"))   -- a cr
 hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the bar
 hl.bind("SUPER + CTRL + Q", hl.dsp.event("dewmorph:lock"))               -- the lock screen
 hl.bind("SUPER + V", hl.dsp.event("dewmorph:clipboard"))                 -- what was copied
+hl.bind("SUPER + F1", hl.dsp.event("dewmorph:keys"))                      -- the keys of niri's configuration and what they do
 hl.bind("SUPER + T", hl.dsp.event("dewmorph:timer"))                     -- the timer of the island
 hl.bind("SUPER + SHIFT + E", hl.dsp.event("dewmorph:disk"))                  -- the disk that is plugged in
 hl.bind("XF86AudioRaiseVolume", hl.dsp.event("dewmorph:volume-up"), { locked = true, repeating = true })
@@ -145,6 +152,10 @@ It runs in any compositor with `wlr-layer-shell`, such as niri, Hyprland or Sway
 
 With two graphics cards Lightmorph takes the dedicated one. To draw with the integrated one, name its driver: `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/radeon_icd.json dewmorph`.
 
+## Arch
+
+`cd packaging/arch && makepkg -si` builds and installs the packages: `dewmorph`, the shell alone; `dewmorph-files`, the file manager (`xdg-mime default io.github.niiihuel.Dewmorph.Files.desktop inode/directory` makes it the one that opens folders); `dewmorph-player` and `dewmorph-viewer`, for the videos and for the pictures and documents, which are made the usual ones in the same way; `dewmorph-greeter` and `dewmorph-faceid`, the login screen and the face, which `sudo dewmorph-greeter niri` and `sudo dewmorph-faceid` set up; and `dewmorph-desktop`, with niri, kitty and Neovim, and a clean configuration of niri in `/usr/share/dewmorph/niri.kdl`.
+
 ## Tests
 
 ```sh
@@ -184,6 +195,9 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Applications` | The installed applications: their icons and names, what they are for, how they are found, and opening them |
 | `Source/Launcher` | The field that finds the applications, and all of them |
 | `Source/Wallpaper` | The wallpapers of the user, the strip that chooses one, and what draws it on the desktop |
+| `Source/Files` | The file manager, through GIO |
+| `Source/Player` | The window of a video |
+| `Source/Viewer` | The pictures, through glycin, and the PDF documents, through Poppler |
 | `Source/Images` | Pictures from files and from memory |
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 
@@ -191,4 +205,4 @@ What any application could use goes in Morphglass; what only a desktop needs goe
 
 ## License
 
-[MIT](LICENSE). Hyprland and its logo are trademarks of Hyprland Development, which has nothing to do with this project: the header shows the logo to tell which compositor it runs in, under [its policy](https://hypr.land/trademark-usage). What comes from Noctalia is under [its own MIT license](Licenses/Noctalia.txt), and so are how a shape is recognized, from [Neat](https://github.com/monsefknk/Neat) ([license](Licenses/Neat.txt)), and how the width of a signature follows the hand, from [Signature Pad](https://github.com/szimek/signature_pad) ([license](Licenses/SignaturePad.txt)).
+[MIT](LICENSE). `dewmorph-viewer` is linked with Poppler, so that program, once built, is under the GPL; the others have nothing of it. Hyprland and its logo are trademarks of Hyprland Development, which has nothing to do with this project: the header shows the logo to tell which compositor it runs in, under [its policy](https://hypr.land/trademark-usage). What comes from Noctalia is under [its own MIT license](Licenses/Noctalia.txt), and so are how a shape is recognized, from [Neat](https://github.com/monsefknk/Neat) ([license](Licenses/Neat.txt)), and how the width of a signature follows the hand, from [Signature Pad](https://github.com/szimek/signature_pad) ([license](Licenses/SignaturePad.txt)).

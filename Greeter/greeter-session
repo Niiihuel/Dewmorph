@@ -3,6 +3,11 @@
 # ends in the login screen that there was before, never in none.
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 
+# Such as once the package is removed.
+[ -x "$here/dewmorph" ] || exec "$here/fallback"
+# The wallpaper is here, also when the program is a link to another folder.
+export DEWMORPH_GREETER_DIR="$here"
+
 # niri runs this again, with who enters and what runs then.
 if [ "${1:-}" = inside ]; then
     shift

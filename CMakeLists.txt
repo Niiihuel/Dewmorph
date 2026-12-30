@@ -259,3 +259,7 @@ target_link_libraries(DewmorphTests PRIVATE DewmorphDocuments)
 target_include_directories(DewmorphTests PRIVATE "${DEWMORPH_MORPHGLASS}")
 set_target_properties(DewmorphTests PROPERTIES CXX_EXTENSIONS OFF)
 add_test(NAME DewmorphTests COMMAND DewmorphTests)
+
+# For a package: the program and what it draws with stay together, as it looks for it beside itself.
+install(TARGETS Dewmorph RUNTIME DESTINATION lib/dewmorph)
+install(FILES "$<TARGET_FILE_DIR:Dewmorph>/Morphglass.resources" DESTINATION lib/dewmorph)

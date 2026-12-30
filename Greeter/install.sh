@@ -1,11 +1,14 @@
 #!/bin/bash
 # install.sh: makes the lock screen of Dewmorph the login screen too, with greetd and niri, for who runs this:
-#   sudo Greeter/install.sh niri
-# enters niri, or another of /usr/share/wayland-sessions. Run it again after building, to enter another, or
-# to take a new wallpaper. The login screen of before stays for when this one fails.
+#   sudo Greeter/install.sh niri        from a checkout, which it leaves a copy of
+#   sudo dewmorph-greeter niri          from the package, whose updates it follows
+# enters niri, or another of /usr/share/wayland-sessions. Run it again to enter another, to take a new
+# wallpaper, or after building. The login screen of before stays for when this one fails.
 set -euo pipefail
-source=$(cd "$(dirname "$0")" && pwd)
-build=$source/../.build/release
+source=$(dirname "$(realpath "$0")")
+# The package has the program over this folder.
+build=$source/.. packaged=1
+[ -x "$build/dewmorph" ] || build=$source/../.build/release packaged=
 dir=${DEWMORPH_DIR:-/usr/local/lib/dewmorph} config=${GREETD_CONFIG:-/etc/greetd/config.toml}
 session=/usr/share/wayland-sessions/${1:-}.desktop
 user=${SUDO_USER:-}
@@ -21,8 +24,15 @@ old=$(sed -nE 's/^command *= *"(env( [A-Za-z_]+=[^ "]*)+ )?([^"]*)".*/\3/p' "$co
 command=$(sed -n 's/^Exec=//p' "$session" | head -1 | xargs -n 1 printf '"%s" ')
 
 install -d "$dir"
-install -m 755 "$build/dewmorph" "$source/greeter-session" "$dir"
-install -m 644 "$build/Morphglass.resources" "$dir"
+# In the place of what was there, and not through it.
+rm -f "$dir/dewmorph" "$dir/Morphglass.resources"
+install -m 755 "$source/greeter-session" "$dir"
+if [ -n "$packaged" ]; then
+    ln -s "$(realpath "$build/dewmorph")" "$dir/dewmorph"
+else
+    install -m 755 "$build/dewmorph" "$dir"
+    install -m 644 "$build/Morphglass.resources" "$dir"
+fi
 sed "s#@DIR@#$dir#; s#@USER@#$user#; s#@COMMAND@#$command#" "$source/greeter.kdl" > "$dir/greeter.kdl"
 niri validate -c "$dir/greeter.kdl" > /dev/null 2>&1 || fail "niri does not take $dir/greeter.kdl"
 

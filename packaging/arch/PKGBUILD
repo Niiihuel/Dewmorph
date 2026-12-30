@@ -1,0 +1,102 @@
+# Maintainer: niihuel
+# `makepkg -si` here builds the shell of this checkout, with the Morphglass and the Lightmorph named below.
+# shortcut: from the checkout, and with its version; take a tag of the repository as the source once it is public.
+pkgbase=dewmorph
+pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-greeter dewmorph-faceid dewmorph-desktop)
+pkgver=0.0.1
+pkgrel=2
+arch=(x86_64)
+url='https://github.com/Niiihuel/Dewmorph'
+license=(custom)
+makedepends=(git cmake ninja python wayland-protocols vulkan-headers
+    cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libpipewire librsvg libwebp libwireplumber
+    libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
+_morphglass=69e8c3cfe10a73e1ecd74f9f845b314b33a9d89a
+_lightmorph=7dbcee88833ab9fbd6210a23aa2c600869eca22e
+source=("morphglass::git+https://github.com/Niiihuel/Morphglass.git#commit=$_morphglass"
+    "lightmorph::git+https://github.com/Niiihuel/Lightmorph.git#commit=$_lightmorph")
+sha256sums=(SKIP SKIP)
+
+build() {
+    cmake -G Ninja -S "$startdir/../.." -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DDEWMORPH_MORPHGLASS="$srcdir/morphglass" -DMORPHGLASS_LIGHTMORPH_SOURCE_DIR="$srcdir/lightmorph"
+    cmake --build build --target Dewmorph DewmorphFiles DewmorphPlayer DewmorphViewer
+}
+
+package_dewmorph() {
+    pkgdesc='A desktop shell for Wayland'
+    depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libpipewire librsvg libwebp libwireplumber
+        libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
+    optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
+        'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
+        'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application')
+
+    cmake --install build --prefix "$pkgdir/usr"
+    install -d "$pkgdir/usr/bin"
+    ln -s ../lib/dewmorph/dewmorph "$pkgdir/usr/bin/dewmorph"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" "$startdir/../../LICENSE" "$startdir/../../Licenses/"*
+}
+
+# A program of its own, which draws with what is beside the shell: its name in the build, and that of its entry.
+_program() {
+    install -Dm755 -t "$pkgdir/usr/lib/dewmorph" "build/$1"
+    install -d "$pkgdir/usr/bin"
+    ln -s "../lib/dewmorph/$1" "$pkgdir/usr/bin/$1"
+    install -Dm644 -t "$pkgdir/usr/share/applications" "$startdir/../io.github.niiihuel.Dewmorph.$2.desktop"
+}
+
+package_dewmorph-files() {
+    pkgdesc='The files, in the way of Dewmorph'
+    depends=("dewmorph=$pkgver-$pkgrel" gvfs)
+    optdepends=('gvfs-smb: shared folders of Windows' 'gvfs-mtp: phones')
+
+    _program dewmorph-files Files
+}
+
+package_dewmorph-player() {
+    pkgdesc='A video in a window, in the way of Dewmorph'
+    depends=("dewmorph=$pkgver-$pkgrel")
+    optdepends=('xdg-desktop-portal-gtk: choosing a video')
+
+    _program dewmorph-player Player
+}
+
+package_dewmorph-viewer() {
+    pkgdesc='Pictures and PDF documents, in the way of Dewmorph'
+    # Poppler is under the GPL, and so is this one program with it.
+    license=(custom GPL-2.0-or-later)
+    depends=("dewmorph=$pkgver-$pkgrel" glycin poppler-glib)
+    optdepends=('libheif: avif and heic pictures' 'xdg-desktop-portal-gtk: choosing a file')
+
+    _program dewmorph-viewer Viewer
+}
+
+package_dewmorph-greeter() {
+    pkgdesc='Dewmorph as the login screen: sudo dewmorph-greeter niri'
+    arch=(any)
+    depends=(dewmorph greetd niri)
+
+    local dir="$pkgdir/usr/lib/dewmorph/greeter"
+    install -Dm755 -t "$dir" "$startdir/../../Greeter/install.sh" "$startdir/../../Greeter/greeter-session"
+    install -Dm644 -t "$dir" "$startdir/../../Greeter/greeter.kdl"
+    install -d "$pkgdir/usr/bin"
+    ln -s ../lib/dewmorph/greeter/install.sh "$pkgdir/usr/bin/dewmorph-greeter"
+}
+
+package_dewmorph-faceid() {
+    pkgdesc='Dewmorph knows its user by the face: sudo dewmorph-faceid'
+    arch=(any)
+    # Biopass is of the AUR, and the installer builds it.
+    depends=(dewmorph git)
+    optdepends=('biopass-bin: what knows the face')
+
+    install -Dm755 "$startdir/../../FaceID/install.sh" "$pkgdir/usr/bin/dewmorph-faceid"
+}
+
+package_dewmorph-desktop() {
+    pkgdesc='Dewmorph with its compositor, a terminal and an editor, and nothing else'
+    arch=(any)
+    depends=(dewmorph niri kitty neovim xwayland-satellite)
+
+    install -Dm644 "$startdir/niri.kdl" "$pkgdir/usr/share/dewmorph/niri.kdl"
+}
