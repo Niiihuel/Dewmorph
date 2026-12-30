@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Player
+Name[es]=Reproductor
+Comment=Play a video
+Comment[es]=Ver un video
+Icon=multimedia-video-player
+Exec=dewmorph-player %f
+MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;video/mpeg;video/ogg;video/mp2t;video/x-m4v;
+Categories=AudioVideo;Video;Player;
+Keywords=video;movie;quicktime;pelicula;
+StartupNotify=false

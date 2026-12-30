@@ -141,6 +141,8 @@ add_library(DewmorphShell STATIC
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationHistory.cpp
     Source/Notifications/NotificationService.cpp
+    Source/Player/PlayerController.cpp
+    Source/Player/PlayerWindow.cpp
     Source/Privacy/CameraService.cpp
     Source/Screenshots/Annotations.cpp
     Source/Screenshots/CaptureBar.cpp
@@ -182,6 +184,7 @@ add_library(DewmorphShell STATIC
     Source/Windows/BackgroundBlur.cpp
     Source/Windows/BareWindow.cpp
     Source/Windows/CompositorService.cpp
+    Source/Windows/FileDialog.cpp
     Source/Windows/KeyBindings.cpp
     Source/Windows/LayerWindow.cpp
     Source/Windows/LockWindow.cpp
@@ -226,6 +229,12 @@ add_executable(DewmorphFiles Source/Files/main.cpp)
 target_link_libraries(DewmorphFiles PRIVATE DewmorphShell)
 set_target_properties(DewmorphFiles PROPERTIES OUTPUT_NAME dewmorph-files CXX_EXTENSIONS OFF)
 add_dependencies(DewmorphFiles Dewmorph)
+
+# A video in a window.
+add_executable(DewmorphPlayer Source/Player/main.cpp)
+target_link_libraries(DewmorphPlayer PRIVATE DewmorphShell)
+set_target_properties(DewmorphPlayer PROPERTIES OUTPUT_NAME dewmorph-player CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphPlayer Dewmorph)
 
 enable_testing()
 add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)
