@@ -76,7 +76,7 @@ class BarController final : public morphglass::ViewController {
     // over. Once its view is loaded.
     void setAuthorization(std::optional<AuthorizationRequest> request);
 
-    // What a key of the user's asks for: `clipboard` for what was copied, `search` for the field that finds
+    // What a key of the user's asks for: `clipboard` for what was copied, `keys` for those of the keys, `search` for the field that finds
     // applications and `applications` for all of them, which close it too, `screenshot`
     // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
     // `screenshot-part` for the cross, `controls` for the Control Center and `edit-controls` to change it,
@@ -149,6 +149,8 @@ class BarController final : public morphglass::ViewController {
     void openWallpapers();
 
     void openClipboard();
+
+    void openKeys();
 
     void listClippings();
 

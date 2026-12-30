@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Windows/KeyBindings.h"
 #include "Audio/AudioService.h"
 #include "Battery/BatteryService.h"
 #include "Audio/ReceiverService.h"
@@ -81,6 +82,8 @@ struct StatusActions {
     std::function<void(uint32_t request)> refuseToAuthorize{};
     // For another program to paste it.
     std::function<void(const Clipping &clipping)> copy{};
+    // Those of the user's, read when they are asked for.
+    std::function<std::vector<KeyBinding>()> keys{};
     std::function<void()> openSettings{};
     std::function<void()> openActivity{};
     // Opens the strip with the wallpapers. The header does this one too.

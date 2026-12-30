@@ -54,7 +54,14 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     void showClipboard();
 
     bool showsClipboard() const {
-        return isClipboard_;
+        return content_ == Content::Clipboard;
+    }
+
+    // The same with the keys of the user's and what they do.
+    void showKeys();
+
+    bool showsKeys() const {
+        return content_ == Content::Keys;
     }
 
     void enter(lightmorph::Size room) override;
@@ -89,6 +96,8 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
 
     // The field alone, what it finds in a list, or all of the applications.
     enum class Mode : uint8_t { Bar, List, Grid };
+
+    enum class Content : uint8_t { Applications, Clipboard, Keys };
 
     struct Tile {
         std::shared_ptr<morphglass::Button> button;
@@ -136,7 +145,7 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     Handlers handlers_;
     std::vector<Application> applications_;
     bool browses_ = false;
-    bool isClipboard_ = false;
+    Content content_ = Content::Applications;
     bool isHovered_ = false;
     // Whether the applications are styled as rows.
     bool hasRows_ = false;

@@ -353,6 +353,7 @@ int runShell(const std::string &screen, bool isMain) {
                          ) { authorization->answer(request, password); },
             .refuseToAuthorize = [&authorization](uint32_t request) { authorization->cancel(request); },
             .copy = [&clipboard](const auto &clipping) { clipboard->copy(clipping); },
+            .keys = [] { return dewmorph::keyBindings(dewmorph::niriConfig()); },
             .openSettings =
                 [&compositor] {
                     compositor->focus(dewmorph::settingsIdentifier);

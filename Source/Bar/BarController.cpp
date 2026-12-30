@@ -224,15 +224,17 @@ void BarController::hear(const std::string &word) {
         word == "settings" ? statusActions_.openSettings() : statusActions_.openActivity();
         return;
     }
-    if (word == "wallpapers" || word == "clipboard" || word == "applications" || word == "search") {
+    if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" || word == "search") {
         const auto open = [this, word] {
             word == "wallpapers"  ? openWallpapers()
             : word == "clipboard" ? openClipboard()
+            : word == "keys"      ? openKeys()
                                   : openLauncher(word == "applications");
         };
         const bool isThere = word == "wallpapers"
                                  ? wallpapers_ != nullptr
-                                 : launcher_ && launcher_->showsClipboard() == (word == "clipboard");
+                                 : launcher_ && launcher_->showsClipboard() == (word == "clipboard") &&
+                                       launcher_->showsKeys() == (word == "keys");
         if (overlay_ && isThere) {
             closeOverlay(true);
         } else if (overlay_) {
@@ -306,7 +308,7 @@ void BarController::hear(const std::string &word) {
 
 void BarController::setApplications(std::vector<Application> applications) {
     applications_ = std::move(applications);
-    if (launcher_ && !launcher_->showsClipboard()) {
+    if (launcher_ && !launcher_->showsClipboard() && !launcher_->showsKeys()) {
         launcher_->setApplications(applications_, recent_);
     }
 }
@@ -380,6 +382,21 @@ void BarController::openClipboard() {
     );
     launcher_->showClipboard();
     listClippings();
+    openOverlay(launcher_);
+}
+
+void BarController::openKeys() {
+    // There is nothing to do with one but to read it.
+    const auto close = [this] { closeOverlay(true); };
+    launcher_ = LauncherView::create(
+        pictureForOverlay(), view(), {.open = [close](const std::string &) { close(); }, .close = close}
+    );
+    launcher_->showKeys();
+    std::vector<Application> rows;
+    for (const KeyBinding &each : statusActions_.keys()) {
+        rows.push_back({.id = std::to_string(rows.size()), .name = each.title, .words = each.keys});
+    }
+    launcher_->setApplications(std::move(rows), {});
     openOverlay(launcher_);
 }
 

@@ -172,6 +172,7 @@ add_library(DewmorphShell STATIC
     Source/Windows/BackgroundBlur.cpp
     Source/Windows/BareWindow.cpp
     Source/Windows/CompositorService.cpp
+    Source/Windows/KeyBindings.cpp
     Source/Windows/LayerWindow.cpp
     Source/Windows/LockWindow.cpp
     Source/Windows/PointerImage.cpp

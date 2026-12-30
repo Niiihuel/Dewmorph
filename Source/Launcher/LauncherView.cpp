@@ -23,6 +23,7 @@ using namespace morphglass;
 constexpr const char *screenGroup = "Launcher";
 constexpr const char *applicationsSymbol = "square.grid.2x2.fill";
 constexpr const char *clipboardSymbol = "doc.on.clipboard";
+constexpr const char *keysSymbol = "keyboard";
 // All of this is measured on a video and on pictures of the one in macOS 27, in points.
 constexpr double barHeight = 54;
 constexpr double cornerRadius = barHeight / 2;
@@ -248,7 +249,7 @@ LauncherView::Mode LauncherView::mode() const {
     if (browses_) {
         return Mode::Grid;
     }
-    return field_->text().empty() && !kind_ && !isClipboard_ ? Mode::Bar : Mode::List;
+    return field_->text().empty() && !kind_ && content_ == Content::Applications ? Mode::Bar : Mode::List;
 }
 
 LauncherView::Tile LauncherView::makeTile(size_t application) {
@@ -288,12 +289,17 @@ void LauncherView::style(const Tile &tile) const {
     const double side = hasRows_ ? rowIcon : Application::iconSide;
     ButtonConfiguration configuration;
     configuration.title = shown.name;
+    if (content_ == Content::Keys) {
+        configuration.subtitle = shown.words;
+    }
     configuration.titleFont = Font::systemFont(hasRows_ ? rowText : tileText);
     configuration.image =
         shown.icon
             ? Image::fromSource(shown.icon->source(), shown.icon->scale() * Application::iconSide / side)
             : Image::systemNamed(
-                  isClipboard_ ? clipboardSymbol : applicationsSymbol,
+                  showsClipboard() ? clipboardSymbol
+                  : showsKeys()    ? keysSymbol
+                                   : applicationsSymbol,
                   ImageSymbolConfiguration::withPointSize(side * 2 / 3)
               );
     // One that is not as large is in the middle of its place, with the name where the others have it.
@@ -346,9 +352,17 @@ void LauncherView::browse() {
 }
 
 void LauncherView::showClipboard() {
-    isClipboard_ = true;
+    content_ = Content::Clipboard;
     symbol_->setImage(
         Image::systemNamed(clipboardSymbol, ImageSymbolConfiguration::withPointSize(symbolSize))
+    );
+    update();
+}
+
+void LauncherView::showKeys() {
+    content_ = Content::Keys;
+    symbol_->setImage(
+        Image::systemNamed(keysSymbol, ImageSymbolConfiguration::withPointSize(symbolSize))
     );
     update();
 }
@@ -361,7 +375,7 @@ void LauncherView::setKind(std::optional<ApplicationKind> kind) {
 double LauncherView::placeKinds(const std::vector<size_t> &found, double width) {
     double x = margin;
     for (size_t index = 0; index < kinds_.size(); ++index) {
-        const bool isShown = !kind_ && !isClipboard_ && std::ranges::any_of(found, [&](size_t each) {
+        const bool isShown = !kind_ && content_ == Content::Applications && std::ranges::any_of(found, [&](size_t each) {
             return applications_[each].kind == static_cast<ApplicationKind>(index);
         });
         kinds_[index]->setHidden(!isShown);
@@ -399,7 +413,10 @@ void LauncherView::update() {
         start += own;
     }
     field_->setContentInsets(start, margin + matchSide + kindGap);
-    field_->setPlaceholder(kind_ ? "" : isGrid ? "Applications" : isClipboard_ ? "Clipboard" : "Search");
+    field_->setPlaceholder(kind_ ? "" : isGrid             ? "Applications"
+                          : showsClipboard() ? "Clipboard"
+                          : showsKeys()      ? "Keybinds"
+                                             : "Search");
     field_->setFrame({0, 0, width, barHeight});
     match_->setFrame({width - margin - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
     line_->setFrame({margin, lineTop, width - 2 * margin, 1});
@@ -461,11 +478,16 @@ void LauncherView::update() {
     }
     line(tiles);
     y += rowMargin;
-    const bool isEmpty = found.empty() && (!text.empty() || isClipboard_);
+    const bool isEmpty = found.empty() && (!text.empty() || content_ != Content::Applications);
     nothing_->setHidden(!isEmpty);
     if (isEmpty) {
         auto words = ContentUnavailableConfiguration::search(text);
-        if (text.empty()) {
+        if (text.empty() && showsKeys()) {
+            words = {};
+            words.image = Image::systemNamed(keysSymbol);
+            words.text = "No Keybinds";
+            words.secondaryText = "Those of niri's configuration are here.";
+        } else if (text.empty()) {
             words = {};
             words.image = Image::systemNamed(clipboardSymbol);
             words.text = "Nothing Copied";
@@ -536,7 +558,7 @@ void LauncherView::complete() {
     }
     const Application &one = applications_[shown_[*selected_].application];
     const auto rest = restOfName(one.name, text);
-    completion_->setText(rest ? *rest + (isClipboard_ ? " — Copy" : " — Open") : " — " + one.name);
+    completion_->setText(rest ? *rest + (showsClipboard() ? " — Copy" : showsKeys() ? "" : " — Open") : " — " + one.name);
     match_->setImage(one.icon);
     match_->setHidden(!rest);
     Label typed;
@@ -625,8 +647,12 @@ void LauncherView::cancel() {
 }
 
 void LauncherView::enter(lightmorph::Size room) {
+    // The header lays itself out all the time, and what was scrolled has to stay.
+    const bool isResized = bounds().size.width != room.width || bounds().size.height != room.height;
     setFrame({0, 0, room.width, room.height});
-    View::performWithoutAnimation([this] { update(); });
+    if (isResized || !isIn_) {
+        View::performWithoutAnimation([this] { update(); });
+    }
     if (!isIn_) {
         isIn_ = true;
         field_->becomeFirstResponder();
