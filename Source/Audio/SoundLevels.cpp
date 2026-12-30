@@ -18,8 +18,10 @@ constexpr std::array<double, SoundLevels::bandCount> weights{1, 1.1, 1.4, 1.9, 2
 constexpr double quality = 1.1;
 // Under it there is only noise, which is not to look like a sound.
 constexpr double quietest = 3e-4;
-// What it takes to go down to about a third, in seconds: a bar, and what is taken as loud.
-constexpr double fall = 0.12;
+// What it takes to go most of the way, in seconds: a bar up, a bar down, and what is taken as loud. A bar that
+// jumps with each block of sound flickers.
+constexpr double rise = 0.06;
+constexpr double fall = 0.2;
 constexpr double forgetting = 6;
 // So that what is not as loud is seen too.
 constexpr double curve = 0.7;
@@ -64,7 +66,8 @@ void SoundLevels::add(std::span<const float> samples, double rate) {
     loudest_ = std::max({loudest_ * std::exp(-passed / forgetting), std::ranges::max(heard), quietest});
     for (size_t index = 0; index < bandCount; ++index) {
         const double level = heard[index] < quietest / 4 ? 0 : std::pow(heard[index] / loudest_, curve);
-        levels_[index] = std::max(level, levels_[index] * std::exp(-passed / fall));
+        const double time = level > levels_[index] ? rise : fall;
+        levels_[index] = level + (levels_[index] - level) * std::exp(-passed / time);
     }
 }
 
