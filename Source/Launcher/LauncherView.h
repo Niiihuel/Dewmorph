@@ -33,6 +33,8 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     struct Handlers {
         std::function<void(const std::string &id)> open;
         std::function<void()> close;
+        // What comes of a calculation that is typed. Without it there are none.
+        std::function<void(const std::string &result)> copy{};
     };
 
     // `picture` is what the screen shows, for the glass, or null. It goes behind all that `root` has.
@@ -114,6 +116,8 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     Mode mode() const;
 
     Tile makeTile(size_t application);
+
+    void open(std::string id);
 
     // As a row of the list, or as one of the grid.
     void style(const Tile &tile) const;

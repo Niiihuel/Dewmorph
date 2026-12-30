@@ -2,16 +2,16 @@
 # `makepkg -si` here builds the shell of this checkout, with the Morphglass and the Lightmorph named below.
 # shortcut: from the checkout, and with its version; take a tag of the repository as the source once it is public.
 pkgbase=dewmorph
-pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-greeter dewmorph-faceid dewmorph-desktop)
+pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-greeter dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
-pkgrel=4
+pkgrel=5
 arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
 makedepends=(git cmake ninja python wayland-protocols vulkan-headers
-    cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libpipewire librsvg libwebp libwireplumber
+    cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire librsvg libwebp libwireplumber
     libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
-_morphglass=897da06612a08a3c0e3f12db2e0d0efca84ad22c
+_morphglass=99939ab97bc9e18046ccde3352f6e2a441ce8525
 _lightmorph=7dbcee88833ab9fbd6210a23aa2c600869eca22e
 source=("morphglass::git+https://github.com/Niiihuel/Morphglass.git#commit=$_morphglass"
     "lightmorph::git+https://github.com/Niiihuel/Lightmorph.git#commit=$_lightmorph")
@@ -20,12 +20,12 @@ sha256sums=(SKIP SKIP)
 build() {
     cmake -G Ninja -S "$startdir/../.." -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
         -DDEWMORPH_MORPHGLASS="$srcdir/morphglass" -DMORPHGLASS_LIGHTMORPH_SOURCE_DIR="$srcdir/lightmorph"
-    cmake --build build --target Dewmorph DewmorphFiles DewmorphPlayer DewmorphViewer
+    cmake --build build --target Dewmorph DewmorphFiles DewmorphPlayer DewmorphViewer DewmorphCalculator DewmorphEditor
 }
 
 package_dewmorph() {
     pkgdesc='A desktop shell for Wayland'
-    depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libpipewire librsvg libwebp libwireplumber
+    depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire librsvg libwebp libwireplumber
         libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
     optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
         'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
@@ -69,6 +69,21 @@ package_dewmorph-viewer() {
     optdepends=('libheif: avif and heic pictures' 'xdg-desktop-portal-gtk: choosing a file')
 
     _program dewmorph-viewer Viewer
+}
+
+package_dewmorph-calculator() {
+    pkgdesc='A calculator, in the way of Dewmorph'
+    depends=("dewmorph=$pkgver-$pkgrel")
+
+    _program dewmorph-calculator Calculator
+}
+
+package_dewmorph-editor() {
+    pkgdesc='An editor of plain text, in the way of Dewmorph'
+    depends=("dewmorph=$pkgver-$pkgrel")
+    optdepends=('xdg-desktop-portal-gtk: choosing a file')
+
+    _program dewmorph-editor Editor
 }
 
 package_dewmorph-greeter() {

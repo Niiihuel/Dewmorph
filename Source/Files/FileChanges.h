@@ -84,11 +84,17 @@ struct FileOutcome {
     // Why something could not be done, which is empty when all of it was, or when the user stopped it.
     std::string problem{};
     FileChange change{};
+    // Of an archive, which has another one than the one that was given, or than none.
+    bool needsPassword = false;
 };
 
 // Into the folder. One whose name is taken there gets a number, or "copy" in the folder where it already is.
 FileOutcome
 copyFiles(const std::vector<std::string> &uris, const std::string &folder, bool isMoved, FileTask &task);
+
+// What was just made, from where it was made to the folder where it stays, with a number if the name is
+// taken.
+FileOutcome settleFile(const std::string &uri, const std::string &folder, const std::string &name);
 
 FileOutcome trashFiles(const std::vector<std::string> &uris);
 

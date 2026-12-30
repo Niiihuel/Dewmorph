@@ -5,6 +5,7 @@
 
 #include "Launcher/LauncherView.h"
 #include "Appearance/Accent.h"
+#include "Calculator/Calculation.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
@@ -57,6 +58,8 @@ constexpr double rowGap = 17.5;
 constexpr double rowText = 17;
 constexpr double tileHeight = 94;
 constexpr double tilePitch = 98;
+constexpr const char *answerIdentifier = "=";
+
 constexpr double tileGap = 4;
 constexpr double tileRadius = 14;
 constexpr double tileIconGap = 7;
@@ -272,16 +275,18 @@ LauncherView::Tile LauncherView::makeTile(size_t application) {
         button->setConfiguration(configuration);
     });
     tile.button->addAction(
-        [this, id = applications_[application].id](const auto &) {
-            // It takes this away.
-            const auto open = handlers_.open;
-            open(std::string(id));
-        },
-        ControlEvent::TouchUpInside
+        [this, id = applications_[application].id](const auto &) { open(id); }, ControlEvent::TouchUpInside
     );
     style(tile);
     list_->addSubview(tile.button);
     return tile;
+}
+
+// A copy of the name, and of what is called, which takes this away.
+void LauncherView::open(std::string id) {
+    const bool isAnswer = id == answerIdentifier;
+    const auto act = isAnswer ? handlers_.copy : handlers_.open;
+    act(isAnswer ? std::string(applications_.back().name) : id);
 }
 
 void LauncherView::style(const Tile &tile) const {
@@ -297,9 +302,10 @@ void LauncherView::style(const Tile &tile) const {
         shown.icon
             ? Image::fromSource(shown.icon->source(), shown.icon->scale() * Application::iconSide / side)
             : Image::systemNamed(
-                  showsClipboard() ? clipboardSymbol
-                  : showsKeys()    ? keysSymbol
-                                   : applicationsSymbol,
+                  showsClipboard()               ? clipboardSymbol
+                  : showsKeys()                  ? keysSymbol
+                  : shown.id == answerIdentifier ? "calculator"
+                                                 : applicationsSymbol,
                   ImageSymbolConfiguration::withPointSize(side * 2 / 3)
               );
     // One that is not as large is in the middle of its place, with the name where the others have it.
@@ -330,6 +336,10 @@ void LauncherView::setApplications(
     recent_.clear();
     all_.clear();
     applications_ = std::move(applications);
+    if (handlers_.copy) {
+        // The last one is what comes of a calculation, only there while one is typed.
+        applications_.push_back({.id = answerIdentifier, .name = ""});
+    }
     for (const std::string &id : recent) {
         const auto known = std::ranges::find(applications_, id, &Application::id);
         if (known != applications_.end() && recent_.size() < columns) {
@@ -442,8 +452,17 @@ void LauncherView::update() {
         }
     }
 
-    const auto found = findApplications(applications_, text, kind_);
+    auto found = findApplications(applications_, text, kind_);
+    const bool hasAnswer = !applications_.empty() && applications_.back().id == answerIdentifier;
+    if (hasAnswer) {
+        std::erase(found, applications_.size() - 1);
+    }
     const double top = placeKinds(found, width);
+    if (const auto answer = hasAnswer && !kind_ ? calculated(text) : std::nullopt) {
+        applications_.back().name = *answer;
+        style(all_.back());
+        found.insert(found.begin(), applications_.size() - 1);
+    }
     const double pitch = (width - 2 * margin) / columns;
     double y = listInset;
     // In rows from this point on, which goes to where they end.
@@ -558,7 +577,13 @@ void LauncherView::complete() {
     }
     const Application &one = applications_[shown_[*selected_].application];
     const auto rest = restOfName(one.name, text);
-    completion_->setText(rest ? *rest + (showsClipboard() ? " — Copy" : showsKeys() ? "" : " — Open") : " — " + one.name);
+    completion_->setText(
+        one.id == answerIdentifier ? " = " + one.name
+        : rest                     ? *rest + (showsClipboard() ? " — Copy"
+                                              : showsKeys()    ? ""
+                                                               : " — Open")
+                                   : " — " + one.name
+    );
     match_->setImage(one.icon);
     match_->setHidden(!rest);
     Label typed;
@@ -602,8 +627,7 @@ bool LauncherView::press(const KeyEvent &event) {
         case Key::Return:
             // One that is held from before is not for this.
             if (selected_ && !event.repeats) {
-                const auto open = handlers_.open;
-                open(std::string(*selected()));
+                open(*selected());
             }
             return true;
         default:

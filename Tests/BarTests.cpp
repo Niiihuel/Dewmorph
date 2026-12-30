@@ -15,6 +15,9 @@
 #include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
+#include "Calculator/CalculatorController.h"
+#include "Editor/EditorController.h"
+#include "Files/Archives.h"
 #include "Files/FilesController.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
@@ -31,6 +34,7 @@
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/Canvas/Canvas.h"
 #include "Morphglass/Views/CalendarView/CalendarView.h"
@@ -72,6 +76,8 @@
 #include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Windows/ScreenList.h"
 #include <SDL3/SDL.h>
+#include <archive.h>
+#include <archive_entry.h>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -5205,6 +5211,15 @@ void launcher() {
     require(view().shown() == std::vector<std::string>{"A", "B", "C"}, "The kind does not choose");
     desktop.key(Key::Delete);
     require(view().shown().size() == 23, "The kind is not deleted");
+    type("12*4");
+    require(view().shown() == std::vector<std::string>{"="}, "A calculation is not made");
+    require(view().completion()->text() == " = 48", "It says " + view().completion()->text());
+    desktop.key(Key::Return);
+    require(
+        desktop.asked == "copy 48" && !desktop.bar->launcher(),
+        "What comes of it is not copied: " + desktop.asked
+    );
+    say("applications");
     type("b");
     desktop.key(Key::Return);
     require(!desktop.bar->launcher() && !desktop.captures && !desktop.isTall, "It stays after one is opened");
@@ -5703,6 +5718,149 @@ void fileStore() {
     );
 }
 
+// An archive made by hand, as someone else could: the name of each and what it has, or where a shortcut
+// leads.
+struct Packed {
+    std::string name;
+    std::string text;
+    bool isShortcut = false;
+};
+
+void pack(const std::filesystem::path &path, const std::vector<Packed> &all, const char *password = nullptr) {
+    archive *made = archive_write_new();
+    const bool isZip = path.extension() == ".zip";
+    if (isZip) {
+        archive_write_set_format_zip(made);
+    } else {
+        archive_write_set_format_pax_restricted(made);
+        archive_write_add_filter_gzip(made);
+    }
+    if (password) {
+        archive_write_set_options(made, "encryption=zipcrypt");
+        archive_write_set_passphrase(made, password);
+    }
+    archive_write_open_filename(made, path.c_str());
+    for (const Packed &one : all) {
+        archive_entry *entry = archive_entry_new();
+        archive_entry_set_pathname(entry, one.name.c_str());
+        archive_entry_set_filetype(entry, one.isShortcut ? AE_IFLNK : AE_IFREG);
+        archive_entry_set_perm(entry, 0644);
+        if (one.isShortcut) {
+            archive_entry_set_symlink(entry, one.text.c_str());
+        }
+        archive_entry_set_size(entry, one.isShortcut ? 0 : static_cast<la_int64_t>(one.text.size()));
+        archive_write_header(made, entry);
+        if (!one.isShortcut) {
+            archive_write_data(made, one.text.data(), one.text.size());
+        }
+        archive_entry_free(entry);
+    }
+    require(archive_write_close(made) == ARCHIVE_OK, "The archive of the test is not made");
+    archive_write_free(made);
+}
+
+void archives() {
+    const TestFolder all;
+    FileTask task;
+    const auto count = [&](const std::string &name = "") {
+        return std::distance(std::filesystem::directory_iterator(all.path / name), {});
+    };
+    const auto extract = [&](const std::string &name, const std::string &password = "") {
+        return extractArchive(all.uri(name), password, task);
+    };
+
+    // There and back, with all that a folder may have.
+    all.write("trip/Canción ñ.txt", "la la");
+    all.write("trip/deep/.hidden", "h");
+    std::filesystem::create_directory(all.path / "trip/empty");
+    std::filesystem::create_symlink("deep/.hidden", all.path / "trip/way");
+    std::filesystem::permissions(all.path / "trip/deep/.hidden", std::filesystem::perms(0755));
+    require(
+        compressFiles({all.uri("trip")}, task).problem.empty() && all.has("trip.zip"), "It is not compressed"
+    );
+    require(task.done() == 6 && task.total() >= 6, "It does not tell how far it is");
+    const FileOutcome back = extract("trip.zip");
+    require(
+        back.problem.empty() && back.change.places.front().to == all.uri("trip%202"),
+        "It wrote over the folder"
+    );
+    require(
+        all.read("trip 2/Canción ñ.txt") == "la la" && all.has("trip 2/empty") &&
+            std::filesystem::read_symlink(all.path / "trip 2/way") == "deep/.hidden" &&
+            (std::filesystem::status(all.path / "trip 2/deep/.hidden").permissions() &
+             std::filesystem::perms(0100)) != std::filesystem::perms::none,
+        "What comes back is something else"
+    );
+    require(
+        back.change.kind == FileChange::Kind::Make && back.change.places.size() == 1, "It cannot be undone"
+    );
+
+    // More than one go into "Archive", and come out in a folder with that name.
+    all.write("one.txt", "1");
+    all.write("two.txt", "2");
+    const auto two = compressFiles({all.uri("one.txt"), all.uri("two.txt")}, task);
+    require(two.problem.empty() && all.has("Archive.zip"), "Two of them are not compressed");
+    require(
+        extract("Archive.zip").problem.empty() && all.read("Archive/one.txt") == "1" && count("Archive") == 2,
+        "They do not have a folder"
+    );
+    pack(all.path / "notes.tar.gz", {{"a.txt", "a"}, {"b/c.txt", "c"}});
+    require(
+        extract("notes.tar.gz").problem.empty() && all.read("notes/b/c.txt") == "c", "A tar is not extracted"
+    );
+    pack(all.path / "mac.zip", {{"page.txt", "p"}, {"__MACOSX/._page.txt", "x"}});
+    require(
+        extract("mac.zip").problem.empty() && all.read("page.txt") == "p" && !all.has("mac"),
+        "It has what is of a Mac"
+    );
+    // As the zips of an old Windows name them.
+    pack(all.path / "old.zip", {{"ni\xA4o.txt", "n"}});
+    require(extract("old.zip").problem.empty() && all.read("niño.txt") == "n", "The old name is not read");
+
+    // Nothing gets out of its folder, and what goes wrong leaves nothing.
+    const auto before = count();
+    pack(all.path / "up.zip", {{"fine.txt", "f"}, {"../../escaped.txt", "e"}});
+    const std::string away = all.path / "trip";
+    pack(all.path / "way.tar.gz", {{"in/way", away, true}, {"in/way/escaped.txt", "e"}});
+    all.write("broken.zip", "PK\3\4 and nothing else");
+    all.write("words.gz", "just words");
+    for (const char *name : {"up.zip", "way.tar.gz", "broken.zip", "words.gz"}) {
+        require(!extract(name).problem.empty(), std::string("It is extracted: ") + name);
+    }
+    require(
+        count() == before + 4 && !all.has("trip/escaped.txt") && !all.has("escaped.txt") &&
+            !std::filesystem::exists(all.path.parent_path() / "escaped.txt"),
+        "Something got out, or stayed"
+    );
+    pack(all.path / "root.zip", {{"/etc/dewmorph-test", "r"}});
+    require(
+        extract("root.zip").problem.empty() && all.read("etc/dewmorph-test") == "r",
+        "It is not within the folder"
+    );
+
+    pack(all.path / "secret.zip", {{"secret.txt", "psst"}}, "open");
+    require(
+        extract("secret.zip").needsPassword && extract("secret.zip", "wrong").needsPassword,
+        "It has no password"
+    );
+    require(!all.has("secret.txt"), "It is seen without the password");
+    require(
+        extract("secret.zip", "open").problem.empty() && all.read("secret.txt") == "psst",
+        "The password is not it"
+    );
+
+    FileTask stopped;
+    stopped.cancel();
+    const auto now = count();
+    const auto none = compressFiles({all.uri("trip")}, stopped);
+    const auto neither = extractArchive(all.uri("trip.zip"), "", stopped);
+    require(
+        none.problem.empty() && none.change.places.empty() && neither.change.places.empty() && count() == now,
+        "It was not stopped"
+    );
+    require(isArchive("application/zip") && !isArchive("application/java-archive"), "It is another kind");
+}
+
 // A window with some files of its own.
 struct FilesDesk {
     TestFolder all;
@@ -6067,6 +6225,43 @@ void filesWays() {
         pathOf("trash:///").front().title == "Trash" && pathOf("file:///").size() == 1,
         "The first one is another"
     );
+
+    // Compressed, it is selected, and opened it comes out again. One with a password asks for it.
+    files->files()->select({all.uri("one.txt")});
+    const auto menuOf = [&](const std::string &title) {
+        const auto menu = files->navigationItem()->trailingItemGroups().back()->items().back()->menu();
+        for (const auto &part : menu->children()) {
+            for (const auto &one : std::dynamic_pointer_cast<morphglass::Menu>(part)->children()) {
+                if (const auto act = std::dynamic_pointer_cast<morphglass::Action>(one);
+                    act && act->title() == title) {
+                    return act;
+                }
+            }
+        }
+        return std::shared_ptr<morphglass::Action>();
+    };
+    const auto compress = menuOf("Compress “one.txt”");
+    require(compress != nullptr, "It cannot be compressed");
+    compress->performWithSender(nullptr);
+    desk.hands.scene.advance(0.4);
+    require(
+        namesOf(files->files()->selected()) == Names{"one.txt.zip"} && menuOf("Extract"),
+        "It is not compressed"
+    );
+    desk.key(Key::Down, ControlModifier);
+    require(all.read("one 2.txt") == "one.txt", "Opening it does not extract it");
+    pack(all.path / "locked.zip", {{"locked.txt", "l"}}, "key");
+    files->refresh();
+    files->files()->select({all.uri("locked.zip")});
+    desk.key(Key::Down, ControlModifier);
+    desk.hands.scene.advance(0.6);
+    const auto password =
+        std::dynamic_pointer_cast<morphglass::TextField>(desk.hands.scene.window->firstResponder());
+    require(password && password->isSecureTextEntry(), "It does not ask for the password");
+    password->insertText("key");
+    desk.key(Key::Return);
+    desk.hands.scene.advance(0.8);
+    require(all.read("locked.txt") == "l", "The password does not open it");
 
     // Without the places what closes the window goes to the bar.
     const auto leading = [&] { return files->navigationItem()->leadingItemGroups().size(); };
@@ -7648,6 +7843,414 @@ void viewer() {
     require(viewer->found().first == 1, "It does not go to the next one");
 }
 
+std::string calculate(const std::string &keys, bool isProgrammer = false, int base = 10) {
+    Calculation calculation;
+    calculation.setProgrammer(isProgrammer);
+    calculation.setBase(base);
+    std::istringstream all(keys);
+    for (std::string key; all >> key;) {
+        calculation.press(key);
+    }
+    return textOf(calculation.shown());
+}
+
+void calculations() {
+    // What comes after "P" and a base is for a programmer.
+    const std::vector<std::pair<std::string, std::string>> basic{
+        {"1 + 2 * 3 =", "7"},
+        {"0 . 1 + 0 . 2 =", "0.3"},
+        {"1 / 3 = * 3 =", "1"},
+        {"1 0 0 + 1 5 % =", "115"},
+        {"2 0 0 * 1 5 % =", "30"},
+        // The last operation again, on what came of it or on another number.
+        {"1 * 2 = = = =", "16"},
+        {"1 0 0 + 1 5 % = 1 5 0 =", "172.5"},
+        {"1 / 0 =", "Undefined"},
+        {"2 + 3 clear 4 =", "6"},
+        {"2 + 3 * back back 4 =", "6"},
+        {"2 + * 4 =", "8"},
+        {"5 sign sq =", "25"},
+        {"3 * sign 5 =", "−15"},
+        {"1 2 3 4 5 6 7 . 5", "1,234,567.5"},
+        {"9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9", "9,999,999,999,999,999"},
+        {"1 . 5 ee 3 sign =", "0.0015"},
+        {"1 ee 2 0 * 2 =", "2e20"},
+        {"9 sqrt =", "3"},
+        {"sqrt 9 ) + 1 =", "4"},
+        {"2 7 sign root 3 =", "−3"},
+        {"2 ^ 3 ^ 2 =", "512"},
+        {"3 0 sin =", "0.5"},
+        {"9 0 tan =", "Undefined"},
+        {"rad pi sin =", "0"},
+        {"5 ! =", "120"},
+        {"8 logy 2 =", "3"},
+        {"( 2 + 3 ) * 4 =", "20"},
+        {"7 m+ clear mr * 2 =", "14"},
+        {"= + ) =", "0"}
+    };
+    for (const auto &[keys, expected] : basic) {
+        const std::string made = calculate(keys);
+        require(made == expected, keys + " is " + made + ", not " + expected);
+    }
+    require(calculate("9 9 / 1 0 =", true) == "9", "A programmer has fractions");
+    require(calculate("F F and 0 F =", true, 16) == "F16", "AND does not work");
+    require(calculate("5 neg", true, 16) == "FFFFFFFFFFFFFFFB16", "It has no sign of 64 bits");
+    require(calculate("7 + 1 = 9", true, 8) == "108", "It takes a digit that it has not");
+    require(calculate("1 2 3 4 flip8", true, 16) == "341216", "The bytes are not flipped");
+    require(
+        calculate("5 / 0 =", true) == "Undefined" && calculate("5 mod 0 =", true) == "Undefined",
+        "It divides by 0"
+    );
+    require(calculate("1 rol rol ror", true) == "2", "The bits do not go around");
+
+    const auto requireAnswer = [](const char *text, const std::optional<std::string> &expected) {
+        const auto made = calculated(text);
+        require(made == expected, std::string(text) + " is " + made.value_or("nothing"));
+    };
+    requireAnswer("2(3+4)", "14");
+    requireAnswer("1,234.5 + 1", "1235.5");
+    requireAnswer("1,5*2", "3");
+    requireAnswer("3*-5", "-15");
+    requireAnswer("sqrt(16)+1", "5");
+    for (const char *text : {"42", "7zip", "firefox 2", "e", "1/0", "x", "-5", "2-", ""}) {
+        requireAnswer(text, std::nullopt);
+    }
+
+    const auto unit = [](std::string_view name) -> const Unit & {
+        for (const UnitKind &kind : unitKinds()) {
+            const auto found = std::ranges::find(kind.units, name, [](const Unit &each) {
+                return std::string_view(each.name);
+            });
+            if (found != kind.units.end()) {
+                return *found;
+            }
+        }
+        throw std::runtime_error("There is no such unit");
+    };
+    const auto requireConverted = [&](double value, const char *from, const char *to, double expected) {
+        const auto made = static_cast<double>(convert(value, unit(from), unit(to)));
+        require(near(made, expected, 1e-6), std::string(from) + " to " + to + " is " + std::to_string(made));
+    };
+    requireConverted(100, "Celsius", "Fahrenheit", 212);
+    requireConverted(-40, "Fahrenheit", "Celsius", -40);
+    requireConverted(525600, "Minutes", "Years", 1);
+    requireConverted(5, "Liters per 100 Kilometers", "Kilometers per Liter", 20);
+    requireConverted(30, "Miles per Gallon", "Liters per 100 Kilometers", 7.840486);
+
+    TestFolder folder;
+    const std::vector<PastCalculation> past{{20, {"1 + 2", "3"}}, {10, {"9 sqrt", "3"}}};
+    writePast(folder.path / "past", past);
+    require(readPast(folder.path / "past") == past, "What was calculated is not kept");
+    folder.write("broken", "what\n5\n\t\t\nx\t1\t2\n7\t1 + 1\t2\n");
+    require(readPast(folder.path / "broken").size() == 1, "What is not one of them is read");
+    const std::time_t now = std::time(nullptr);
+    require(dayText(now, now) == "Today" && dayText(now - 86400, now) == "Yesterday", "The days are others");
+}
+
+void calculatorWindow() {
+    using morphglass::Key;
+    using Mode = CalculatorController::Mode;
+    TestFolder folder;
+    lightmorph::Size size;
+    const auto make = [&] {
+        return std::make_shared<CalculatorController>(
+            CalculatorActions{.resize = [&](auto, auto now) { size = now; }, .close = [] {}}, folder.path
+        );
+    };
+    auto calculator = make();
+    Hands hands{{229, 405}};
+    const auto open = [&] {
+        hands.scene.window->setRootViewController(CalculatorController::create(calculator));
+        hands.scene.advance(0.5);
+    };
+    open();
+    const auto shown = [&] { return textOf(calculator->calculation().shown()); };
+    const auto type = [&](const std::string &text, uint32_t modifiers = 0) {
+        for (const char each : text) {
+            hands.scene.key(Key::Unknown, modifiers, std::string(1, each));
+        }
+        hands.scene.advance(0.4);
+    };
+    // The same with the pointer and with the keyboard.
+    for (const char *name : {"7", "*", "8", "="}) {
+        hands.tap(calculator->key(name));
+    }
+    require(shown() == "56", "The keys do not press: " + shown());
+    type("+4,5");
+    hands.scene.key(Key::Return);
+    require(shown() == "60.5" && calculator->past().size() == 2, "The keyboard does not write: " + shown());
+    hands.scene.key(Key::Delete);
+    type("0");
+    require(shown() == "56+4.50", "It is not written on: " + shown());
+    hands.scene.key(Key::Escape);
+    hands.scene.key(Key::Escape);
+    require(shown() == "0", "Escape does not clear it: " + shown());
+
+    // What was calculated comes back, and is copied and pasted.
+    type("s", morphglass::ControlModifier | morphglass::Option);
+    require(near(size.width, 229 + 185, 0.1), "The window does not grow for what was calculated");
+    hands.tap(calculator->pastView()->rows().at(1));
+    require(shown() == "56" && textOf(calculator->calculation().above()) == "7×8", "It does not come back");
+    type("c", morphglass::ControlModifier);
+    type("+");
+    type("v", morphglass::ControlModifier);
+    require(shown() == "56+56", "It is not pasted: " + shown());
+
+    type("c", morphglass::ControlModifier | morphglass::Option);
+    require(
+        near(size.height, 405 + 51, 0.1) && calculator->converted() == "112,000",
+        "It is not converted: " + calculator->converted()
+    );
+
+    type("2", morphglass::ControlModifier);
+    require(
+        calculator->mode() == Mode::Scientific && shown() == "56+56", "Another one forgets what was written"
+    );
+    hands.scene.window->setFrame({0, 0, 757, 398});
+    hands.scene.advance(0.4);
+    calculator->press("allclear");
+    hands.tap(calculator->key("second"));
+    hands.tap(calculator->key("log2"));
+    type("8=");
+    require(shown() == "3" && !calculator->key("log10"), "The second functions are not there: " + shown());
+
+    type("3", morphglass::ControlModifier);
+    hands.scene.window->setFrame({0, 0, 390, 466});
+    hands.scene.advance(0.4);
+    require(
+        calculator->mode() == Mode::Programmer && shown() == "3" && !calculator->key("A")->isEnabled(),
+        "It is not in decimal"
+    );
+    const auto bit =
+        calculator->bits()->convertPointToView(calculator->bits()->pointOf(4), calculator->view());
+    hands.press(*bit);
+    require(shown() == "19", "A bit does not change: " + shown());
+    type("r");
+    require(shown() == "1316" && calculator->key("A")->isEnabled(), "The base does not change: " + shown());
+
+    // It opens as it was left.
+    calculator = make();
+    open();
+    require(
+        calculator->mode() == Mode::Programmer && calculator->calculation().base() == 16 &&
+            calculator->past().size() == 3,
+        "It is not as it was left"
+    );
+}
+
+void texts() {
+    using Encoding = TextForm::Encoding;
+    TestFolder folder;
+    const auto file = folder.path / "one";
+    const auto bytes = [&] {
+        std::ifstream stream(file, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+
+    // As each one was, once something is added.
+    struct Case {
+        std::string before;
+        std::string text;
+        TextForm form;
+        std::string after;
+    };
+
+    const std::vector<Case> cases{
+        {"ma\u00f1ana\n", "ma\u00f1ana\n", {}, "ma\u00f1ana\n\u00e9"},
+        {"a\r\nb\r\n", "a\nb\n", {.hasReturns = true}, "a\r\nb\r\n\u00e9"},
+        {"\xEF\xBB\xBFhi", "hi", {Encoding::UTF8Marked}, "\xEF\xBB\xBFhi\u00e9"},
+        {"ma\xF1"
+         "ana",
+         "ma\u00f1ana",
+         {Encoding::Western},
+         "ma\xF1"
+         "ana\xE9"},
+        {std::string("\xFF\xFEh\0i\0", 6),
+         "hi",
+         {Encoding::UTF16Little},
+         std::string("\xFF\xFEh\0i\0\xE9\0", 8)},
+        {std::string("\xFE\xFF\0h", 4), "h", {Encoding::UTF16Big}, std::string("\xFE\xFF\0h\0\xE9", 6)},
+        {"", "", {}, "\u00e9"}
+    };
+    for (const auto &[before, text, form, after] : cases) {
+        folder.write("one", before);
+        OpenedText opened = openText(file);
+        require(
+            opened.problem.empty() && opened.text == text && opened.form == form,
+            "It is read as " + opened.text
+        );
+        const auto saved = saveText(file, opened.text + "\u00e9", opened.form, opened.version);
+        require(saved.problem.empty() && bytes() == after, "It is not written as it was: " + text);
+    }
+    // What the old encoding has not.
+    folder.write(
+        "one",
+        "ma\xF1"
+        "ana"
+    );
+    OpenedText western = openText(file);
+    require(
+        saveText(file, "\u65e5", western.form, western.version).problem.empty() && bytes() == "\u65e5" &&
+            western.form.encoding == Encoding::UTF8,
+        "A letter is lost"
+    );
+    folder.write("one", std::string("ELF\0\1", 5));
+    require(
+        !openText(file).problem.empty() && !openText(folder.path).problem.empty(),
+        "It opens what is not a text"
+    );
+    require(openText(folder.path / "none").isMissing, "One that is not there is");
+    // Someone else wrote in it.
+    folder.write("one", "mine");
+    OpenedText mine = openText(file);
+    std::filesystem::last_write_time(
+        file, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5)
+    );
+    const auto refused = saveText(file, "other", mine.form, mine.version);
+    require(refused.isChanged && bytes() == "mine", "It goes over what another program wrote");
+
+    const auto drafts = folder.path / "drafts";
+    {
+        Draft draft(drafts);
+        require(
+            !draft.take() && draft.write("something long") && draft.write("short"), "A draft is not written"
+        );
+        require(!Draft(drafts).take(), "A draft is taken from who has it");
+    }
+    Draft next(drafts);
+    require(next.take() == "short", "A draft is lost");
+    next.remove();
+    require(std::filesystem::is_empty(drafts), "A draft stays");
+}
+
+void editorWindow() {
+    using morphglass::Key;
+    TestFolder folder;
+    folder.write("one.txt", "first\nsecond\n");
+    const std::string file = folder.path / "one.txt";
+    const auto bytes = [](const std::string &path) {
+        std::ifstream stream(path, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(stream), {});
+    };
+    std::string name;
+    std::string chosen;
+    int closed = 0;
+    const auto make = [&](const std::string &path) {
+        return std::make_shared<EditorController>(
+            path,
+            EditorActions{
+                .rename = [&](const std::string &now) { name = now; },
+                .choose = [] {},
+                .chooseNew = [&](const std::string &, const auto &done) { done(chosen); },
+                .openWindow = [](const std::string &) {},
+                .close = [&] { ++closed; }
+            },
+            folder.path
+        );
+    };
+    Hands hands{{680, 540}};
+    std::shared_ptr<EditorController> editor;
+    const auto open = [&](const std::string &path) {
+        editor = make(path);
+        hands.scene.window->setRootViewController(EditorController::create(editor));
+        hands.scene.advance(1);
+    };
+    const auto command = [&](const char *input) {
+        hands.scene.key(Key::Unknown, morphglass::ControlModifier, input);
+        hands.scene.advance(0.6);
+    };
+    const auto answer = [&](const std::string &title) {
+        require(editor->isCovered(), "Nothing is asked");
+        for (const auto &label : morphglass::testing::all<morphglass::Label>(hands.scene.window)) {
+            if (label->text() == title) {
+                hands.tap(label);
+                hands.scene.advance(1);
+                return;
+            }
+        }
+        throw std::runtime_error("There is no " + title);
+    };
+
+    // It is written by itself, a moment after the last letter.
+    open(file);
+    require(
+        name == "one.txt" && editor->text()->isFirstResponder() && editor->note().empty(),
+        "It is not ready to write"
+    );
+    editor->text()->insertText("new ");
+    hands.key(Key::Tab);
+    require(editor->note() == "Edited" && bytes(file) == "first\nsecond\n", "It does not wait");
+    hands.scene.advance(3);
+    require(bytes(file) == "new \tfirst\nsecond\n" && !editor->isEdited(), "It is not saved: " + bytes(file));
+    editor->revert();
+    command("s");
+    require(bytes(file) == "first\nsecond\n", "It does not go back to what it was");
+    command("z");
+    require(editor->text()->text() == "new \tfirst\nsecond\n", "Going back cannot be undone");
+
+    // Not over what another one wrote, unless it is said.
+    hands.scene.advance(3);
+    folder.write("one.txt", "theirs");
+    std::filesystem::last_write_time(
+        file, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(5)
+    );
+    editor->text()->insertText("mine");
+    hands.scene.advance(3.5);
+    require(bytes(file) == "theirs", "It goes over what another program wrote");
+    answer("Take the File");
+    require(editor->text()->text() == "theirs" && !editor->isEdited(), "It does not take what there is");
+    command("w");
+    require(closed == 1, "It does not close");
+
+    // A new one asks, and is not lost with the program.
+    open("");
+    command("w");
+    require(closed == 2, "An empty one asks");
+    editor->text()->insertText("idea");
+    command("w");
+    require(closed == 2, "It closes without asking");
+    answer("Cancel");
+    require(editor->text()->isFirstResponder(), "The keyboard does not come back");
+    const auto buttons = morphglass::testing::all<morphglass::Button>(hands.scene.window);
+    const auto more = std::ranges::find_if(buttons, [](const auto &button) {
+        return button->accessibilityLabel() == "Actions";
+    });
+    require(more != buttons.end(), "It has no menu");
+    hands.tap(*more);
+    hands.scene.advance(1);
+    require(!editor->text()->isFirstResponder(), "Its menu does not open");
+    hands.key(Key::Escape);
+    hands.scene.advance(1);
+    require(editor->text()->isFirstResponder(), "The keyboard does not come back from a menu");
+    editor->finish();
+    editor.reset();
+    hands.scene.window->setRootViewController(nullptr);
+    open("");
+    require(editor->text()->text() == "idea", "What was written is lost");
+    chosen = folder.path / "idea.txt";
+    command("w");
+    answer("Save…");
+    require(
+        closed == 3 && bytes(chosen) == "idea" && std::filesystem::is_empty(folder.path / "drafts"),
+        "It is not saved"
+    );
+
+    // Its folder is no longer there, and the window can be closed all the same.
+    std::filesystem::create_directory(folder.path / "gone");
+    folder.write("gone/one.txt", "one");
+    open(folder.path / "gone" / "one.txt");
+    std::filesystem::remove_all(folder.path / "gone");
+    editor->text()->insertText("two");
+    command("w");
+    require(closed == 3, "It closes without saying that it is not saved");
+    answer("Don’t Save");
+    require(closed == 4 && std::filesystem::is_empty(folder.path / "drafts"), "It cannot be closed");
+
+    folder.write("picture", std::string("\0\1\2", 3));
+    open(folder.path / "picture");
+    require(editor->file().empty() && editor->isCovered(), "It takes what is not a text");
+}
+
 void playerWindow() {
     using lightmorph::Size;
     const Size screen{1512, 945};
@@ -7665,6 +8268,7 @@ int main(int count, char **words) {
     setenv("GSETTINGS_BACKEND", "memory", true);
     try {
         fileStore();
+        archives();
         filesWindow();
         filesWays();
         // `DewmorphTests files` is for the file manager alone.
@@ -7681,6 +8285,16 @@ int main(int count, char **words) {
             return 0;
         }
         if (count > 1 && std::string(words[1]) == "files") {
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "editor") {
+            texts();
+            editorWindow();
+            return 0;
+        }
+        calculations();
+        calculatorWindow();
+        if (count > 1 && std::string(words[1]) == "calculator") {
             return 0;
         }
         rest();
@@ -7722,6 +8336,8 @@ int main(int count, char **words) {
         usage();
         usageDetails();
         usageWindow();
+        texts();
+        editorWindow();
         documents();
         viewer();
         playerWindow();

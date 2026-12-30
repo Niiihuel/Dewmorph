@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+Name[es]=Editor de texto
+Comment=Write and edit plain text
+Comment[es]=Escribir y editar texto sin formato
+Icon=accessories-text-editor
+Exec=dewmorph-editor %F
+MimeType=text/plain;text/markdown;text/x-log;text/csv;text/css;text/x-csrc;text/x-chdr;text/x-c++src;text/x-c++hdr;text/x-python;text/x-lua;text/x-cmake;text/javascript;application/json;application/toml;application/yaml;application/xml;application/x-shellscript;application/x-desktop;
+Categories=Utility;TextEditor;
+Keywords=text;notes;plain;texto;notas;
+StartupNotify=false

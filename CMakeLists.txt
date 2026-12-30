@@ -16,6 +16,7 @@ find_package(SDL3 3.4 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 find_package(CURL 7.85 REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
+pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
 pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
@@ -98,6 +99,12 @@ add_library(DewmorphShell STATIC
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
+    Source/Calculator/Calculation.cpp
+    Source/Calculator/CalculatorController.cpp
+    Source/Calculator/CalculatorViews.cpp
+    Source/Calculator/CalculatorWindow.cpp
+    Source/Calculator/PastCalculations.cpp
+    Source/Calculator/Units.cpp
     Source/Clipboard/ClipboardService.cpp
     Source/ControlCenter/ControlCenterController.cpp
     Source/ControlCenter/ControlGrid.cpp
@@ -108,6 +115,10 @@ add_library(DewmorphShell STATIC
     Source/Display/IdleWatch.cpp
     Source/Display/NightLight.cpp
     Source/Drives/DriveService.cpp
+    Source/Editor/EditorController.cpp
+    Source/Editor/EditorWindow.cpp
+    Source/Editor/TextFile.cpp
+    Source/Files/Archives.cpp
     Source/Files/DragSource.cpp
     Source/Files/FileChanges.cpp
     Source/Files/FileInfo.cpp
@@ -215,7 +226,7 @@ add_library(DewmorphShell STATIC
     "${protocols}/DataControl.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE Morphglass::FFmpeg PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
+    PRIVATE Morphglass::FFmpeg PkgConfig::ARCHIVE PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
     CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 
@@ -229,6 +240,17 @@ add_executable(DewmorphFiles Source/Files/main.cpp)
 target_link_libraries(DewmorphFiles PRIVATE DewmorphShell)
 set_target_properties(DewmorphFiles PROPERTIES OUTPUT_NAME dewmorph-files CXX_EXTENSIONS OFF)
 add_dependencies(DewmorphFiles Dewmorph)
+
+add_executable(DewmorphCalculator Source/Calculator/main.cpp)
+target_link_libraries(DewmorphCalculator PRIVATE DewmorphShell)
+set_target_properties(DewmorphCalculator PROPERTIES OUTPUT_NAME dewmorph-calculator CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphCalculator Dewmorph)
+
+# A text in a window.
+add_executable(DewmorphEditor Source/Editor/main.cpp)
+target_link_libraries(DewmorphEditor PRIVATE DewmorphShell)
+set_target_properties(DewmorphEditor PROPERTIES OUTPUT_NAME dewmorph-editor CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphEditor Dewmorph)
 
 # The pictures and the documents. Apart from the rest, since Poppler is under the GPL and so is what has it.
 pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-glib)

@@ -826,10 +826,10 @@ ContentBar::ContentBar(
     const auto alone = [](std::shared_ptr<BarButtonItem> item) {
         return std::make_shared<BarButtonItemGroup>(std::vector{std::move(item)});
     };
-    groups_ = {
-        alone(BarButtonItem::systemItem(BarButtonSystemItem::Close, std::move(close))),
-        alone(placesButton(window))
-    };
+    groups_ = {alone(BarButtonItem::systemItem(BarButtonSystemItem::Close, std::move(close)))};
+    if (window) {
+        groups_.push_back(alone(placesButton(window)));
+    }
     groups_.insert(groups_.end(), own.begin(), own.end());
     const auto title = std::make_shared<BarButtonItem>("", std::function<void()>());
     title->setCustomView(title_);

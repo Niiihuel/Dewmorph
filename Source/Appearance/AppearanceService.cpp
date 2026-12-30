@@ -60,6 +60,13 @@ std::pair<GSettings *, const char *> wallpaperSetting() {
 
 } // namespace
 
+std::string monospacedFamily() {
+    g_autoptr(GSettings) settings = desktopSettings("org.gnome.desktop.interface", "monospace-font-name");
+    // With its size at the end.
+    const std::string font = settings ? text(settings, "monospace-font-name") : "";
+    return font.substr(0, font.find_last_of(' ') == std::string::npos ? 0 : font.find_last_of(' '));
+}
+
 std::string iconThemeName() {
     g_autoptr(GSettings) settings = desktopSettings();
     return settings ? text(settings, "icon-theme") : "";

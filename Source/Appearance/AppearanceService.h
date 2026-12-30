@@ -69,6 +69,9 @@ std::optional<bool> chosenClock();
 // The theme of icons that the user chose, or an empty name. From any thread.
 std::string iconThemeName();
 
+// The family of the letters for code, or empty when the desktop does not say.
+std::string monospacedFamily();
+
 // The picture behind the windows, as the settings of the desktop have it, or an empty path. From any thread.
 std::filesystem::path wallpaper();
 

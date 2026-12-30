@@ -3,6 +3,7 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Files/Archives.h"
 #include "Files/FileInfo.h"
 #include "Files/FilesController.h"
 #include "Morphglass/Application/Window.h"
@@ -10,6 +11,7 @@
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/Menu/Menu.h"
+#include "Morphglass/Views/TextField/TextField.h"
 #include <algorithm>
 #include <array>
 
@@ -69,7 +71,8 @@ void FilesController::change(
     const std::string &problem,
     const std::string &progress,
     std::function<FileOutcome(FileTask &)> work,
-    bool selects
+    bool selects,
+    std::function<void()> lacksPassword
 ) {
     const auto job = std::make_shared<Job>();
     job->title = progress;
@@ -86,7 +89,7 @@ void FilesController::change(
     actions_.perform(
         FilesQueue::Change,
         [outcome, work = std::move(work), task = job->task] { *outcome = work(*task); },
-        [this, outcome, job, title, problem, selects, id = panes_[active_].id] {
+        [this, outcome, job, title, problem, selects, lacksPassword, id = panes_[active_].id] {
             std::erase(jobs_, job);
             updateProgress();
             if (!outcome->change.places.empty() && !title.empty()) {
@@ -105,7 +108,9 @@ void FilesController::change(
             if (isSearching()) {
                 search();
             }
-            if (!outcome->problem.empty()) {
+            if (outcome->needsPassword && lacksPassword) {
+                lacksPassword();
+            } else if (!outcome->problem.empty()) {
                 tell(problem, outcome->problem);
             }
         }
@@ -148,6 +153,8 @@ void FilesController::openSelected() {
     for (const FileEntry &entry : selected) {
         if (entry.isFolder) {
             actions_.openWindow(entry.uri);
+        } else if (isArchive(entry.type) && !isTrash()) {
+            extract(entry.uri, "");
         } else {
             uris.push_back(entry.uri);
         }
@@ -275,6 +282,54 @@ void FilesController::newFolder() {
         "",
         [folder = folder().uri](FileTask &) { return makeFolder(folder); },
         true
+    );
+}
+
+void FilesController::compressSelected() {
+    const auto uris = selectedUris();
+    if (uris.empty() || !takesFiles() || isSearching()) {
+        return;
+    }
+    change(
+        "Compress",
+        "It cannot be compressed",
+        "Compressing " + fileCountText(uris.size()),
+        [uris](FileTask &task) { return compressFiles(uris, task); },
+        true
+    );
+}
+
+void FilesController::extract(const std::string &uri) {
+    extract(uri, "");
+}
+
+void FilesController::extract(const std::string &uri, const std::string &password) {
+    const std::string name = pathOf(uri).back().title;
+    const auto ask = [this, uri, name, isWrong = !password.empty()] {
+        const auto alert = AlertController::create(
+            "“" + name + "” has a password",
+            isWrong ? "That was not it." : "It is needed to extract what is in it."
+        );
+        const auto field = alert->addTextField([](const std::shared_ptr<TextField> &field) {
+            field->setPlaceholder("Password");
+            field->setSecureTextEntry(true);
+        });
+        alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+        const auto go =
+            AlertAction::create("Extract", AlertAction::Style::Default, [this, uri, field](AlertAction &) {
+                extract(uri, field->text());
+            });
+        alert->addAction(go);
+        alert->setPreferredAction(go);
+        present(alert);
+    };
+    change(
+        "Extract",
+        "“" + name + "” cannot be extracted",
+        "Extracting “" + name + "”",
+        [uri, password](FileTask &task) { return extractArchive(uri, password, task); },
+        true,
+        ask
     );
 }
 
@@ -610,7 +665,11 @@ std::shared_ptr<Menu> FilesController::menu() {
     }
     const bool isOne = selected.size() == 1;
     const FileEntry &first = selected.front();
-    Elements opening{action("Open", "arrow.up.left.and.arrow.down.right", [this] { openSelected(); })};
+    const bool isPacked =
+        std::ranges::all_of(selected, [](const FileEntry &entry) { return isArchive(entry.type); });
+    Elements opening{action(isPacked ? "Extract" : "Open", "arrow.up.left.and.arrow.down.right", [this] {
+        openSelected();
+    })};
     if (isOne && first.isFolder) {
         opening.push_back(action("Open in New Tab", "plus", [this, uri = first.uri] { openTab(uri); }));
         opening.push_back(action("Open in New Window", "plus.square.on.square", [this, uri = first.uri] {
@@ -635,6 +694,11 @@ std::shared_ptr<Menu> FilesController::menu() {
     }
     if (takesFiles()) {
         changing.push_back(action("Duplicate", "plus.square.on.square", [this] { duplicate(); }));
+    }
+    if (takesFiles() && !isSearching()) {
+        const std::string title =
+            "Compress " + (isOne ? "“" + first.name + "”" : std::to_string(selected.size()) + " Items");
+        changing.push_back(action(title.c_str(), "archivebox", [this] { compressSelected(); }));
     }
     changing.push_back(tagMenu(selected));
     return Menu::create(

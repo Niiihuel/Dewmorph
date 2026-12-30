@@ -342,6 +342,23 @@ copyFiles(const std::vector<std::string> &uris, const std::string &folder, bool 
     });
 }
 
+FileOutcome settleFile(const std::string &uri, const std::string &folder, const std::string &name) {
+    FileTask task;
+    std::string problem;
+    for (int time = 0; time < mostNames; ++time) {
+        Error error;
+        const File target(g_file_get_child(fileOf(folder).get(), numbered(name, time, false).c_str()));
+        if (moveTree(fileOf(uri).get(), target.get(), task, &error.error)) {
+            return {.change = {FileChange::Kind::Make, {{"", uriOf(target)}}}};
+        }
+        problem = error.text();
+        if (!error.is(G_IO_ERROR_EXISTS)) {
+            break;
+        }
+    }
+    return {.problem = problem};
+}
+
 FileOutcome trashFiles(const std::vector<std::string> &uris) {
     return forEach(
         FileChange::Kind::Trash, uris, FileTask(), [](const File &file, Error &error) {

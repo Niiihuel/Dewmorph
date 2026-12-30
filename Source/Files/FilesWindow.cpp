@@ -6,6 +6,7 @@
 #include "Files/FilesWindow.h"
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
+#include "Files/Archives.h"
 #include "Files/DragSource.h"
 #include "Files/FilesController.h"
 #include "Files/FilesParts.h"
@@ -286,6 +287,13 @@ int showFiles(const char *folder) {
     }
     const Beginning beginning = beginningOf(folder);
     files->go(beginning.folder, beginning.file);
+    if (!beginning.file.empty()) {
+        // Opened by another program, for which this is the one that extracts.
+        g_autofree char *type = g_content_type_guess(beginning.file.c_str(), nullptr, 0, nullptr);
+        if (isArchive(type)) {
+            files->extract(beginning.file);
+        }
+    }
     host->run();
     // What is being copied is finished first, without a window that does not answer.
     SDL_HideWindow(window->window());

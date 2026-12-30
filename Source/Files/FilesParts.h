@@ -288,7 +288,7 @@ bool isGripOfColumns(morphglass::SplitViewController &window, lightmorph::Point 
 
 // The leading side of the bar beside the places: the buttons of the content and its title, which in the
 // Finder is not in the middle. While the places are away it has what closes the window and what brings them
-// back.
+// back. Without a window of columns there are none.
 class ContentBar {
     public:
     using Groups = std::vector<std::shared_ptr<morphglass::BarButtonItemGroup>>;

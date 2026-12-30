@@ -83,6 +83,9 @@ class FilesController final : public morphglass::ViewController, public morphgla
     // To another folder, with the way back, and one of its files.
     void go(const std::string &uri, const std::string &selected = "");
 
+    // Beside where it is, an archive that was opened.
+    void extract(const std::string &uri);
+
     // What there is now in the same one.
     void refresh();
 
@@ -343,7 +346,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
         const std::string &problem,
         const std::string &progress,
         std::function<FileOutcome(FileTask &task)> work,
-        bool selects = false
+        bool selects = false,
+        std::function<void()> lacksPassword = {}
     );
 
     void updateProgress();
@@ -374,6 +378,11 @@ class FilesController final : public morphglass::ViewController, public morphgla
     void duplicate();
 
     void newFolder();
+
+    void compressSelected();
+
+    // Asks for the password of one that has another.
+    void extract(const std::string &uri, const std::string &password);
 
     void rename(const FileEntry &entry, const std::string &name);
 

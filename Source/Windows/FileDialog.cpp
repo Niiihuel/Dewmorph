@@ -13,28 +13,22 @@ namespace {
 
 using Answer = std::function<void(std::optional<std::string>)>;
 
+void SDLCALL answer(void *data, const char *const *files, int) {
+    const std::shared_ptr<Answer> done(static_cast<Answer *>(data));
+    if (!files) {
+        std::fprintf(stderr, "Dewmorph: there is nothing to choose a file with: %s\n", SDL_GetError());
+    }
+    std::optional<std::string> file;
+    if (files && *files) {
+        file = *files;
+    }
+    // It may be told on another thread.
+    performOnMainThread([done, file] { (*done)(file); });
+}
+
 void ask(SDL_Window *window, const char *kind, const char *extensions, Answer done) {
     const SDL_DialogFileFilter filter{kind, extensions};
-    SDL_ShowOpenFileDialog(
-        [](void *data, const char *const *files, int) {
-            const std::shared_ptr<Answer> done(static_cast<Answer *>(data));
-            if (!files) {
-                std::fprintf(stderr, "Dewmorph: there is nothing to choose a file with: %s\n", SDL_GetError());
-            }
-            std::optional<std::string> file;
-            if (files && *files) {
-                file = *files;
-            }
-            // It may be told on another thread.
-            performOnMainThread([done, file] { (*done)(file); });
-        },
-        new Answer(std::move(done)),
-        window,
-        &filter,
-        1,
-        nullptr,
-        false
-    );
+    SDL_ShowOpenFileDialog(answer, new Answer(std::move(done)), window, &filter, 1, nullptr, false);
 }
 
 } // namespace
@@ -45,6 +39,21 @@ void chooseFile(SDL_Window *window, const char *kind, const char *extensions, st
             done(*file);
         }
     });
+}
+
+void chooseNewFile(SDL_Window *window, const std::string &proposed, std::function<void(std::string)> done) {
+    SDL_ShowSaveFileDialog(
+        answer,
+        new Answer([done = std::move(done)](const auto &file) {
+            if (file) {
+                done(*file);
+            }
+        }),
+        window,
+        nullptr,
+        0,
+        proposed.c_str()
+    );
 }
 
 std::optional<std::string> waitForFile(SDL_Window *, const char *kind, const char *extensions) {

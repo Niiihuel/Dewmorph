@@ -351,7 +351,16 @@ void BarController::openLauncher(bool browses) {
                  closeOverlay(true);
                  statusActions_.openApplication(id);
              },
-         .close = [this] { closeOverlay(true); }}
+         .close = [this] { closeOverlay(true); },
+         .copy =
+             [this](const std::string &result) {
+                 closeOverlay(true);
+                 if (auto copied = clippingOf("text/plain;charset=utf-8", result)) {
+                     statusActions_.copy(*copied);
+                     island_->showNotice("doc.on.clipboard.fill", "Copied");
+                     remember(clippings_, std::move(copied), std::chrono::system_clock::now());
+                 }
+             }}
     );
     launcher_->setApplications(applications_, recent_);
     if (browses) {

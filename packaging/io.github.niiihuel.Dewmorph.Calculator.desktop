@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Calculator
+Name[es]=Calculadora
+Comment=Calculate, and convert units
+Comment[es]=Calcular, y convertir unidades
+Icon=accessories-calculator
+Exec=dewmorph-calculator
+Categories=Utility;Calculator;
+Keywords=math;scientific;programmer;units;cuentas;matematica;unidades;
+StartupNotify=false
