@@ -1,0 +1,1055 @@
+//
+//  Created by niihuel on 2026/12/30.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "Files/FilesController.h"
+#include "Applications/ApplicationIcon.h"
+#include "Images/ImageFile.h"
+#include "Menus/MenuController.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Morphglass/Events/KeyCommand/KeyCommand.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
+#include "Morphglass/Views/CollectionView/CollectionView.h"
+#include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/SearchBar/SearchBar.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+namespace dewmorph {
+namespace {
+using namespace morphglass;
+using lightmorph::Point;
+
+constexpr const char *computerFolder = "file:///";
+constexpr double margin = 24;
+// In pixels, for a screen of twice the points.
+constexpr int iconPixels = 128;
+constexpr int smallIconPixels = 36;
+constexpr double pictureSide = 128;
+// One that is seen as large as the window.
+constexpr double previewSide = 1600;
+constexpr size_t previewText = 64 << 10;
+
+constexpr double columnWidth = 220;
+constexpr double leastPreview = 260;
+constexpr double stripHeight = 86;
+constexpr double cardGap = 18;
+
+std::shared_ptr<const Image> symbol(const std::string &name, double size = 15) {
+    return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Medium));
+}
+
+} // namespace
+
+// What nothing else takes of the keyboard is for the files.
+class FilesController::Split final : public SplitViewController {
+    public:
+    explicit Split(FilesController &files) : files_(files) {}
+
+    bool handleKeyEvent(const KeyEvent &event) override {
+        // The arrows go from the place or the button that has the keyboard to the next one.
+        const auto owner = view()->window();
+        const bool isElsewhere = owner && owner->focusSystem().focusedView();
+        return (!isElsewhere && !files_.isCovered() && files_.files() && files_.files()->handleKeyEvent(event)) ||
+               SplitViewController::handleKeyEvent(event);
+    }
+
+    private:
+    FilesController &files_;
+};
+
+FilesController::FilesController(FilesActions actions, FilesLook look)
+    : actions_(std::move(actions)), look_(look), panes_(1), usual_(usualFolders()) {}
+
+std::shared_ptr<SplitViewController>
+FilesController::create(const std::shared_ptr<FilesController> &files) {
+    const auto window = std::make_shared<Split>(*files);
+    files->window_ = window;
+    files->places_ = PlacesView::create(
+        {.open =
+             [self = files.get()](size_t index) {
+                 const Row row = self->rows_[index];
+                 if (row.drive.empty()) {
+                     self->go(row.place.uri);
+                 } else {
+                     self->openedDrive_ = row.drive;
+                     self->actions_.showDrive(row.drive);
+                 }
+             },
+         .eject = [self = files.get()](size_t index) { self->actions_.ejectDrive(self->rows_[index].drive); },
+         .propose =
+             [self = files.get()](size_t index, const DragSession &session) {
+                 const std::string &uri = self->rows_[index].place.uri;
+                 return uri.empty() ? DropOperation::Cancel : self->propose(uri, session);
+             },
+         .drop =
+             [self = files.get()](size_t index, const DragSession &session) {
+                 self->drop(self->rows_[index].place.uri, session);
+             }}
+    );
+    files->updatePlaces();
+    setColumns(*window, files->places_, files->places_->scroll(), files, files->actions_.close);
+    files->addKeys(*window);
+    return window;
+}
+
+bool FilesController::isCovered() const {
+    const auto window = window_.lock();
+    return presentedViewController() || (window && window->presentedViewController());
+}
+
+void FilesController::addKeys(ViewController &window) {
+    const auto add = [&](KeyCommand key, std::function<void()> act) {
+        const bool isLeaving = key.key == Key::Escape || key.input == "w";
+        key.handler = [this, isLeaving, act = std::move(act)] {
+            if (!isCovered()) {
+                act();
+            } else if (const auto info = info_.lock(); info && isLeaving) {
+                info->dismiss();
+            }
+        };
+        window.addKeyCommand(std::move(key));
+    };
+    constexpr uint32_t primary = KeyCommand::Primary;
+    add({.input = "w"}, [this] { closeTab(tab_); });
+    add({.input = "w", .modifiers = primary | Shift}, actions_.close);
+    add({.input = "q"}, actions_.close);
+    add({.input = "t"}, [this] { openTab(folder().uri); });
+    add({.key = Key::Tab}, [this] { chooseTab((tab_ + 1) % tabs_.size()); });
+    add({.key = Key::Tab, .modifiers = primary | Shift}, [this] {
+        chooseTab((tab_ + tabs_.size() - 1) % tabs_.size());
+    });
+    add({.input = "f"}, [this] { search_->setActive(true); });
+    add({.key = Key::Escape, .modifiers = 0}, [this] {
+        if (quickLook_) {
+            leavePeek();
+        } else {
+            search_->setActive(false);
+        }
+    });
+    add({.input = "["}, [this] { goBack(); });
+    add({.input = "]"}, [this] { goForward(); });
+    add({.key = Key::Up}, [this] { goUp(); });
+    add({.key = Key::Down}, [this] { openSelected(); });
+    add({.input = "o"}, [this] { openSelected(); });
+    constexpr std::array ways{FilesWay::Icons, FilesWay::List, FilesWay::Columns, FilesWay::Gallery};
+    for (size_t index = 0; index < ways.size(); ++index) {
+        add({.input = std::to_string(index + 1)}, [this, way = ways[index]] { setWay(way); });
+    }
+    add({.input = "h"}, [this] { changeLook([](FilesLook &look) { look.showsHidden = !look.showsHidden; }); });
+    add({.input = "n"}, [this] { actions_.openWindow(isTag() ? usual_.front().uri : folder().uri); });
+    add({.input = "n", .modifiers = primary | Shift}, [this] { newFolder(); });
+    add({.input = "i"}, [this] { showInfo(); });
+    add({.input = "y"}, [this] { peek(); });
+    add({.input = "z"}, [this] { undo(); });
+    add({.input = "c"}, [this] { copySelected(false); });
+    add({.input = "x"}, [this] { copySelected(true); });
+    add({.input = "v"}, [this] { paste(false); });
+    // As in a Mac, where what was copied can still be moved.
+    add({.input = "v", .modifiers = primary | Option}, [this] { paste(true); });
+    add({.input = "d"}, [this] { duplicate(); });
+    add({.input = "a"}, [this] {
+        std::vector<std::string> all;
+        for (const FileEntry &entry : files()->entries()) {
+            all.push_back(entry.uri);
+        }
+        files()->select(all);
+    });
+    add({.key = Key::Delete}, [this] { trashSelected(); });
+    add({.key = Key::ForwardDelete, .modifiers = 0}, [this] { trashSelected(); });
+    add({.key = Key::ForwardDelete, .modifiers = Shift}, [this] {
+        deleteForGood(selectedUris(), "Delete " + fileCountText(selectedUris().size()) + " for good?");
+    });
+}
+
+void FilesController::viewDidLoad() {
+    ViewController::viewDidLoad();
+    columns_ = std::make_shared<ScrollView>();
+    columns_->setAlwaysBounceHorizontal(true);
+    columns_->setHidden(true);
+    view()->addSubview(columns_);
+    preview_ = FilePreview::create(previewHandlers(), FilePreview::Facts::Beside);
+    preview_->setHidden(true);
+    view()->addSubview(preview_);
+    columnPreview_ = FilePreview::create(previewHandlers(), FilePreview::Facts::Below);
+    columnPreview_->setHidden(true);
+    columns_->addSubview(columnPreview_);
+    panes_.front().id = ++lastPane_;
+    panes_.front().files = makeFiles(lastPane_);
+    nothing_ = std::make_shared<Label>();
+    nothing_->setTextColor(Color::secondaryLabel());
+    nothing_->setTextAlignment(TextAlignment::Center);
+    nothing_->setNumberOfLines(0);
+    nothing_->setHidden(true);
+    view()->addSubview(nothing_);
+    strip_ = TabStrip::create(
+        {.choose = [this](size_t index) { chooseTab(index); },
+         .close = [this](size_t index) { closeTab(index); },
+         .add = [this] { openTab(folder().uri); }}
+    );
+    strip_->setHidden(true);
+    view()->addSubview(strip_);
+    card_ = ProgressCard::create([this] {
+        if (!jobs_.empty()) {
+            jobs_.front()->task->cancel();
+        }
+    });
+    card_->setHidden(true);
+    view()->addSubview(card_);
+    addBar();
+    showLook();
+}
+
+void FilesController::addBar() {
+    const auto button = [](const char *image, const char *name, std::function<void()> act) {
+        const auto item = std::make_shared<BarButtonItem>(name, std::move(act));
+        item->setImage(symbol(image));
+        return item;
+    };
+    backButton_ = button("chevron.backward", "Back", [this] { goBack(); });
+    forwardButton_ = button("chevron.forward", "Forward", [this] { goForward(); });
+    name_ = makeBarTitle();
+    // A bar without a title of its own does not say how tall it is to what scrolls under it.
+    navigationItem()->setTitleView(std::make_shared<View>());
+    navigationItem()->setLeadingItemGroups(
+        {std::make_shared<BarButtonItemGroup>(std::vector{backButton_, forwardButton_}),
+         std::make_shared<BarButtonItemGroup>(std::vector{name_})}
+    );
+    // In the order of `FilesWay`.
+    views_ = ViewSwitch::create(
+        {{"square.grid.2x2", "Icons"},
+         {"list.bullet", "List"},
+         {"rectangle.split.3x1", "Columns"},
+         {"photo", "Gallery"}},
+        [this](size_t way) { setWay(static_cast<FilesWay>(way)); }
+    );
+    const auto viewsItem = std::make_shared<BarButtonItem>("View", std::function<void()>());
+    viewsItem->setCustomView(views_);
+    orderButton_ = button("arrow.up.arrow.down", "Sort", {});
+    menuButton_ = button("ellipsis", "Actions", {});
+    navigationItem()->setTrailingItemGroups(
+        {std::make_shared<BarButtonItemGroup>(std::vector{viewsItem}),
+         std::make_shared<BarButtonItemGroup>(std::vector{orderButton_, menuButton_})}
+    );
+    search_ = SearchController::create();
+    search_->setSearchResultsUpdater(std::static_pointer_cast<FilesController>(shared_from_this()));
+    search_->setHidesNavigationBarDuringPresentation(false);
+    search_->searchBar()->setPlaceholder("Search");
+    navigationItem()->setSearchController(search_);
+    navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
+    navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
+}
+
+void FilesController::viewDidLayoutSubviews() {
+    ViewController::viewDidLayoutSubviews();
+    const auto size = view()->bounds().size;
+    // The bar and the places are over the rest of it.
+    const auto safe = view()->safeAreaInsets();
+    const double start = safe.left;
+    const double top = safe.top;
+    const double width = std::max(0.0, size.width - start);
+    const double room = std::max(0.0, size.height - top);
+    strip_->setFrame({start, top - TabStrip::height, width, TabStrip::height});
+    columns_->setFrame({start, top, width, room});
+    preview_->setFrame({start, top, width, std::max(0.0, room - stripHeight)});
+    switch (shownWay()) {
+        case FilesWay::Columns:
+            layoutColumns(room);
+            break;
+        case FilesWay::Gallery:
+            files()->setFrame({start, size.height - stripHeight, width, stripHeight});
+            break;
+        default:
+            files()->setFrame({start, 0, width, size.height});
+    }
+    nothing_->setFrame({start + margin, 0, std::max(0.0, width - 2 * margin), size.height});
+    const auto [cardWidth, cardHeight] = ProgressCard::usualSize;
+    card_->setFrame(
+        {std::max(start, size.width - cardWidth - cardGap), size.height - cardHeight - cardGap, cardWidth, cardHeight}
+    );
+    if (quickLook_) {
+        quickLook_->setFrame(quickLook_->superview()->bounds());
+    }
+}
+
+void FilesController::reveal(const View &column) {
+    // Not with the scroll's own way there, which ends where it is when a row gets the keyboard meanwhile.
+    View::animate(0.25, [&] { columns_->scrollRectToVisible(column.frame(), false); });
+}
+
+void FilesController::layoutColumns(double height) {
+    const double hairline = 1 / std::max(1.0, traitCollection().displayScale);
+    double start = 0;
+    for (size_t index = 0; index < panes_.size(); ++index) {
+        panes_[index].files->setFrame({start, 0, columnWidth, height});
+        start += columnWidth;
+        lines_[index]->setFrame({start - hairline, 0, hairline, height});
+    }
+    const double width = columns_->bounds().size.width;
+    if (!columnPreview_->isHidden()) {
+        const double rest = std::max(leastPreview, width - start);
+        columnPreview_->setFrame({start, 0, rest, height});
+        start += rest;
+    }
+    columns_->setContentSize({start, height});
+}
+
+bool FilesController::isGrip(Point point) const {
+    return isGripOfColumns(*window_.lock(), point);
+}
+
+// MARK: Folders
+
+FilesController::Pane *FilesController::findPane(size_t id) {
+    const auto pane = std::ranges::find(panes_, id, &Pane::id);
+    return pane == panes_.end() ? nullptr : &*pane;
+}
+
+std::shared_ptr<FilesView> FilesController::makeFiles(size_t id) {
+    const auto files = FilesView::create(
+        {.open = [this] { openSelected(); },
+         .select = [this, id] { selectionChanged(id); },
+         .sort = [this](FileOrder order) { sortBy(order); },
+         .rename = [this](const FileEntry &entry, const std::string &name) { rename(entry, name); },
+         .menu = [this] { return menu(); },
+         .look = [this](const FileEntry &entry, bool isSmall) { return lookOf(entry, isSmall); },
+         .activate = [this, id] { activate(id); },
+         .across = [this, id](int step) { goAcross(id, step); },
+         .peek = [this] { peek(); },
+         .leave =
+             [this] {
+                 const bool isPeeking = quickLook_ != nullptr;
+                 leavePeek();
+                 return isPeeking;
+             },
+         .propose =
+             [this, id](const std::string &folder, const DragSession &session) {
+                 const Pane *pane = findPane(id);
+                 return pane ? propose(folder.empty() ? pane->folder.uri : folder, session)
+                             : DropOperation::Cancel;
+             },
+         .drop =
+             [this, id](const std::string &folder, const DragSession &session) {
+                 if (const Pane *pane = findPane(id)) {
+                     drop(folder.empty() ? pane->folder.uri : folder, session);
+                 }
+             },
+         .dragOut =
+             [this](const std::vector<std::string> &uris) {
+                 const FileEntry *entry = findEntry(uris.front());
+                 actions_.dragOut(uris, entry ? lookOf(*entry, false) : nullptr);
+             }}
+    );
+    // For the bar to fade what goes under it, into the window's own background.
+    files->grid()->setBackgroundColor(MenuController::formBackground());
+    files->setOrder(look_.order, look_.isAscending);
+    return files;
+}
+
+void FilesController::addPane(const std::string &uri) {
+    const size_t id = ++lastPane_;
+    panes_.push_back({.id = id, .folder = {.uri = uri}, .files = makeFiles(id)});
+    panes_.back().files->setActive(false);
+    read(panes_.back());
+}
+
+void FilesController::keepPanes(size_t count) {
+    while (panes_.size() > count) {
+        panes_.back().files->removeFromSuperview();
+        panes_.pop_back();
+    }
+    if (active_ >= panes_.size()) {
+        active_ = panes_.size() - 1;
+        files()->setActive(true);
+    }
+}
+
+void FilesController::leaveOnePane() {
+    keepPanes(active_ + 1);
+    for (size_t index = 0; index < active_; ++index) {
+        panes_[index].files->removeFromSuperview();
+    }
+    panes_.erase(panes_.begin(), panes_.begin() + static_cast<ptrdiff_t>(active_));
+    active_ = 0;
+}
+
+void FilesController::activate(size_t id) {
+    const Pane *pane = findPane(id);
+    const auto index = pane ? static_cast<size_t>(pane - panes_.data()) : active_;
+    if (index == active_) {
+        return;
+    }
+    files()->endRenaming(true);
+    files()->setActive(false);
+    active_ = index;
+    files()->setActive(true);
+    showName();
+    updatePlaces();
+    updateBar();
+}
+
+void FilesController::selectionChanged(size_t id) {
+    const Pane *pane = findPane(id);
+    // One that is being made tells of it too.
+    if (!pane || !search_) {
+        return;
+    }
+    if (shownWay() == FilesWay::Columns) {
+        const auto index = static_cast<size_t>(pane - panes_.data());
+        const auto selected = pane->files->selected();
+        const std::string next = selected.size() == 1 && selected.front().isFolder ? selected.front().uri : "";
+        const std::string now = index + 1 < panes_.size() ? panes_[index + 1].folder.uri : "";
+        if (next != now) {
+            keepPanes(index + 1);
+            if (!next.empty()) {
+                addPane(next);
+            }
+            placeViews();
+            watch();
+        }
+    }
+    updateBar();
+    updatePreview();
+}
+
+void FilesController::goAcross(size_t id, int step) {
+    const Pane *pane = findPane(id);
+    const auto index = pane ? static_cast<ptrdiff_t>(pane - panes_.data()) + step : -1;
+    if (index < 0 || index >= static_cast<ptrdiff_t>(panes_.size())) {
+        return;
+    }
+    // An empty folder has nothing to be at.
+    if (step > 0 && panes_[index].files->entries().empty()) {
+        return;
+    }
+    if (step < 0) {
+        panes_[index + 1].files->select({});
+    }
+    activate(panes_[index].id);
+    // The one that is at then may be seen beside it, which is what matters the most.
+    reveal(*files());
+    files()->focus();
+}
+
+void FilesController::go(const std::string &uri, const std::string &selected) {
+    if (!openedDrive_.empty()) {
+        driveFolders_[openedDrive_] = uri;
+        openedDrive_.clear();
+        updatePlaces();
+    }
+    std::vector<std::string> wanted;
+    if (!selected.empty()) {
+        wanted.push_back(selected);
+    }
+    if (uri == folder().uri && searched_.empty()) {
+        panes_[active_].wanted = std::move(wanted);
+        refresh();
+        return;
+    }
+    if (!folder().uri.empty()) {
+        back_.push_back(folder().uri);
+    }
+    forward_.clear();
+    open(uri, std::move(wanted));
+}
+
+void FilesController::goBack() {
+    if (!back_.empty()) {
+        const std::string uri = back_.back();
+        const std::string from = folder().uri;
+        back_.pop_back();
+        forward_.push_back(from);
+        open(uri, {from});
+    }
+}
+
+void FilesController::goForward() {
+    if (!forward_.empty()) {
+        const std::string uri = forward_.back();
+        forward_.pop_back();
+        back_.push_back(folder().uri);
+        open(uri, {});
+    }
+}
+
+void FilesController::goUp() {
+    if (!folder().parent.empty()) {
+        go(std::string(folder().parent), std::string(folder().uri));
+    }
+}
+
+void FilesController::open(const std::string &uri, std::vector<std::string> selected) {
+    leavePeek();
+    leaveOnePane();
+    endSearch();
+    // Those of a folder that was left are not worth their room.
+    pictures_.clear();
+    // What is done until it is there is for it, and not for the one before.
+    Pane &pane = panes_.front();
+    pane.folder = {.uri = uri};
+    pane.isOther = true;
+    pane.wanted = std::move(selected);
+    pane.renamesWanted = false;
+    if (isTag()) {
+        pane.folder.title = uri.substr(std::string_view(tagScheme).size());
+        pane.isOther = false;
+        pane.files->setEntries({}, true);
+        showName();
+        updatePlaces();
+        updateTabs();
+        search();
+    } else {
+        read(pane);
+    }
+    showLook();
+    watch();
+}
+
+void FilesController::refresh() {
+    // What is read may add columns, or take some away.
+    std::vector<size_t> ids;
+    for (const Pane &pane : panes_) {
+        ids.push_back(pane.id);
+    }
+    for (const size_t id : ids) {
+        if (Pane *pane = findPane(id); pane && !pane->folder.uri.starts_with(tagScheme)) {
+            read(*pane);
+        }
+    }
+}
+
+void FilesController::watch() {
+    std::vector<std::string> uris;
+    for (const Pane &pane : panes_) {
+        if (!pane.folder.uri.starts_with(tagScheme)) {
+            uris.push_back(pane.folder.uri);
+        }
+    }
+    actions_.watch(uris);
+}
+
+void FilesController::read(Pane &pane) {
+    const auto content = std::make_shared<FolderContent>();
+    pane.reading = ++reading_;
+    actions_.perform(
+        FilesQueue::Read,
+        [content, uri = pane.folder.uri] { *content = readFolder(uri); },
+        [this, content, id = pane.id, number = pane.reading] {
+            Pane *pane = findPane(id);
+            if (pane && number == pane->reading) {
+                show(*pane, std::move(*content));
+            }
+        }
+    );
+}
+
+void FilesController::show(Pane &pane, FolderContent folder) {
+    const size_t id = pane.id;
+    const bool isOther = std::exchange(pane.isOther, false);
+    pane.folder = std::move(folder);
+    if (isOther && id == panes_[active_].id) {
+        showName();
+        updatePlaces();
+        updateTabs();
+    }
+    const auto files = pane.files;
+    const auto wanted = std::exchange(pane.wanted, {});
+    const bool renames = std::exchange(pane.renamesWanted, false);
+    // From here on what is selected may add columns, and `pane` be elsewhere.
+    update(pane, isOther);
+    if (!wanted.empty()) {
+        files->select(wanted);
+        if (renames) {
+            files->beginRenaming();
+        }
+    } else if (isOther && shownWay() == FilesWay::Gallery && files->selected().empty()) {
+        // There is always one that is seen.
+        files->focus();
+    }
+}
+
+void FilesController::showName() {
+    setBarTitle(*this, *name_, folder().title);
+}
+
+void FilesController::update(Pane &pane, bool isOther) {
+    if (!search_) {
+        return;
+    }
+    const bool isActive = pane.id == panes_[active_].id;
+    const bool isFound = isActive && isSearching();
+    std::vector<FileEntry> entries;
+    std::ranges::copy_if(
+        isFound ? found_ : pane.folder.entries, std::back_inserter(entries), [this](const FileEntry &entry) {
+            return look_.showsHidden || !entry.isHidden;
+        }
+    );
+    // Those used lately come as they were used.
+    const bool isRecent = pane.folder.uri == recentFolder && look_.order == FileOrder::Name;
+    sortFiles(entries, isRecent ? FileOrder::Modified : look_.order, look_.isAscending != isRecent);
+    if (isActive) {
+        nothing_->setText(
+            isFound                         ? searching_ ? "Searching…" : "No Results"
+            : !pane.folder.problem.empty() ? pane.folder.problem
+                                           : ""
+        );
+        nothing_->setHidden(!entries.empty());
+    }
+    // The view stays while others may be added.
+    const auto files = pane.files;
+    files->setEntries(std::move(entries), isOther);
+}
+
+void FilesController::updateAll() {
+    std::vector<size_t> ids;
+    for (const Pane &pane : panes_) {
+        ids.push_back(pane.id);
+    }
+    // Some may go away with one before them.
+    for (const size_t id : ids) {
+        if (Pane *pane = findPane(id)) {
+            update(*pane, false);
+        }
+    }
+}
+
+void FilesController::updateBar() {
+    backButton_->setEnabled(!back_.empty());
+    forwardButton_->setEnabled(!forward_.empty());
+    menuButton_->setMenu(menu());
+}
+
+void FilesController::updatePreview() {
+    const auto selected = files()->selected();
+    const bool isFile = selected.size() == 1 && !selected.front().isFolder;
+    const FilesWay way = shownWay();
+    if (way == FilesWay::Gallery) {
+        if (selected.empty()) {
+            preview_->clear();
+        } else {
+            preview_->show(selected.front());
+        }
+    }
+    const bool hasColumn = way == FilesWay::Columns && isFile;
+    if (hasColumn) {
+        columnPreview_->show(selected.front());
+    }
+    if (hasColumn == columnPreview_->isHidden()) {
+        columnPreview_->setHidden(!hasColumn);
+        view()->setNeedsLayout();
+        view()->layoutIfNeeded();
+        if (hasColumn) {
+            reveal(*columnPreview_);
+        }
+    }
+    if (quickLook_ && !selected.empty()) {
+        quickLook_->show(selected.front());
+    }
+}
+
+void FilesController::changeLook(const std::function<void(FilesLook &)> &edit) {
+    edit(look_);
+    actions_.keep(look_);
+    showLook();
+}
+
+void FilesController::showLook() {
+    views_->setChosen(static_cast<size_t>(look_.way));
+    orderButton_->setMenu(orderMenu());
+    if (shownWay() != FilesWay::Columns) {
+        leaveOnePane();
+    }
+    for (const Pane &pane : panes_) {
+        pane.files->setOrder(look_.order, look_.isAscending);
+    }
+    placeViews();
+    updateAll();
+    if (shownWay() == FilesWay::Gallery && files()->selected().empty()) {
+        files()->focus();
+    }
+    selectionChanged(panes_[active_].id);
+}
+
+void FilesController::placeViews() {
+    const FilesWay way = shownWay();
+    const bool isColumns = way == FilesWay::Columns;
+    columns_->setHidden(!isColumns);
+    preview_->setHidden(way != FilesWay::Gallery);
+    const size_t before = lines_.size();
+    while (lines_.size() < panes_.size()) {
+        lines_.push_back(std::make_shared<View>());
+        lines_.back()->setBackgroundColor(Color::separator());
+        columns_->addSubview(lines_.back());
+    }
+    for (size_t index = 0; index < lines_.size(); ++index) {
+        lines_[index]->setHidden(index >= panes_.size());
+    }
+    for (const Pane &pane : panes_) {
+        const auto parent = isColumns ? std::shared_ptr<View>(columns_) : view();
+        if (pane.files->superview() != parent) {
+            pane.files->removeFromSuperview();
+            // What is over them stays so.
+            parent->insertSubview(pane.files, 0);
+        }
+    }
+    setContentScrollView(isColumns ? nullptr : files()->grid(), ScreenEdge::Top);
+    view()->setNeedsLayout();
+    view()->layoutIfNeeded();
+    for (const Pane &pane : panes_) {
+        pane.files->setWay(way);
+    }
+    if (isColumns && lines_.size() >= before) {
+        reveal(*panes_.back().files);
+    }
+}
+
+void FilesController::sortBy(FileOrder order) {
+    changeLook([order](FilesLook &look) {
+        // Names begin at the first one, and dates and sizes at the last.
+        const bool isUp = order == FileOrder::Name || order == FileOrder::Kind;
+        look.isAscending = look.order == order ? !look.isAscending : isUp;
+        look.order = order;
+    });
+}
+
+void FilesController::setWay(FilesWay way) {
+    changeLook([way](FilesLook &look) { look.way = way; });
+}
+
+// MARK: Search
+
+void FilesController::updateSearchResults(SearchController &) {
+    const std::string text(search_->searchBar()->text());
+    if (text == searched_ || isTag()) {
+        return;
+    }
+    const bool wasSearching = isSearching();
+    if (!wasSearching) {
+        // What is found is of the folder that the keyboard is in.
+        leaveOnePane();
+    }
+    searched_ = text;
+    if (isSearching() != wasSearching) {
+        showLook();
+    }
+    search();
+}
+
+void FilesController::endSearch() {
+    if (searching_) {
+        searching_->cancel();
+        searching_.reset();
+    }
+    found_.clear();
+    searched_.clear();
+    if (search_ && !search_->searchBar()->text().empty()) {
+        search_->searchBar()->setText("");
+    }
+    if (search_ && search_->isActive()) {
+        search_->setActive(false);
+    }
+}
+
+void FilesController::search() {
+    if (searching_) {
+        searching_->cancel();
+        searching_.reset();
+    }
+    if (!isSearching()) {
+        found_.clear();
+        update(panes_.front(), false);
+        return;
+    }
+    FileQuery query{.folder = folder().uri, .text = searched_, .includesHidden = look_.showsHidden};
+    if (isTag()) {
+        query.folder = usual_.front().uri;
+        query.text.clear();
+        query.tag = folder().title;
+    }
+    const auto task = std::make_shared<FileTask>();
+    searching_ = task;
+    // Those of the letters before stay until there are others.
+    const auto isFirst = std::make_shared<bool>(true);
+    const auto add = [this, task, isFirst](std::vector<FileEntry> entries) {
+        if (searching_ != task) {
+            return;
+        }
+        if (std::exchange(*isFirst, false)) {
+            found_.clear();
+        }
+        std::ranges::move(entries, std::back_inserter(found_));
+        update(panes_.front(), false);
+    };
+    actions_.perform(
+        FilesQueue::Search,
+        [post = actions_.post, query, task, add] {
+            searchFiles(query, *task, [&](std::vector<FileEntry> entries) {
+                post([add, entries = std::move(entries)] { add(entries); });
+            });
+        },
+        [this, task, add] {
+            if (searching_ == task) {
+                add({});
+                searching_.reset();
+                update(panes_.front(), false);
+            }
+        }
+    );
+}
+
+// MARK: Tabs
+
+void FilesController::keepTab() {
+    tabs_[tab_] = {folder().uri, folder().title, back_, forward_, selectedUris()};
+}
+
+void FilesController::showTab() {
+    const Tab tab = tabs_[tab_];
+    back_ = tab.back;
+    forward_ = tab.forward;
+    open(tab.uri, tab.selected);
+    updateTabs();
+}
+
+void FilesController::updateTabs() {
+    if (!folder().title.empty()) {
+        tabs_[tab_].title = folder().title;
+    }
+    std::vector<std::string> titles;
+    for (const Tab &tab : tabs_) {
+        titles.push_back(tab.title);
+    }
+    strip_->setTabs(titles, tab_);
+    const bool isSeen = tabs_.size() > 1;
+    if (isSeen == strip_->isHidden()) {
+        strip_->setHidden(!isSeen);
+        setAdditionalSafeAreaInsets({isSeen ? TabStrip::height : 0, 0, 0, 0});
+    }
+}
+
+void FilesController::openTab(const std::string &uri) {
+    keepTab();
+    tabs_.insert(tabs_.begin() + static_cast<ptrdiff_t>(++tab_), {.uri = uri});
+    showTab();
+}
+
+void FilesController::closeTab(size_t index) {
+    if (tabs_.size() < 2) {
+        actions_.close();
+        return;
+    }
+    keepTab();
+    const bool isSeen = index == tab_;
+    tabs_.erase(tabs_.begin() + static_cast<ptrdiff_t>(index));
+    if (index < tab_ || tab_ == tabs_.size()) {
+        --tab_;
+    }
+    if (isSeen) {
+        showTab();
+    } else {
+        updateTabs();
+    }
+}
+
+void FilesController::chooseTab(size_t index) {
+    if (index != tab_) {
+        keepTab();
+        tab_ = index;
+        showTab();
+    }
+}
+
+// MARK: Places
+
+void FilesController::setDrives(std::vector<Drive> drives) {
+    drives_ = std::move(drives);
+    updatePlaces();
+}
+
+void FilesController::updatePlaces() {
+    rows_ = {{{"Recents", "clock", recentFolder}, ""}};
+    const size_t favorites = rows_.size();
+    for (const FolderPlace &place : usual_) {
+        rows_.push_back({place, ""});
+    }
+    const size_t locations = rows_.size();
+    rows_.push_back({{"Computer", "laptopcomputer", computerFolder}, ""});
+    for (const Drive &drive : drives_) {
+        const auto folder = driveFolders_.find(drive.path);
+        rows_.push_back(
+            {{drive.name, "internaldrive", folder == driveFolders_.end() ? "" : folder->second}, drive.path}
+        );
+    }
+    rows_.push_back({{"Trash", "trash", trashFolder}, ""});
+    const size_t tags = rows_.size();
+    for (const char *tag : fileTags) {
+        rows_.push_back({{tag, "", std::string(tagScheme) + tag}, ""});
+    }
+    std::vector<PlaceRow> rows;
+    for (size_t index = 0; index < rows_.size(); ++index) {
+        const Row &row = rows_[index];
+        rows.push_back(
+            {.title = row.place.title,
+             .symbol = row.place.symbol,
+             .header = index == favorites   ? "Favorites"
+                       : index == locations ? "Locations"
+                       : index == tags      ? "Tags"
+                                            : "",
+             .tag = index < tags ? "" : row.place.title,
+             .isTinted = index < locations,
+             .isSelected = !row.place.uri.empty() && row.place.uri == folder().uri,
+             .canEject = !row.drive.empty(),
+             .isEjecting = std::ranges::any_of(drives_, [&](const Drive &drive) {
+                 return drive.path == row.drive && drive.isEjecting;
+             })}
+        );
+    }
+    places_->setRows(std::move(rows));
+}
+
+// MARK: Icons
+
+std::shared_ptr<const Image> FilesController::lookOf(const FileEntry &entry, bool isSmall) {
+    // Another one takes its place once the file changes.
+    const std::string picture =
+        entry.picture.empty() ? "" : entry.picture + "|" + std::to_string(entry.modified);
+    if (!picture.empty()) {
+        const auto [found, isNew] = pictures_.try_emplace(picture);
+        if (found->second) {
+            return found->second;
+        }
+        if (isNew) {
+            const auto image = std::make_shared<std::shared_ptr<const Image>>();
+            // Those of a folder that was left are not worth their room.
+            const auto isNeeded = [this, picture] { return pictures_.contains(picture); };
+            actions_.perform(
+                FilesQueue::Draw,
+                [image, path = entry.picture] { *image = shrunk(loadImage(path), pictureSide); },
+                [this, image, picture, isNeeded] {
+                    if (*image && isNeeded()) {
+                        pictures_[picture] = *image;
+                        updateLooks();
+                    }
+                }
+            );
+        }
+    }
+    const int side = isSmall ? smallIconPixels : iconPixels;
+    std::string names = std::to_string(side);
+    for (const std::string &name : entry.icons) {
+        names += "|" + name;
+    }
+    const auto [found, isNew] = icons_.try_emplace(names);
+    if (isNew) {
+        const auto image = std::make_shared<std::shared_ptr<const Image>>();
+        actions_.perform(
+            FilesQueue::Draw,
+            [image, side, icons = entry.icons] {
+                for (const std::string &name : icons) {
+                    if ((*image = themeIcon(name, "", side))) {
+                        return;
+                    }
+                }
+            },
+            [this, image, names, isFolder = entry.isFolder, isSmall] {
+                icons_[names] =
+                    *image ? *image : symbol(isFolder ? "folder.fill" : "doc", isSmall ? 14 : 48);
+                updateLooks();
+            }
+        );
+        return icons_[names];
+    }
+    return found->second;
+}
+
+void FilesController::updateLooks() {
+    for (const Pane &pane : panes_) {
+        pane.files->updateLooks();
+    }
+    preview_->updateLook();
+    columnPreview_->updateLook();
+    if (quickLook_) {
+        quickLook_->updateLook();
+    }
+}
+
+FilePreview::Handlers FilesController::previewHandlers() {
+    return {
+        .load = [this](const FileEntry &entry, auto done) { loadPreview(entry, std::move(done)); },
+        .look = [this](const FileEntry &entry, bool isSmall) { return lookOf(entry, isSmall); }
+    };
+}
+
+void FilesController::loadPreview(
+    const FileEntry &entry, std::function<void(FilePreview::Content content)> done
+) {
+    if (entry.isFolder) {
+        done({});
+        return;
+    }
+    const auto content = std::make_shared<FilePreview::Content>();
+    actions_.perform(
+        FilesQueue::Draw,
+        [content, entry] {
+            if (!entry.picture.empty()) {
+                content->picture = shrunk(loadImage(entry.picture, previewSide), previewSide);
+            }
+            if (!content->picture) {
+                content->text = readText(entry.uri, previewText);
+            }
+        },
+        [content, done = std::move(done)] { done(std::move(*content)); }
+    );
+}
+
+lightmorph::Rect FilesController::selectedFrame() const {
+    const auto selected = files()->selected();
+    const auto window = window_.lock()->view();
+    for (size_t index = 0; index < files()->entries().size() && !selected.empty(); ++index) {
+        const auto cell = files()->entries()[index].uri == selected.front().uri ? files()->cell(index) : nullptr;
+        const auto origin = cell ? cell->convertPointToView({0, 0}, window) : std::nullopt;
+        if (origin) {
+            return {origin->x, origin->y, cell->bounds().size.width, cell->bounds().size.height};
+        }
+    }
+    const auto size = window->bounds().size;
+    return {size.width / 2 - 50, size.height / 2 - 50, 100, 100};
+}
+
+void FilesController::peek() {
+    if (quickLook_) {
+        leavePeek();
+        return;
+    }
+    const auto selected = files()->selected();
+    if (selected.empty()) {
+        return;
+    }
+    const auto window = window_.lock()->view();
+    quickLook_ = QuickLook::create(
+        previewHandlers(),
+        {.open =
+             [this] {
+                 leavePeek();
+                 openSelected();
+             },
+         .close = [this] { leavePeek(); }}
+    );
+    quickLook_->setFrame(window->bounds());
+    window->addSubview(quickLook_);
+    quickLook_->show(selected.front());
+    quickLook_->appear(selectedFrame());
+}
+
+void FilesController::leavePeek() {
+    if (const auto look = std::exchange(quickLook_, nullptr)) {
+        look->disappear(selectedFrame(), [look] { look->removeFromSuperview(); });
+    }
+}
+
+} // namespace dewmorph

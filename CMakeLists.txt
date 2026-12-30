@@ -108,6 +108,16 @@ add_library(DewmorphShell STATIC
     Source/Display/IdleWatch.cpp
     Source/Display/NightLight.cpp
     Source/Drives/DriveService.cpp
+    Source/Files/DragSource.cpp
+    Source/Files/FileChanges.cpp
+    Source/Files/FileInfo.cpp
+    Source/Files/FilePreview.cpp
+    Source/Files/FilesCommands.cpp
+    Source/Files/FilesController.cpp
+    Source/Files/FilesParts.cpp
+    Source/Files/FilesView.cpp
+    Source/Files/FilesWindow.cpp
+    Source/Files/Folder.cpp
     Source/Images/ImageFile.cpp
     Source/Island/ActivityView.cpp
     Source/Island/IslandView.cpp
@@ -210,6 +220,12 @@ add_executable(Dewmorph Source/main.cpp)
 target_link_libraries(Dewmorph PRIVATE DewmorphShell)
 set_target_properties(Dewmorph PROPERTIES OUTPUT_NAME dewmorph CXX_EXTENSIONS OFF)
 morphglass_add_system_resources(Dewmorph)
+
+# The files, in a program of their own beside the other one, with which it has the resources.
+add_executable(DewmorphFiles Source/Files/main.cpp)
+target_link_libraries(DewmorphFiles PRIVATE DewmorphShell)
+set_target_properties(DewmorphFiles PROPERTIES OUTPUT_NAME dewmorph-files CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphFiles Dewmorph)
 
 enable_testing()
 add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)

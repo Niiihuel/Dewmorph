@@ -1,0 +1,293 @@
+//
+//  Created by niihuel on 2026/12/30.
+//  Copyright (c) 2026 niihuel. All rights reserved.
+//
+
+#include "Files/FilesWindow.h"
+#include "Appearance/Accent.h"
+#include "Appearance/AppearanceService.h"
+#include "Files/DragSource.h"
+#include "Files/FilesController.h"
+#include "Menus/MenuController.h"
+#include "Morphglass/Application/Window.h"
+#include "MorphglassSDLHost.h"
+#include "Services/Kept.h"
+#include "Services/ServiceLoop.h"
+#include "Services/SystemBus.h"
+#include "Windows/BareWindow.h"
+#include "Windows/WindowFrame.h"
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <map>
+#include <optional>
+
+namespace dewmorph {
+namespace {
+
+// As it was called when there was only that other way.
+constexpr const char *wayName = "files-list";
+constexpr const char *hiddenName = "files-hidden";
+constexpr const char *orderName = "files-order";
+constexpr const char *descendingName = "files-descending";
+
+constexpr const char *listType = "text/uri-list";
+constexpr const char *textType = "text/plain;charset=utf-8";
+
+// How long changes gather before the folder is read again.
+constexpr unsigned changesDelay = 200;
+
+FilesLook keptLook() {
+    FilesLook look{
+        .showsHidden = kept(hiddenName) != 0,
+        .isAscending = kept(descendingName) == 0
+    };
+    if (const auto order = kept(orderName); order > 0 && order <= static_cast<int64_t>(FileOrder::Kind)) {
+        look.order = static_cast<FileOrder>(order);
+    }
+    if (const auto way = kept(wayName); way > 0 && way <= static_cast<int64_t>(FilesWay::Gallery)) {
+        look.way = static_cast<FilesWay>(way);
+    }
+    return look;
+}
+
+// What another program gets when it pastes: each kind as it is known by.
+struct Copied {
+    std::string files;
+    std::string list;
+};
+
+void copy(const FileClip &clip) {
+    if (clip.uris.empty()) {
+        SDL_ClearClipboardData();
+        return;
+    }
+    auto copied = std::make_unique<Copied>();
+    copied->files = clip.text();
+    for (const std::string &uri : clip.uris) {
+        copied->list += uri + "\r\n";
+    }
+    std::array types{FileClip::type, listType, textType};
+    const bool isDone = SDL_SetClipboardData(
+        [](void *data, const char *type, size_t *size) -> const void * {
+            const auto *own = static_cast<const Copied *>(data);
+            const std::string &text = type && SDL_strcmp(type, FileClip::type) == 0 ? own->files : own->list;
+            *size = text.size();
+            return text.data();
+        },
+        [](void *data) { delete static_cast<Copied *>(data); },
+        copied.get(),
+        types.data(),
+        types.size()
+    );
+    if (isDone) {
+        // SDL deletes it once something else is copied.
+        (void)copied.release();
+    }
+}
+
+FileClip copied() {
+    for (const char *type : {FileClip::type, listType}) {
+        size_t size = 0;
+        void *data = SDL_HasClipboardData(type) ? SDL_GetClipboardData(type, &size) : nullptr;
+        const std::string text(data ? static_cast<const char *>(data) : "", data ? size : 0);
+        SDL_free(data);
+        if (auto clip = FileClip::parse(text); !clip.uris.empty()) {
+            return clip;
+        }
+    }
+    return {};
+}
+
+// Tells of what changes in the folders that are seen. All on the thread of its loop.
+struct FolderWatch {
+    ServiceLoop &loop;
+    // On the main thread.
+    std::function<void()> changed;
+    std::map<std::string, GFileMonitor *> monitors{};
+    bool isWaiting = false;
+
+    void watch(const std::vector<std::string> &uris) {
+        for (auto one = monitors.begin(); one != monitors.end();) {
+            one = isAmong(uris, one->first) ? std::next(one) : stop(one);
+        }
+        for (const std::string &uri : uris) {
+            if (!monitors.contains(uri)) {
+                add(uri);
+            }
+        }
+    }
+
+    void add(const std::string &uri) {
+        g_autoptr(GFile) folder = g_file_new_for_uri(uri.c_str());
+        // Without one the folder is as it was when it was opened.
+        GFileMonitor *monitor = g_file_monitor_directory(folder, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+        if (!monitor) {
+            return;
+        }
+        const auto handle = +[](GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, FolderWatch *self) {
+            if (!std::exchange(self->isWaiting, true)) {
+                self->loop.perform(
+                    [self] {
+                        self->isWaiting = false;
+                        performOnMainThread(self->changed);
+                    },
+                    changesDelay
+                );
+            }
+        };
+        g_signal_connect(monitor, "changed", G_CALLBACK(handle), this);
+        monitors[uri] = monitor;
+    }
+
+    std::map<std::string, GFileMonitor *>::iterator stop(std::map<std::string, GFileMonitor *>::iterator one) {
+        g_signal_handlers_disconnect_by_data(one->second, this);
+        g_object_unref(one->second);
+        return monitors.erase(one);
+    }
+
+    void stop() {
+        for (auto one = monitors.begin(); one != monitors.end();) {
+            one = stop(one);
+        }
+    }
+};
+
+// Where the window begins: a folder, or a file in its own.
+struct Beginning {
+    std::string folder;
+    std::string file;
+};
+
+Beginning beginningOf(const char *word) {
+    g_autoptr(GFile) place =
+        word ? g_file_new_for_commandline_arg(word) : g_file_new_for_path(g_get_home_dir());
+    g_autofree char *uri = g_file_get_uri(place);
+    // One of the network may take long to answer.
+    const bool isFile = g_file_is_native(place) &&
+                        g_file_query_file_type(place, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY;
+    g_autoptr(GFile) parent = isFile ? g_file_get_parent(place) : nullptr;
+    if (!parent) {
+        return {uri, ""};
+    }
+    g_autofree char *folder = g_file_get_uri(parent);
+    return {folder, uri};
+}
+
+} // namespace
+
+int showFiles(const char *folder) {
+    SDL_SetHint(SDL_HINT_APP_ID, filesIdentifier);
+    const auto window = BareWindow::create("Files", 1, true, true);
+    if (!window) {
+        return EXIT_FAILURE;
+    }
+    const auto [width, height] = FilesController::usualSize;
+    SDL_SetWindowSize(window->window(), static_cast<int>(width), static_cast<int>(height));
+
+    std::shared_ptr<morphglass::SDLHost> host;
+    std::shared_ptr<morphglass::SplitViewController> root;
+    std::shared_ptr<FilesController> files;
+    std::optional<WindowFrame> frame;
+    AppearanceService appearance([&](const Appearance &now) {
+        setAccent(now.accent);
+        root->view()->setTintColor(accentColor());
+        root->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
+    });
+    DriveService drives({
+        .changed = [&](const std::vector<Drive> &all) { files->setDrives(all); },
+        .opened =
+            [&](const std::filesystem::path &place) {
+                g_autoptr(GFile) file = g_file_new_for_path(place.c_str());
+                g_autofree char *uri = g_file_get_uri(file);
+                files->go(uri);
+            },
+        .ejected =
+            [&](bool isSafe) {
+                if (!isSafe) {
+                    files->tell("It is not ready to be unplugged", "Something still uses it.");
+                }
+            }
+    });
+    std::array<ServiceLoop, filesQueueCount> loops;
+    ServiceLoop &reading = loops[static_cast<size_t>(FilesQueue::Read)];
+    FolderWatch watch{.loop = reading, .changed = [&] { files->refresh(); }};
+    DragSource dragging(window->window());
+    FilesActions actions{
+        .perform =
+            [&](FilesQueue queue, std::function<void()> work, std::function<void()> done) {
+                loops[static_cast<size_t>(queue)].perform(
+                    [work = std::move(work), done = std::move(done)] {
+                        work();
+                        performOnMainThread(done);
+                    }
+                );
+            },
+        .post = performOnMainThread,
+        .watch =
+            [&](const std::vector<std::string> &uris) {
+                reading.perform([&watch, uris] { watch.watch(uris); });
+            },
+        .copy = copy,
+        .copied = copied,
+        .showDrive = [&](const std::string &drive) { drives.show(drive); },
+        .ejectDrive = [&](const std::string &drive) { drives.eject(drive); },
+        .keep =
+            [](const FilesLook &look) {
+                keep(
+                    {{wayName, static_cast<int64_t>(look.way)},
+                     {hiddenName, look.showsHidden},
+                     {orderName, static_cast<int64_t>(look.order)},
+                     {descendingName, !look.isAscending}}
+                );
+            },
+        .openWindow = [](const std::string &uri) { openOwnWindow(uri.c_str()); },
+        .dragOut =
+            [&](const std::vector<std::string> &uris, std::shared_ptr<const morphglass::Image> picture) {
+                if (dragging.begin(uris, picture)) {
+                    // The compositor has the pointer from now on, and no one tells SDL that it was let go of.
+                    performOnMainThread([&host] { host->windowScene()->cancelAllPointers(); });
+                }
+            },
+        .isCopying = [] { return (SDL_GetModState() & SDL_KMOD_CTRL) != 0; },
+        .close = [&] { host->close(); }
+    };
+    morphglass::SDLHost::Options options;
+    options.window = window->window();
+    host = morphglass::SDLHost::create(options, [&] {
+        files = std::make_shared<FilesController>(std::move(actions), keptLook());
+        root = FilesController::create(files);
+        frame.emplace(
+            window->window(),
+            FilesController::leastSize,
+            *root->view(),
+            MenuController::formBackground(),
+            [&files](auto point) { return files->isGrip(point); }
+        );
+        return root;
+    });
+    if (!host) {
+        return EXIT_FAILURE;
+    }
+    const auto session =
+        std::make_unique<SystemBus>(std::vector<SystemService *>{&appearance}, G_BUS_TYPE_SESSION);
+    const auto system = std::make_unique<SystemBus>(std::vector<SystemService *>{&drives});
+    for (ServiceLoop &loop : loops) {
+        loop.start([] { return true; }, [&loop, &reading, &watch] {
+            if (&loop == &reading) {
+                watch.stop();
+            }
+        });
+    }
+    const Beginning beginning = beginningOf(folder);
+    files->go(beginning.folder, beginning.file);
+    host->run();
+    // What is being copied is finished first, without a window that does not answer.
+    SDL_HideWindow(window->window());
+    for (ServiceLoop &loop : loops) {
+        loop.stop();
+    }
+    return EXIT_SUCCESS;
+}
+
+} // namespace dewmorph
