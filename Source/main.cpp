@@ -60,15 +60,10 @@ namespace {
 
 constexpr const char *lockWord = "lock";
 
-// Without the user: the screen dims, then it is locked, which turns it off a little later, and at last the
-// computer hibernates on its battery.
+// Without the user the screen dims, and then it is off. The computer is neither locked nor put to sleep,
+// since something may be going on in it.
 std::vector<std::chrono::seconds> idleTimes(int minutes) {
-    return {
-        std::chrono::minutes(minutes) - std::chrono::seconds(10),
-        std::chrono::minutes(minutes),
-        // Never before it is locked.
-        std::chrono::minutes(std::max(15, minutes + 5))
-    };
+    return {std::chrono::minutes(minutes) - std::chrono::seconds(10), std::chrono::minutes(minutes)};
 }
 
 SDL_Rect pixels(const lightmorph::Rect &rect) {
@@ -151,11 +146,7 @@ int runShell(const std::string &screen, bool isMain) {
         isMain
     );
     std::shared_ptr<BarController> bar;
-    bool isOnBattery = false;
-    dewmorph::BatteryService battery([&](const auto &state) {
-        isOnBattery = state.isPresent && !state.isPluggedIn;
-        bar->setBattery(state);
-    });
+    dewmorph::BatteryService battery([&bar](const auto &state) { bar->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->setBluetooth(state); });
     dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
@@ -508,37 +499,13 @@ int runShell(const std::string &screen, bool isMain) {
     }
     auto system = std::make_unique<dewmorph::SystemBus>(std::move(ofSystem));
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(std::move(ofSession), G_BUS_TYPE_SESSION);
-    bool isIdle = false;
     bool isOff = false;
     const auto leave = [&](size_t passed) {
         brightness.setDimmed(passed > 0);
-        isIdle = passed > 1;
+        const bool isIdle = passed > 1;
         capsLock.setWatching(!isIdle);
-        if (!isIdle) {
-            if (std::exchange(isOff, false)) {
-                compositor->setScreensOn(true);
-            }
-            return;
-        }
-        if (passed > 2) {
-            // shortcut: one that is unplugged after this time stays on until the user is back and leaves
-            // again.
-            if (isOnBattery) {
-                session.perform(dewmorph::SessionAction::Hibernate);
-            }
-            return;
-        }
-        // What locks the screen turns it off too, or it is done here. The user may be back by then.
-        const auto end = [&](bool isLocked) {
-            if (isIdle && !isLocked) {
-                isOff = true;
-                compositor->setScreensOn(false);
-            }
-        };
-        if (compositor->lock()) {
-            end(false);
-        } else {
-            session.lock(end);
+        if (std::exchange(isOff, isIdle) != isIdle) {
+            compositor->setScreensOn(!isIdle);
         }
     };
     watchIdle = [&] { idle.emplace(panel->window(), idleTimes(settings.idleMinutes), true, leave); };

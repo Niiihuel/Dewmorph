@@ -80,7 +80,7 @@ MenuRow idleRow(const SettingsState &state, const SettingsActions &actions) {
         .kind = Kind::PopUp,
         .id = "idle",
         .title = "Turn Off the Screen After",
-        .detail = "It is locked then too",
+        .detail = "It is not locked, nor does the computer sleep",
         .value = minutesText(state.shell.idleMinutes),
         .choose = [change = actions.changeShell](size_t option) {
             change([option](ShellSettings &shell) { shell.idleMinutes = idleChoices.at(option); });
@@ -324,13 +324,12 @@ std::string stateText(Pane pane, const SettingsState &state) {
             return state.shell.quiet ? "Do Not Disturb" : "On";
         case Pane::Wallpaper:
             return state.wallpaper() ? state.wallpaper()->name : "";
-        case Pane::LockScreen:
-            return "After " + minutesText(state.shell.idleMinutes);
         case Pane::Battery:
             return percent(state.battery.level);
         case Pane::About:
             return state.computer.name;
         case Pane::Bar:
+        case Pane::LockScreen:
         case Pane::Screenshots:
         case Pane::Shortcuts:
             break;

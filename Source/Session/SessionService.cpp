@@ -255,10 +255,6 @@ void SessionService::perform(SessionAction action) {
             case SessionAction::Sleep:
                 stop("Suspend");
                 break;
-            case SessionAction::Hibernate:
-                // Nobody is there to be asked for a password. Without a place for its memory, it stays on.
-                call({logind, managerPath, manager}, "Hibernate", g_variant_new("(b)", FALSE));
-                break;
             case SessionAction::Restart:
                 stop("Reboot");
                 break;
