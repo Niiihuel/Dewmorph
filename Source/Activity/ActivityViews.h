@@ -29,6 +29,7 @@ class ActivityTable final : public morphglass::View {
         // From the menu of a row, which is selected then.
         std::function<void(bool isForced)> quit;
         std::function<bool(const ActivityRow &)> canQuit;
+        std::function<void()> info;
         std::function<std::shared_ptr<const morphglass::Image>(const ActivityRow &)> icon;
     };
 

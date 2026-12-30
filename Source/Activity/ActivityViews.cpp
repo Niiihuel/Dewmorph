@@ -26,12 +26,13 @@ using namespace morphglass;
 using lightmorph::Rect;
 using lightmorph::Size;
 
-constexpr double headerHeight = 32;
-constexpr double rowHeight = 32;
-constexpr double rowMargin = 20;
-constexpr double rowInset = 6;
-constexpr double rowRadius = 9;
-constexpr double iconSide = 20;
+// As in the list of the files.
+constexpr double headerHeight = 28;
+constexpr double rowHeight = 26;
+constexpr double rowMargin = 22;
+constexpr double rowInset = 10;
+constexpr double rowRadius = 6;
+constexpr double iconSide = 18;
 constexpr double arrowSide = 18;
 constexpr double indent = 22;
 constexpr double gap = 8;
@@ -198,6 +199,7 @@ class ActivityTable::Row final : public View {
 class ActivityTable::Cell final : public TableViewCell {
     public:
     std::shared_ptr<Row> row;
+    bool isOdd = false;
 
     protected:
     void didMoveToWindow() override {
@@ -213,9 +215,10 @@ class ActivityTable::Cell final : public TableViewCell {
         TableViewCell::updateConfiguration(state);
         auto background = BackgroundConfiguration::clear();
         background.cornerRadius = rowRadius;
-        background.backgroundInsets = {1, rowInset, 1, rowInset};
+        background.backgroundInsets = {0, rowInset, 0, rowInset};
         background.backgroundColor = state.isSelected ? accentColor().withAlphaComponent(0.3)
-                                     : isHovered_ || state.isHighlighted ? Color::quaternarySystemFill()
+                                     : isHovered_ || state.isHighlighted ? Color::tertiarySystemFill()
+                                     : isOdd                             ? Color::quaternarySystemFill()
                                                                          : Color::clear();
         setBackgroundConfiguration(background);
     }
@@ -236,6 +239,10 @@ class ActivityTable::List final : public TableView {
     explicit List(ActivityTable &table) : table_(table) {}
 
     bool handleKeyEvent(const KeyEvent &event) override {
+        if (event.pressed && event.key == Key::Return && table_.selected()) {
+            table_.handlers_.info();
+            return true;
+        }
         const bool isAcross = event.key == Key::Left || event.key == Key::Right;
         const bool isAlong = event.key == Key::Up || event.key == Key::Down;
         const auto place = indexPathForSelectedRow();
@@ -280,6 +287,8 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
             hosting->minimumHeight = rowHeight;
             cell->setContentConfiguration(hosting);
         }
+        cell->isOdd = indexPath.item % 2;
+        cell->setNeedsUpdateConfiguration();
         show(*cell, table_.rows_[indexPath.item]);
         return cell;
     }
@@ -308,15 +317,16 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
     ) override {
         const ActivityRow &row = table_.rows_[indexPath.item];
         table_.select(row.key);
-        if (!table_.handlers_.canQuit(row)) {
-            return nullptr;
-        }
-        return ContextMenuConfiguration::create(row.key, [this](const auto &) {
+        return ContextMenuConfiguration::create(row.key, [this, canQuit = table_.handlers_.canQuit(row)](const auto &) {
+            const auto info = Action::create("Get Info", [this](Action &) { table_.handlers_.info(); });
+            if (!canQuit) {
+                return Menu::create({info});
+            }
             const auto quit = Action::create("Quit…", [this](Action &) { table_.handlers_.quit(false); });
             const auto force =
                 Action::create("Force Quit…", [this](Action &) { table_.handlers_.quit(true); });
             force->setAttributes(MenuElementAttributes::Destructive);
-            return Menu::create({quit, force});
+            return Menu::create({info, quit, force});
         });
     }
 

@@ -12,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace dewmorph {
@@ -177,6 +178,10 @@ class ActivityReader final {
     std::map<uint64_t, uint64_t> connections_;
     std::unique_ptr<PacketWatcher> watcher_;
 };
+
+// What there is to know of a program that does not change: who started it, when, and from which file. Nothing if
+// it is gone, and without what only its user may see.
+std::vector<std::pair<std::string, std::string>> describeProcess(int id, int64_t now);
 
 // Asks a program to end, or ends it at once. What went wrong, or nothing: another program that has its number
 // by now is left alone.

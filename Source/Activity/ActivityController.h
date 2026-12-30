@@ -7,9 +7,10 @@
 
 #include "Activity/ActivityPanel.h"
 #include "Activity/ActivityViews.h"
-#include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Files/FilesParts.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
-#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
+#include "Morphglass/Controllers/SplitViewController/SplitViewController.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 
 namespace dewmorph {
 
@@ -18,17 +19,20 @@ struct ActivityActions {
     std::function<void(const ActivityRow &row, bool isForced)> quit;
     // Of an application that was not seen before, for `setLook`.
     std::function<void(const std::string &application)> findLook;
+    // What `describeProcess` tells.
+    std::function<void(int id, std::function<void(std::vector<std::pair<std::string, std::string>>)> done)> describe;
     std::function<void()> close;
 };
 
-// What uses the computer: the applications by one of the resources, and under them what is known of it.
+// What uses the computer, in a window as that of the files: the resources at its side, and of one of them all that
+// is known, over the applications that use it.
 class ActivityController final : public morphglass::ViewController, public morphglass::SearchResultsUpdating {
     public:
-    static constexpr lightmorph::Size usualSize{900, 640};
-    static constexpr lightmorph::Size leastSize{620, 420};
+    static constexpr lightmorph::Size usualSize{980, 700};
+    static constexpr lightmorph::Size leastSize{700, 500};
 
-    // The first of a navigation controller, which it is given in.
-    static std::shared_ptr<morphglass::NavigationController>
+    // The window, which has it beside the resources.
+    static std::shared_ptr<morphglass::SplitViewController>
     create(const std::shared_ptr<ActivityController> &activity);
 
     explicit ActivityController(ActivityActions actions);
@@ -47,9 +51,12 @@ class ActivityController final : public morphglass::ViewController, public morph
     // Asks first.
     void quit(bool isForced);
 
+    // Of the one that is selected.
+    void showInfo();
+
     // The resources, in their order.
-    const std::shared_ptr<morphglass::SegmentedControl> &resources() const {
-        return resources_;
+    const std::shared_ptr<PlacesView> &places() const {
+        return places_;
     }
 
     const std::shared_ptr<ActivityPanel> &panel() const {
@@ -81,9 +88,14 @@ class ActivityController final : public morphglass::ViewController, public morph
 
     void showPanel();
 
+    std::shared_ptr<const morphglass::Image> iconOf(const ActivityRow &row) const;
+
     void update();
 
-    void updateButton();
+    void updateButtons();
+
+    // By a question, or by what there is to know of a program, which the keys are for then.
+    bool isCovered() const;
 
     ActivityActions actions_;
     std::vector<ActivityGroup> groups_;
@@ -96,12 +108,16 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::map<std::string, std::shared_ptr<const morphglass::Image>> icons_;
     // Those that were asked for.
     std::set<std::string> known_;
-    std::shared_ptr<morphglass::SegmentedControl> resources_;
+    std::shared_ptr<PlacesView> places_;
+    std::weak_ptr<morphglass::SplitViewController> window_;
+    std::weak_ptr<morphglass::ViewController> sheet_;
     std::shared_ptr<ActivityPanel> panel_;
     std::shared_ptr<ActivityTable> table_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;
-    std::shared_ptr<morphglass::BarButtonItem> button_;
+    std::shared_ptr<morphglass::BarButtonItem> title_;
+    std::shared_ptr<morphglass::BarButtonItem> info_;
+    std::shared_ptr<morphglass::BarButtonItem> quit_;
 };
 
 } // namespace dewmorph

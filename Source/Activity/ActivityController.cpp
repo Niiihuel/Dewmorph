@@ -4,11 +4,13 @@
 //
 
 #include "Activity/ActivityController.h"
+#include "Files/FileInfo.h"
+#include "Menus/MenuController.h"
+#include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Events/KeyCommand/KeyCommand.h"
-#include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/Label/Label.h"
-#include "Morphglass/Views/NavigationBar/NavigationBar.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/TableView/TableView.h"
 #include <algorithm>
@@ -18,22 +20,26 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-constexpr double margin = 12;
-constexpr double topMargin = 6;
-constexpr double barMargin = 8;
+constexpr double topMargin = 4;
+constexpr double gap = 12;
 
 struct Look {
     Resource resource;
     const char *title;
+    const char *symbol;
 };
 
 constexpr std::array looks{
-    Look{Resource::Processor, "CPU"},
-    Look{Resource::Memory, "Memory"},
-    Look{Resource::Graphics, "GPU"},
-    Look{Resource::Disk, "Disk"},
-    Look{Resource::Network, "Network"}
+    Look{Resource::Processor, "CPU", "cpu"},
+    Look{Resource::Memory, "Memory", "memorychip"},
+    Look{Resource::Graphics, "GPU", "gauge"},
+    Look{Resource::Disk, "Disk", "internaldrive"},
+    Look{Resource::Network, "Network", "globe"}
 };
+
+const Look &lookOf(Resource resource) {
+    return *std::ranges::find(looks, resource, &Look::resource);
+}
 
 // Without these the session ends.
 bool isVital(const ProcessUse &process) {
@@ -45,49 +51,44 @@ bool isVital(const ProcessUse &process) {
 
 } // namespace
 
-std::shared_ptr<NavigationController>
+std::shared_ptr<SplitViewController>
 ActivityController::create(const std::shared_ptr<ActivityController> &activity) {
-    const auto navigation = std::make_shared<NavigationController>();
-    navigation->setViewControllers({activity});
-    navigation->setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
+    const auto window = std::make_shared<SplitViewController>();
     auto *self = activity.get();
+    self->window_ = window;
+    self->places_ = PlacesView::create({.open = [self](size_t index) { self->open(looks[index].resource); }});
+    setColumns(*window, self->places_, self->places_->scroll(), activity, self->actions_.close);
+    const auto add = [&](KeyCommand key, std::function<void()> act) {
+        const bool isLeaving = key.key == Key::Escape || key.input == "w";
+        key.handler = [self, isLeaving, act = std::move(act)] {
+            if (!self->isCovered()) {
+                act();
+            } else if (const auto sheet = self->sheet_.lock(); sheet && isLeaving) {
+                sheet->dismiss();
+            }
+        };
+        window->addKeyCommand(std::move(key));
+    };
     for (const char *input : {"w", "q"}) {
-        navigation->addKeyCommand({.input = input, .handler = self->actions_.close});
+        add({.input = input}, self->actions_.close);
     }
-    navigation->addKeyCommand({.input = "f", .handler = [self] { self->search_->setActive(true); }});
-    navigation->addKeyCommand({.key = Key::Escape, .modifiers = 0, .handler = [self] {
-                                   self->search_->setActive(false);
-                               }});
-    for (const Look &look : looks) {
-        const auto number = static_cast<char>('1' + (&look - looks.data()));
-        navigation->addKeyCommand({.input = std::string(1, number), .handler = [self, &look] {
-                                       self->open(look.resource);
-                                   }});
+    add({.input = "f"}, [self] { self->search_->setActive(true); });
+    add({.input = "i"}, [self] { self->showInfo(); });
+    add({.key = Key::Escape, .modifiers = 0}, [self] { self->search_->setActive(false); });
+    for (size_t index = 0; index < looks.size(); ++index) {
+        add({.input = std::to_string(index + 1)}, [self, index] { self->open(looks[index].resource); });
     }
     for (const Key key : {Key::Delete, Key::ForwardDelete}) {
-        navigation->addKeyCommand({.key = key, .modifiers = 0, .handler = [self] { self->quit(false); }});
+        add({.key = key, .modifiers = 0}, [self] { self->quit(false); });
     }
-    return navigation;
+    return window;
 }
 
-ActivityController::ActivityController(ActivityActions actions) : actions_(std::move(actions)) {
-    setTitle("Activity");
-}
+ActivityController::ActivityController(ActivityActions actions) : actions_(std::move(actions)) {}
 
 void ActivityController::viewDidLoad() {
     ViewController::viewDidLoad();
-    resources_ = std::make_shared<SegmentedControl>();
-    std::vector<Segment> segments;
-    for (const Look &look : looks) {
-        segments.push_back({.title = look.title});
-    }
-    resources_->setSegments(std::move(segments));
-    resources_->setAccessibilityLabel("Resource");
-    resources_->addAction(
-        [this](const auto &) { open(looks[resources_->selectedSegmentIndex().value_or(0)].resource); },
-        ControlEvent::ValueChanged
-    );
-    navigationItem()->setTitleView(resources_);
+    view()->setBackgroundColor(MenuController::formBackground());
     panel_ = ActivityPanel::create();
     view()->addSubview(panel_);
     table_ = ActivityTable::create(
@@ -99,20 +100,11 @@ void ActivityController::viewDidLoad() {
                  }
                  update();
              },
-         .select = [this] { updateButton(); },
+         .select = [this] { updateButtons(); },
          .quit = [this](bool isForced) { quit(isForced); },
          .canQuit = canQuit,
-         .icon = [this](const ActivityRow &row) -> std::shared_ptr<const Image> {
-             if (const auto found = icons_.find(row.application); found != icons_.end() && found->second) {
-                 return found->second;
-             }
-             return Image::systemNamed(
-                 row.kind == ActivityGroup::Kind::Application  ? "square.stack"
-                 : row.kind == ActivityGroup::Kind::Background ? "gearshape"
-                                                               : "laptopcomputer",
-                 ImageSymbolConfiguration::withPointSize(14, ImageSymbolWeight::Medium)
-             );
-         }}
+         .info = [this] { showInfo(); },
+         .icon = [this](const ActivityRow &row) { return iconOf(row); }}
     );
     view()->addSubview(table_);
     nothing_ = std::make_shared<Label>();
@@ -129,11 +121,18 @@ void ActivityController::viewDidLoad() {
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
     // In a small window it would be over the numbers.
     navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
-    navigationItem()->setLeftBarButtonItem(
-        BarButtonItem::systemItem(BarButtonSystemItem::Close, actions_.close)
+    title_ = makeBarTitle();
+    navigationItem()->setTitleView(std::make_shared<View>());
+    navigationItem()->setLeadingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{title_})});
+    info_ = std::make_shared<BarButtonItem>("Info", [this] { showInfo(); });
+    info_->setImage(
+        Image::systemNamed("info.circle", ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Medium))
     );
-    button_ = std::make_shared<BarButtonItem>("Quit", [this] { quit(false); });
-    navigationItem()->setRightBarButtonItem(button_);
+    quit_ = std::make_shared<BarButtonItem>("Quit", [this] { quit(false); });
+    navigationItem()->setTrailingItemGroups(
+        {std::make_shared<BarButtonItemGroup>(std::vector{info_}),
+         std::make_shared<BarButtonItemGroup>(std::vector{quit_})}
+    );
     open(shown_);
 }
 
@@ -142,9 +141,11 @@ void ActivityController::viewDidLayoutSubviews() {
     const auto safe = view()->safeAreaInsets();
     const auto size = view()->bounds().size;
     const double top = safe.top + topMargin;
-    const double bottom = size.height - margin - ActivityPanel::height;
-    panel_->setFrame({margin, bottom, std::max(0.0, size.width - 2 * margin), ActivityPanel::height});
-    table_->setFrame({0, top, size.width, std::max(0.0, bottom - margin - top)});
+    const double width = std::max(0.0, size.width - safe.left);
+    const double height = ActivityPanel::heightWithin(size.height - top);
+    panel_->setFrame({safe.left, top, width, height});
+    const double start = top + height + gap;
+    table_->setFrame({safe.left, start, width, std::max(0.0, size.height - start)});
     nothing_->setFrame(table_->frame());
 }
 
@@ -162,6 +163,7 @@ void ActivityController::show(ComputerUse use, const std::map<uint32_t, std::str
         if (levels.size() > ActivityPanel::length) {
             levels.pop_front();
         }
+        places_->setDetail(static_cast<size_t>(&look - looks.data()), now.brief);
     }
     showPanel();
     update();
@@ -184,8 +186,19 @@ void ActivityController::sortBy(Resource resource) {
 
 void ActivityController::open(Resource resource) {
     shown_ = resource;
-    const auto look = std::ranges::find(looks, resource, &Look::resource);
-    resources_->setSelectedSegmentIndex(static_cast<size_t>(look - looks.begin()), true);
+    std::vector<PlaceRow> rows;
+    for (const Look &look : looks) {
+        rows.push_back(
+            {.title = look.title,
+             .symbol = look.symbol,
+             .header = rows.empty() ? "Resources" : "",
+             .detail = uses_[look.resource].brief,
+             .isTinted = true,
+             .isSelected = look.resource == resource}
+        );
+    }
+    places_->setRows(std::move(rows));
+    setBarTitle(*this, *title_, lookOf(resource).title);
     table_->setResources({Resource::Processor, Resource::Memory, resource});
     sort_ = {resource};
     showPanel();
@@ -194,9 +207,8 @@ void ActivityController::open(Resource resource) {
 
 void ActivityController::showPanel() {
     if (const auto use = uses_.find(shown_); use != uses_.end()) {
-        const auto look = std::ranges::find(looks, shown_, &Look::resource);
         const bool isOfBytes = shown_ == Resource::Disk || shown_ == Resource::Network;
-        panel_->show(look->title, use->second, levels_[shown_], isOfBytes);
+        panel_->show(lookOf(shown_).title, use->second, levels_[shown_], isOfBytes);
     }
 }
 
@@ -207,13 +219,86 @@ void ActivityController::update() {
     const std::string text = search_ ? std::string(search_->searchBar()->text()) : "";
     table_->setRows(activityRows(groups_, sort_, expanded_, text, names_), sort_);
     nothing_->setHidden(text.empty() || !table_->rows().empty());
-    updateButton();
+    updateButtons();
 }
 
-void ActivityController::updateButton() {
-    if (button_) {
+std::shared_ptr<const Image> ActivityController::iconOf(const ActivityRow &row) const {
+    if (const auto found = icons_.find(row.application); found != icons_.end() && found->second) {
+        return found->second;
+    }
+    return Image::systemNamed(
+        row.kind == ActivityGroup::Kind::Application  ? "square.stack"
+        : row.kind == ActivityGroup::Kind::Background ? "gearshape"
+                                                      : "laptopcomputer",
+        ImageSymbolConfiguration::withPointSize(14, ImageSymbolWeight::Medium)
+    );
+}
+
+void ActivityController::updateButtons() {
+    if (quit_) {
         const auto *row = table_->selected();
-        button_->setEnabled(row && canQuit(*row));
+        quit_->setEnabled(row && canQuit(*row));
+        info_->setEnabled(row);
+    }
+}
+
+bool ActivityController::isCovered() const {
+    const auto window = window_.lock();
+    return presentedViewController() || (window && window->presentedViewController());
+}
+
+void ActivityController::showInfo() {
+    const auto *selected = table_->selected();
+    if (!selected || selected->processes.empty()) {
+        return;
+    }
+    // Of an application, the program that started the others. Those of none have no first one.
+    const ActivityRow row = *selected;
+    const bool isOne = row.isProgram || row.kind == ActivityGroup::Kind::Application;
+    const auto info = std::make_shared<InfoSheet>(
+        row.title,
+        row.isProgram                                  ? "Program"
+        : row.kind == ActivityGroup::Kind::Application ? "Application"
+        : row.kind == ActivityGroup::Kind::Background  ? "Programs of yours without a window"
+                                                       : "Programs of the system",
+        iconOf(row)
+    );
+    FormSection use{.header = "Now"};
+    use.rows = {
+        FormRow::labeled("CPU", percentText(row.processor)),
+        FormRow::labeled("Memory", sizeText(static_cast<double>(row.memory))),
+        FormRow::labeled("GPU", percentText(row.graphics)),
+        FormRow::labeled("Disk", sizeText(row.disk) + "/s"),
+        FormRow::labeled("Network", sizeText(row.network) + "/s")
+    };
+    if (!row.isProgram) {
+        use.rows.push_back(FormRow::labeled("Programs", std::to_string(row.processes.size())));
+    }
+    std::vector<FormSection> sections{std::move(use)};
+    info->setSections(sections);
+    const auto sheet = InfoSheet::withBar(info);
+    sheet_ = sheet;
+    // The keys would go on to the row, under it.
+    if (const auto owner = view()->window()) {
+        owner->focusSystem().focus(nullptr);
+    }
+    present(sheet);
+    if (isOne) {
+        actions_.describe(
+            row.processes.front().id,
+            [weak = std::weak_ptr(info), sections = std::move(sections)](const auto &facts) mutable {
+                const auto info = weak.lock();
+                if (!info || facts.empty()) {
+                    return;
+                }
+                FormSection general{.header = "General"};
+                for (const auto &[title, value] : facts) {
+                    general.rows.push_back(FormRow::labeled(title, value));
+                }
+                sections.push_back(std::move(general));
+                info->setSections(std::move(sections));
+            }
+        );
     }
 }
 

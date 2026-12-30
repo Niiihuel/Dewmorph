@@ -17,13 +17,26 @@ struct ResourceUse {
         std::string value;
     };
 
+    // A share of what there is, or of what went through.
+    struct Part {
+        std::string title;
+        std::string value;
+        double share = 0;
+    };
+
     std::string value;
     // Which one the computer has.
     std::string about;
+    // At the side of the window, where there is little room.
+    std::string brief;
     // For the chart. The disk and the network have two: what comes, and what goes.
     std::vector<double> levels;
-    // Three for each side of the chart.
     std::vector<Fact> facts;
+    // Of the second chart: what each core does, or the parts of a ring, with what is in its middle.
+    std::string partsTitle{};
+    std::vector<double> cores{};
+    std::vector<Part> parts{};
+    std::string whole{};
 };
 
 // Those of the chart, one for each time.

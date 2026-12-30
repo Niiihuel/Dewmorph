@@ -4,6 +4,7 @@
 //
 
 #include "Activity/ActivityReader.h"
+#include "Files/Folder.h"
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
@@ -13,6 +14,7 @@
 #include <fstream>
 #include <set>
 #include <sstream>
+#include <pwd.h>
 #include <sys/pidfd.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -693,6 +695,52 @@ ActivityReader::Files ActivityReader::filesOf(int id, std::map<uint64_t, uint64_
         }
     }
     return files;
+}
+
+std::vector<std::pair<std::string, std::string>> describeProcess(int id, int64_t now) {
+    constexpr size_t mostCommand = 300;
+    const fs::path folder = fs::path("/proc") / std::to_string(id);
+    const auto status = statusOf(folder);
+    if (!status) {
+        return {};
+    }
+    std::vector<std::pair<std::string, std::string>> facts{{"Process ID", std::to_string(id)}};
+    if (const auto parent = statusOf(fs::path("/proc") / std::to_string(status->parent))) {
+        facts.emplace_back("Started By", parent->command + " (" + std::to_string(status->parent) + ")");
+    }
+    const double running =
+        numberIn("/proc/uptime") - static_cast<double>(status->start) / static_cast<double>(sysconf(_SC_CLK_TCK));
+    facts.emplace_back("Started", dateText(now - static_cast<int64_t>(running), now));
+    std::istringstream lines(contents(folder / "status"));
+    for (std::string line; std::getline(lines, line);) {
+        if (line.starts_with("Uid:")) {
+            const auto user = static_cast<uid_t>(std::strtoul(line.c_str() + 4, nullptr, 10));
+            const passwd *known = getpwuid(user);
+            facts.emplace_back("User", known ? known->pw_name : std::to_string(user));
+        } else if (line.starts_with("Threads:")) {
+            facts.emplace_back("Threads", std::to_string(std::strtoul(line.c_str() + 8, nullptr, 10)));
+        }
+    }
+    std::error_code error;
+    if (const auto file = fs::read_symlink(folder / "exe", error); !error) {
+        facts.emplace_back("File", file.string());
+    }
+    std::string command;
+    for (const std::string &word : words(contents(folder / "cmdline"))) {
+        command += (command.empty() ? "" : " ") + word;
+    }
+    if (command.size() > mostCommand) {
+        // Not in the middle of a letter.
+        size_t end = mostCommand;
+        while (end > 0 && (static_cast<unsigned char>(command[end]) & 0xc0) == 0x80) {
+            --end;
+        }
+        command = command.substr(0, end) + "…";
+    }
+    if (!command.empty()) {
+        facts.emplace_back("Command", command);
+    }
+    return facts;
 }
 
 std::string endProcess(int id, uint64_t start, bool isForced) {
