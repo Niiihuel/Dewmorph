@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Viewer
+Name[es]=Visor
+Comment=See pictures and PDF documents
+Comment[es]=Ver fotos y documentos PDF
+Icon=image-viewer
+Exec=dewmorph-viewer %F
+MimeType=application/pdf;image/png;image/jpeg;image/gif;image/webp;image/avif;image/heic;image/heif;image/jxl;image/tiff;image/bmp;image/svg+xml;image/x-icon;image/qoi;image/x-exr;
+Categories=Graphics;Viewer;
+Keywords=photo;picture;pdf;preview;foto;imagen;documento;
+StartupNotify=false

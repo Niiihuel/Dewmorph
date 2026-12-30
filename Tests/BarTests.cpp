@@ -10,10 +10,12 @@
 #include "Media/MediaSound.h"
 #include "Notifications/NotificationHistory.h"
 #include "Services/CapsLock.h"
+#include "Player/PlayerController.h"
 #include "Screenshots/MarkupView.h"
 #include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
+#include "Files/FilesController.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
 #include "Lock/FaceCheck.h"
@@ -25,6 +27,7 @@
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Application/Application.h"
+#include "Morphglass/Charts/Chart.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
@@ -63,6 +66,7 @@
 #include "Tests/Support/ComponentScene.h"
 #include "Tests/Support/ScrollInput.h"
 #include "Tests/Support/TestMediaPlayer.h"
+#include "Viewer/ViewerController.h"
 #include "Wallpaper/Wallpaper.h"
 #include "Wallpaper/WallpaperView.h"
 #include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
@@ -321,6 +325,14 @@ struct Desktop : Hands {
                 .refuseToAuthorize =
                     [this](uint32_t request) { asked = "do not authorize " + std::to_string(request); },
                 .copy = [this](const auto &clipping) { asked = "copy " + *clipping.data; },
+                .keys =
+                    [] {
+                        std::vector<KeyBinding> keys;
+                        for (int index = 0; index < 20; ++index) {
+                            keys.push_back({"Super + " + std::to_string(index), "Does " + std::to_string(index)});
+                        }
+                        return keys;
+                    },
                 .wallpapers =
                     {.find = [this](auto found) { foundWallpapers = std::move(found); },
                      .prepare = [this](const auto &file) { asked = "prepare " + file.string(); },
@@ -561,6 +573,9 @@ void soundLevels() {
         return levels.levels();
     };
     const std::array<double, SoundLevels::bandCount> tones{80, 200, 500, 1200, 3000, 7000};
+    SoundLevels smooth;
+    require(hear(smooth, 500, 0.5, 0.02)[2] < 0.5, "A bar jumps");
+    require(hear(smooth, 500, 0.5, 0.3)[2] > 0.9, "A bar is slow to rise");
     for (size_t band = 0; band < tones.size(); ++band) {
         SoundLevels levels;
         const auto heard = hear(levels, tones[band], 0.5, 1);
@@ -5067,6 +5082,38 @@ void clipboard() {
     require(!desktop.bar->launcher(), "The same word does not close it");
 }
 
+// The keys in the list of the launcher, which stays where it was scrolled to, and those read from niri's.
+void keybinds() {
+    Desktop desktop(1512, 900);
+    desktop.bar->hear("keys");
+    desktop.scene.advance(0.6);
+    require(desktop.bar->launcher() && desktop.bar->launcher()->showsKeys(), "The keys are not there");
+    require(desktop.bar->launcher()->shown().size() == 20, "They are not all there");
+    const auto list =
+        morphglass::testing::all<morphglass::ScrollView>(desktop.bar->launcher()).back();
+    list->setContentOffset({0, 200});
+    desktop.bar->view()->setNeedsLayout();
+    desktop.scene.advance(0.6);
+    require(near(list->contentOffset().y, 200), "A layout of the header takes the list to its top");
+    desktop.bar->hear("keys");
+    desktop.scene.advance(0.6);
+    require(!desktop.bar->launcher(), "The same word does not close it");
+
+    const auto folder = std::filesystem::temp_directory_path() / "dewmorph-keys-test";
+    std::filesystem::create_directories(folder);
+    std::ofstream(folder / "config.kdl") << "include \"./binds.kdl\"\n";
+    std::ofstream(folder / "binds.kdl")
+        << "binds {\n    // Mod+X { quit; }\n    Mod+Q { close-window; }\n"
+           "    Mod+Return hotkey-overlay-title=\"Terminal\" { spawn \"kitty\"; }\n}\n";
+    const auto keys = keyBindings(folder / "config.kdl");
+    std::filesystem::remove_all(folder);
+    require(
+        keys.size() == 2 && keys[0].keys == "Super + Q" && keys[0].title == "Close window" &&
+            keys[1].title == "Terminal",
+        "niri's are not read"
+    );
+}
+
 void launcher() {
     using Kind = ApplicationKind;
     using Key = morphglass::Key;
@@ -5467,6 +5514,514 @@ void messages() {
             !picture(3, 2, 16, false, 8, 4, 28) && !picture(3, 2, 16, true, 16, 4, 28) &&
             !picture(1 << 30, 1 << 30, 0, true, 8, 4, 28) && !sentPicture(nullptr),
         "A picture that is not what it says is read"
+    );
+}
+
+struct TestFolder {
+    const std::filesystem::path path =
+        std::filesystem::temp_directory_path() / ("dewmorph-files-" + std::to_string(getpid()));
+
+    TestFolder() {
+        std::filesystem::remove_all(path);
+        std::filesystem::create_directories(path);
+    }
+
+    ~TestFolder() {
+        std::filesystem::remove_all(path);
+    }
+
+    std::string uri(const std::string &name = "") const {
+        return "file://" + (name.empty() ? path : path / name).string();
+    }
+
+    void write(const std::string &name, const std::string &text) const {
+        std::filesystem::create_directories((path / name).parent_path());
+        std::ofstream(path / name) << text;
+    }
+
+    std::string read(const std::string &name) const {
+        std::ifstream file(path / name);
+        return {std::istreambuf_iterator<char>(file), {}};
+    }
+
+    bool has(const std::string &name) const {
+        return std::filesystem::exists(std::filesystem::symlink_status(path / name));
+    }
+};
+
+std::vector<std::string> namesOf(const std::vector<FileEntry> &entries) {
+    std::vector<std::string> names;
+    for (const FileEntry &entry : entries) {
+        names.push_back(entry.name);
+    }
+    return names;
+}
+
+void fileStore() {
+    using Names = std::vector<std::string>;
+    const TestFolder all;
+    FileTask task;
+    all.write("Item 10.txt", "ten");
+    all.write("item 2.txt", "2");
+    all.write(".hidden", "");
+    all.write("a/deep/one.txt", "one");
+    all.write("b/one.txt", "other");
+    std::filesystem::create_symlink(all.path / "a", all.path / "way");
+
+    auto folder = readFolder(all.uri());
+    require(folder.problem.empty() && folder.entries.size() == 6, "The folder is not read: " + folder.problem);
+    require(!folder.parent.empty() && !readFolder("file:///").parent.size(), "Its parent is another");
+    std::erase_if(folder.entries, [](const FileEntry &entry) { return entry.isHidden; });
+    sortFiles(folder.entries, FileOrder::Name, true);
+    require(
+        namesOf(folder.entries) == Names{"a", "b", "item 2.txt", "Item 10.txt", "way"}, "The names are not in order"
+    );
+    sortFiles(folder.entries, FileOrder::Size, false);
+    require(folder.entries.front().name == "Item 10.txt", "The largest one is not the first");
+    require(!readFolder(all.uri("nowhere")).problem.empty(), "A folder that is not there is not told of");
+
+    // Nothing is ever written over.
+    require(copyFiles({all.uri("a")}, all.uri("b"), false, task).problem.empty(), "A folder is not copied");
+    require(all.read("b/a/deep/one.txt") == "one" && all.has("a/deep/one.txt"), "Not all of it is copied");
+    all.write("b/a/deep/one.txt", "mine");
+    require(copyFiles({all.uri("a")}, all.uri("b"), false, task).problem.empty(), "A taken name is a problem");
+    require(
+        all.read("b/a/deep/one.txt") == "mine" && all.read("b/a 2/deep/one.txt") == "one", "It wrote over a folder"
+    );
+    all.write("one.txt", "first");
+    require(copyFiles({all.uri("one.txt")}, all.uri("b"), true, task).problem.empty(), "A file is not moved");
+    require(
+        !all.has("one.txt") && all.read("b/one.txt") == "other" && all.read("b/one 2.txt") == "first",
+        "Moving wrote over a file"
+    );
+    require(
+        copyFiles({all.uri("item 2.txt")}, all.uri(), false, task).problem.empty() &&
+            copyFiles({all.uri("item 2.txt")}, all.uri(), false, task).problem.empty() && all.has("item 2 copy.txt") &&
+            all.has("item 2 copy 2.txt"),
+        "It is not duplicated"
+    );
+    require(
+        copyFiles({all.uri("item 2.txt")}, all.uri(), true, task).problem.empty() && all.has("item 2.txt"),
+        "Moving it to where it is changes it"
+    );
+    // Not into itself, by any way.
+    for (const bool isMoved : {false, true}) {
+        for (const char *into : {"a", "a/deep", "way/deep"}) {
+            require(
+                !copyFiles({all.uri("a")}, all.uri(into), isMoved, task).problem.empty() && all.read("a/deep/one.txt") == "one" &&
+                    !all.has("a/deep/a") && !all.has("a/a"),
+                std::string("A folder went into itself: ") + into
+            );
+        }
+    }
+    // A shortcut is that and no more: what it leads to stays.
+    require(
+        copyFiles({all.uri("way")}, all.uri("b"), false, task).problem.empty() &&
+            std::filesystem::is_symlink(all.path / "b/way"),
+        "The shortcut is not one"
+    );
+    require(
+        deleteFiles({all.uri("b")}, task).problem.empty() && !all.has("b") && all.read("a/deep/one.txt") == "one",
+        "Deleting followed a shortcut"
+    );
+
+    const FileOutcome made = makeFolder(all.uri());
+    const FileOutcome next = makeFolder(all.uri());
+    require(
+        made.problem.empty() && all.has("untitled folder") && all.has("untitled folder 2"), "There is no new folder"
+    );
+    const FileOutcome renamed = renameFile(made.change.places.front().to, "Trips & more");
+    require(renamed.problem.empty() && all.has("Trips & more"), "It has not the new name");
+    require(!renameFile(next.change.places.front().to, "Trips & more").problem.empty() && all.has("untitled folder 2"), "It took a name");
+
+    // Back to how it was, without writing over what took the place in between.
+    require(undoChange(renamed.change).problem.empty() && all.has("untitled folder"), "The old name is not back");
+    all.write("move/me.txt", "me");
+    const FileOutcome moved = copyFiles({all.uri("move/me.txt")}, all.uri("a"), true, task);
+    require(all.has("a/me.txt") && !all.has("move/me.txt"), "It is not moved");
+    all.write("move/me.txt", "other");
+    undoChange(moved.change);
+    require(
+        all.read("move/me.txt") == "other" && (all.has("a/me.txt") || all.has("move/me 2.txt")),
+        "Undoing wrote over a file"
+    );
+    // One that is stopped leaves nothing half done, and is not a problem.
+    FileTask stopped;
+    stopped.cancel();
+    const FileOutcome none = copyFiles({all.uri("a")}, all.uri("move"), false, stopped);
+    require(none.problem.empty() && none.change.places.empty() && !all.has("move/a"), "It was not stopped");
+
+    // By a part of the name, in any folder, without accents nor capitals.
+    all.write("a/deep/Canción.txt", "la");
+    all.write("a/.secret/cancion.txt", "no");
+    const auto search = [&](const FileQuery &query) {
+        std::vector<FileEntry> found;
+        searchFiles(query, task, [&](std::vector<FileEntry> some) { std::ranges::move(some, std::back_inserter(found)); });
+        return namesOf(found);
+    };
+    require(search({.folder = all.uri(), .text = "CANCION"}) == Names{"Canción.txt"}, "The search does not find it");
+    require(
+        search({.folder = all.uri(), .text = "cancion", .includesHidden = true}).size() == 2, "It is not looked for"
+    );
+    // shortcut: a disk without attributes has no tags, and nothing is checked there.
+    if (setTags(all.uri("a/deep/one.txt"), {"Red", "Blue"}).empty()) {
+        require(
+            readFolder(all.uri("a/deep")).entries.size() == 2 &&
+                search({.folder = all.uri(), .tag = "Red"}) == Names{"one.txt"} &&
+                search({.folder = all.uri(), .tag = "Re"}).empty(),
+            "The tag does not find it"
+        );
+        require(
+            setTags(all.uri("a/deep/one.txt"), {}).empty() && search({.folder = all.uri(), .tag = "Red"}).empty(),
+            "The tag is not taken away"
+        );
+    }
+    require(readText(all.uri("a/deep/one.txt"), 2) == "on", "It does not begin so");
+    all.write("binary", std::string("\x7f" "ELF\0\1", 6));
+    require(readText(all.uri("binary"), 64).empty(), "What is not text is shown as text");
+    const FileMeasure measure = measureFiles({all.uri("a/deep")}, task);
+    require(measure.count == 2 && measure.size >= 5, "The folder is not measured");
+    const FileDetails details = readDetails(all.uri("a/deep/one.txt"));
+    require(details.problem.empty() && details.entry.size == 3 && !details.access.empty(), "Its details are others");
+
+    const FileClip cut{{all.uri("a"), all.uri("b%20c")}, true};
+    const FileClip parsed = FileClip::parse(cut.text());
+    require(parsed.uris == cut.uris && parsed.isCut, "What was cut is not known");
+    require(
+        FileClip::parse("# a comment\r\nfile:///a\r\n").uris == Names{"file:///a"} &&
+            FileClip::parse("just words").uris.empty(),
+        "A list of addresses is not read"
+    );
+    const auto now = std::chrono::duration_cast<std::chrono::seconds>(
+                         std::chrono::system_clock::now().time_since_epoch()
+    )
+                         .count();
+    require(
+        dateText(now, now).starts_with("Today, ") && dateText(now - 86400, now).starts_with("Yesterday, ") &&
+            dateText(0, now) == "--",
+        "The dates are others"
+    );
+}
+
+// A window with some files of its own.
+struct FilesDesk {
+    TestFolder all;
+    Hands hands{{800, 580}};
+    FileClip clip;
+    FilesLook kept;
+    std::vector<std::string> watched;
+    std::vector<std::string> dragged;
+    std::shared_ptr<FilesController> files;
+    std::shared_ptr<morphglass::ViewController> window;
+
+    FilesDesk() {
+        all.write("folder/inside.txt", "in");
+        for (const char *name : {"one.txt", "three.txt", "two.txt", ".hidden"}) {
+            all.write(name, name);
+        }
+        files = std::make_shared<FilesController>(
+        FilesActions{
+            .perform =
+                [](FilesQueue, const auto &work, const auto &done) {
+                    work();
+                    done();
+                },
+            .post = [](const auto &act) { act(); },
+            .watch = [this](const auto &uris) { watched = uris; },
+            .copy = [this](const FileClip &now) { clip = now; },
+            .copied = [this] { return clip; },
+            .showDrive = [](const auto &) {},
+            .ejectDrive = [](const auto &) {},
+            .keep = [this](const FilesLook &look) { kept = look; },
+            .openWindow = [](const auto &) {},
+            .dragOut = [this](const auto &uris, const auto &) { dragged = uris; },
+            .isCopying = [] { return false; },
+            .close = [] {}
+        },
+        FilesLook{}
+    );
+        window = FilesController::create(files);
+        hands.scene.window->setRootViewController(window);
+        hands.scene.advance(0.5);
+        files->go(all.uri());
+        hands.scene.advance(0.5);
+    }
+
+    void key(morphglass::Key key, uint32_t modifiers = 0, const std::string &characters = "") {
+        hands.scene.key(key, modifiers, characters);
+        hands.scene.advance(0.4);
+    }
+
+    void command(const char *input) {
+        key(morphglass::Key::Unknown, morphglass::ControlModifier, input);
+    }
+
+    // In the middle of its icon.
+    lightmorph::Point at(size_t index, double down = 36) const {
+        const auto cell = files->files()->cell(index);
+        return cell->convertPointToView({cell->bounds().size.width / 2, down}, hands.scene.window).value();
+    }
+
+    void send(
+        morphglass::PointerPhase phase,
+        lightmorph::Point point,
+        morphglass::KeyModifierFlags held = morphglass::KeyModifierFlags::None
+    ) {
+        const bool isDown = phase != morphglass::PointerPhase::Ended;
+        hands.scene.scene->sendEvent(
+            morphglass::TouchesFrame{
+                .timestamp = hands.scene.time,
+                .contacts =
+                    {{.identifier = 7, .phase = phase, .location = point, .kind = morphglass::PointerKind::Mouse}},
+                .buttonMask = isDown ? morphglass::EventButtonMask::Primary : morphglass::EventButtonMask::None,
+                .modifierFlags = held
+            }
+        );
+        hands.scene.advance();
+    }
+
+    // Some steps, as a hand does it.
+    void drag(lightmorph::Point from, lightmorph::Point to, bool drops = true) {
+        send(morphglass::PointerPhase::Began, from);
+        for (int step = 1; step <= 10; ++step) {
+            const double part = step / 10.0;
+            send(
+                morphglass::PointerPhase::Moved,
+                {from.x + (to.x - from.x) * part, from.y + (to.y - from.y) * part}
+            );
+        }
+        if (drops) {
+            send(morphglass::PointerPhase::Ended, to);
+        }
+        hands.scene.advance(0.8);
+    }
+};
+
+void filesWindow() {
+    using morphglass::Key;
+    using Names = std::vector<std::string>;
+    FilesDesk desk;
+    auto &[all, hands, clip, kept, watched, dragged, files, window] = desk;
+    const auto view = files->files();
+    const auto key = [&](Key key, uint32_t modifiers = 0, const std::string &characters = "") {
+        desk.key(key, modifiers, characters);
+    };
+    const auto command = [&](const char *input) { desk.command(input); };
+    const auto at = [&](size_t index) { return desk.at(index); };
+    require(
+        namesOf(view->entries()) == Names{"folder", "one.txt", "three.txt", "two.txt"}, "The files are others"
+    );
+    require(view->selected().empty(), "Something is selected at first");
+    // A host asks it where the pointer is.
+    require(hands.scene.scene->prefersPointerAt({500, 400}), "The pointer is a finger, and scrolls");
+
+    // With the keyboard, though nothing was pressed yet.
+    key(Key::Right);
+    require(namesOf(view->selected()) == Names{"folder"}, "The arrows do not begin at the first one");
+    key(Key::Right);
+    key(Key::Right, morphglass::Shift);
+    require(namesOf(view->selected()) == Names{"one.txt", "three.txt"}, "Shift does not add");
+    key(Key::Left);
+    require(namesOf(view->selected()) == Names{"one.txt"}, "The arrows do not go on from the last one");
+    key(Key::Unknown, 0, "t");
+    key(Key::Unknown, 0, "w");
+    require(namesOf(view->selected()) == Names{"two.txt"}, "The letters do not find it");
+
+    // With the pointer: one, all up to another, one less, and those in a box.
+    const auto send = [&](morphglass::PointerPhase phase, lightmorph::Point point, morphglass::KeyModifierFlags held) {
+        desk.send(phase, point, held);
+    };
+    const auto press = [&](lightmorph::Point point, morphglass::KeyModifierFlags held) {
+        send(morphglass::PointerPhase::Began, point, held);
+        send(morphglass::PointerPhase::Ended, point, held);
+        // The next one is not the second of two.
+        hands.scene.advance(0.6);
+    };
+    using Held = morphglass::KeyModifierFlags;
+    press(at(0), Held::None);
+    press(at(2), Held::Shift);
+    require(namesOf(view->selected()) == Names{"folder", "one.txt", "three.txt"}, "Shift does not select up to it");
+    press(at(1), Held::Control);
+    require(namesOf(view->selected()) == Names{"folder", "three.txt"}, "Control does not take one out");
+    const auto below = lightmorph::Point{at(3).x, at(3).y + 200};
+    press(below, Held::None);
+    require(view->selected().empty(), "An empty place does not let go of them");
+    const lightmorph::Point corner{at(2).x - 20, at(2).y};
+    send(morphglass::PointerPhase::Began, below, Held::None);
+    send(morphglass::PointerPhase::Moved, {below.x, below.y - 50}, Held::None);
+    send(morphglass::PointerPhase::Moved, corner, Held::None);
+    send(morphglass::PointerPhase::Ended, corner, Held::None);
+    require(namesOf(view->selected()) == Names{"three.txt", "two.txt"}, "The box does not select what it touches");
+
+    // Two presses open it, and it comes back to where it was.
+    hands.scene.tap(at(0));
+    hands.scene.tap(at(0));
+    hands.scene.advance(0.6);
+    require(files->folder().title == "folder" && namesOf(view->entries()) == Names{"inside.txt"}, "It does not open");
+    command("[");
+    require(
+        files->folder().uri == all.uri() && namesOf(view->selected()) == Names{"folder"}, "It does not come back"
+    );
+    command("]");
+    require(files->folder().title == "folder", "It does not go forward");
+    key(Key::Up, morphglass::ControlModifier);
+    require(files->folder().uri == all.uri(), "It does not go up");
+
+    // A name is typed in its place, without what the file is.
+    press(at(1), Held::None);
+    key(Key::Return);
+    require(view->field() && view->field()->selectedText() == "one", "The name is not a field");
+    view->field()->insertText("first");
+    key(Key::Return);
+    require(!view->field() && all.has("first.txt") && !all.has("one.txt"), "It has not the name that was typed");
+    require(namesOf(view->selected()) == Names{"first.txt"}, "The one with a new name is not selected");
+    key(Key::Return);
+    view->field()->insertText("no");
+    key(Key::Escape);
+    require(!view->field() && all.has("first.txt"), "Escape does not leave the name as it was");
+    // While it is typed the keys are for it.
+    key(Key::Return);
+    key(Key::ForwardDelete);
+    require(view->field() && all.has("first.txt"), "A key of the field was for the file");
+    key(Key::Escape);
+
+    // From one folder to another.
+    command("x");
+    require(clip.isCut && clip.uris == Names{all.uri("first.txt")}, "It is not cut");
+    files->go(all.uri("folder"));
+    hands.scene.advance(0.4);
+    command("v");
+    require(all.has("folder/first.txt") && !all.has("first.txt") && clip.uris.empty(), "It is not moved");
+    key(Key::Unknown, morphglass::ControlModifier | morphglass::Shift, "n");
+    require(all.has("folder/untitled folder") && view->field(), "The new folder does not ask for its name");
+    key(Key::Escape);
+    files->goUp();
+    hands.scene.advance(0.4);
+
+    // What is deleted for good is asked for first.
+    press(at(1), Held::None);
+    key(Key::ForwardDelete, morphglass::Shift);
+    require(all.has("three.txt"), "It is deleted without a question");
+    require(window->presentedViewController() || files->presentedViewController(), "It does not ask");
+    key(Key::Escape);
+    hands.scene.advance(0.6);
+    require(all.has("three.txt"), "Escape deletes it");
+
+    // As a list, sorted by its titles, with what is hidden.
+    command("2");
+    require(kept.way == FilesWay::List && !view->title(FileOrder::Name)->isHidden(), "It is not a list");
+    hands.tap(view->title(FileOrder::Name));
+    require(!kept.isAscending && view->entries().front().name == "two.txt", "The title does not turn it around");
+    command("h");
+    require(view->entries().size() == 4 && kept.showsHidden, "What is hidden is not seen");
+    // The places: the arrows are theirs while one has the keyboard.
+    const auto &places = files->places()->rows();
+    const auto computer = static_cast<size_t>(
+        std::ranges::find(places, std::string("Computer"), &PlaceRow::title) - places.begin()
+    );
+    require(computer < places.size(), "The computer is not one of the places");
+    hands.tap(files->places()->row(computer));
+    require(files->folder().uri == "file:///" && places[computer].isSelected, "The place does not open");
+}
+
+// The columns, the gallery, the tabs, what is found, and what is dragged.
+void filesWays() {
+    using morphglass::Key;
+    using Names = std::vector<std::string>;
+    FilesDesk desk;
+    const auto &files = desk.files;
+    const auto &all = desk.all;
+
+    // A folder that is selected is the next column, and a file is seen at the end.
+    desk.command("3");
+    require(desk.kept.way == FilesWay::Columns && files->paneCount() == 1, "There are no columns");
+    desk.key(Key::Down);
+    require(files->paneCount() == 2 && namesOf(files->pane(1)->entries()) == Names{"inside.txt"}, "There is no column");
+    require(desk.watched.size() == 2, "The next column does not know of changes");
+    desk.key(Key::Right);
+    require(
+        files->folder().title == "folder" && namesOf(files->files()->selected()) == Names{"inside.txt"},
+        "The keyboard does not go to the next column"
+    );
+    require(files->pane(0)->selected().size() == 1, "The path is not selected any longer");
+    require(
+        files->pane(0)->convertPointToView({}, files->view()).value().x < files->places()->bounds().size.width,
+        "What is at the end is not in view"
+    );
+    desk.key(Key::Left);
+    require(files->folder().uri == all.uri(), "The keyboard does not come back");
+    desk.key(Key::Down);
+    require(
+        files->paneCount() == 1 && namesOf(files->files()->selected()) == Names{"one.txt"}, "The column does not go"
+    );
+    desk.key(Key::Up);
+    desk.key(Key::Right);
+    desk.command("1");
+    require(files->paneCount() == 1 && files->folder().title == "folder", "It is not the folder that it was at");
+    desk.command("[");
+
+    // The gallery always has one that is seen.
+    files->go(all.uri());
+    desk.command("4");
+    desk.key(Key::Right);
+    require(files->preview()->entry().name == files->files()->selected().front().name, "It is not the one that is seen");
+    files->files()->select({all.uri("two.txt")});
+    desk.hands.scene.advance(0.3);
+    require(files->preview()->content().text == "two.txt", "What is in the file is not seen");
+    desk.command("1");
+
+    // The space bar, and the arrows go on while it is open.
+    files->files()->select({all.uri("one.txt")});
+    desk.key(Key::Space, 0, " ");
+    require(files->quickLook() && files->quickLook()->preview()->content().text == "one.txt", "It is not looked at");
+    desk.key(Key::Right);
+    require(files->quickLook()->preview()->entry().name == "three.txt", "The next one is not seen");
+    desk.key(Key::Escape);
+    require(!files->quickLook() && files->files()->selected().size() == 1, "Escape does only close it");
+
+    // Each tab is at its folder.
+    files->openTab(all.uri("folder"));
+    desk.hands.scene.advance(0.4);
+    require(files->tabCount() == 2 && !files->tabStrip()->isHidden() && files->folder().title == "folder", "No tab");
+    desk.key(Key::Tab, morphglass::ControlModifier);
+    require(files->folder().uri == all.uri(), "It is not the other tab");
+    require(namesOf(files->files()->selected()) == Names{"three.txt"}, "What was selected in it is not any longer");
+    desk.hands.tap(files->tabStrip()->tab(1));
+    require(files->folder().title == "folder", "A press does not choose the tab");
+    desk.command("w");
+    require(files->tabCount() == 1 && files->tabStrip()->isHidden() && files->folder().uri == all.uri(), "It stays");
+
+    // Of the folders in it too.
+    desk.command("f");
+    std::dynamic_pointer_cast<morphglass::TextField>(desk.hands.scene.window->firstResponder())->insertText("inside");
+    desk.hands.scene.advance(0.4);
+    require(namesOf(files->files()->entries()) == Names{"inside.txt"}, "It is not found");
+    desk.key(Key::Escape);
+    desk.hands.scene.advance(0.4);
+    require(files->files()->entries().size() == 4, "The folder is not back after a search");
+
+    // Into a folder with the pointer, and back with the keyboard.
+    desk.drag(desk.at(1), desk.at(0));
+    require(all.has("folder/one.txt") && !all.has("one.txt"), "It is not dropped into the folder");
+    desk.command("z");
+    require(all.has("one.txt") && !all.has("folder/one.txt"), "It is not undone");
+    desk.drag(desk.at(1), desk.at(2));
+    require(all.has("one.txt") && !all.has("one copy.txt"), "Dropped where it was, something is done");
+    desk.drag(desk.at(1), {500, -20}, false);
+    require(desk.dragged == Names{all.uri("one.txt")}, "It does not leave the window");
+    desk.send(morphglass::PointerPhase::Ended, {500, -20});
+    desk.hands.scene.advance(0.6);
+
+    // What there is to know of it.
+    files->files()->select({all.uri("one.txt")});
+    desk.command("i");
+    require(files->presentedViewController() || desk.window->presentedViewController(), "There is no information");
+    desk.key(Key::ForwardDelete);
+    desk.key(Key::Escape);
+    desk.hands.scene.advance(0.8);
+    require(
+        !files->presentedViewController() && !desk.window->presentedViewController() && all.has("one.txt"),
+        "Escape does not close it, or a key went to the files"
     );
 }
 
@@ -6483,12 +7038,42 @@ void usage() {
     const auto all = own.read(0).processes;
     const auto found = std::ranges::find(all, child, &ProcessUse::id);
     require(found != all.end() && found->parent == getpid(), "It does not see a program of its own");
+    const auto facts = describeProcess(child, std::time(nullptr));
+    const auto fact = [&](const std::string &title) {
+        const auto one = std::ranges::find(facts, title, &std::pair<std::string, std::string>::first);
+        return one == facts.end() ? "" : one->second;
+    };
+    require(
+        fact("Process ID") == std::to_string(child) && fact("Started").starts_with("Today, ") &&
+            fact("Started By").ends_with("(" + std::to_string(getpid()) + ")") &&
+            fact("File").ends_with("DewmorphTests") && !fact("Command").empty(),
+        "What is known of a program is something else"
+    );
     require(endProcess(child, found->start + 1, true).empty(), "Another one is a problem");
     require(waitpid(child, nullptr, WNOHANG) == 0, "It ends another that has the number now");
     require(endProcess(child, found->start, false).empty(), "It cannot be ended");
     int status = 0;
     waitpid(child, &status, 0);
     require(WIFSIGNALED(status) && WTERMSIG(status) == SIGTERM, "It is ended in another way");
+}
+
+void usageDetails() {
+    ComputerUse use{
+        .cores = {0.1, 0.2}, .memory = 6U << 20, .memoryTotal = 10U << 20, .memoryCached = 5U << 20
+    };
+    const ResourceUse memory = resourceUse(Resource::Memory, use);
+    // What is kept at hand cannot be more than what is not used.
+    require(
+        memory.parts.size() == 3 && memory.brief == percentText(0.6) && near(memory.parts[1].share, 0.4, 0.001) &&
+            near(memory.parts[2].share, 0, 0.001),
+        "The parts of the memory are others"
+    );
+    require(
+        resourceUse(Resource::Processor, use).cores.size() == 2 &&
+            resourceUse(Resource::Graphics, use).parts.empty() &&
+            near(resourceUse(Resource::Disk, use).parts.front().share, 0, 0.001),
+        "What the computer does not tell is a problem"
+    );
 }
 
 void usageWindow() {
@@ -6499,6 +7084,7 @@ void usageWindow() {
     const auto activity = std::make_shared<ActivityController>(ActivityActions{
         .quit = [&](const ActivityRow &row, bool isForced) { ended.emplace_back(row.title, isForced); },
         .findLook = [&](const std::string &application) { looks.push_back(application); },
+        .describe = [](int id, const auto &done) { done({{"Process ID", std::to_string(id)}}); },
         .close = [] {}
     });
     hands.scene.window->setRootViewController(ActivityController::create(activity));
@@ -6528,13 +7114,7 @@ void usageWindow() {
     require(titles() == Titles{"One", "Other", "System"}, "The applications are others");
     require(looks == std::vector<std::string>{"One", "Other"}, "Their icons are not asked for once");
     const auto press = [&](size_t resource) {
-        const auto frame = activity->resources()->segmentFrames()[resource];
-        const auto point = activity->resources()->convertPointToView(
-            {frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2},
-            hands.scene.window
-        );
-        require(point.has_value(), "The resources are not in the window");
-        hands.scene.tap(*point);
+        hands.tap(activity->places()->row(resource));
         hands.scene.advance(0.6);
     };
     require(activity->panel()->title() == "CPU", "It does not begin with the processor");
@@ -6557,8 +7137,8 @@ void usageWindow() {
     require(focused && focused->isDescendantOfView(cell(1)), "The keyboard stays where the row was");
     hands.key(Key::Delete);
     const auto alert = std::dynamic_pointer_cast<morphglass::AlertController>(
-        activity->navigationController()->presentedViewController()
-            ? activity->navigationController()->presentedViewController()
+        hands.scene.window->rootViewController()->presentedViewController()
+            ? hands.scene.window->rootViewController()->presentedViewController()
             : activity->presentedViewController()
     );
     require(alert && ended.empty() && alert->title() == "Quit “One”?", "It does not ask before");
@@ -6595,6 +7175,32 @@ void usageWindow() {
     );
     press(4);
     require(activity->panel()->title() == "Network" && !network->isHidden(), "The network is not there");
+
+    // The chart tells what there was under the pointer, and then what there is.
+    press(0);
+    show(0.3, 0.1);
+    const auto now = activity->panel()->value();
+    const auto chart = activity->panel()->chart();
+    const auto plot = chart->plotFrame();
+    const auto end = chart->convertPointToView(
+        {plot.origin.x + *chart->positionForX(static_cast<int>(ActivityPanel::length) - 3), plot.origin.y + 20},
+        hands.scene.window
+    );
+    hands.hover(*end);
+    hands.scene.advance(0.3);
+    require(activity->panel()->value() == percentText(0.6) && now == percentText(0.4), "It does not tell what there was");
+
+    // What there is to know of one, which Escape closes and nothing else goes through.
+    hands.hover({}, true);
+    hands.tap(cell(0));
+    hands.key(Key::Return);
+    const auto window = hands.scene.window->rootViewController();
+    require(activity->presentedViewController() || window->presentedViewController(), "There is no information");
+    ended.clear();
+    hands.key(Key::Delete);
+    hands.key(Key::Escape);
+    hands.scene.advance(0.8);
+    require(!activity->presentedViewController() && !window->presentedViewController(), "Escape does not close it");
 
     // What is of the system is not to be ended.
     ended.clear();
@@ -6784,10 +7390,220 @@ void settings() {
     );
 }
 
-int main() {
+// Two pages with a word in each, and a link in the first one to the second.
+constexpr const char *twoPages = R"(%PDF-1.4
+1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
+2 0 obj <</Type/Pages/Kids[3 0 R 4 0 R]/Count 2/MediaBox[0 0 200 300]/Resources<</Font<</F 5 0 R>>>>>> endobj
+3 0 obj <</Type/Page/Parent 2 0 R/Contents 6 0 R/Annots[<</Type/Annot/Subtype/Link/Rect[20 40 120 60]/Dest[4 0 R/XYZ 0 300 0]>>]>> endobj
+4 0 obj <</Type/Page/Parent 2 0 R/Contents 7 0 R>> endobj
+5 0 obj <</Type/Font/Subtype/Type1/BaseFont/Helvetica>> endobj
+6 0 obj <</Length 44>> stream
+BT /F 20 Tf 20 250 Td (Hello morning) Tj ET 
+endstream endobj
+7 0 obj <</Length 44>> stream
+BT /F 20 Tf 20 250 Td (Hello evening) Tj ET 
+endstream endobj
+trailer <</Root 1 0 R>>
+)";
+
+void documents() {
+    using lightmorph::Point;
+    using lightmorph::Size;
+    TestFolder folder;
+    folder.write("two.pdf", twoPages);
+    folder.write("broken.pdf", "nothing");
+    folder.write("note.txt", "text");
+    const std::string file = folder.path / "two.pdf";
+    // A place goes around and comes back.
+    const Size page{200, 300};
+    const Point corner{10, 20};
+    require(
+        turned(corner, page, 1) == Point{280, 10} && turned(corner, page, 2) == Point{190, 280} &&
+            turned(turned(corner, page, 1), turned(page, 1), 3) == corner,
+        "A page is turned to another side"
+    );
+    require(
+        !openDocument(folder.path / "broken.pdf").document && !openDocument(folder.path / "broken.pdf").problem.empty() &&
+            !openDocument(folder.path / "none.png").document && !openDocument(folder.path / "note.txt").document,
+        "It opens what it cannot"
+    );
+    const auto document = openDocument(file).document;
+    require(document && document->pages().size() == 2 && document->pages()[0] == page, "It has other pages");
+    const auto places = document->find(1, "EVENING");
+    require(
+        places.size() == 1 && places[0].origin.y > 25 && places[0].origin.y < 50 && document->find(0, "evening").empty(),
+        "The word is somewhere else"
+    );
+    const auto word = document->select({0, {30, 45}}, {0, {30, 45}}, Document::Unit::Word);
+    const auto all = document->select({}, {1, {}}, Document::Unit::Everything);
+    require(
+        word.text == "Hello" && word.marks.size() == 1 && all.text == "Hello morning\nHello evening" &&
+            all.marks.size() == 2,
+        "It selects something else: " + word.text + ", " + all.text
+    );
+    const auto link = document->linkAt({0, {50, 250}});
+    require(link && link->spot && link->spot->page == 1 && !document->linkAt({0, {50, 100}}), "The link is lost");
+    require(document->draw(0, 2, 1)->pixelSize() == Size{600, 400}, "It is drawn with another size");
+
+    // A picture of two pixels, turned: the one at the left goes above.
+    const auto pair = morphglass::Image::fromSource(
+        std::make_shared<Pixels>(2, 1, std::vector<uint32_t>{0xffff0000, 0xff0000ff}, true)
+    );
+    const auto bytes = encode(*pair);
+    folder.write("b.png", std::string(bytes.begin(), bytes.end()));
+    folder.write("a10.png", std::string(bytes.begin(), bytes.end()));
+    folder.write("a9.png", std::string(bytes.begin(), bytes.end()));
+    const auto picture = openDocument(folder.path / "b.png").document;
+    require(picture && picture->isPicture(), "The picture is not read");
+    const auto upright = picture->draw(0, 1, 1);
+    std::vector<uint8_t> pixels;
+    require(
+        upright->pixelSize() == Size{1, 2} && upright->source()->rasterize(1, 2, {1, 2}, pixels) && pixels[2] == 255 &&
+            pixels[0] == 0 && pixels[4] == 255,
+        "The picture is turned to another side"
+    );
+    const auto beside = picturesBeside(folder.path / "b.png");
+    require(
+        beside.size() == 3 && beside[0].ends_with("a9.png") && beside[1].ends_with("a10.png"),
+        "The pictures of the folder are in another order"
+    );
+}
+
+void viewer() {
+    using morphglass::Key;
+    TestFolder folder;
+    folder.write("two.pdf", twoPages);
+    const std::string file = folder.path / "two.pdf";
+    Hands hands{{800, 580}};
+    std::string copied;
+    std::string address;
+    const auto viewer = std::make_shared<ViewerController>(
+        std::vector{file},
+        0,
+        openDocument(file),
+        ViewerActions{
+            .perform =
+                [](ViewerQueue, const auto &work, const auto &done, unsigned) {
+                    work();
+                    done();
+                },
+            .copy = [&](const std::string &text) { copied = text; },
+            .openAddress = [&](const std::string &where) { address = where; },
+            .rename = [](const auto &) {},
+            .fillScreen = [] {},
+            .choose = [] {},
+            .close = [] {}
+        }
+    );
+    const auto window = ViewerController::create(viewer);
+    hands.scene.window->setRootViewController(window);
+    hands.scene.advance(1);
+    const auto sheets = viewer->sheets();
+    const auto press = [&](Key key, uint32_t modifiers = 0, const std::string &characters = "") {
+        hands.scene.key(key, modifiers, characters);
+        hands.scene.advance(0.8);
+    };
+    const auto command = [&](const char *input) { press(Key::Unknown, morphglass::ControlModifier, input); };
+    require(sheets->page() == 0 && sheets->sheet(0) && sheets->sheet(0)->image(), "The first page is not drawn");
+    require(viewer->thumbnails()->cell(1) != nullptr, "The pages are not at the side");
+
+    // As wide as the window, then with its own size and larger, and turned.
+    const double fitted = sheets->zoom();
+    command("0");
+    require(near(sheets->zoom(), 1, 0.001) && fitted > 1.5, "It has not its own size");
+    const double sharp = sheets->sheet(0)->image()->pixelSize().width;
+    command("=");
+    require(sheets->zoom() > 1.2 && sheets->sheet(0)->image()->pixelSize().width > sharp * 1.2, "It is blurred");
+    command("9");
+    require(near(sheets->zoom(), fitted, 0.001), "It does not fit again");
+    command("r");
+    require(sheets->turns() == 1 && sheets->zoom() < fitted, "It is not turned");
+    for (int turn = 0; turn < 3; ++turn) {
+        command("r");
+    }
+
+    press(Key::Right);
+    require(sheets->page() == 1, "The next page is not seen");
+    press(Key::Home);
+    command("a");
+    command("c");
+    require(copied == "Hello morning\nHello evening", "The text is not copied");
+
+    // The pointer selects from one letter to another, and a press on a link goes where it does.
+    const auto at = [&](double x, double y) {
+        const auto sheet = sheets->sheet(0);
+        const auto size = sheet->bounds().size;
+        return sheet->convertPointToView({x / 200 * size.width, y / 300 * size.height}, hands.scene.window).value();
+    };
+    const auto send = [&](morphglass::PointerPhase phase, lightmorph::Point point) {
+        const bool isDown = phase != morphglass::PointerPhase::Ended;
+        hands.scene.scene->sendEvent(
+            morphglass::TouchesFrame{
+                .timestamp = hands.scene.time,
+                .contacts =
+                    {{.identifier = 7, .phase = phase, .location = point, .kind = morphglass::PointerKind::Mouse}},
+                .buttonMask = isDown ? morphglass::EventButtonMask::Primary : morphglass::EventButtonMask::None
+            }
+        );
+        hands.scene.advance(0.1);
+    };
+    send(morphglass::PointerPhase::Began, at(18, 45));
+    send(morphglass::PointerPhase::Moved, at(40, 45));
+    send(morphglass::PointerPhase::Moved, at(71, 45));
+    send(morphglass::PointerPhase::Ended, at(71, 45));
+    require(viewer->selectedText().starts_with("Hello") && viewer->selectedText().size() < 8, "It selects " + viewer->selectedText());
+    hands.scene.advance(1);
+    sheets->go({0, {0, 200}}, false);
+    hands.scene.advance(0.5);
+    send(morphglass::PointerPhase::Began, at(50, 250));
+    send(morphglass::PointerPhase::Ended, at(50, 250));
+    hands.scene.advance(1);
+    require(sheets->page() == 1 && address.empty(), "The link does not go to its page");
+
+    // What is found, one after another.
+    command("f");
+    std::dynamic_pointer_cast<morphglass::TextField>(hands.scene.window->firstResponder())->insertText("hello");
+    hands.scene.advance(1);
+    require(viewer->found() == std::pair<size_t, size_t>(0, 2) && sheets->page() == 0, "It finds something else");
+    command("g");
+    require(viewer->found().first == 1, "It does not go to the next one");
+}
+
+void playerWindow() {
+    using lightmorph::Size;
+    const Size screen{1512, 945};
+    require(
+        PlayerController::windowSize({960, 540}, screen) == Size{960, 540} &&
+            near(PlayerController::windowSize({3840, 2160}, screen).width, 1209.6, 1) &&
+            near(PlayerController::windowSize({1080, 1920}, screen).height, 889, 1) &&
+            PlayerController::windowSize({160, 90}, screen).width >= 500,
+        "The window of a video has another size"
+    );
+}
+
+int main(int count, char **words) {
     // Not the settings of who runs this.
     setenv("GSETTINGS_BACKEND", "memory", true);
     try {
+        fileStore();
+        filesWindow();
+        filesWays();
+        // `DewmorphTests files` is for the file manager alone.
+        if (count > 1 && std::string(words[1]) == "viewer") {
+            documents();
+            viewer();
+            playerWindow();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "usage") {
+            usage();
+            usageDetails();
+            usageWindow();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "files") {
+            return 0;
+        }
         rest();
         volume();
         soundLevels();
@@ -6825,7 +7641,11 @@ int main() {
         latePicture();
         settings();
         usage();
+        usageDetails();
         usageWindow();
+        documents();
+        viewer();
+        playerWindow();
         editing();
         movingAnywhere();
         captures();
@@ -6841,6 +7661,7 @@ int main() {
         authorization();
         clippings();
         clipboard();
+        keybinds();
         launcher();
         soundOfVideos();
         windowsOfScreen();

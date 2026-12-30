@@ -230,6 +230,22 @@ target_link_libraries(DewmorphFiles PRIVATE DewmorphShell)
 set_target_properties(DewmorphFiles PROPERTIES OUTPUT_NAME dewmorph-files CXX_EXTENSIONS OFF)
 add_dependencies(DewmorphFiles Dewmorph)
 
+# The pictures and the documents. Apart from the rest, since Poppler is under the GPL and so is what has it.
+pkg_check_modules(POPPLER REQUIRED IMPORTED_TARGET poppler-glib)
+pkg_check_modules(GLYCIN REQUIRED IMPORTED_TARGET glycin-2)
+add_library(DewmorphDocuments STATIC
+    Source/Viewer/Document.cpp
+    Source/Viewer/SheetsView.cpp
+    Source/Viewer/ThumbnailsView.cpp
+    Source/Viewer/ViewerController.cpp
+    Source/Viewer/ViewerWindow.cpp)
+target_link_libraries(DewmorphDocuments PUBLIC DewmorphShell PRIVATE PkgConfig::POPPLER PkgConfig::GLYCIN)
+set_target_properties(DewmorphDocuments PROPERTIES CXX_EXTENSIONS OFF)
+add_executable(DewmorphViewer Source/Viewer/main.cpp)
+target_link_libraries(DewmorphViewer PRIVATE DewmorphDocuments)
+set_target_properties(DewmorphViewer PROPERTIES OUTPUT_NAME dewmorph-viewer CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphViewer Dewmorph)
+
 # A video in a window.
 add_executable(DewmorphPlayer Source/Player/main.cpp)
 target_link_libraries(DewmorphPlayer PRIVATE DewmorphShell)
@@ -238,7 +254,7 @@ add_dependencies(DewmorphPlayer Dewmorph)
 
 enable_testing()
 add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)
-target_link_libraries(DewmorphTests PRIVATE DewmorphShell)
+target_link_libraries(DewmorphTests PRIVATE DewmorphDocuments)
 # The kit's scene for tests, which goes through time and takes a pointer as its hosts do.
 target_include_directories(DewmorphTests PRIVATE "${DEWMORPH_MORPHGLASS}")
 set_target_properties(DewmorphTests PROPERTIES CXX_EXTENSIONS OFF)
