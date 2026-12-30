@@ -113,7 +113,7 @@ std::shared_ptr<SplitViewController> ViewerController::create(const std::shared_
                  }
              }}
     );
-    setColumns(*window, self->thumbnails_, self->thumbnails_->scroll(), viewer, self->actions_.close);
+    setColumns(window, self->thumbnails_, self->thumbnails_->scroll(), viewer, self->actions_.close);
     window->setPreferredDisplayMode(SplitViewController::DisplayMode::SecondaryOnly);
     self->addKeys(*window);
     return window;
@@ -121,7 +121,6 @@ std::shared_ptr<SplitViewController> ViewerController::create(const std::shared_
 
 void ViewerController::viewDidLoad() {
     ViewController::viewDidLoad();
-    view()->setBackgroundColor(MenuController::formBackground());
     sheets_ = SheetsView::create(
         {.draw =
              [this](size_t page, double scale, int turns, const auto &isWanted, const auto &done) {
@@ -145,6 +144,8 @@ void ViewerController::viewDidLoad() {
                  updateButtons();
              }}
     );
+    // Not of the whole view, which goes on under the thumbnails.
+    sheets_->setBackgroundColor(MenuController::formBackground());
     view()->addSubview(sheets_);
     setContentScrollView(sheets_->scroll(), ScreenEdge::Top);
 
@@ -153,19 +154,11 @@ void ViewerController::viewDidLoad() {
         made->setImage(barImage(symbol));
         return made;
     };
-    close_ = BarButtonItem::systemItem(BarButtonSystemItem::Close, actions_.close);
-    side_ = item("Thumbnails", "sidebar.left", [this] { setShowsThumbnails(!showsThumbnails_); });
-    title_ = makeBarTitle();
+    bar_.emplace(*this, window_.lock(), actions_.close);
     smaller_ = item("Zoom Out", "minus", [this] { sheets_->setZoom(sheets_->zoom() / zoomStep); });
     larger_ = item("Zoom In", "plus", [this] { sheets_->setZoom(sheets_->zoom() * zoomStep); });
     turn_ = item("Rotate", "arrow.clockwise", [this] { sheets_->turn(); });
     info_ = item("Info", "info.circle", [this] { showInfo(); });
-    // The same ones always: what is in a group that goes would go with it.
-    for (const auto &one : {close_, side_, title_}) {
-        leading_.push_back(std::make_shared<BarButtonItemGroup>(std::vector{one}));
-    }
-    // A bar without a title of its own does not tell its height.
-    navigationItem()->setTitleView(std::make_shared<View>());
     navigationItem()->setTrailingItemGroups(
         {std::make_shared<BarButtonItemGroup>(std::vector{info_}),
          std::make_shared<BarButtonItemGroup>(std::vector{smaller_, larger_}),
@@ -180,10 +173,7 @@ void ViewerController::viewDidLoad() {
 
 void ViewerController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
-    if (const auto window = window_.lock(); window && window->isCollapsed() != isNarrow_) {
-        isNarrow_ = !isNarrow_;
-        updateTitle();
-    }
+    bar_->update();
     const auto size = view()->bounds().size;
     const double start = view()->safeAreaInsets().left;
     sheets_->setFrame({start, 0, std::max(0.0, size.width - start), size.height});
@@ -216,7 +206,11 @@ void ViewerController::show(OpenedDocument opened) {
     navigationItem()->setSearchController(document_ && !isPicture ? search_ : nullptr);
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
     navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
-    setShowsThumbnails(isPicture ? showsThumbnails_ : document_ && document_->pages().size() > 1);
+    // Those of a folder are as the user left them.
+    if (!isPicture) {
+        setShowsThumbnails(document_ && document_->pages().size() > 1);
+    }
+    updateTitle();
     updateButtons();
     needsPassword_ = opened.needsPassword;
     problem_ = std::move(opened.problem);
@@ -345,23 +339,16 @@ void ViewerController::animate(double delay) {
 // MARK: The bar
 
 void ViewerController::setShowsThumbnails(bool shows) {
-    const bool isOther = shows != showsThumbnails_;
-    showsThumbnails_ = shows;
-    if (const auto window = window_.lock(); window && isOther) {
+    if (const auto window = window_.lock()) {
         window->setPreferredDisplayMode(
             shows ? SplitViewController::DisplayMode::OneBesideSecondary
                   : SplitViewController::DisplayMode::SecondaryOnly,
             view()->window() != nullptr
         );
     }
-    updateTitle();
 }
 
 void ViewerController::updateTitle() {
-    // What closes the window is over the thumbnails while they are there, which is not so in a narrow window.
-    navigationItem()->setLeadingItemGroups(
-        showsThumbnails_ && !isNarrow_ ? std::vector(leading_.begin() + 1, leading_.end()) : leading_
-    );
     std::string about;
     if (document_ && document_->isPicture()) {
         about = files_.size() > 1 ? std::to_string(file_ + 1) + " of " + std::to_string(files_.size()) : "";
@@ -371,7 +358,7 @@ void ViewerController::updateTitle() {
     } else if (document_) {
         about = "Page " + std::to_string(sheets_->page() + 1) + " of " + std::to_string(document_->pages().size());
     }
-    setBarTitle(*this, *title_, nameOf(file()), about);
+    bar_->setTitle(nameOf(file()), about);
     if (document_ && !document_->isPicture()) {
         thumbnails_->select(sheets_->page());
     }
@@ -448,7 +435,7 @@ void ViewerController::addKeys(ViewController &window) {
     add({.input = "o"}, actions_.choose);
     add({.input = "i"}, [this] { showInfo(); });
     add({.input = "r"}, [this] { sheets_->turn(); });
-    add({.input = "b"}, [this] { setShowsThumbnails(!showsThumbnails_); });
+    add({.input = "b"}, [this] { togglePlaces(*window_.lock()); });
     for (const char *input : {"+", "="}) {
         for (const uint32_t shift : {0U, static_cast<uint32_t>(Shift)}) {
             add({.input = input, .modifiers = KeyCommand::Primary | shift}, [this] {
@@ -535,6 +522,7 @@ void ViewerController::select(Spot from, Spot to, Document::Unit unit) {
 }
 
 void ViewerController::updateSearchResults(SearchController &) {
+    bar_->update();
     const std::string text(search_->searchBar()->text());
     if (text == searched_ || !document_) {
         return;

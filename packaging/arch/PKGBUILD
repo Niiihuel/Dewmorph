@@ -4,14 +4,14 @@
 pkgbase=dewmorph
 pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-greeter dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
-pkgrel=2
+pkgrel=4
 arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
 makedepends=(git cmake ninja python wayland-protocols vulkan-headers
     cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libpipewire librsvg libwebp libwireplumber
     libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
-_morphglass=69e8c3cfe10a73e1ecd74f9f845b314b33a9d89a
+_morphglass=897da06612a08a3c0e3f12db2e0d0efca84ad22c
 _lightmorph=7dbcee88833ab9fbd6210a23aa2c600869eca22e
 source=("morphglass::git+https://github.com/Niiihuel/Morphglass.git#commit=$_morphglass"
     "lightmorph::git+https://github.com/Niiihuel/Lightmorph.git#commit=$_lightmorph")

@@ -183,6 +183,52 @@ void FilesController::copySelected(bool isCut) {
     }
 }
 
+std::vector<std::string> FilesController::pathUris() const {
+    auto uris = selectedUris();
+    if (uris.empty() && !isTag() && folder().uri != recentFolder) {
+        uris.push_back(folder().uri);
+    }
+    return uris;
+}
+
+void FilesController::copyPath() {
+    std::string text;
+    for (const std::string &uri : pathUris()) {
+        text += (text.empty() ? "" : "\n") + pathText(uri);
+    }
+    if (!text.empty()) {
+        actions_.copyText(text);
+    }
+}
+
+void FilesController::togglePath() {
+    pathBar_->endEditing();
+    changeLook([](FilesLook &look) { look.showsPath = !look.showsPath; });
+}
+
+void FilesController::writePath() {
+    if (!look_.showsPath) {
+        togglePath();
+    }
+    view()->layoutIfNeeded();
+    pathBar_->beginEditing();
+}
+
+void FilesController::goTo(const std::string &text) {
+    const auto found = std::make_shared<FoundPlace>();
+    actions_.perform(
+        FilesQueue::Read,
+        [found, text, folder = folder().uri] { *found = findPlace(text, folder); },
+        [this, found] {
+            if (found->problem.empty()) {
+                go(found->folder, found->file);
+            } else {
+                tell("It is not there", found->problem);
+            }
+        }
+    );
+}
+
 bool FilesController::takesFiles() const {
     return !isTag() && !isTrash() && folder().uri != recentFolder;
 }
@@ -532,7 +578,25 @@ std::shared_ptr<Menu> FilesController::folderMenu() {
         const std::string title = "Undo " + undo_.back().title;
         all.push_back(part({action(title.c_str(), "arrow.uturn.backward", [this] { undo(); })}));
     }
-    all.push_back(part({action("New Tab", "plus", [this] { openTab(folder().uri); }), hidden}));
+    const auto path = action("Show Path Bar", "chevron.right", [this] { togglePath(); });
+    path->setState(look_.showsPath ? MenuElementState::On : MenuElementState::Off);
+    if (!pathUris().empty()) {
+        all.push_back(part({action("Copy Path", "link", [this] { copyPath(); })}));
+    }
+    all.push_back(part({action("New Tab", "plus", [this] { openTab(folder().uri); }), hidden, path}));
+    return Menu::create(std::move(all));
+}
+
+std::shared_ptr<Menu> FilesController::pathMenu(const std::string &uri) {
+    Elements all;
+    // The last one may be a file.
+    if (const FileEntry *entry = findEntry(uri); !entry || entry->isFolder) {
+        all.push_back(action("Open in New Tab", "plus", [this, uri] { openTab(uri); }));
+        all.push_back(action("Open in New Window", "plus.square.on.square", [this, uri] {
+            actions_.openWindow(uri);
+        }));
+    }
+    all.push_back(action("Copy Path", "link", [this, uri] { actions_.copyText(pathText(uri)); }));
     return Menu::create(std::move(all));
 }
 
@@ -580,7 +644,8 @@ std::shared_ptr<Menu> FilesController::menu() {
             part(std::move(changing)),
             part(
                 {action("Cut", "scissors", [this] { copySelected(true); }),
-                 action("Copy", "doc.on.doc", [this] { copySelected(false); })}
+                 action("Copy", "doc.on.doc", [this] { copySelected(false); }),
+                 action("Copy Path", "link", [this] { copyPath(); })}
             ),
             part({destructive("Move to Trash", [this] { trashSelected(); })})
         }

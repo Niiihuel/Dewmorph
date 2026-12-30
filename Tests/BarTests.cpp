@@ -5708,6 +5708,7 @@ struct FilesDesk {
     TestFolder all;
     Hands hands{{800, 580}};
     FileClip clip;
+    std::string text;
     FilesLook kept;
     std::vector<std::string> watched;
     std::vector<std::string> dragged;
@@ -5720,26 +5721,27 @@ struct FilesDesk {
             all.write(name, name);
         }
         files = std::make_shared<FilesController>(
-        FilesActions{
-            .perform =
-                [](FilesQueue, const auto &work, const auto &done) {
-                    work();
-                    done();
-                },
-            .post = [](const auto &act) { act(); },
-            .watch = [this](const auto &uris) { watched = uris; },
-            .copy = [this](const FileClip &now) { clip = now; },
-            .copied = [this] { return clip; },
-            .showDrive = [](const auto &) {},
-            .ejectDrive = [](const auto &) {},
-            .keep = [this](const FilesLook &look) { kept = look; },
-            .openWindow = [](const auto &) {},
-            .dragOut = [this](const auto &uris, const auto &) { dragged = uris; },
-            .isCopying = [] { return false; },
-            .close = [] {}
-        },
-        FilesLook{}
-    );
+            FilesActions{
+                .perform =
+                    [](FilesQueue, const auto &work, const auto &done) {
+                        work();
+                        done();
+                    },
+                .post = [](const auto &act) { act(); },
+                .watch = [this](const auto &uris) { watched = uris; },
+                .copy = [this](const FileClip &now) { clip = now; },
+                .copied = [this] { return clip; },
+                .copyText = [this](const std::string &now) { text = now; },
+                .showDrive = [](const auto &) {},
+                .ejectDrive = [](const auto &) {},
+                .keep = [this](const FilesLook &look) { kept = look; },
+                .openWindow = [](const auto &) {},
+                .dragOut = [this](const auto &uris, const auto &) { dragged = uris; },
+                .isCopying = [] { return false; },
+                .close = [] {}
+            },
+            FilesLook{}
+        );
         window = FilesController::create(files);
         hands.scene.window->setRootViewController(window);
         hands.scene.advance(0.5);
@@ -5801,7 +5803,7 @@ void filesWindow() {
     using morphglass::Key;
     using Names = std::vector<std::string>;
     FilesDesk desk;
-    auto &[all, hands, clip, kept, watched, dragged, files, window] = desk;
+    auto &[all, hands, clip, copiedText, kept, watched, dragged, files, window] = desk;
     const auto view = files->files();
     const auto key = [&](Key key, uint32_t modifiers = 0, const std::string &characters = "") {
         desk.key(key, modifiers, characters);
@@ -6011,6 +6013,70 @@ void filesWays() {
     require(desk.dragged == Names{all.uri("one.txt")}, "It does not leave the window");
     desk.send(morphglass::PointerPhase::Ended, {500, -20});
     desk.hands.scene.advance(0.6);
+
+    // Where it is, to be copied, written or pressed.
+    using morphglass::ControlModifier;
+    using morphglass::Option;
+    const auto path = [&](const char *name) { return pathText(all.uri(name)); };
+    const auto &bar = files->pathBar();
+    files->files()->select({});
+    desk.key(Key::Unknown, ControlModifier | Option, "c");
+    require(desk.text == path("") && desk.text.front() == '/', "The path of the folder is not copied");
+    files->files()->select({all.uri("one.txt"), all.uri("two.txt")});
+    desk.key(Key::Unknown, ControlModifier | Option, "c");
+    require(desk.text == path("one.txt") + "\n" + path("two.txt"), "The paths are not copied");
+    files->files()->select({all.uri("one.txt")});
+    desk.hands.tap(bar->copyButton());
+    desk.hands.scene.advance(1.5);
+    require(desk.text == path("one.txt"), "The button does not copy it");
+    const auto write = [&](const std::string &text) {
+        desk.command("l");
+        require(bar->field() && bar->field()->isFirstResponder(), "It cannot be written");
+        bar->field()->insertText(text);
+        desk.key(Key::Return);
+        desk.hands.scene.advance(0.4);
+    };
+    write("folder");
+    require(files->folder().uri == all.uri("folder") && !bar->field(), "It does not go to the folder");
+    write(path("two.txt"));
+    require(
+        files->folder().uri == all.uri() && namesOf(files->files()->selected()) == Names{"two.txt"},
+        "It does not go to the file"
+    );
+    desk.command("l");
+    desk.key(Key::Escape);
+    require(!bar->field() && files->folder().uri == all.uri(), "Escape does not leave it");
+    files->go(all.uri("folder"));
+    desk.hands.scene.advance(0.4);
+    desk.hands.tap(bar->steps()[bar->steps().size() - 2]);
+    desk.hands.scene.advance(0.4);
+    require(files->folder().uri == all.uri(), "A press does not go to the folder");
+    write("nothing");
+    require(
+        files->presentedViewController() || desk.window->presentedViewController(),
+        "It does not tell that it is not there"
+    );
+    desk.key(Key::Return);
+    desk.hands.scene.advance(0.8);
+    if (const auto told = files->presentedViewController() ? files->presentedViewController()
+                                                           : desk.window->presentedViewController()) {
+        told->dismiss(false);
+        desk.hands.scene.advance(0.5);
+    }
+    require(
+        pathOf("trash:///").front().title == "Trash" && pathOf("file:///").size() == 1,
+        "The first one is another"
+    );
+
+    // Without the places what closes the window goes to the bar.
+    const auto leading = [&] { return files->navigationItem()->leadingItemGroups().size(); };
+    const size_t beside = leading();
+    desk.key(Key::Unknown, ControlModifier | Option, "s");
+    desk.hands.scene.advance(0.6);
+    require(leading() == beside + 2, "The window cannot be closed without the places");
+    desk.key(Key::Unknown, ControlModifier | Option, "s");
+    desk.hands.scene.advance(0.6);
+    require(leading() == beside, "The places do not come back");
 
     // What there is to know of it.
     files->files()->select({all.uri("one.txt")});

@@ -8,6 +8,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Files/DragSource.h"
 #include "Files/FilesController.h"
+#include "Files/FilesParts.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -28,6 +29,7 @@ namespace {
 // As it was called when there was only that other way.
 constexpr const char *wayName = "files-list";
 constexpr const char *hiddenName = "files-hidden";
+constexpr const char *pathName = "files-path-away";
 constexpr const char *orderName = "files-order";
 constexpr const char *descendingName = "files-descending";
 
@@ -40,7 +42,8 @@ constexpr unsigned changesDelay = 200;
 FilesLook keptLook() {
     FilesLook look{
         .showsHidden = kept(hiddenName) != 0,
-        .isAscending = kept(descendingName) == 0
+        .isAscending = kept(descendingName) == 0,
+        .showsPath = kept(pathName) == 0
     };
     if (const auto order = kept(orderName); order > 0 && order <= static_cast<int64_t>(FileOrder::Kind)) {
         look.order = static_cast<FileOrder>(order);
@@ -224,12 +227,12 @@ int showFiles(const char *folder) {
                 );
             },
         .post = performOnMainThread,
-        .watch =
-            [&](const std::vector<std::string> &uris) {
-                reading.perform([&watch, uris] { watch.watch(uris); });
-            },
+        .watch = [&](
+                     const std::vector<std::string> &uris
+                 ) { reading.perform([&watch, uris] { watch.watch(uris); }); },
         .copy = copy,
         .copied = copied,
+        .copyText = [](const std::string &text) { SDL_SetClipboardText(text.c_str()); },
         .showDrive = [&](const std::string &drive) { drives.show(drive); },
         .ejectDrive = [&](const std::string &drive) { drives.eject(drive); },
         .keep =
@@ -237,6 +240,7 @@ int showFiles(const char *folder) {
                 keep(
                     {{wayName, static_cast<int64_t>(look.way)},
                      {hiddenName, look.showsHidden},
+                     {pathName, !look.showsPath},
                      {orderName, static_cast<int64_t>(look.order)},
                      {descendingName, !look.isAscending}}
                 );
@@ -264,6 +268,7 @@ int showFiles(const char *folder) {
             MenuController::formBackground(),
             [&files](auto point) { return files->isGrip(point); }
         );
+        showBehindPlaces(*root, frame->isClear());
         return root;
     });
     if (!host) {

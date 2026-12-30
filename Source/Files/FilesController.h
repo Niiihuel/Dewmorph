@@ -17,6 +17,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,8 @@ struct FilesLook {
     bool showsHidden = false;
     FileOrder order = FileOrder::Name;
     bool isAscending = true;
+    // At the foot of the window.
+    bool showsPath = true;
 };
 
 struct FilesActions {
@@ -48,6 +51,7 @@ struct FilesActions {
     std::function<void(const std::vector<std::string> &uris)> watch;
     std::function<void(const FileClip &clip)> copy;
     std::function<FileClip()> copied;
+    std::function<void(const std::string &text)> copyText;
     // Its folder comes later, for `go`.
     std::function<void(const std::string &drive)> showDrive;
     std::function<void(const std::string &drive)> ejectDrive;
@@ -152,6 +156,10 @@ class FilesController final : public morphglass::ViewController, public morphgla
         return places_;
     }
 
+    const std::shared_ptr<PathBar> &pathBar() const {
+        return pathBar_;
+    }
+
     const std::shared_ptr<ViewSwitch> &views() const {
         return views_;
     }
@@ -252,6 +260,15 @@ class FilesController final : public morphglass::ViewController, public morphgla
 
     void updateBar();
 
+    void updateViewsButton();
+
+    void updatePath();
+
+    // Some of the way back, or forward, whose folders go to the other.
+    void goAlong(std::vector<std::string> &from, std::vector<std::string> &to, size_t steps);
+
+    std::shared_ptr<morphglass::Menu> stepsMenu(std::vector<std::string> &from, std::vector<std::string> &to);
+
     void showName();
 
     void updatePlaces();
@@ -339,6 +356,19 @@ class FilesController final : public morphglass::ViewController, public morphgla
 
     void paste(bool isMoved);
 
+    // Of what is selected, or else of the folder. Empty where there is no folder.
+    std::vector<std::string> pathUris() const;
+
+    void copyPath();
+
+    void togglePath();
+
+    // At the foot of the window, which is there from then on.
+    void writePath();
+
+    // To what the user wrote.
+    void goTo(const std::string &text);
+
     void put(const std::vector<std::string> &uris, const std::string &folder, bool isMoved, bool selects);
 
     void duplicate();
@@ -373,6 +403,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
 
     std::shared_ptr<morphglass::Menu> folderMenu();
 
+    std::shared_ptr<morphglass::Menu> pathMenu(const std::string &uri);
+
     std::shared_ptr<morphglass::Menu> programMenu(const FileEntry &entry);
 
     std::shared_ptr<morphglass::Menu> tagMenu(const std::vector<FileEntry> &entries);
@@ -400,6 +432,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::vector<Tab> tabs_{1};
     size_t tab_ = 0;
     std::string searched_;
+    // In all that the user has, and not only in the folder.
+    bool searchesEverywhere_ = false;
     std::vector<FileEntry> found_;
     // Null once all of it was looked through.
     std::shared_ptr<FileTask> searching_;
@@ -427,12 +461,14 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::weak_ptr<morphglass::ViewController> info_;
     std::shared_ptr<TabStrip> strip_;
     std::shared_ptr<ProgressCard> card_;
-    std::shared_ptr<morphglass::BarButtonItem> name_;
+    std::shared_ptr<PathBar> pathBar_;
+    std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;
     std::shared_ptr<ViewSwitch> views_;
     std::shared_ptr<morphglass::BarButtonItem> backButton_;
     std::shared_ptr<morphglass::BarButtonItem> forwardButton_;
+    std::shared_ptr<morphglass::BarButtonItem> viewsButton_;
     std::shared_ptr<morphglass::BarButtonItem> orderButton_;
     std::shared_ptr<morphglass::BarButtonItem> menuButton_;
 };

@@ -57,7 +57,7 @@ ActivityController::create(const std::shared_ptr<ActivityController> &activity) 
     auto *self = activity.get();
     self->window_ = window;
     self->places_ = PlacesView::create({.open = [self](size_t index) { self->open(looks[index].resource); }});
-    setColumns(*window, self->places_, self->places_->scroll(), activity, self->actions_.close);
+    setColumns(window, self->places_, self->places_->scroll(), activity, self->actions_.close);
     const auto add = [&](KeyCommand key, std::function<void()> act) {
         const bool isLeaving = key.key == Key::Escape || key.input == "w";
         key.handler = [self, isLeaving, act = std::move(act)] {
@@ -88,7 +88,10 @@ ActivityController::ActivityController(ActivityActions actions) : actions_(std::
 
 void ActivityController::viewDidLoad() {
     ViewController::viewDidLoad();
-    view()->setBackgroundColor(MenuController::formBackground());
+    // Not of the whole view, which goes on under the resources.
+    ground_ = std::make_shared<View>();
+    ground_->setBackgroundColor(MenuController::formBackground());
+    view()->addSubview(ground_);
     panel_ = ActivityPanel::create();
     view()->addSubview(panel_);
     table_ = ActivityTable::create(
@@ -121,9 +124,7 @@ void ActivityController::viewDidLoad() {
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
     // In a small window it would be over the numbers.
     navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
-    title_ = makeBarTitle();
-    navigationItem()->setTitleView(std::make_shared<View>());
-    navigationItem()->setLeadingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{title_})});
+    bar_.emplace(*this, window_.lock(), actions_.close);
     info_ = std::make_shared<BarButtonItem>("Info", [this] { showInfo(); });
     info_->setImage(
         Image::systemNamed("info.circle", ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Medium))
@@ -138,11 +139,13 @@ void ActivityController::viewDidLoad() {
 
 void ActivityController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
+    bar_->update();
     const auto safe = view()->safeAreaInsets();
     const auto size = view()->bounds().size;
     const double top = safe.top + topMargin;
     const double width = std::max(0.0, size.width - safe.left);
     const double height = ActivityPanel::heightWithin(size.height - top);
+    ground_->setFrame({safe.left, 0, width, size.height});
     panel_->setFrame({safe.left, top, width, height});
     const double start = top + height + gap;
     table_->setFrame({safe.left, start, width, std::max(0.0, size.height - start)});
@@ -198,7 +201,7 @@ void ActivityController::open(Resource resource) {
         );
     }
     places_->setRows(std::move(rows));
-    setBarTitle(*this, *title_, lookOf(resource).title);
+    bar_->setTitle(lookOf(resource).title);
     table_->setResources({Resource::Processor, Resource::Memory, resource});
     sort_ = {resource};
     showPanel();
@@ -303,6 +306,7 @@ void ActivityController::showInfo() {
 }
 
 void ActivityController::updateSearchResults(SearchController &) {
+    bar_->update();
     update();
 }
 

@@ -5,8 +5,10 @@
 
 #pragma once
 
+#include "Files/Folder.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Interactions/DragSession/DragSession.h"
+#include "Morphglass/Menus/ContextMenuInteraction/ContextMenuInteraction.h"
 #include "Morphglass/Views/Control/Control.h"
 #include "Morphglass/Views/View/View.h"
 #include <array>
@@ -19,11 +21,13 @@
 
 namespace morphglass {
 class BarButtonItem;
+class BarButtonItemGroup;
 class ImageView;
 class Label;
 class ProgressView;
 class ScrollView;
 class SplitViewController;
+class TextField;
 class ViewController;
 class VisualEffectView;
 } // namespace morphglass
@@ -176,6 +180,66 @@ class TabStrip final : public morphglass::View {
     std::shared_ptr<morphglass::Control> add_;
 };
 
+// Where what is seen is, at the foot of the window: a press goes to one of its folders, and it can be written
+// too.
+class PathBar final : public morphglass::View, public morphglass::ContextMenuInteractionDelegate {
+    public:
+    static constexpr double height = 32;
+
+    struct Handlers {
+        std::function<void(const std::string &uri)> open;
+        // Of the one under the pointer.
+        std::function<std::shared_ptr<morphglass::Menu>(const std::string &uri)> menu;
+        std::function<void()> copy;
+        std::function<void(const std::string &text)> go;
+    };
+
+    static std::shared_ptr<PathBar> create(Handlers handlers);
+
+    // Without `text` there is nothing to copy.
+    void show(std::vector<FolderPlace> path, const std::string &text);
+
+    // All of it is selected, to be copied or to write another.
+    void beginEditing();
+
+    // Whether it was being written.
+    bool endEditing();
+
+    const std::shared_ptr<morphglass::TextField> &field() const {
+        return field_;
+    }
+
+    const std::shared_ptr<morphglass::Control> &copyButton() const {
+        return copy_;
+    }
+
+    const std::vector<std::shared_ptr<morphglass::Control>> &steps() const {
+        return steps_;
+    }
+
+    std::shared_ptr<morphglass::ContextMenuConfiguration> configurationForMenuAtLocation(
+        morphglass::ContextMenuInteraction &interaction, lightmorph::Point location
+    ) override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    PathBar() = default;
+
+    Handlers handlers_;
+    std::vector<FolderPlace> path_;
+    std::string text_;
+    std::shared_ptr<morphglass::Control> room_;
+    std::vector<std::shared_ptr<morphglass::Control>> steps_;
+    std::vector<std::shared_ptr<morphglass::ImageView>> arrows_;
+    std::shared_ptr<morphglass::Control> copy_;
+    std::shared_ptr<morphglass::View> line_;
+    // Null while it is not being written.
+    std::shared_ptr<morphglass::TextField> field_;
+    std::shared_ptr<morphglass::ContextMenuInteraction> interaction_;
+};
+
 // What takes long, how far it is, and a way to stop it.
 class ProgressCard final : public morphglass::View {
     public:
@@ -206,25 +270,55 @@ class ProgressCard final : public morphglass::View {
 // A window in the way of the files: the places at its side, or something else that scrolls, and beside them what
 // they open.
 void setColumns(
-    morphglass::SplitViewController &window,
+    const std::shared_ptr<morphglass::SplitViewController> &window,
     const std::shared_ptr<morphglass::View> &places,
     const std::shared_ptr<morphglass::ScrollView> &scroll,
     const std::shared_ptr<morphglass::ViewController> &content,
     std::function<void()> close
 );
 
+// Whether the places let through what is behind the window, blurred, as in a Mac: they have no material of
+// their own then.
+void showBehindPlaces(morphglass::SplitViewController &window, bool isClear);
+
+void togglePlaces(morphglass::SplitViewController &window);
+
 // Whether a press there moves the window.
 bool isGripOfColumns(morphglass::SplitViewController &window, lightmorph::Point point);
 
-// The bar has its own title in the middle, and that of the Finder is beside the buttons.
-std::shared_ptr<morphglass::BarButtonItem> makeBarTitle();
+// The leading side of the bar beside the places: the buttons of the content and its title, which in the
+// Finder is not in the middle. While the places are away it has what closes the window and what brings them
+// back.
+class ContentBar {
+    public:
+    using Groups = std::vector<std::shared_ptr<morphglass::BarButtonItemGroup>>;
 
-// With a smaller line under it, if there is something to tell in it.
-void setBarTitle(
-    morphglass::ViewController &content,
-    morphglass::BarButtonItem &item,
-    const std::string &title,
-    const std::string &subtitle = ""
-);
+    ContentBar(
+        morphglass::ViewController &content,
+        const std::shared_ptr<morphglass::SplitViewController> &window,
+        std::function<void()> close,
+        const Groups &own = {}
+    );
+
+    // With a smaller line under it, if there is something to tell in it.
+    void setTitle(const std::string &title, const std::string &subtitle = "");
+
+    // After each layout of the content, since the places can be dragged away too, and as a search begins or
+    // ends: in a small window its field takes the room of the title.
+    void update();
+
+    private:
+    class Title;
+
+    void place();
+
+    morphglass::ViewController &content_;
+    const std::weak_ptr<morphglass::SplitViewController> window_;
+    std::shared_ptr<Title> title_;
+    // The same ones always: what is in a group that goes would go with it.
+    Groups groups_;
+    bool isBeside_ = false;
+    bool hidesTitle_ = false;
+};
 
 } // namespace dewmorph

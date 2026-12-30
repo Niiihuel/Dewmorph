@@ -66,8 +66,8 @@ WindowFrame::WindowFrame(
     const morphglass::Color &background,
     std::function<bool(lightmorph::Point)> isGrip
 )
-    : window_(window), least_(least), isGrip_(std::move(isGrip)) {
-    view.setBackgroundColor(blurBehind(window) ? background.withAlphaComponent(clearness) : background);
+    : window_(window), least_(least), isGrip_(std::move(isGrip)), isClear_(blurBehind(window)) {
+    view.setBackgroundColor(isClear_ ? background.withAlphaComponent(clearness) : background);
     SDL_SetWindowHitTest(window, partAt, this);
     awaitFrame();
 }

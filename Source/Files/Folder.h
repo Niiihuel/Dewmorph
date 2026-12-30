@@ -138,6 +138,22 @@ struct FolderPlace {
 // The folders that the user has for their things.
 std::vector<FolderPlace> usualFolders();
 
+// The folders that it is in, the first one of all before, and itself. It does not wait for the disk.
+std::vector<FolderPlace> pathOf(const std::string &uri);
+
+// As people write it, "/home/one/two.txt". What has no path has its address.
+std::string pathText(const std::string &uri);
+
+// What people wrote: a path, also from the folder that is seen or with "~", or an address.
+struct FoundPlace {
+    std::string folder;
+    // If it is one, which is in the folder.
+    std::string file;
+    std::string problem;
+};
+
+FoundPlace findPlace(const std::string &text, const std::string &folder);
+
 // What was copied, as the file managers of the desktop tell each other.
 struct FileClip {
     static constexpr const char *type = "x-special/gnome-copied-files";

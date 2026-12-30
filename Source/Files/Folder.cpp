@@ -389,6 +389,61 @@ std::vector<FolderPlace> usualFolders() {
     return places;
 }
 
+std::vector<FolderPlace> pathOf(const std::string &uri) {
+    std::vector<FolderPlace> path;
+    const std::string home = uriOf(File(g_file_new_for_path(g_get_home_dir())));
+    for (File file = fileOf(uri); file; file = File(g_file_get_parent(file.get()))) {
+        const std::string address = uriOf(file);
+        path.push_back(
+            {taken(g_filename_display_name(taken(g_file_get_basename(file.get())).c_str())),
+             address == home ? "house.fill" : "folder.fill",
+             address}
+        );
+    }
+    std::ranges::reverse(path);
+    FolderPlace &first = path.front();
+    if (first.uri == trashFolder) {
+        first.title = "Trash";
+        first.symbol = "trash.fill";
+    } else if (first.uri == recentFolder) {
+        first.title = "Recents";
+        first.symbol = "clock";
+    } else if (first.uri == "file:///") {
+        first.title = "Computer";
+        first.symbol = "laptopcomputer";
+    }
+    return path;
+}
+
+std::string pathText(const std::string &uri) {
+    return taken(g_file_get_parse_name(fileOf(uri).get()));
+}
+
+FoundPlace findPlace(const std::string &text, const std::string &folder) {
+    const size_t first = text.find_first_not_of(" \t\n");
+    if (first == std::string::npos) {
+        return {folder, "", ""};
+    }
+    const std::string name = text.substr(first, text.find_last_not_of(" \t\n") - first + 1);
+    const bool isWhole = name.front() == '/' || name.front() == '~' || name.find("://") != std::string::npos;
+    const File place(
+        isWhole ? g_file_parse_name(name.c_str())
+                : g_file_resolve_relative_path(fileOf(folder).get(), name.c_str())
+    );
+    Error error;
+    const Info info(g_file_query_info(
+        place.get(), G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NONE, nullptr, &error.error
+    ));
+    if (!info) {
+        return {"", "", error.text()};
+    }
+    const File parent(g_file_get_parent(place.get()));
+    if (g_file_info_get_file_type(info.get()) == G_FILE_TYPE_DIRECTORY || !parent) {
+        return {uriOf(place), "", ""};
+    }
+    return {uriOf(parent), uriOf(place), ""};
+}
+
 std::string FileClip::text() const {
     std::string text = isCut ? "cut" : "copy";
     for (const std::string &uri : uris) {

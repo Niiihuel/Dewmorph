@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Files/FilesParts.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Controllers/SplitViewController/SplitViewController.h"
 #include "Viewer/Document.h"
@@ -131,18 +132,13 @@ class ViewerController final : public morphglass::ViewController, public morphgl
     std::shared_ptr<SheetsView> sheets_;
     std::shared_ptr<ThumbnailsView> thumbnails_;
     std::shared_ptr<morphglass::SearchController> search_;
-    std::shared_ptr<morphglass::BarButtonItem> close_;
-    std::shared_ptr<morphglass::BarButtonItem> side_;
-    std::shared_ptr<morphglass::BarButtonItem> title_;
-    std::vector<std::shared_ptr<morphglass::BarButtonItemGroup>> leading_;
+    std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::BarButtonItem> smaller_;
     std::shared_ptr<morphglass::BarButtonItem> larger_;
     std::shared_ptr<morphglass::BarButtonItem> turn_;
     std::shared_ptr<morphglass::BarButtonItem> info_;
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::weak_ptr<morphglass::ViewController> sheet_;
-    bool showsThumbnails_ = false;
-    bool isNarrow_ = false;
     std::string selected_;
     size_t selecting_ = 0;
     std::string searched_;

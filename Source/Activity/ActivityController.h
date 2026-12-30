@@ -111,11 +111,12 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::shared_ptr<PlacesView> places_;
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::weak_ptr<morphglass::ViewController> sheet_;
+    std::shared_ptr<morphglass::View> ground_;
     std::shared_ptr<ActivityPanel> panel_;
     std::shared_ptr<ActivityTable> table_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;
-    std::shared_ptr<morphglass::BarButtonItem> title_;
+    std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::BarButtonItem> info_;
     std::shared_ptr<morphglass::BarButtonItem> quit_;
 };

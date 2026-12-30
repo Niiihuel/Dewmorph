@@ -38,6 +38,11 @@ class WindowFrame final {
 
     ~WindowFrame();
 
+    // Whether what is behind the window is seen through its background.
+    bool isClear() const {
+        return isClear_;
+    }
+
     WindowFrame(const WindowFrame &) = delete;
 
     WindowFrame &operator=(const WindowFrame &) = delete;
@@ -55,6 +60,7 @@ class WindowFrame final {
     SDL_Window *const window_;
     const lightmorph::Size least_;
     const std::function<bool(lightmorph::Point)> isGrip_;
+    const bool isClear_;
     // Until it is on the screen.
     wl_callback *shown_ = nullptr;
     bool isLoose_ = false;

@@ -10,6 +10,8 @@
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Events/KeyCommand/KeyCommand.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/CollectionView/CollectionView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -39,6 +41,17 @@ constexpr double columnWidth = 220;
 constexpr double leastPreview = 260;
 constexpr double stripHeight = 86;
 constexpr double cardGap = 18;
+
+// In the order of `FilesWay`.
+constexpr std::array ways{
+    ViewSwitch::Way{"square.grid.2x2", "Icons"},
+    ViewSwitch::Way{"list.bullet", "List"},
+    ViewSwitch::Way{"rectangle.split.3x1", "Columns"},
+    ViewSwitch::Way{"photo", "Gallery"}
+};
+
+// Those of the way back that its menu has.
+constexpr size_t mostSteps = 12;
 
 std::shared_ptr<const Image> symbol(const std::string &name, double size = 15) {
     return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Medium));
@@ -93,7 +106,7 @@ FilesController::create(const std::shared_ptr<FilesController> &files) {
              }}
     );
     files->updatePlaces();
-    setColumns(*window, files->places_, files->places_->scroll(), files, files->actions_.close);
+    setColumns(window, files->places_, files->places_->scroll(), files, files->actions_.close);
     files->addKeys(*window);
     return window;
 }
@@ -128,7 +141,7 @@ void FilesController::addKeys(ViewController &window) {
     add({.key = Key::Escape, .modifiers = 0}, [this] {
         if (quickLook_) {
             leavePeek();
-        } else {
+        } else if (!pathBar_->endEditing()) {
             search_->setActive(false);
         }
     });
@@ -137,9 +150,8 @@ void FilesController::addKeys(ViewController &window) {
     add({.key = Key::Up}, [this] { goUp(); });
     add({.key = Key::Down}, [this] { openSelected(); });
     add({.input = "o"}, [this] { openSelected(); });
-    constexpr std::array ways{FilesWay::Icons, FilesWay::List, FilesWay::Columns, FilesWay::Gallery};
     for (size_t index = 0; index < ways.size(); ++index) {
-        add({.input = std::to_string(index + 1)}, [this, way = ways[index]] { setWay(way); });
+        add({.input = std::to_string(index + 1)}, [this, index] { setWay(static_cast<FilesWay>(index)); });
     }
     add({.input = "h"}, [this] { changeLook([](FilesLook &look) { look.showsHidden = !look.showsHidden; }); });
     add({.input = "n"}, [this] { actions_.openWindow(isTag() ? usual_.front().uri : folder().uri); });
@@ -149,6 +161,11 @@ void FilesController::addKeys(ViewController &window) {
     add({.input = "z"}, [this] { undo(); });
     add({.input = "c"}, [this] { copySelected(false); });
     add({.input = "x"}, [this] { copySelected(true); });
+    add({.input = "c", .modifiers = primary | Option}, [this] { copyPath(); });
+    add({.input = "p", .modifiers = primary | Option}, [this] { togglePath(); });
+    // As in the other desktops, and in a Mac.
+    add({.input = "l"}, [this] { writePath(); });
+    add({.input = "g", .modifiers = primary | Shift}, [this] { writePath(); });
     add({.input = "v"}, [this] { paste(false); });
     // As in a Mac, where what was copied can still be moved.
     add({.input = "v", .modifiers = primary | Option}, [this] { paste(true); });
@@ -194,6 +211,13 @@ void FilesController::viewDidLoad() {
     );
     strip_->setHidden(true);
     view()->addSubview(strip_);
+    pathBar_ = PathBar::create(
+        {.open = [this](const std::string &uri) { go(uri); },
+         .menu = [this](const std::string &uri) { return pathMenu(uri); },
+         .copy = [this] { copyPath(); },
+         .go = [this](const std::string &text) { goTo(text); }}
+    );
+    view()->addSubview(pathBar_);
     card_ = ProgressCard::create([this] {
         if (!jobs_.empty()) {
             jobs_.front()->task->cancel();
@@ -213,27 +237,24 @@ void FilesController::addBar() {
     };
     backButton_ = button("chevron.backward", "Back", [this] { goBack(); });
     forwardButton_ = button("chevron.forward", "Forward", [this] { goForward(); });
-    name_ = makeBarTitle();
-    // A bar without a title of its own does not say how tall it is to what scrolls under it.
-    navigationItem()->setTitleView(std::make_shared<View>());
-    navigationItem()->setLeadingItemGroups(
-        {std::make_shared<BarButtonItemGroup>(std::vector{backButton_, forwardButton_}),
-         std::make_shared<BarButtonItemGroup>(std::vector{name_})}
+    bar_.emplace(
+        *this,
+        window_.lock(),
+        actions_.close,
+        ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{backButton_, forwardButton_})}
     );
-    // In the order of `FilesWay`.
-    views_ = ViewSwitch::create(
-        {{"square.grid.2x2", "Icons"},
-         {"list.bullet", "List"},
-         {"rectangle.split.3x1", "Columns"},
-         {"photo", "Gallery"}},
-        [this](size_t way) { setWay(static_cast<FilesWay>(way)); }
-    );
+    views_ = ViewSwitch::create({ways.begin(), ways.end()}, [this](size_t way) {
+        setWay(static_cast<FilesWay>(way));
+    });
     const auto viewsItem = std::make_shared<BarButtonItem>("View", std::function<void()>());
     viewsItem->setCustomView(views_);
+    // It stands for them where there is no room.
+    viewsButton_ = button("square.grid.2x2", "View", {});
+    updateViewsButton();
     orderButton_ = button("arrow.up.arrow.down", "Sort", {});
     menuButton_ = button("ellipsis", "Actions", {});
     navigationItem()->setTrailingItemGroups(
-        {std::make_shared<BarButtonItemGroup>(std::vector{viewsItem}),
+        {std::make_shared<BarButtonItemGroup>(std::vector{viewsItem}, viewsButton_),
          std::make_shared<BarButtonItemGroup>(std::vector{orderButton_, menuButton_})}
     );
     search_ = SearchController::create();
@@ -245,9 +266,31 @@ void FilesController::addBar() {
     navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
 }
 
+void FilesController::updateViewsButton() {
+    std::vector<std::shared_ptr<MenuElement>> all;
+    for (size_t index = 0; index < ways.size(); ++index) {
+        const auto way = static_cast<FilesWay>(index);
+        all.push_back(
+            Action::create(ways[index].name, symbol(ways[index].symbol, 14), "", [this, way](Action &) {
+                setWay(way);
+            })
+        );
+        std::static_pointer_cast<Action>(all.back())
+            ->setState(way == look_.way ? MenuElementState::On : MenuElementState::Off);
+    }
+    viewsButton_->setImage(symbol(ways[static_cast<size_t>(look_.way)].symbol));
+    viewsButton_->setMenu(Menu::create(std::move(all)));
+}
+
 void FilesController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
-    const auto size = view()->bounds().size;
+    bar_->update();
+    auto size = view()->bounds().size;
+    const double left = view()->safeAreaInsets().left;
+    if (!pathBar_->isHidden()) {
+        size.height -= PathBar::height;
+        pathBar_->setFrame({left, size.height, std::max(0.0, size.width - left), PathBar::height});
+    }
     // The bar and the places are over the rest of it.
     const auto safe = view()->safeAreaInsets();
     const double start = safe.left;
@@ -458,23 +501,42 @@ void FilesController::go(const std::string &uri, const std::string &selected) {
     open(uri, std::move(wanted));
 }
 
-void FilesController::goBack() {
-    if (!back_.empty()) {
-        const std::string uri = back_.back();
-        const std::string from = folder().uri;
-        back_.pop_back();
-        forward_.push_back(from);
-        open(uri, {from});
+void FilesController::goAlong(std::vector<std::string> &from, std::vector<std::string> &to, size_t steps) {
+    if (steps == 0 || steps > from.size()) {
+        return;
     }
+    const std::string left = folder().uri;
+    std::string uri = left;
+    for (size_t step = 0; step < steps; ++step) {
+        to.push_back(std::exchange(uri, from.back()));
+        from.pop_back();
+    }
+    open(uri, &from == &back_ ? std::vector{left} : std::vector<std::string>{});
+}
+
+void FilesController::goBack() {
+    goAlong(back_, forward_, 1);
 }
 
 void FilesController::goForward() {
-    if (!forward_.empty()) {
-        const std::string uri = forward_.back();
-        forward_.pop_back();
-        back_.push_back(folder().uri);
-        open(uri, {});
+    goAlong(forward_, back_, 1);
+}
+
+std::shared_ptr<Menu>
+FilesController::stepsMenu(std::vector<std::string> &from, std::vector<std::string> &to) {
+    std::vector<std::shared_ptr<MenuElement>> all;
+    for (size_t steps = 1; steps <= std::min(from.size(), mostSteps); ++steps) {
+        const std::string &uri = from[from.size() - steps];
+        const bool isOfTag = uri.starts_with(tagScheme);
+        const FolderPlace place =
+            isOfTag ? FolderPlace{uri.substr(std::string_view(tagScheme).size()), "tag"} : pathOf(uri).back();
+        all.push_back(
+            Action::create(place.title, symbol(place.symbol, 14), "", [this, &from, &to, steps](Action &) {
+                goAlong(from, to, steps);
+            })
+        );
     }
+    return all.empty() ? nullptr : Menu::create(std::move(all));
 }
 
 void FilesController::goUp() {
@@ -574,7 +636,13 @@ void FilesController::show(Pane &pane, FolderContent folder) {
 }
 
 void FilesController::showName() {
-    setBarTitle(*this, *name_, folder().title);
+    bar_->setTitle(folder().title);
+    // As in the Finder, where else it can be looked for.
+    const bool isHome = isTag() || folder().uri == usual_.front().uri;
+    const auto &bar = search_->searchBar();
+    bar->setScopeButtonTitles(
+        isHome ? std::vector<std::string>{} : std::vector{"“" + folder().title + "”", usual_.front().title}
+    );
 }
 
 void FilesController::update(Pane &pane, bool isOther) {
@@ -621,7 +689,20 @@ void FilesController::updateAll() {
 void FilesController::updateBar() {
     backButton_->setEnabled(!back_.empty());
     forwardButton_->setEnabled(!forward_.empty());
+    // Of a long press, or of the other button of the mouse.
+    backButton_->setMenu(stepsMenu(back_, forward_));
+    forwardButton_->setMenu(stepsMenu(forward_, back_));
     menuButton_->setMenu(menu());
+    updatePath();
+}
+
+void FilesController::updatePath() {
+    const auto uris = pathUris();
+    const std::string uri = uris.size() == 1 ? uris.front() : folder().uri;
+    const bool isPlace = !uri.empty() && !uri.starts_with(tagScheme);
+    pathBar_->show(
+        isPlace ? pathOf(uri) : std::vector<FolderPlace>{}, isPlace && !uris.empty() ? pathText(uri) : ""
+    );
 }
 
 void FilesController::updatePreview() {
@@ -660,6 +741,11 @@ void FilesController::changeLook(const std::function<void(FilesLook &)> &edit) {
 
 void FilesController::showLook() {
     views_->setChosen(static_cast<size_t>(look_.way));
+    updateViewsButton();
+    if (pathBar_->isHidden() == look_.showsPath) {
+        pathBar_->setHidden(!look_.showsPath);
+        view()->setNeedsLayout();
+    }
     orderButton_->setMenu(orderMenu());
     if (shownWay() != FilesWay::Columns) {
         leaveOnePane();
@@ -724,10 +810,13 @@ void FilesController::setWay(FilesWay way) {
 // MARK: Search
 
 void FilesController::updateSearchResults(SearchController &) {
+    bar_->update();
     const std::string text(search_->searchBar()->text());
-    if (text == searched_ || isTag()) {
+    const bool isEverywhere = search_->searchBar()->selectedScopeButtonIndex() > 0;
+    if ((text == searched_ && isEverywhere == searchesEverywhere_) || isTag()) {
         return;
     }
+    searchesEverywhere_ = isEverywhere;
     const bool wasSearching = isSearching();
     if (!wasSearching) {
         // What is found is of the folder that the keyboard is in.
@@ -766,6 +855,9 @@ void FilesController::search() {
         return;
     }
     FileQuery query{.folder = folder().uri, .text = searched_, .includesHidden = look_.showsHidden};
+    if (searchesEverywhere_) {
+        query.folder = usual_.front().uri;
+    }
     if (isTag()) {
         query.folder = usual_.front().uri;
         query.text.clear();

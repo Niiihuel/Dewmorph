@@ -8,6 +8,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationIcon.h"
+#include "Files/FilesParts.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -117,6 +118,7 @@ int showActivity() {
             MenuController::formBackground(),
             [&root](auto point) { return isGripOfColumns(*root, point); }
         );
+        showBehindPlaces(*root, frame->isClear());
         return root;
     });
     if (!host) {

@@ -6,6 +6,7 @@
 #include "Viewer/ViewerWindow.h"
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
+#include "Files/FilesParts.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Pasteboard.h"
 #include "Morphglass/Application/Window.h"
@@ -114,6 +115,7 @@ int showViewer(std::vector<std::string> files) {
             MenuController::formBackground(),
             [&viewer](auto point) { return viewer->isGrip(point); }
         );
+        showBehindPlaces(*root, frame->isClear());
         return root;
     });
     if (!host) {
