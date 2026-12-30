@@ -18,13 +18,22 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-constexpr double margin = 18;
-constexpr double topMargin = 8;
+constexpr double margin = 12;
+constexpr double topMargin = 6;
 constexpr double barMargin = 8;
-constexpr double gap = 12;
-constexpr double cardHeight = 88;
-// Under this the table needs the room of the panel.
-constexpr double leastWithPanel = 620;
+
+struct Look {
+    Resource resource;
+    const char *title;
+};
+
+constexpr std::array looks{
+    Look{Resource::Processor, "CPU"},
+    Look{Resource::Memory, "Memory"},
+    Look{Resource::Graphics, "GPU"},
+    Look{Resource::Disk, "Disk"},
+    Look{Resource::Network, "Network"}
+};
 
 // Without these the session ends.
 bool isVital(const ProcessUse &process) {
@@ -49,6 +58,12 @@ ActivityController::create(const std::shared_ptr<ActivityController> &activity) 
     navigation->addKeyCommand({.key = Key::Escape, .modifiers = 0, .handler = [self] {
                                    self->search_->setActive(false);
                                }});
+    for (const Look &look : looks) {
+        const auto number = static_cast<char>('1' + (&look - looks.data()));
+        navigation->addKeyCommand({.input = std::string(1, number), .handler = [self, &look] {
+                                       self->open(look.resource);
+                                   }});
+    }
     for (const Key key : {Key::Delete, Key::ForwardDelete}) {
         navigation->addKeyCommand({.key = key, .modifiers = 0, .handler = [self] { self->quit(false); }});
     }
@@ -61,23 +76,18 @@ ActivityController::ActivityController(ActivityActions actions) : actions_(std::
 
 void ActivityController::viewDidLoad() {
     ViewController::viewDidLoad();
-    std::map<Resource, Color> colors;
-    for (const CardLook &look :
-         {CardLook{Resource::Processor, "cpu", "CPU", Color::systemBlue()},
-          CardLook{Resource::Memory, "memorychip", "Memory", Color::systemGreen()},
-          CardLook{Resource::Graphics, "cube", "GPU", Color::systemPurple()},
-          CardLook{Resource::Disk, "internaldrive", "Disk", Color::systemOrange(), Color::systemTeal()},
-          CardLook{
-              Resource::Network, "arrow.up.arrow.down", "Network", Color::systemPink(), Color::systemIndigo()
-          }}) {
-        const auto card = ActivityCard::create(look);
-        card->addAction(
-            [this, resource = look.resource](const auto &) { sortBy(resource); }, ControlEvent::TouchUpInside
-        );
-        view()->addSubview(card);
-        cards_.push_back(card);
-        colors[look.resource] = look.color;
+    resources_ = std::make_shared<SegmentedControl>();
+    std::vector<Segment> segments;
+    for (const Look &look : looks) {
+        segments.push_back({.title = look.title});
     }
+    resources_->setSegments(std::move(segments));
+    resources_->setAccessibilityLabel("Resource");
+    resources_->addAction(
+        [this](const auto &) { open(looks[resources_->selectedSegmentIndex().value_or(0)].resource); },
+        ControlEvent::ValueChanged
+    );
+    navigationItem()->setTitleView(resources_);
     panel_ = ActivityPanel::create();
     view()->addSubview(panel_);
     table_ = ActivityTable::create(
@@ -104,7 +114,6 @@ void ActivityController::viewDidLoad() {
              );
          }}
     );
-    table_->setColors(std::move(colors));
     view()->addSubview(table_);
     nothing_ = std::make_shared<Label>();
     nothing_->setText("No Results");
@@ -118,34 +127,24 @@ void ActivityController::viewDidLoad() {
     search_->searchBar()->setPlaceholder("Search");
     navigationItem()->setSearchController(search_);
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
+    // In a small window it would be over the numbers.
+    navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
     navigationItem()->setLeftBarButtonItem(
         BarButtonItem::systemItem(BarButtonSystemItem::Close, actions_.close)
     );
     button_ = std::make_shared<BarButtonItem>("Quit", [this] { quit(false); });
     navigationItem()->setRightBarButtonItem(button_);
-    update();
+    open(shown_);
 }
 
 void ActivityController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     const auto safe = view()->safeAreaInsets();
     const auto size = view()->bounds().size;
-    const double inner = std::max(0.0, size.width - 2 * margin);
-    const auto count = static_cast<double>(cards_.size());
-    const double width = std::max(0.0, (inner - (count - 1) * gap) / count);
-    double x = margin;
-    double top = safe.top + topMargin;
-    for (const auto &card : cards_) {
-        card->setFrame({x, top, width, cardHeight});
-        x += width + gap;
-    }
-    top += cardHeight + gap;
-    panel_->setHidden(size.height < leastWithPanel);
-    panel_->setFrame({margin, top, inner, ActivityPanel::height});
-    if (!panel_->isHidden()) {
-        top += ActivityPanel::height + gap;
-    }
-    table_->setFrame({margin, top, inner, std::max(0.0, size.height - top - margin)});
+    const double top = safe.top + topMargin;
+    const double bottom = size.height - margin - ActivityPanel::height;
+    panel_->setFrame({margin, bottom, std::max(0.0, size.width - 2 * margin), ActivityPanel::height});
+    table_->setFrame({0, top, size.width, std::max(0.0, bottom - margin - top)});
     nothing_->setFrame(table_->frame());
 }
 
@@ -156,10 +155,13 @@ void ActivityController::show(ComputerUse use, const std::map<uint32_t, std::str
             actions_.findLook(group.application);
         }
     }
-    for (const auto &card : cards_) {
-        const Resource resource = card->look().resource;
-        uses_[resource] = resourceUse(resource, use);
-        card->add(uses_[resource]);
+    for (const Look &look : looks) {
+        const ResourceUse &now = uses_[look.resource] = resourceUse(look.resource, use);
+        Levels &levels = levels_[look.resource];
+        levels.push_back(now.levels);
+        if (levels.size() > ActivityPanel::length) {
+            levels.pop_front();
+        }
     }
     showPanel();
     update();
@@ -177,18 +179,24 @@ void ActivityController::sortBy(Resource resource) {
     // Names begin at the first one, and what is used at the most.
     const bool isFirst = resource == Resource::Name;
     sort_ = {resource, sort_.resource == resource ? !sort_.isAscending : isFirst};
-    if (!isFirst && shown_ != resource) {
-        shown_ = resource;
-        showPanel();
-    }
+    update();
+}
+
+void ActivityController::open(Resource resource) {
+    shown_ = resource;
+    const auto look = std::ranges::find(looks, resource, &Look::resource);
+    resources_->setSelectedSegmentIndex(static_cast<size_t>(look - looks.begin()), true);
+    table_->setResources({Resource::Processor, Resource::Memory, resource});
+    sort_ = {resource};
+    showPanel();
     update();
 }
 
 void ActivityController::showPanel() {
-    const auto card =
-        std::ranges::find_if(cards_, [this](const auto &each) { return each->look().resource == shown_; });
-    if (const auto use = uses_.find(shown_); card != cards_.end() && use != uses_.end()) {
-        panel_->show((*card)->look(), use->second, (*card)->levels());
+    if (const auto use = uses_.find(shown_); use != uses_.end()) {
+        const auto look = std::ranges::find(looks, shown_, &Look::resource);
+        const bool isOfBytes = shown_ == Resource::Disk || shown_ == Resource::Network;
+        panel_->show(look->title, use->second, levels_[shown_], isOfBytes);
     }
 }
 
@@ -199,9 +207,6 @@ void ActivityController::update() {
     const std::string text = search_ ? std::string(search_->searchBar()->text()) : "";
     table_->setRows(activityRows(groups_, sort_, expanded_, text, names_), sort_);
     nothing_->setHidden(text.empty() || !table_->rows().empty());
-    for (const auto &card : cards_) {
-        card->setSelected(card->look().resource == shown_);
-    }
     updateButton();
 }
 

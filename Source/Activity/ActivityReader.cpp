@@ -363,7 +363,6 @@ void ActivityReader::readMemory(ComputerUse &use) const {
     use.memory = since(values["MemAvailable:"], use.memoryTotal);
     use.swapTotal = values["SwapTotal:"];
     use.swap = since(values["SwapFree:"], use.swapTotal);
-    use.memoryOfPrograms = std::min(use.memory, values["AnonPages:"] + values["Shmem:"]);
     use.memoryCached = since(values["MemFree:"], values["MemAvailable:"]);
     std::error_code error;
     for (const auto &disk : fs::directory_iterator(root_ / "sys/block", error)) {

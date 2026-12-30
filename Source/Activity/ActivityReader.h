@@ -54,8 +54,6 @@ struct ComputerUse {
     double uptime = 0;
     uint64_t memory = 0;
     uint64_t memoryTotal = 0;
-    // Of what is in use, what the programs have. The rest is of the system.
-    uint64_t memoryOfPrograms = 0;
     // What the system keeps at hand, and gives when it is needed.
     uint64_t memoryCached = 0;
     uint64_t swap = 0;

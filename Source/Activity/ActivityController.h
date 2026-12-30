@@ -9,6 +9,7 @@
 #include "Activity/ActivityViews.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 
 namespace dewmorph {
 
@@ -20,11 +21,10 @@ struct ActivityActions {
     std::function<void()> close;
 };
 
-// What uses the computer: a card for each resource, all that is known of one of them, and under them the
-// applications.
+// What uses the computer: the applications by one of the resources, and under them what is known of it.
 class ActivityController final : public morphglass::ViewController, public morphglass::SearchResultsUpdating {
     public:
-    static constexpr lightmorph::Size usualSize{1080, 800};
+    static constexpr lightmorph::Size usualSize{900, 640};
     static constexpr lightmorph::Size leastSize{620, 420};
 
     // The first of a navigation controller, which it is given in.
@@ -47,8 +47,9 @@ class ActivityController final : public morphglass::ViewController, public morph
     // Asks first.
     void quit(bool isForced);
 
-    const std::vector<std::shared_ptr<ActivityCard>> &cards() const {
-        return cards_;
+    // The resources, in their order.
+    const std::shared_ptr<morphglass::SegmentedControl> &resources() const {
+        return resources_;
     }
 
     const std::shared_ptr<ActivityPanel> &panel() const {
@@ -73,9 +74,11 @@ class ActivityController final : public morphglass::ViewController, public morph
     private:
     static bool canQuit(const ActivityRow &row);
 
+    // The one that the window is of.
+    void open(Resource resource);
+
     void sortBy(Resource resource);
 
-    // The one of the panel.
     void showPanel();
 
     void update();
@@ -85,15 +88,15 @@ class ActivityController final : public morphglass::ViewController, public morph
     ActivityActions actions_;
     std::vector<ActivityGroup> groups_;
     ActivitySort sort_;
-    // It stays while the table is sorted by the names.
     Resource shown_ = Resource::Processor;
     std::map<Resource, ResourceUse> uses_;
+    std::map<Resource, Levels> levels_;
     std::set<std::string> expanded_;
     std::map<std::string, std::string> names_;
     std::map<std::string, std::shared_ptr<const morphglass::Image>> icons_;
     // Those that were asked for.
     std::set<std::string> known_;
-    std::vector<std::shared_ptr<ActivityCard>> cards_;
+    std::shared_ptr<morphglass::SegmentedControl> resources_;
     std::shared_ptr<ActivityPanel> panel_;
     std::shared_ptr<ActivityTable> table_;
     std::shared_ptr<morphglass::Label> nothing_;

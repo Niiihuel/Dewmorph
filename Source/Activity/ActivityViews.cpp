@@ -5,9 +5,7 @@
 
 #include "Activity/ActivityViews.h"
 #include "Appearance/Accent.h"
-#include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
-#include "Morphglass/Charts/Chart.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
@@ -28,21 +26,6 @@ using namespace morphglass;
 using lightmorph::Rect;
 using lightmorph::Size;
 
-constexpr double cardRadius = 20;
-constexpr double cardMargin = 14;
-constexpr double symbolSide = 16;
-constexpr double titleTop = 11;
-constexpr double titleHeight = 18;
-constexpr double valueTop = 33;
-constexpr double valueHeight = 28;
-constexpr double detailHeight = 15;
-// Under the words, and to the sides up to the edge.
-constexpr double chartShare = 0.42;
-// Under this a card has no room for its chart.
-constexpr double leastWithChart = 150;
-// The times that are kept, of two seconds each.
-constexpr size_t chartLength = 60;
-
 constexpr double headerHeight = 32;
 constexpr double rowHeight = 32;
 constexpr double rowMargin = 20;
@@ -53,10 +36,6 @@ constexpr double arrowSide = 18;
 constexpr double indent = 22;
 constexpr double gap = 8;
 constexpr double columnGap = 14;
-constexpr double heatMargin = 7;
-constexpr double heatRadius = 7;
-// What is hardly anything has no color.
-constexpr double leastHeat = 0.09;
 constexpr const char *cellName = "row";
 
 struct Column {
@@ -74,17 +53,26 @@ constexpr std::array columns{
     Column{Resource::Network, "Network", 78}
 };
 
+std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
+    const auto label = std::make_shared<Label>();
+    label->setFont(Font::systemFont(size, weight));
+    label->setTextColor(color);
+    return label;
+}
+
 std::shared_ptr<const Image> symbol(const std::string &name, double size, ImageSymbolWeight weight) {
     return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, weight));
 }
 
-// The places of the columns, from the first to the last.
-std::vector<Rect> columnFrames(double width, double height) {
+// The places of the columns, from the first to the last. Those that are not there have no width.
+std::vector<Rect> columnFrames(double width, double height, const std::vector<Resource> &shown) {
     std::vector<Rect> frames(columns.size());
     double end = width - rowMargin;
     for (size_t index = columns.size(); index-- > 0;) {
-        frames[index] = {end - columns[index].width, 0, columns[index].width, height};
-        end -= columns[index].width + columnGap;
+        const bool isShown = std::ranges::find(shown, columns[index].resource) != shown.end();
+        const double own = isShown ? columns[index].width : 0;
+        frames[index] = {end - own, 0, own, height};
+        end -= isShown ? own + columnGap : 0;
     }
     return frames;
 }
@@ -104,147 +92,7 @@ std::string textOf(const ActivityRow &row, Resource resource) {
     }
 }
 
-// How much of a lot it is, from 0 to 1: what is little is told apart too.
-double heatOf(const ActivityRow &row, Resource resource) {
-    constexpr double muchMemory = 4.0 * 1024 * 1024 * 1024;
-    constexpr double muchTraffic = 20.0 * 1024 * 1024;
-    const double part = resource == Resource::Processor  ? row.processor
-                        : resource == Resource::Memory   ? static_cast<double>(row.memory) / muchMemory
-                        : resource == Resource::Graphics ? row.graphics
-                        : resource == Resource::Disk     ? row.disk / muchTraffic
-                                                         : row.network / muchTraffic;
-    return std::sqrt(std::clamp(part, 0.0, 1.0));
-}
-
 } // namespace
-
-std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
-    const auto label = std::make_shared<Label>();
-    label->setFont(Font::systemFont(size, weight));
-    label->setTextColor(color);
-    return label;
-}
-
-std::shared_ptr<Chart> makeChart() {
-    const auto chart = Chart::create();
-    chart->setXAxis(std::vector<AxisMarks>{});
-    chart->setYAxis(std::vector<AxisMarks>{});
-    chart->setLegend({.isHidden = true});
-    chart->setXScale({.domain = {0, static_cast<int>(chartLength) - 1}});
-    chart->setUserInteractionEnabled(false);
-    chart->setAccessibilityElementsHidden(true);
-    return chart;
-}
-
-double mostOf(const ActivityCard::Levels &levels) {
-    double most = 0;
-    for (const auto &each : levels) {
-        most = std::max(most, *std::ranges::max_element(each));
-    }
-    return most;
-}
-
-std::vector<ChartMark>
-chartMarks(const CardLook &look, const ActivityCard::Levels &levels, double lineWidth) {
-    std::vector<ChartMark> marks;
-    const size_t first = chartLength - levels.size();
-    for (size_t line = levels.empty() ? 0 : levels.front().size(); line-- > 0;) {
-        const Color color = line ? look.secondColor : look.color;
-        for (const auto kind : {ChartMarkKind::Area, ChartMarkKind::Line}) {
-            for (size_t index = 0; index < levels.size(); ++index) {
-                ChartMark mark{.kind = kind};
-                mark.x = {.label = "Time", .value = first + index};
-                mark.y = {.label = look.title, .value = levels[index][line]};
-                mark.series = {.label = "Line", .value = std::to_string(line)};
-                // One is behind the other, and not on top of it.
-                mark.stacking = MarkStackingMethod::Unstacked;
-                mark.interpolation = InterpolationMethod::monotone();
-                if (kind == ChartMarkKind::Area) {
-                    mark.foregroundStyle = Gradient::linear(
-                        {{color.withAlphaComponent(0.34), 0}, {color.withAlphaComponent(0.03), 1}}
-                    );
-                    mark.alignsStyleWithPlot = true;
-                } else {
-                    mark.foregroundStyle = color;
-                    mark.lineStyle =
-                        StrokeStyle{.lineWidth = lineWidth, .lineJoin = lightmorph::path::LineJoin::Round};
-                }
-                marks.push_back(std::move(mark));
-            }
-        }
-    }
-    return marks;
-}
-
-std::shared_ptr<ActivityCard> ActivityCard::create(const CardLook &look) {
-    std::shared_ptr<ActivityCard> card(new ActivityCard(look));
-    card->layer()->setCornerRadius(cardRadius);
-    card->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    card->setClipsToBounds(true);
-    card->chart_ = makeChart();
-    card->addSubview(card->chart_);
-    card->symbol_ = std::make_shared<ImageView>();
-    card->symbol_->setImage(symbol(look.symbol, 13, ImageSymbolWeight::Semibold));
-    card->symbol_->setTintColor(look.color);
-    card->symbol_->setContentGravity(lightmorph::ContentGravity::Center);
-    card->addSubview(card->symbol_);
-    card->title_ = makeLabel(12, FontWeight::Semibold, Color::secondaryLabel());
-    card->title_->setText(look.title);
-    card->value_ = makeLabel(21, FontWeight::Semibold, Color::label());
-    card->detail_ = makeLabel(11, FontWeight::Regular, Color::secondaryLabel());
-    for (const auto &label : {card->title_, card->value_, card->detail_}) {
-        card->addSubview(label);
-    }
-    card->setAccessibilityLabel(look.title);
-    card->stateDidChange();
-    return card;
-}
-
-const std::string &ActivityCard::value() const {
-    return value_->text();
-}
-
-AccessibilityTraits ActivityCard::accessibilityRole() const {
-    return AccessibilityTraits::Button;
-}
-
-void ActivityCard::add(const ResourceUse &use) {
-    value_->setText(use.value);
-    detail_->setText(use.detail);
-    setAccessibilityValue(use.value + ", " + use.detail);
-    levels_.push_back(use.levels);
-    if (levels_.size() > chartLength) {
-        levels_.pop_front();
-    }
-    const bool isOfBytes = look_.resource == Resource::Disk || look_.resource == Resource::Network;
-    chart_->setYScale({.domain = {0, isOfBytes ? chartEnd(mostOf(levels_)) : 1}});
-    chart_->setMarks(chartMarks(look_, levels_, 1.5));
-}
-
-void ActivityCard::layoutSubviews() {
-    Control::layoutSubviews();
-    const auto size = bounds().size;
-    const double text = std::max(0.0, size.width - 2 * cardMargin);
-    symbol_->setFrame({cardMargin, titleTop + (titleHeight - symbolSide) / 2, symbolSide, symbolSide});
-    const double titleX = cardMargin + symbolSide + 6;
-    title_->setFrame({titleX, titleTop, std::max(0.0, cardMargin + text - titleX), titleHeight});
-    value_->setFrame({cardMargin, valueTop, text, valueHeight});
-    detail_->setFrame({cardMargin, valueTop + valueHeight, text, detailHeight});
-    chart_->setHidden(size.width < leastWithChart);
-    const double chart = size.width * chartShare;
-    chart_->setFrame({size.width - chart, titleTop, chart, std::max(0.0, size.height - titleTop)});
-}
-
-void ActivityCard::stateDidChange() {
-    Control::stateDidChange();
-    setBackgroundColor(
-        isSelected() ? look_.color.withAlphaComponent(isHighlighted() ? 0.28F : 0.2F)
-                     : MenuController::formCardColor(isHighlighted())
-    );
-    if (title_) {
-        title_->setTextColor(isSelected() ? look_.color : Color::secondaryLabel());
-    }
-}
 
 class ActivityTable::Row final : public View {
     public:
@@ -269,9 +117,6 @@ class ActivityTable::Row final : public View {
         count_ = makeLabel(11, FontWeight::Regular, Color::tertiaryLabel());
         addSubview(count_);
         for (size_t index = 0; index < columns.size(); ++index) {
-            heats_.push_back(std::make_shared<View>());
-            heats_.back()->layer()->setCornerRadius(heatRadius);
-            addSubview(heats_.back());
             values_.push_back(makeLabel(12, FontWeight::Regular, Color::secondaryLabel()));
             values_.back()->setTextAlignment(TextAlignment::Right);
             addSubview(values_.back());
@@ -299,14 +144,7 @@ class ActivityTable::Row final : public View {
         for (size_t index = 0; index < columns.size(); ++index) {
             const Resource resource = columns[index].resource;
             const std::string text = textOf(row, resource);
-            const double heat = heatOf(row, resource);
             values_[index]->setText(text);
-            const auto color = table_.colors_.find(resource);
-            heats_[index]->setBackgroundColor(
-                heat < leastHeat || color == table_.colors_.end()
-                    ? Color::clear()
-                    : color->second.withAlphaComponent(static_cast<float>(0.06 + 0.4 * heat))
-            );
             values_[index]->setTextColor(
                 text == "–"                         ? Color::tertiaryLabel()
                 : resource == table_.sort_.resource ? Color::label()
@@ -324,7 +162,7 @@ class ActivityTable::Row final : public View {
     void layoutSubviews() override {
         View::layoutSubviews();
         const auto size = bounds().size;
-        const auto frames = columnFrames(size.width, size.height);
+        const auto frames = columnFrames(size.width, size.height, table_.resources_);
         const double start = rowMargin - 4;
         arrow_->setFrame({start, (size.height - arrowSide) / 2, arrowSide, arrowSide});
         arrowImage_->setFrame(arrow_->bounds());
@@ -340,9 +178,7 @@ class ActivityTable::Row final : public View {
         count_->setFrame({name + text + gap, 0, count, size.height});
         for (size_t index = 0; index < values_.size(); ++index) {
             values_[index]->setFrame(frames[index]);
-            // As wide as its column, for them to be one under the other.
-            const Rect &frame = frames[index];
-            heats_[index]->setFrame({frame.origin.x, 4, frame.size.width + heatMargin, size.height - 8});
+            values_[index]->setHidden(frames[index].size.width == 0);
         }
     }
 
@@ -356,7 +192,6 @@ class ActivityTable::Row final : public View {
     std::shared_ptr<Label> name_;
     // How many programs it has, or the number of the one that it is.
     std::shared_ptr<Label> count_;
-    std::vector<std::shared_ptr<View>> heats_;
     std::vector<std::shared_ptr<Label>> values_;
 };
 
@@ -492,10 +327,6 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
 std::shared_ptr<ActivityTable> ActivityTable::create(Handlers handlers) {
     std::shared_ptr<ActivityTable> table(new ActivityTable);
     table->handlers_ = std::move(handlers);
-    table->setBackgroundColor(MenuController::formCardColor(false));
-    table->layer()->setCornerRadius(cardRadius);
-    table->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    table->setClipsToBounds(true);
     table->content_ = std::make_shared<Content>(*table);
     table->list_ = std::make_shared<List>(*table);
     table->list_->registerCell(cellName, [] { return std::make_shared<Cell>(); });
@@ -544,8 +375,9 @@ const ActivityRow *ActivityTable::selected() const {
     return found == rows_.end() ? nullptr : &*found;
 }
 
-void ActivityTable::setColors(std::map<Resource, Color> colors) {
-    colors_ = std::move(colors);
+void ActivityTable::setResources(std::vector<Resource> resources) {
+    resources_ = std::move(resources);
+    setNeedsLayout();
 }
 
 void ActivityTable::select(const std::string &key) {
@@ -583,8 +415,8 @@ void ActivityTable::setRows(std::vector<ActivityRow> rows, const ActivitySort &s
         selected_.clear();
     }
     showSelection();
-    // The cell that had it is gone, and the list does not scroll by itself to where it was.
-    if (!isAsLong && hadFocus) {
+    // It goes with the row, if it is in sight: the list does not scroll by itself.
+    if (hadFocus) {
         list_->layoutIfNeeded();
         const auto place = list_->indexPathForSelectedRow();
         const auto visible = list_->indexPathsForVisibleRows();
@@ -607,7 +439,7 @@ void ActivityTable::showSelection() {
 void ActivityTable::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
-    const auto frames = columnFrames(size.width, headerHeight);
+    const auto frames = columnFrames(size.width, headerHeight, resources_);
     for (size_t index = 0; index < titles_.size(); ++index) {
         const Title &title = titles_[index];
         const double start = rowMargin + arrowSide;
@@ -615,6 +447,7 @@ void ActivityTable::layoutSubviews() {
             index ? frames[index - 1]
                   : Rect{start, 0, std::max(0.0, frames.front().origin.x - columnGap - start), headerHeight};
         title.control->setFrame(frame);
+        title.control->setHidden(frame.size.width == 0);
         const double text = std::ceil(title.label->sizeThatFits({}).width);
         const double arrow = title.arrow->image() ? 12 : 0;
         const double x = index ? frame.size.width - text : 0;

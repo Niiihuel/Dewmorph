@@ -44,45 +44,31 @@ double share(uint64_t part, uint64_t whole) {
 ResourceUse processorUse(const ComputerUse &use) {
     return {
         .value = percentText(use.processor),
-        .detail = use.temperature > 0 ? degrees(use.temperature)
-                                      : std::to_string(use.processes.size()) + " programs",
         .about = use.processorName,
         .levels = {use.processor},
-        .facts =
-            {{"Temperature", degrees(use.temperature)},
-             {"Speed", clockText(use.frequency)},
-             {"Load", written("%.2f", use.load)},
-             {"Programs", std::to_string(use.processes.size())},
-             {"Threads", std::to_string(use.threads)},
-             {"On For", timeText(use.uptime)}},
-        .cores = use.cores
+        .facts = {
+            {"Temperature", degrees(use.temperature)},
+            {"Speed", clockText(use.frequency)},
+            {"Load", written("%.2f", use.load)},
+            {"Programs", std::to_string(use.processes.size())},
+            {"Threads", std::to_string(use.threads)},
+            {"Uptime", timeText(use.uptime)}
+        }
     };
 }
 
 ResourceUse memoryUse(const ComputerUse &use) {
-    const uint64_t ofSystem = use.memory - std::min(use.memory, use.memoryOfPrograms);
-    const uint64_t taken = std::min(use.memoryTotal, use.memory + use.memoryCached);
-    const uint64_t free = use.memoryTotal - taken;
-    const auto part = [&](const char *title, uint64_t bytes) {
-        return ResourceUse::Part{title, size(bytes), share(bytes, use.memoryTotal)};
-    };
     return {
         .value = size(use.memory),
-        .detail = "of " + size(use.memoryTotal),
-        .about = size(use.memoryTotal),
+        .about = "of " + size(use.memoryTotal),
         .levels = {share(use.memory, use.memoryTotal)},
-        .facts =
-            {{"In Use", percentText(share(use.memory, use.memoryTotal))},
-             {"Available", size(use.memoryTotal - std::min(use.memoryTotal, use.memory))},
-             {"Pressure", percentText(use.memoryPressure)},
-             {"Swap", size(use.swap)},
-             {"Swap Total", use.swapTotal ? size(use.swapTotal) : unknown},
-             {"Compressed", use.compressed ? size(use.compressed) : unknown}},
-        .parts = {
-            part("Programs", use.memoryOfPrograms),
-            part("System", ofSystem),
-            part("Cache", use.memoryCached),
-            part("Free", free)
+        .facts = {
+            {"Available", size(use.memoryTotal - std::min(use.memoryTotal, use.memory))},
+            {"Cached", size(use.memoryCached)},
+            {"Pressure", percentText(use.memoryPressure)},
+            {"Swap Used", size(use.swap)},
+            {"Compressed", use.compressed ? size(use.compressed) : unknown},
+            {"Swap Size", use.swapTotal ? size(use.swapTotal) : unknown}
         }
     };
 }
@@ -97,7 +83,6 @@ ResourceUse graphicsUse(const ComputerUse &use) {
     }
     ResourceUse all{
         .value = busiest->isAsleep ? unknown : percentText(busiest->use),
-        .detail = busiest->name,
         .about = busiest->name,
         .levels = {busiest->use},
         .facts = {
@@ -107,19 +92,13 @@ ResourceUse graphicsUse(const ComputerUse &use) {
             {"Memory", busiest->memory ? size(busiest->memory) : unknown}
         }
     };
+    if (busiest->memoryTotal) {
+        all.facts.push_back({"Memory Total", size(busiest->memoryTotal)});
+    }
     for (const ComputerUse::Graphics &card : use.graphics) {
         if (&card != &*busiest) {
             all.facts.push_back({card.name, card.isAsleep ? "Asleep" : percentText(card.use)});
-            all.note = card.isAsleep ? card.name + " sleeps, and is not woken only to ask it." : "";
         }
-    }
-    if (busiest->memoryTotal) {
-        const uint64_t used = std::min(busiest->memory, busiest->memoryTotal);
-        all.note.clear();
-        all.parts = {
-            {"Memory", size(used), share(used, busiest->memoryTotal)},
-            {"Free", size(busiest->memoryTotal - used), 1 - share(used, busiest->memoryTotal)}
-        };
     }
     return all;
 }
@@ -127,21 +106,15 @@ ResourceUse graphicsUse(const ComputerUse &use) {
 ResourceUse diskUse(const ComputerUse &use) {
     return {
         .value = rate(use.diskRead + use.diskWritten),
-        .detail = use.spaceTotal ? size(use.spaceTotal - use.space) + " free" : "",
         .about = use.diskName,
         .levels = {use.diskRead, use.diskWritten},
-        .facts =
-            {{"Reading", rate(use.diskRead)},
-             {"Writing", rate(use.diskWritten)},
-             {"Temperature", degrees(use.diskTemperature)},
-             {"Read", size(use.diskReadTotal)},
-             {"Written", size(use.diskWrittenTotal)},
-             {"Capacity", use.spaceTotal ? size(use.spaceTotal) : unknown}},
-        .parts = {
-            {"Used", size(use.space), share(use.space, use.spaceTotal)},
-            {"Free",
-             size(use.spaceTotal - std::min(use.space, use.spaceTotal)),
-             use.spaceTotal ? 1 - share(use.space, use.spaceTotal) : 0}
+        .facts = {
+            {"Reading", rate(use.diskRead)},
+            {"Writing", rate(use.diskWritten)},
+            {"Temperature", degrees(use.diskTemperature)},
+            {"Read", size(use.diskReadTotal)},
+            {"Written", size(use.diskWrittenTotal)},
+            {"Free", use.spaceTotal ? size(use.spaceTotal - use.space) : unknown}
         }
     };
 }
@@ -149,19 +122,17 @@ ResourceUse diskUse(const ComputerUse &use) {
 ResourceUse networkUse(const ComputerUse &use) {
     return {
         .value = rate(use.received + use.sent),
-        .detail = rate(use.sent) + " sent",
         .about = use.interface,
         .levels = {use.received, use.sent},
-        .facts =
-            {{"Receiving", rate(use.received)},
-             {"Sending", rate(use.sent)},
-             {"Connections", std::to_string(use.connections)},
-             {"Received", size(use.receivedTotal)},
-             {"Sent", size(use.sentTotal)}},
-        .note = use.isNetworkWhole
-                    ? "Each application is shown with all that it sends and receives."
-                    : "Applications are shown without UDP, which calls and some videos use, and without "
-                      "those of the system. The README tells how to add them."
+        .facts = {
+            {"Receiving", rate(use.received)},
+            {"Sending", rate(use.sent)},
+            {"Connections", std::to_string(use.connections)},
+            {"Received", size(use.receivedTotal)},
+            {"Sent", size(use.sentTotal)},
+            // What each of them has in the table.
+            {"By Program", use.isNetworkWhole ? "All" : "TCP only"}
+        }
     };
 }
 

@@ -6227,7 +6227,6 @@ void usage() {
     write(
         root / "proc/meminfo",
         "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n"
-        "AnonPages: 200 kB\nShmem: 50 kB\n"
     );
     write(root / "sys/block/zram0/mm_stat", "4000 1000 1500 0 0 0 0 0 0\n");
     write(root / "sys/class/hwmon/hwmon3/name", "k10temp\n");
@@ -6289,14 +6288,11 @@ void usage() {
     };
     require(
         now.processorName == "AMD Ryzen 9 270" && factOf("Temperature") == "53 °C" &&
-            factOf("Speed") == "3.4 GHz" && factOf("Threads") == "1211" && factOf("On For") == "1 d 2 h",
+            factOf("Speed") == "3.4 GHz" && factOf("Threads") == "1211" && factOf("Uptime") == "1 d 2 h",
         "The numbers of the processor are others"
     );
-    const auto parts = resourceUse(Resource::Memory, now).parts;
     require(
-        now.compressed == 1500 && parts.size() == 4 && near(parts[0].share, 0.25) &&
-            near(parts[1].share, 0.35) && near(parts[2].share, 0.3) && near(parts[3].share, 0.1),
-        "The memory is shared out in another way"
+        now.compressed == 1500 && now.memoryCached == 300 * 1024, "The memory is shared out in another way"
     );
     require(
         chartEnd(0) == 100 * 1024 && chartEnd(150 * 1024) == 200 * 1024 && chartEnd(500 * 1024) == 2 << 20 &&
@@ -6307,7 +6303,7 @@ void usage() {
     ComputerUse cards;
     cards.graphics = {{.name = "NVIDIA", .isAsleep = true}, {.name = "AMD", .use = 0}};
     require(
-        resourceUse(Resource::Graphics, cards).detail == "AMD" &&
+        resourceUse(Resource::Graphics, cards).about == "AMD" &&
             resourceUse(Resource::Graphics, cards).facts.back().value == "Asleep" &&
             resourceUse(Resource::Graphics, {}).value == "–",
         "The card that sleeps is the one shown"
@@ -6406,7 +6402,7 @@ void usage() {
 
 void usageWindow() {
     using morphglass::Key;
-    Hands hands({1080, 800});
+    Hands hands({900, 640});
     std::vector<std::pair<std::string, bool>> ended;
     std::vector<std::string> looks;
     const auto activity = std::make_shared<ActivityController>(ActivityActions{
@@ -6440,8 +6436,17 @@ void usageWindow() {
     using Titles = std::vector<std::string>;
     require(titles() == Titles{"One", "Other", "System"}, "The applications are others");
     require(looks == std::vector<std::string>{"One", "Other"}, "Their icons are not asked for once");
-    const auto &cards = activity->cards();
-    require(cards.front()->isSelected() && cards.front()->value() == "60.0%", "The card is another");
+    const auto press = [&](size_t resource) {
+        const auto frame = activity->resources()->segmentFrames()[resource];
+        const auto point = activity->resources()->convertPointToView(
+            {frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2},
+            hands.scene.window
+        );
+        require(point.has_value(), "The resources are not in the window");
+        hands.scene.tap(*point);
+        hands.scene.advance(0.6);
+    };
+    require(activity->panel()->title() == "CPU", "It does not begin with the processor");
     const auto cell = [&](size_t row) {
         return activity->table()->list()->cellForRowAtIndexPath(morphglass::IndexPath::forItem(row, 0));
     };
@@ -6457,6 +6462,8 @@ void usageWindow() {
         activity->table()->selected()->title == "One" && cell(1)->isSelected() && !cell(0)->isSelected(),
         "Another one is selected"
     );
+    const auto focused = hands.scene.window->focusSystem().focusedView();
+    require(focused && focused->isDescendantOfView(cell(1)), "The keyboard stays where the row was");
     hands.key(Key::Delete);
     const auto alert = std::dynamic_pointer_cast<morphglass::AlertController>(
         activity->navigationController()->presentedViewController()
@@ -6480,16 +6487,23 @@ void usageWindow() {
     hands.key(Key::Up);
     require(activity->table()->selected()->title == "One", "The arrows go too far");
 
-    // A press on a card sorts by it, and another one turns it around.
-    hands.tap(cards[1]);
-    require(titles() == Titles{"Other", "One", "System"} && cards[1]->isSelected(), "The card does not sort");
-    hands.tap(cards[1]);
+    // Each resource has its column, its numbers and its order, which its title turns around.
+    const auto network = activity->table()->title(Resource::Network);
+    press(1);
+    require(
+        titles() == Titles{"Other", "One", "System"} && activity->panel()->title() == "Memory" &&
+            network->isHidden(),
+        "The resource does not sort"
+    );
+    hands.tap(activity->table()->title(Resource::Memory));
     require(titles() == Titles{"One", "Other", "System"}, "It does not turn around");
     hands.tap(activity->table()->title(Resource::Name));
-    require(titles() == Titles{"One", "Other", "System"}, "The title does not sort");
-    require(cards[1]->isSelected() && activity->panel()->title() == "Memory", "The names have a panel");
-    hands.tap(cards[4]);
-    require(activity->panel()->title() == "Network", "The card does not show its panel");
+    require(
+        titles() == Titles{"One", "Other", "System"} && activity->panel()->title() == "Memory",
+        "The title does not sort"
+    );
+    press(4);
+    require(activity->panel()->title() == "Network" && !network->isHidden(), "The network is not there");
 
     // What is of the system is not to be ended.
     ended.clear();

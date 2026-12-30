@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Activity/ActivityRows.h"
+#include <deque>
 
 namespace dewmorph {
 
@@ -16,25 +17,17 @@ struct ResourceUse {
         std::string value;
     };
 
-    // One of those that make a whole, from 0 to 1.
-    struct Part {
-        const char *title;
-        std::string value;
-        double share = 0;
-    };
-
     std::string value;
-    std::string detail;
     // Which one the computer has.
     std::string about;
-    // For the charts. The disk and the network have two: what comes, and what goes.
+    // For the chart. The disk and the network have two: what comes, and what goes.
     std::vector<double> levels;
-    // Six of them, or fewer.
+    // Three for each side of the chart.
     std::vector<Fact> facts;
-    std::vector<Part> parts;
-    std::vector<double> cores;
-    std::string note;
 };
+
+// Those of the chart, one for each time.
+using Levels = std::deque<std::vector<double>>;
 
 ResourceUse resourceUse(Resource resource, const ComputerUse &use);
 

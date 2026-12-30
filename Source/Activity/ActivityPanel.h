@@ -6,24 +6,27 @@
 #pragma once
 
 #include "Activity/ActivityDetails.h"
-#include "Activity/ActivityViews.h"
+#include "Morphglass/Views/View/View.h"
+
+namespace morphglass {
+class Chart;
+class Label;
+} // namespace morphglass
 
 namespace dewmorph {
 
-// All that is known of one resource: a large chart of the last two minutes, its numbers, and how it is
-// shared out.
+// The strip under the table, as in a Mac: a chart of the last two minutes of a resource, between its numbers.
 class ActivityPanel final : public morphglass::View {
     public:
-    static constexpr double height = 214;
+    static constexpr double height = 116;
+    // The times that are kept, of two seconds each.
+    static constexpr size_t length = 60;
 
     static std::shared_ptr<ActivityPanel> create();
 
-    void show(const CardLook &look, const ResourceUse &use, const ActivityCard::Levels &levels);
+    void show(const char *title, const ResourceUse &use, const Levels &levels, bool isOfBytes);
 
     const std::string &title() const;
-
-    // Those of the numbers that are seen.
-    std::vector<std::string> facts() const;
 
     protected:
     void layoutSubviews() override;
@@ -34,33 +37,13 @@ class ActivityPanel final : public morphglass::View {
         std::shared_ptr<morphglass::Label> value;
     };
 
-    struct Part {
-        std::shared_ptr<morphglass::View> bar;
-        std::shared_ptr<morphglass::View> dot;
-        std::shared_ptr<morphglass::Label> text;
-        double share = 0;
-    };
-
     ActivityPanel() = default;
 
-    // As many as there are to show.
-    void makeParts(size_t count);
-
-    void makeCores(size_t count);
-
-    void placeBars();
-
-    std::optional<Resource> resource_;
-    ResourceUse use_;
-    std::shared_ptr<morphglass::ImageView> symbol_;
     std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::Label> value_;
     std::shared_ptr<morphglass::Label> about_;
-    std::shared_ptr<morphglass::Label> note_;
     std::shared_ptr<morphglass::Chart> chart_;
-    std::shared_ptr<morphglass::View> track_;
     std::vector<Fact> facts_;
-    std::vector<Part> parts_;
-    std::vector<std::shared_ptr<morphglass::View>> cores_;
 };
 
 } // namespace dewmorph
