@@ -53,6 +53,8 @@ class FilesView final : public morphglass::View {
         std::function<void()> peek;
         // Escape. Whether there was something to leave.
         std::function<bool()> leave;
+        // Return, when it is not for the name. Whether it was for something else.
+        std::function<bool()> enter;
         // What would happen to what is dragged to a folder, which is empty for the one that is seen, and to do it.
         std::function<morphglass::DropOperation(const std::string &folder, const morphglass::DragSession &session)>
             propose;

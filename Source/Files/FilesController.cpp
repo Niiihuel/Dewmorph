@@ -141,7 +141,11 @@ void FilesController::addKeys(ViewController &window) {
     add({.key = Key::Escape, .modifiers = 0}, [this] {
         if (quickLook_) {
             leavePeek();
-        } else if (!pathBar_->endEditing()) {
+        } else if (pathBar_->endEditing()) {
+            return;
+        } else if (chooser_ && !search_->isActive()) {
+            actions_.close();
+        } else {
             search_->setActive(false);
         }
     });
@@ -218,6 +222,9 @@ void FilesController::viewDidLoad() {
          .go = [this](const std::string &text) { goTo(text); }}
     );
     view()->addSubview(pathBar_);
+    if (actions_.request) {
+        addChooser();
+    }
     card_ = ProgressCard::create([this] {
         if (!jobs_.empty()) {
             jobs_.front()->task->cancel();
@@ -287,6 +294,10 @@ void FilesController::viewDidLayoutSubviews() {
     bar_->update();
     auto size = view()->bounds().size;
     const double left = view()->safeAreaInsets().left;
+    if (chooser_) {
+        size.height -= ChooserBar::height;
+        chooser_->setFrame({left, size.height, std::max(0.0, size.width - left), ChooserBar::height});
+    }
     if (!pathBar_->isHidden()) {
         size.height -= PathBar::height;
         pathBar_->setFrame({left, size.height, std::max(0.0, size.width - left), PathBar::height});
@@ -368,7 +379,17 @@ std::shared_ptr<FilesView> FilesController::makeFiles(size_t id) {
              [this] {
                  const bool isPeeking = quickLook_ != nullptr;
                  leavePeek();
-                 return isPeeking;
+                 if (chooser_ && !isPeeking) {
+                     actions_.close();
+                 }
+                 return isPeeking || chooser_;
+             },
+         .enter =
+             [this] {
+                 if (chooser_) {
+                     choose();
+                 }
+                 return chooser_ != nullptr;
              },
          .propose =
              [this, id](const std::string &folder, const DragSession &session) {
@@ -454,6 +475,13 @@ void FilesController::selectionChanged(size_t id) {
             }
             placeViews();
             watch();
+        }
+    }
+    if (chooser_ && actions_.request->kind == FileRequest::Kind::Save) {
+        // To write over it, or for one with nearly the same name.
+        const auto selected = files()->selected();
+        if (selected.size() == 1 && !selected.front().isFolder) {
+            chooser_->setName(selected.front().name);
         }
     }
     updateBar();
@@ -654,7 +682,7 @@ void FilesController::update(Pane &pane, bool isOther) {
     std::vector<FileEntry> entries;
     std::ranges::copy_if(
         isFound ? found_ : pane.folder.entries, std::back_inserter(entries), [this](const FileEntry &entry) {
-            return look_.showsHidden || !entry.isHidden;
+            return (look_.showsHidden || !entry.isHidden) && isOffered(entry);
         }
     );
     // Those used lately come as they were used.
@@ -694,6 +722,7 @@ void FilesController::updateBar() {
     forwardButton_->setMenu(stepsMenu(forward_, back_));
     menuButton_->setMenu(menu());
     updatePath();
+    updateChooser();
 }
 
 void FilesController::updatePath() {

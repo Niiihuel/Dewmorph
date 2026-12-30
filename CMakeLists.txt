@@ -123,6 +123,7 @@ add_library(DewmorphShell STATIC
     Source/Files/FileChanges.cpp
     Source/Files/FileInfo.cpp
     Source/Files/FilePreview.cpp
+    Source/Files/FileRequest.cpp
     Source/Files/FilesCommands.cpp
     Source/Files/FilesController.cpp
     Source/Files/FilesParts.cpp

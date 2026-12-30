@@ -5873,7 +5873,10 @@ struct FilesDesk {
     std::shared_ptr<FilesController> files;
     std::shared_ptr<morphglass::ViewController> window;
 
-    FilesDesk() {
+    std::vector<std::string> chosen;
+    bool isLeft = false;
+
+    explicit FilesDesk(std::optional<FileRequest> request = std::nullopt) {
         all.write("folder/inside.txt", "in");
         for (const char *name : {"one.txt", "three.txt", "two.txt", ".hidden"}) {
             all.write(name, name);
@@ -5896,7 +5899,9 @@ struct FilesDesk {
                 .openWindow = [](const auto &) {},
                 .dragOut = [this](const auto &uris, const auto &) { dragged = uris; },
                 .isCopying = [] { return false; },
-                .close = [] {}
+                .close = [this] { isLeft = true; },
+                .request = std::move(request),
+                .answer = [this](const FileAnswer &answer) { chosen = answer.uris; }
             },
             FilesLook{}
         );
@@ -5957,11 +5962,134 @@ struct FilesDesk {
     }
 };
 
+void fileChooser() {
+    using morphglass::Key;
+    using Names = std::vector<std::string>;
+    // What a program asks, and what it is answered.
+    const auto parsed = [](const char *text) {
+        return std::shared_ptr<GVariant>(
+            g_variant_parse(G_VARIANT_TYPE_VARDICT, text, nullptr, nullptr, nullptr), g_variant_unref
+        );
+    };
+    const auto options = parsed(
+        "{'multiple': <true>, 'accept_label': <'_Up__load'>, 'current_folder': <b'/tmp'>,"
+        " 'filters': <[('Texts', [(uint32 0, '*.TXT')]), ('Pictures', [(uint32 1, 'image/*')])]>,"
+        " 'current_filter': <('Pictures', [(uint32 1, 'image/*')])>,"
+        " 'choices': <[('sure', 'Sure?', @a(ss) [], ''), ('how', 'How', [('a', 'A'), ('b', 'B')], 'b')]>}"
+    );
+    const FileRequest asked = readRequest("OpenFile", "Send", options.get());
+    require(
+        asked.isMultiple && asked.button == "Up_load" && asked.folder == "file:///tmp" &&
+            asked.filters.size() == 2 && asked.filter == 1,
+        "It asks for something else"
+    );
+    require(asked.filters[0].has({.uri = "file:///a/b%20c.txt"}), "A name is not of its kind");
+    require(!asked.filters[0].has({.uri = "file:///a.png"}), "All of them are of its kind");
+    require(asked.filters[1].has({.uri = "file:///a", .type = "image/png"}), "A type is not of its kind");
+    const std::shared_ptr<GVariant> answer(
+        g_variant_ref_sink(writtenAnswer("OpenFile", options.get(), {{"file:///a%20b", "nowhere:///c"}, 0})),
+        g_variant_unref
+    );
+    g_autofree char *written = g_variant_print(answer.get(), false);
+    const std::string text = written;
+    for (const char *part :
+         {"['file:///a%20b']", "('Texts', [(uint32 0, '*.TXT')])", "[('sure', 'false'), ('how', 'b')]"}) {
+        require(text.find(part) != std::string::npos, "It is answered something else: " + text);
+    }
+    const FileRequest saved =
+        readRequest("SaveFile", "", parsed("{'current_file': <b'/tmp/a/one.txt'>}").get());
+    require(saved.folder == "file:///tmp/a" && saved.name == "one.txt", "It is saved elsewhere");
+    {
+        const TestFolder folder;
+        folder.write("one.txt", "");
+        const std::shared_ptr<GVariant> several(
+            g_variant_ref_sink(writtenAnswer(
+                "SaveFiles", parsed("{'files': <[b'one.txt', b'../two.txt']>}").get(), {{folder.uri()}, 0}
+            )),
+            g_variant_unref
+        );
+        g_autofree char *names = g_variant_print(several.get(), false);
+        const std::string all = names;
+        require(
+            all.find(folder.uri("one%202.txt")) != std::string::npos &&
+                all.find(folder.uri("two.txt")) != std::string::npos,
+            "Several are written over others: " + all
+        );
+    }
+
+    // One file, with a kind of them, and through a folder.
+    {
+        FilesDesk desk({{.filters = {{"Texts", {"*.txt"}}, {"Ones", {"one*"}}}}});
+        const auto view = desk.files->files();
+        const auto &button = desk.files->chooser()->button();
+        desk.all.write("picture.png", "");
+        desk.files->refresh();
+        desk.hands.scene.advance(0.4);
+        require(
+            namesOf(view->entries()) == Names{"folder", "one.txt", "three.txt", "two.txt"},
+            "Others are offered"
+        );
+        require(!button->isEnabled(), "Nothing can be chosen");
+        view->select({desk.all.uri("one.txt"), desk.all.uri("two.txt")});
+        require(!button->isEnabled(), "Two can be chosen");
+        view->select({desk.all.uri("folder")});
+        view->focus();
+        desk.key(Key::Return);
+        require(
+            desk.chosen.empty() && desk.files->folder().uri == desk.all.uri("folder"),
+            "A folder is the answer"
+        );
+        desk.files->files()->select({desk.all.uri("folder/inside.txt")});
+        desk.hands.tap(button);
+        require(desk.chosen == Names{desk.all.uri("folder/inside.txt")}, "It is not the answer");
+        desk.key(Key::Escape);
+        require(desk.isLeft, "Escape does not leave it");
+    }
+    // A folder: the one that is seen, or one in it.
+    {
+        FilesDesk desk({{.kind = FileRequest::Kind::Folder}});
+        require(namesOf(desk.files->files()->entries()) == Names{"folder"}, "There are files");
+        desk.hands.tap(desk.files->chooser()->button());
+        require(desk.chosen == Names{desk.all.uri()}, "The folder is another");
+        desk.files->files()->select({desk.all.uri("folder")});
+        desk.hands.tap(desk.files->chooser()->button());
+        require(desk.chosen == Names{desk.all.uri("folder")}, "The one in it is not the answer");
+    }
+    // Where to write one, which asks before it writes over another.
+    {
+        FilesDesk desk({{.kind = FileRequest::Kind::Save, .name = "new.txt"}});
+        const auto &chooser = desk.files->chooser();
+        const auto asks = [&] {
+            return desk.window->presentedViewController() || desk.files->presentedViewController();
+        };
+        desk.hands.tap(chooser->button());
+        require(desk.chosen == Names{desk.all.uri("new.txt")}, "It has another name");
+        desk.chosen.clear();
+        chooser->setName("a/b");
+        desk.hands.tap(chooser->button());
+        desk.hands.scene.advance(0.6);
+        require(desk.chosen.empty() && asks(), "It goes to another folder");
+        desk.key(Key::Escape);
+        desk.hands.scene.advance(0.6);
+        desk.files->files()->select({desk.all.uri("one.txt")});
+        require(chooser->name() == "one.txt", "It does not take the name");
+        desk.hands.tap(chooser->button());
+        desk.hands.scene.advance(0.6);
+        require(desk.chosen.empty() && asks(), "It is written over without a question");
+        desk.key(Key::Escape);
+        desk.hands.scene.advance(0.6);
+        require(desk.chosen.empty(), "Escape writes over it");
+        require(chooser->field()->isFirstResponder(), "The keyboard does not go back to the name");
+        chooser->setName("");
+        require(!chooser->isEnabled(), "It needs no name");
+    }
+}
+
 void filesWindow() {
     using morphglass::Key;
     using Names = std::vector<std::string>;
     FilesDesk desk;
-    auto &[all, hands, clip, copiedText, kept, watched, dragged, files, window] = desk;
+    auto &[all, hands, clip, copiedText, kept, watched, dragged, files, window, chosen, isLeft] = desk;
     const auto view = files->files();
     const auto key = [&](Key key, uint32_t modifiers = 0, const std::string &characters = "") {
         desk.key(key, modifiers, characters);
@@ -8466,6 +8594,7 @@ int main(int count, char **words) {
         fileStore();
         archives();
         filesWindow();
+        fileChooser();
         filesWays();
         // `DewmorphTests files` is for the file manager alone.
         if (count > 1 && std::string(words[1]) == "viewer") {

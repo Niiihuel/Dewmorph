@@ -149,6 +149,10 @@ void FilesController::openSelected() {
         }
         return;
     }
+    if (chooser_) {
+        choose();
+        return;
+    }
     std::vector<std::string> uris;
     for (const FileEntry &entry : selected) {
         if (entry.isFolder) {
@@ -440,6 +444,140 @@ void FilesController::showInfo() {
     );
 }
 
+// MARK: Choosing
+
+bool FilesController::isOffered(const FileEntry &entry) const {
+    const auto &request = actions_.request;
+    if (!request || entry.isFolder) {
+        return true;
+    }
+    return request->kind != FileRequest::Kind::Folder &&
+           (request->filters.empty() || request->filters[filter_].has(entry));
+}
+
+void FilesController::addChooser() {
+    const FileRequest &request = *actions_.request;
+    filter_ = request.filter;
+    std::vector<std::string> filters;
+    for (const FileFilter &filter : request.filters) {
+        filters.push_back(filter.name);
+    }
+    chooser_ = ChooserBar::create(
+        {.button = request.button,
+         .name = request.kind == FileRequest::Kind::Save ? std::optional(request.name) : std::nullopt,
+         .filters = std::move(filters),
+         .filter = filter_,
+         .makesFolders = request.kind != FileRequest::Kind::Open},
+        {.choose = [this] { choose(); },
+         .cancel = actions_.close,
+         .change = [this] { updateChooser(); },
+         .makeFolder = [this] { newFolder(); },
+         .filter =
+             [this](size_t filter) {
+                 filter_ = filter;
+                 updateAll();
+             }}
+    );
+    view()->addSubview(chooser_);
+}
+
+void FilesController::viewDidAppear(bool animated) {
+    ViewController::viewDidAppear(animated);
+    if (chooser_) {
+        chooser_->beginEditing();
+    }
+}
+
+void FilesController::updateChooser() {
+    if (!chooser_) {
+        return;
+    }
+    const FileRequest &request = *actions_.request;
+    const auto selected = files()->selected();
+    const auto folders = static_cast<size_t>(std::ranges::count(selected, true, &FileEntry::isFolder));
+    const bool isOne = selected.size() == 1;
+    bool canChoose = false;
+    switch (request.kind) {
+        case FileRequest::Kind::Open:
+            // Or to go into one.
+            canChoose = isOne || (request.isMultiple && !selected.empty() && folders == 0);
+            break;
+        case FileRequest::Kind::Folder:
+            canChoose = selected.empty() ? takesFiles() : isOne || request.isMultiple;
+            break;
+        case FileRequest::Kind::Save:
+            canChoose = takesFiles() && !chooser_->name().empty();
+    }
+    chooser_->setEnabled(canChoose, takesFiles());
+}
+
+void FilesController::choose() {
+    if (!chooser_->isEnabled()) {
+        return;
+    }
+    const FileRequest &request = *actions_.request;
+    const auto selected = files()->selected();
+    if (request.kind == FileRequest::Kind::Save) {
+        chooseName(chooser_->name());
+    } else if (request.kind == FileRequest::Kind::Open && selected.front().isFolder) {
+        openSelected();
+    } else {
+        actions_.answer({selected.empty() ? std::vector{folder().uri} : selectedUris(), filter_});
+    }
+}
+
+void FilesController::chooseName(const std::string &name) {
+    if (name.find('/') != std::string::npos || name == "." || name == "..") {
+        tell("“" + name + "” cannot be its name", "A name has no slashes, and is not only dots.", [this] {
+            chooser_->beginEditing();
+        });
+        return;
+    }
+
+    struct Found {
+        std::string uri;
+        bool isThere = false;
+        bool isFolder = false;
+    };
+
+    const auto found = std::make_shared<Found>();
+    actions_.perform(
+        FilesQueue::Read,
+        [found, name, folder = folder().uri] {
+            g_autoptr(GFile) parent = g_file_new_for_uri(folder.c_str());
+            g_autoptr(GFile) file = g_file_get_child(parent, name.c_str());
+            g_autofree char *uri = g_file_get_uri(file);
+            found->uri = uri;
+            const GFileType type = g_file_query_file_type(file, G_FILE_QUERY_INFO_NONE, nullptr);
+            found->isThere = type != G_FILE_TYPE_UNKNOWN;
+            found->isFolder = type == G_FILE_TYPE_DIRECTORY;
+        },
+        [this, found, name] {
+            if (found->isFolder) {
+                go(found->uri);
+                return;
+            }
+            const auto answer = [this, found] { actions_.answer({{found->uri}, filter_}); };
+            if (!found->isThere) {
+                answer();
+                return;
+            }
+            const auto alert = AlertController::create(
+                "“" + name + "” is already there. Do you want to replace it?", "What it has now will be lost."
+            );
+            alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel, [this](AlertAction &) {
+                chooser_->beginEditing();
+            }));
+            alert->addAction(
+                AlertAction::create("Replace", AlertAction::Style::Destructive, [answer](AlertAction &) {
+                    answer();
+                })
+            );
+            present(alert);
+        }
+    );
+}
+
 // MARK: Dragging
 
 const FileEntry *FilesController::findEntry(const std::string &uri) const {
@@ -457,6 +595,9 @@ DropOperation FilesController::propose(const std::string &to, const DragSession 
         return DropOperation::Cancel;
     }
     // Those of another program may be known only once they are let go of. They stay where they are.
+    if (!session.isLocal() && chooser_) {
+        return DropOperation::Cancel;
+    }
     if (!session.isLocal()) {
         return to == trashFolder ? DropOperation::Cancel : DropOperation::Copy;
     }
@@ -532,9 +673,13 @@ void FilesController::deleteForGood(std::vector<std::string> uris, const std::st
     present(alert);
 }
 
-void FilesController::tell(const std::string &title, const std::string &problem) {
+void FilesController::tell(const std::string &title, const std::string &problem, std::function<void()> then) {
     const auto alert = AlertController::create(title, problem);
-    alert->addAction(AlertAction::create("OK", AlertAction::Style::Cancel));
+    alert->addAction(AlertAction::create("OK", AlertAction::Style::Cancel, [then](AlertAction &) {
+        if (then) {
+            then();
+        }
+    }));
     present(alert);
 }
 

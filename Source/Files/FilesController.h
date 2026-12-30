@@ -7,6 +7,7 @@
 
 #include "Drives/DriveService.h"
 #include "Files/FilePreview.h"
+#include "Files/FileRequest.h"
 #include "Files/FilesParts.h"
 #include "Files/FilesView.h"
 #include "Files/Folder.h"
@@ -63,6 +64,9 @@ struct FilesActions {
     // Whether the key is held with which what is dragged is copied.
     std::function<bool()> isCopying;
     std::function<void()> close;
+    // What another program wants the user to choose here, and what they chose.
+    std::optional<FileRequest> request{};
+    std::function<void(FileAnswer answer)> answer{};
 };
 
 // The address of what has a tag, wherever it is.
@@ -92,7 +96,7 @@ class FilesController final : public morphglass::ViewController, public morphgla
     void setDrives(std::vector<Drive> drives);
 
     // Something that could not be done.
-    void tell(const std::string &title, const std::string &problem);
+    void tell(const std::string &title, const std::string &problem, std::function<void()> then = {});
 
     // Whether a drag there moves the window.
     bool isGrip(lightmorph::Point point) const;
@@ -163,6 +167,11 @@ class FilesController final : public morphglass::ViewController, public morphgla
         return pathBar_;
     }
 
+    // Null when there is nothing to choose.
+    const std::shared_ptr<ChooserBar> &chooser() const {
+        return chooser_;
+    }
+
     const std::shared_ptr<ViewSwitch> &views() const {
         return views_;
     }
@@ -175,6 +184,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
     void viewDidLoad() override;
 
     void viewDidLayoutSubviews() override;
+
+    void viewDidAppear(bool animated) override;
 
     void updateSearchResults(morphglass::SearchController &search) override;
 
@@ -312,6 +323,21 @@ class FilesController final : public morphglass::ViewController, public morphgla
     void search();
 
     void endSearch();
+
+    // MARK: Choosing
+
+    // Folders are always there, to go into them.
+    bool isOffered(const FileEntry &entry) const;
+
+    void addChooser();
+
+    void updateChooser();
+
+    // What the button does, or Return: what is selected is the answer, or the folder that is seen.
+    void choose();
+
+    // With this name in the folder, once the user knows that there is one.
+    void chooseName(const std::string &name);
 
     // MARK: Tabs
 
@@ -471,6 +497,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::shared_ptr<TabStrip> strip_;
     std::shared_ptr<ProgressCard> card_;
     std::shared_ptr<PathBar> pathBar_;
+    std::shared_ptr<ChooserBar> chooser_;
+    size_t filter_ = 0;
     std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;

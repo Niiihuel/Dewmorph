@@ -15,6 +15,8 @@
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ProgressView/ProgressView.h"
@@ -22,6 +24,7 @@
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Morphglass/VisualEffects/GlassEffect.h"
+#include "Notifications/NotificationCard.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
@@ -56,6 +59,15 @@ constexpr double leastWithTitle = 600;
 constexpr double tabHeight = 28;
 constexpr double tabMargin = 10;
 constexpr double tabClose = 20;
+
+constexpr double chooserControl = 28;
+constexpr double chooserInset = 12;
+constexpr double chooserGap = 8;
+
+class NameField final : public TextField {
+    public:
+    using TextField::setContentInsets;
+};
 
 constexpr double pathMargin = 14;
 constexpr double stepIcon = 16;
@@ -609,6 +621,143 @@ void PathBar::layoutSubviews() {
         );
         step->subviews().back()->setHidden(names[index] == 0);
         start += stepIcon + names[index];
+    }
+}
+
+std::shared_ptr<ChooserBar> ChooserBar::create(Content content, Handlers handlers) {
+    std::shared_ptr<ChooserBar> bar(new ChooserBar);
+    auto *self = bar.get();
+    self->content_ = std::move(content);
+    self->handlers_ = std::move(handlers);
+    self->setBackgroundColor(MenuController::formBackground());
+    self->line_ = std::make_shared<View>();
+    self->line_->setBackgroundColor(Color::separator());
+    self->addSubview(self->line_);
+    if (self->content_.name) {
+        self->label_ = std::make_shared<Label>();
+        self->label_->setFont(Font::systemFont(13));
+        self->label_->setTextColor(Color::secondaryLabel());
+        self->label_->setText("Name");
+        self->addSubview(self->label_);
+        const auto field = std::make_shared<NameField>();
+        field->setContentInsets(chooserInset, chooserControl);
+        field->setBorderStyle(TextFieldBorderStyle::None);
+        field->setFont(Font::systemFont(13));
+        field->setAccessibilityLabel("Name");
+        field->setBackgroundColor(Color::tertiarySystemFill());
+        field->layer()->setCornerRadius(chooserControl / 2);
+        field->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        field->setText(*self->content_.name);
+        field->addAction([self](const auto &) { self->handlers_.change(); }, ControlEvent::EditingChanged);
+        field->addAction(
+            [self](const auto &) { self->handlers_.choose(); }, ControlEvent::EditingDidEndOnExit
+        );
+        self->field_ = field;
+        self->addSubview(field);
+    }
+    const auto add = [&](const std::string &title, const Color &color, auto act) {
+        const auto button = makeCapsule(title, chooserControl / 2, color);
+        button->addAction([self, act](const auto &) { act(self->handlers_); }, ControlEvent::TouchUpInside);
+        self->addSubview(button);
+        return button;
+    };
+    if (self->content_.filters.size() > 1) {
+        self->filter_ = std::make_shared<Button>();
+        self->filter_->setShowsMenuAsPrimaryAction(true);
+        self->filter_->setAccessibilityLabel("Kind of File");
+        self->addSubview(self->filter_);
+        self->showFilter();
+    }
+    if (self->content_.makesFolders) {
+        self->folder_ =
+            add("New Folder", Color::tertiarySystemFill(), [](const Handlers &all) { all.makeFolder(); });
+    }
+    self->cancel_ = add("Cancel", Color::tertiarySystemFill(), [](const Handlers &all) { all.cancel(); });
+    self->choose_ = add(self->content_.button, accentColor(), [](const Handlers &all) { all.choose(); });
+    auto look = *self->choose_->configuration();
+    look.foregroundColor = Color::white();
+    self->choose_->setConfiguration(look);
+    return bar;
+}
+
+void ChooserBar::showFilter() {
+    ButtonConfiguration look;
+    look.title = content_.filters[content_.filter];
+    look.titleFont = Font::systemFont(13);
+    look.foregroundColor = Color::label();
+    look.contentInsets = {3, 8, 3, 6};
+    look.indicator = ButtonConfiguration::Indicator::Popup;
+    filter_->setConfiguration(look);
+    filter_->setAccessibilityValue(look.title.value_or(""));
+    std::vector<std::shared_ptr<MenuElement>> all;
+    for (size_t index = 0; index < content_.filters.size(); ++index) {
+        const auto each = Action::create(content_.filters[index], [this, index](Action &) {
+            content_.filter = index;
+            showFilter();
+            handlers_.filter(index);
+        });
+        each->setState(index == content_.filter ? MenuElementState::On : MenuElementState::Off);
+        all.push_back(each);
+    }
+    filter_->setMenu(Menu::create(std::move(all)));
+    setNeedsLayout();
+}
+
+std::string ChooserBar::name() const {
+    return field_ ? field_->text() : "";
+}
+
+void ChooserBar::setName(const std::string &name) {
+    if (field_ && name != field_->text()) {
+        field_->setText(name);
+        handlers_.change();
+    }
+}
+
+void ChooserBar::beginEditing() {
+    if (!field_) {
+        return;
+    }
+    field_->becomeFirstResponder();
+    const std::string text = field_->text();
+    const size_t dot = text.rfind('.');
+    field_->setSelectedTextRange({0, dot == std::string::npos || dot == 0 ? text.size() : dot});
+}
+
+void ChooserBar::setEnabled(bool canChoose, bool canMakeFolder) {
+    choose_->setEnabled(canChoose);
+    if (folder_) {
+        folder_->setEnabled(canMakeFolder);
+    }
+}
+
+bool ChooserBar::isEnabled() const {
+    return choose_->isEnabled();
+}
+
+void ChooserBar::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    line_->setFrame({0, 0, size.width, 1 / std::max(1.0, traitCollection().displayScale)});
+    const double top = (size.height - chooserControl) / 2;
+    double end = size.width - pathMargin;
+    const auto place = [&](const std::shared_ptr<Button> &button, double least, double most) {
+        if (button) {
+            const double width = std::clamp(std::ceil(button->sizeThatFits({}).width), least, most);
+            end -= width;
+            button->setFrame({end, top, width, chooserControl});
+            end -= chooserGap;
+        }
+    };
+    place(choose_, 76, 150);
+    place(cancel_, 76, 100);
+    place(folder_, 76, 120);
+    place(filter_, 60, field_ ? 130 : 260);
+    if (field_) {
+        const double label = std::ceil(label_->sizeThatFits({}).width);
+        label_->setFrame({pathMargin, top, label, chooserControl});
+        const double start = pathMargin + label + chooserGap;
+        field_->setFrame({start, top, std::max(0.0, end - start), chooserControl});
     }
 }
 

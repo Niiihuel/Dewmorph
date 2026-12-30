@@ -180,9 +180,11 @@ Beginning beginningOf(const char *word) {
 
 } // namespace
 
-int showFiles(const char *folder) {
+int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer) {
     SDL_SetHint(SDL_HINT_APP_ID, filesIdentifier);
-    const auto window = BareWindow::create("Files", 1, true, true);
+    const auto window = BareWindow::create(
+        request && !request->title.empty() ? request->title.c_str() : "Files", 1, true, true
+    );
     if (!window) {
         return EXIT_FAILURE;
     }
@@ -246,7 +248,11 @@ int showFiles(const char *folder) {
                      {descendingName, !look.isAscending}}
                 );
             },
-        .openWindow = [](const std::string &uri) { openOwnWindow(uri.c_str()); },
+        .openWindow =
+            [&files, request](const std::string &uri) {
+                // There is one to choose in.
+                request ? files->go(uri) : openOwnWindow(uri.c_str());
+            },
         .dragOut =
             [&](const std::vector<std::string> &uris, std::shared_ptr<const morphglass::Image> picture) {
                 if (dragging.begin(uris, picture)) {
@@ -255,7 +261,13 @@ int showFiles(const char *folder) {
                 }
             },
         .isCopying = [] { return (SDL_GetModState() & SDL_KMOD_CTRL) != 0; },
-        .close = [&] { host->close(); }
+        .close = [&] { host->close(); },
+        .request = request ? std::optional(*request) : std::nullopt,
+        .answer =
+            [&](FileAnswer chosen) {
+                *answer = std::move(chosen);
+                host->close();
+            }
     };
     morphglass::SDLHost::Options options;
     options.window = window->window();
@@ -287,7 +299,7 @@ int showFiles(const char *folder) {
     }
     const Beginning beginning = beginningOf(folder);
     files->go(beginning.folder, beginning.file);
-    if (!beginning.file.empty()) {
+    if (!beginning.file.empty() && !request) {
         // Opened by another program, for which this is the one that extracts.
         g_autofree char *type = g_content_type_guess(beginning.file.c_str(), nullptr, 0, nullptr);
         if (isArchive(type)) {

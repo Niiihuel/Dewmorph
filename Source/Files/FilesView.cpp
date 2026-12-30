@@ -927,6 +927,9 @@ bool FilesView::handleKeyEvent(const KeyEvent &event) {
         return false;
     }
     if (event.key == Key::Return) {
+        if (handlers_.enter()) {
+            return true;
+        }
         beginRenaming();
         return true;
     }

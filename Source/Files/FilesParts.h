@@ -20,6 +20,7 @@
 #include <vector>
 
 namespace morphglass {
+class Button;
 class BarButtonItem;
 class BarButtonItemGroup;
 class ImageView;
@@ -238,6 +239,73 @@ class PathBar final : public morphglass::View, public morphglass::ContextMenuInt
     // Null while it is not being written.
     std::shared_ptr<morphglass::TextField> field_;
     std::shared_ptr<morphglass::ContextMenuInteraction> interaction_;
+};
+
+// At the foot of the window when another program wants something chosen: the name to write it with, which
+// files are seen, and the buttons.
+class ChooserBar final : public morphglass::View {
+    public:
+    static constexpr double height = 52;
+
+    struct Content {
+        std::string button;
+        // None when nothing is to be written.
+        std::optional<std::string> name{};
+        std::vector<std::string> filters{};
+        size_t filter = 0;
+        bool makesFolders = false;
+    };
+
+    struct Handlers {
+        std::function<void()> choose;
+        std::function<void()> cancel;
+        // The name is another.
+        std::function<void()> change;
+        std::function<void()> makeFolder;
+        std::function<void(size_t filter)> filter;
+    };
+
+    static std::shared_ptr<ChooserBar> create(Content content, Handlers handlers);
+
+    std::string name() const;
+
+    void setName(const std::string &name);
+
+    // The keyboard goes to the name, all of it selected but for what tells its kind.
+    void beginEditing();
+
+    // Whether there is something to choose, and whether the folder takes another in it.
+    void setEnabled(bool canChoose, bool canMakeFolder);
+
+    bool isEnabled() const;
+
+    const std::shared_ptr<morphglass::TextField> &field() const {
+        return field_;
+    }
+
+    const std::shared_ptr<morphglass::Button> &button() const {
+        return choose_;
+    }
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    ChooserBar() = default;
+
+    void showFilter();
+
+    Content content_;
+    Handlers handlers_;
+    std::shared_ptr<morphglass::View> line_;
+    // Null when nothing is to be written.
+    std::shared_ptr<morphglass::Label> label_;
+    std::shared_ptr<morphglass::TextField> field_;
+    // Null with less than two.
+    std::shared_ptr<morphglass::Button> filter_;
+    std::shared_ptr<morphglass::Button> folder_;
+    std::shared_ptr<morphglass::Button> cancel_;
+    std::shared_ptr<morphglass::Button> choose_;
 };
 
 // What takes long, how far it is, and a way to stop it.

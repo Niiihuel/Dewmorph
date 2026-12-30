@@ -3,12 +3,21 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Files/FileRequest.h"
 #include "Files/FilesWindow.h"
 #include <clocale>
+#include <string_view>
 
 int main(int count, char **arguments) {
     // The names are sorted as in the language of the user. What the window says stays in English.
     std::setlocale(LC_COLLATE, "");
     std::setlocale(LC_CTYPE, "");
+    const std::string_view word = count == 2 ? arguments[1] : "";
+    if (word == "--portal") {
+        return dewmorph::serveFileChooser();
+    }
+    if (word == "--choose") {
+        return dewmorph::answerFileChooser();
+    }
     return dewmorph::showFiles(count > 1 ? arguments[1] : nullptr);
 }
