@@ -4593,6 +4593,22 @@ void tray() {
     desktop.scene.advance(0.8);
     desktop.requireMenu({}, "after the last program ends");
 
+    // It ends by its own menu, which goes back to where the icon was.
+    status.setTray({chat});
+    desktop.scene.advance(0.6);
+    desktop.tap(status.icon(menuOf(1)));
+    desktop.scene.advance(0.8);
+    const auto leaving =
+        status.menu()->navigationController()->popoverPresentationController()->presentedView();
+    status.open({});
+    desktop.scene.advance(0.06);
+    status.setTray({});
+    desktop.scene.advance(0.06);
+    const auto corner =
+        leaving->window() ? leaving->convertPointToView({0, 0}, leaving->window()) : std::nullopt;
+    require(corner && corner->y < 60, "The menu of a program that ends goes to the middle of the screen");
+    desktop.scene.advance(0.8);
+
     // The one whose window is in use is the application at the left, with what it adds to its menu.
     chat.process = 70;
     status.setTray({chat, sync});
