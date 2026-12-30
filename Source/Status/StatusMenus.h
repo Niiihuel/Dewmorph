@@ -88,6 +88,9 @@ struct StatusActions {
     WallpaperActions wallpapers{};
     // The bell of the timer, once each time, or no longer.
     std::function<void(bool isOn)> ring{};
+    // The files of a disk, and to be able to unplug it.
+    std::function<void(const std::string &drive)> openDrive{};
+    std::function<void(const std::string &drive)> ejectDrive{};
 };
 
 // Of the names that BlueZ gives to the kinds of devices.

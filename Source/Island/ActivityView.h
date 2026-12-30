@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Drives/DriveService.h"
 #include "Island/RevealView.h"
 
 namespace morphglass {
@@ -15,9 +16,9 @@ class ShapeView;
 
 namespace dewmorph {
 
-enum class ActivityKind : uint8_t { Timer, Recording };
+enum class ActivityKind : uint8_t { Timer, Recording, Drive };
 
-// What it is, in a square: the ring of what is left of a timer, or the red dot of a video.
+// What it is, in a square: the ring of what is left of a timer, the red dot of a video, or a disk.
 class ActivityMark final : public morphglass::View {
     public:
     static std::shared_ptr<ActivityMark> create(ActivityKind kind, double side);
@@ -32,8 +33,9 @@ class ActivityMark final : public morphglass::View {
 // "4:59", or "1:04:59".
 std::string passingText(double seconds);
 
-// What lasts a while and is seen meanwhile, as in a phone's island: a timer, or a video of the screen. Its
-// mark and its time are at the ends of the pill, and its card has the buttons. It fills the island.
+// What lasts a while and is seen meanwhile, as in a phone's island: a timer, a video of the screen, or a disk
+// that is plugged in. Its mark and its time are at the ends of the pill, and its card has the buttons. It
+// fills the island.
 class ActivityView final : public morphglass::View {
     public:
     // Idle when there is none: the card of the timer has the ones that can begin then.
@@ -46,6 +48,8 @@ class ActivityView final : public morphglass::View {
         // Or goes on with it.
         std::function<void()> pause{};
         std::function<void()> stop{};
+        // The files of a disk.
+        std::function<void()> open{};
     };
 
     static constexpr lightmorph::Size cardSize{326, 84};
@@ -63,6 +67,13 @@ class ActivityView final : public morphglass::View {
     void setState(State state);
 
     void show(double seconds, double part = 1);
+
+    // It is paused while it is ejected.
+    void setDrive(Drive drive);
+
+    const Drive &drive() const {
+        return drive_;
+    }
 
     void setMode(Mode mode);
 
@@ -100,6 +111,7 @@ class ActivityView final : public morphglass::View {
     ActivityKind kind_ = ActivityKind::Timer;
     State state_ = State::Idle;
     Mode mode_ = Mode::Hidden;
+    Drive drive_;
     std::shared_ptr<ActivityMark> pillMark_;
     std::shared_ptr<morphglass::Label> pillTime_;
     std::shared_ptr<RevealView> pillHolder_;

@@ -236,7 +236,7 @@ void ScreenshotService::open(const std::filesystem::path &file) {
         g_autoptr(GError) error = nullptr;
         g_autofree char *uri = g_filename_to_uri(file.c_str(), nullptr, &error);
         if (!uri || !g_app_info_launch_default_for_uri(uri, nullptr, &error)) {
-            std::fprintf(stderr, "Dewmorph: the screenshot does not open: %s\n", error->message);
+            std::fprintf(stderr, "Dewmorph: a file does not open: %s\n", error->message);
         }
     });
 }

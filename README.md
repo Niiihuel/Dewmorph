@@ -8,6 +8,8 @@ While something plays, the island has its artwork and a waveform in the color of
 
 With nothing that plays, a press opens a timer of 5, 15 or 25 minutes, and with something the wheel gets to it too. While it goes on, the island has its ring and the time that is left, and a press opens its buttons to pause and to stop it. When it ends the island opens by itself, and it rings for a minute or until it is stopped or repeated. A video of the screen has its time there too, and a button to end it. What does not fit in the island, as the timer while a song plays, is in a circle beside it, which opens it. The island also says when the charger is plugged in, when headphones are connected, with their battery, and when Do Not Disturb goes on or off. A timer is lost if the shell starts again.
 
+A disk or a card that is plugged in opens the island for a few seconds, with its name, a button that opens its files and one that ejects it, and is in the circle until it is taken away. "Safe to Remove" says when it can be: all that was written to it is there by then, which may take a while with a slow one. With "Disk in Use" a program still has something of it open. Those that are encrypted are not shown.
+
 A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:
 
 - The logo of the compositor, Hyprland, or a drop in others, with what the computer is, the settings, and to sleep, restart, shut down, lock the screen and log out. What closes the applications asks first, on a page of its own.
@@ -92,6 +94,7 @@ hl.bind("SUPER + SHIFT + 5", hl.dsp.event("dewmorph:screenshot"))        -- the 
 hl.bind("SUPER + CTRL + Q", hl.dsp.event("dewmorph:lock"))               -- the lock screen
 hl.bind("SUPER + V", hl.dsp.event("dewmorph:clipboard"))                 -- what was copied
 hl.bind("SUPER + T", hl.dsp.event("dewmorph:timer"))                     -- the timer of the island
+hl.bind("SUPER + SHIFT + E", hl.dsp.event("dewmorph:disk"))                  -- the disk that is plugged in
 hl.bind("XF86AudioRaiseVolume", hl.dsp.event("dewmorph:volume-up"), { locked = true, repeating = true })
 hl.bind("XF86AudioLowerVolume", hl.dsp.event("dewmorph:volume-down"), { locked = true, repeating = true })
 hl.bind("XF86AudioMute", hl.dsp.event("dewmorph:mute"), { locked = true })
@@ -132,7 +135,7 @@ cmake --build .build/release
 .build/release/dewmorph
 ```
 
-The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown. The televisions and speakers of the network need Avahi running. What is pasted needs `wl-clipboard`, the videos of the screen `ffmpeg`, and the choice of a folder for them a portal of the desktop with a file dialog, as `xdg-desktop-portal-gtk`.
+The icons need NetworkManager, BlueZ, UPower and power-profiles-daemon, and the menu of the logo and the light of the screen logind; without one of the first four, what it stands for is not shown. The disks need UDisks. The televisions and speakers of the network need Avahi running. What is pasted needs `wl-clipboard`, the videos of the screen `ffmpeg`, and the choice of a folder for them a portal of the desktop with a file dialog, as `xdg-desktop-portal-gtk`.
 
 The one that is started keeps the shell running, and starts it again a moment later if it falls, or when the screen of the header is gone and there is another. To end it, end that one: `pkill -o -x dewmorph`.
 
@@ -168,6 +171,7 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Source/Session` | To sleep, restart, shut down, lock and log out, through logind |
 | `Source/Network` | The Wi-Fi, through NetworkManager |
 | `Source/Bluetooth` | The devices that are paired and those that are near, through BlueZ |
+| `Source/Drives` | The disks that are plugged in, through UDisks |
 | `Source/ControlCenter` | The controls of the Control Center, and where each of them and of the icons is |
 | `Source/Display` | The light of the screen, from the kernel and through logind, its colors at night, and whether the user is there |
 | `Source/Appearance` | Whether the desktop is dark, its accent color, its clock and its theme of icons, from its settings |

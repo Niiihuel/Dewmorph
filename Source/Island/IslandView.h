@@ -12,7 +12,6 @@
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/View/View.h"
-#include <array>
 
 namespace morphglass {
 class GradientView;
@@ -30,7 +29,8 @@ namespace dewmorph {
 // and it closes a moment after the pointer leaves. When a song follows another it says which one it is,
 // for a moment too, and so it does with the light of the screen and with what a key turns on or off.
 // A timer and a video of the screen are in the pill while they last, or beside it in a circle of their own
-// when something is there before them.
+// when something is there before them. A disk that is plugged in opens it for a moment, and is in the circle
+// from then on.
 class IslandView final : public morphglass::View {
     public:
     enum class Stage : uint8_t {
@@ -57,6 +57,8 @@ class IslandView final : public morphglass::View {
         std::function<void()> stopRecording;
         // Whether it needs the keyboard.
         std::function<void(bool isSummoned)> summoned;
+        std::function<void(const std::string &drive)> openDrive{};
+        std::function<void(const std::string &drive)> ejectDrive{};
     };
 
     // `resize` gives it the frame for its new size(), and runs inside the animation.
@@ -97,8 +99,14 @@ class IslandView final : public morphglass::View {
 
     void setRecording(bool isRecording);
 
-    // Opened at the timer with a key, and with the keyboard until something is chosen in it.
-    void setSummoned(bool isSummoned);
+    // The first ones were already there.
+    void setDrives(const std::vector<Drive> &drives);
+
+    void showEjected(bool isSafe);
+
+    // Opened at the timer, or at another one, with a key, and with the keyboard until something is chosen in
+    // it.
+    void setSummoned(bool isSummoned, const std::shared_ptr<ActivityView> &activity = nullptr);
 
     bool isSummoned() const {
         return isSummoned_;
@@ -115,6 +123,11 @@ class IslandView final : public morphglass::View {
 
     const std::shared_ptr<ActivityView> &recording() const {
         return activities_[1];
+    }
+
+    // From the last one that was plugged in.
+    std::vector<std::shared_ptr<ActivityView>> drives() const {
+        return {activities_.begin() + 2, activities_.end()};
     }
 
     // The circle, which goes under the island in the same view.
@@ -157,6 +170,8 @@ class IslandView final : public morphglass::View {
 
     void pressBubble();
 
+    void add(std::shared_ptr<ActivityView> activity);
+
     // Those that there are now.
     std::vector<std::shared_ptr<ActivityView>> lasting() const;
 
@@ -184,7 +199,7 @@ class IslandView final : public morphglass::View {
 
     void updateRows();
 
-    void closeLater();
+    void closeLater(double delay = 0);
 
     std::function<void()> resize_;
     VolumeHandler setVolume_;
@@ -215,12 +230,13 @@ class IslandView final : public morphglass::View {
     bool isAnnouncing_ = false;
     bool turned_ = false;
 
-    // The timer and the video.
-    std::array<std::shared_ptr<ActivityView>, 2> activities_;
+    // The timer, the video and the disks.
+    std::vector<std::shared_ptr<ActivityView>> activities_;
+    bool knowsDrives_ = false;
     std::shared_ptr<ActivityView> openActivity_;
     ActivityActions activityActions_;
     std::shared_ptr<morphglass::View> bubble_;
-    std::array<std::shared_ptr<ActivityMark>, 2> bubbleMarks_;
+    std::vector<std::shared_ptr<ActivityMark>> bubbleMarks_;
     std::shared_ptr<ActivityView> presentedBubble_;
     std::function<double()> now_;
     std::shared_ptr<morphglass::Timer> counting_;

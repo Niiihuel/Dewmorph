@@ -1,8 +1,9 @@
 #!/usr/bin/python3
-"""system.py: a battery, a Wi-Fi, a Bluetooth, a session and televisions that are not real, for the tests. It says that
-it is UPower, power-profiles-daemon, NetworkManager, BlueZ, logind and Avahi in the bus of DBUS_SYSTEM_BUS_ADDRESS, which
-must not be the computer's, does what it is asked, and writes it to the standard output. A line of the standard input such
-as `battery 15` or `plugged 0` changes the battery. The password of its networks is `password`. Needs PyGObject."""
+"""system.py: a battery, a Wi-Fi, a Bluetooth, a session, disks and televisions that are not real, for the tests. It says
+that it is UPower, power-profiles-daemon, NetworkManager, BlueZ, logind, UDisks and Avahi in the bus of
+DBUS_SYSTEM_BUS_ADDRESS, which must not be the computer's, does what it is asked, and writes it to the standard output. A
+line of the standard input such as `battery 15` or `plugged 0` changes the battery, and `disk KINGSTON` plugs in a disk,
+which is in use when it is named `Busy`. The password of its networks is `password`. Needs PyGObject."""
 import os
 import select
 import sys
@@ -17,6 +18,7 @@ NM, NM_PATH = "org.freedesktop.NetworkManager", "/org/freedesktop/NetworkManager
 UPOWER, PROFILES = "org.freedesktop.UPower", "org.freedesktop.UPower.PowerProfiles"
 DISPLAY = "/org/freedesktop/UPower/devices/DisplayDevice"
 BATTERY = "/org/freedesktop/UPower/devices/battery_BAT0"
+UDISKS, UDISKS_PATH = "org.freedesktop.UDisks2", "/org/freedesktop/UDisks2"
 LOGIND, LOGIND_PATH = "org.freedesktop.login1", "/org/freedesktop/login1"
 WIFI, ADAPTER = f"{NM_PATH}/Devices/3", "/org/bluez/hci0"
 ADDRESSES = f"{NM_PATH}/IP4Config/1"
@@ -24,6 +26,9 @@ PROPERTIES = "org.freedesktop.DBus.Properties"
 V = GLib.Variant
 
 METHODS = {
+    f"{UDISKS}.Filesystem": """<method name="Mount"><arg type="a{sv}" direction="in"/><arg type="s" direction="out"/></method>
+<method name="Unmount"><arg type="a{sv}" direction="in"/></method>""",
+    f"{UDISKS}.Drive": '<method name="PowerOff"><arg type="a{sv}" direction="in"/></method>',
     UPOWER: '<method name="EnumerateDevices"><arg type="ao" direction="out"/></method>',
     NM: """<method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/>
 <arg type="o" direction="in"/><arg type="o" direction="out"/></method>
@@ -69,6 +74,8 @@ bus = Gio.DBusConnection.new_for_address_sync(
 
 
 def manager(path):
+    if path.startswith(UDISKS_PATH):
+        return UDISKS_PATH
     return "/" if path.startswith("/org/bluez") else "/org/freedesktop" if path.startswith(NM_PATH) else None
 
 
@@ -159,6 +166,14 @@ def pair(path, invocation):
              Gio.DBusCallFlags.NONE, -1, None, asked)
 
 
+def plug(name):
+    drive, block = f"{UDISKS_PATH}/drives/{name}", f"{UDISKS_PATH}/block_devices/{name}"
+    add(drive, **{f"{UDISKS}.Drive": {"ConnectionBus": V("s", "usb"), "Model": V("s", "DataTraveler 3.0"),
+                                      "CanPowerOff": V("b", True)}})
+    add(block, **{f"{UDISKS}.Block": {"Drive": V("o", drive), "IdLabel": V("s", name), "Size": V("t", 31_914_983_424)},
+                  f"{UDISKS}.Filesystem": {"MountPoints": V("aay", [])}})
+
+
 def sleep():
     """As logind does it: it tells, waits for who asked for a delay, sleeps for a second, and tells again."""
     def tell(is_going):
@@ -223,6 +238,23 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
         GLib.timeout_add(600, hear)
     elif method == "RegisterAgent":
         agents[_sender] = arguments[0]
+    elif method == "Mount":
+        folder = f"/run/media/{path.rsplit('/', 1)[-1]}"
+        change(path, interface, MountPoints=V("aay", [folder.encode() + b"\0"]))
+        reply = V("(s)", (folder,))
+    elif method == "Unmount":
+        def finish():
+            if path.endswith("Busy"):
+                invocation.return_dbus_error(f"{UDISKS}.Error.DeviceBusy", "target is busy")
+                return
+            # It tells after it answers, as UDisks may.
+            invocation.return_value(None)
+            change(path, interface, MountPoints=V("aay", []))
+        GLib.timeout_add(1500, finish)
+        return
+    elif method == "PowerOff":
+        remove(path.replace("/drives/", "/block_devices/"))
+        remove(path)
     elif method == "Suspend":
         sleep()
     elif method == "Inhibit":
@@ -267,10 +299,12 @@ def listen(_channel, _condition):
         elif what == "plugged":
             change("/org/freedesktop/UPower", UPOWER, OnBattery=V("b", value == "0"))
             change(DISPLAY, f"{UPOWER}.Device", State=V("u", 2 if value == "0" else 1))
+        elif what == "disk":
+            plug(value)
     return bool(lines)
 
 
-for path in ("/", "/org/freedesktop"):
+for path in ("/", "/org/freedesktop", UDISKS_PATH):
     xml = """<node><interface name="org.freedesktop.DBus.ObjectManager"><method name="GetManagedObjects">
 <arg type="a{oa{sa{sv}}}" direction="out"/></method></interface></node>"""
     bus.register_object(path, Gio.DBusNodeInfo.new_for_xml(xml).interfaces[0],
@@ -323,7 +357,7 @@ add("/", org_freedesktop_Avahi_Server={})
 add(LOGIND_PATH, **{f"{LOGIND}.Manager": {"PreparingForSleep": V("b", False)}})
 add(f"{LOGIND_PATH}/session/auto", **{f"{LOGIND}.Session": {}})
 
-for name in (UPOWER, PROFILES, NM, "org.bluez", LOGIND, "org.freedesktop.Avahi"):
+for name in (UPOWER, PROFILES, NM, "org.bluez", LOGIND, UDISKS, "org.freedesktop.Avahi"):
     Gio.bus_own_name_on_connection(bus, name, Gio.BusNameOwnerFlags.NONE, None,
                                    lambda *_: sys.exit("A name is taken"))
 GLib.io_add_watch(GLib.IOChannel.unix_new(0), GLib.IO_IN, listen)

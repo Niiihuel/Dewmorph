@@ -14,6 +14,7 @@
 #include "Display/BrightnessService.h"
 #include "Display/IdleWatch.h"
 #include "Display/NightLight.h"
+#include "Drives/DriveService.h"
 #include "Lock/FaceCheck.h"
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
@@ -144,6 +145,11 @@ int runShell() {
     dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
     dewmorph::BrightnessService brightness([&bar](const auto &level) {
         bar->status()->setBrightness(level);
+    });
+    dewmorph::DriveService drives({
+        .changed = [&bar](const auto &all) { bar->island()->setDrives(all); },
+        .opened = [&screenshots](const auto &folder) { screenshots.open(folder); },
+        .ejected = [&bar](bool isSafe) { bar->island()->showEjected(isSafe); },
     });
     dewmorph::CapsLock capsLock([&bar](bool isOn) {
         bar->island()->showNotice("textformat", isOn ? "Caps Lock On" : "Caps Lock Off");
@@ -317,7 +323,9 @@ int runShell() {
                  .prepare = [&wallpapers](const auto &file) { wallpapers.prepare(file); },
                  .show = [&wallpapers](const auto &file, const auto &from) { wallpapers.show(file, from); },
                  .end = [&wallpapers] { wallpapers.end(); }},
-            .ring = ring
+            .ring = ring,
+            .openDrive = [&drives](const auto &drive) { drives.show(drive); },
+            .ejectDrive = [&drives](const auto &drive) { drives.eject(drive); }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -427,7 +435,7 @@ int runShell() {
         }
     });
     auto system = std::make_unique<dewmorph::SystemBus>(std::vector<dewmorph::SystemService *>{
-        &battery, &network, &bluetooth, &receivers, &session, &brightness, &capsLock
+        &battery, &network, &bluetooth, &receivers, &session, &brightness, &capsLock, &drives
     });
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(
         std::vector<dewmorph::SystemService *>{&notifications, &tray, &appearance, &actions, &keptWatch},

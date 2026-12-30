@@ -46,7 +46,9 @@ void BarController::viewDidLoad() {
                      room_.capture(isSummoned);
                  }
                  updateHeight();
-             }}
+             },
+         .openDrive = statusActions_.openDrive,
+         .ejectDrive = statusActions_.ejectDrive}
     );
     view()->addSubview(island_->bubble());
     view()->addSubview(island_);
@@ -214,7 +216,7 @@ void BarController::hear(const std::string &word) {
     if (request_) {
         return;
     }
-    if (word != "timer") {
+    if (word != "timer" && word != "disk") {
         island_->setSummoned(false);
     }
     if (word == "settings" || word == "activity") {
@@ -246,10 +248,17 @@ void BarController::hear(const std::string &word) {
         return;
     }
     if (word == "menu" || word == "notifications" || word == "controls" || word == "edit-controls" ||
-        word == "timer") {
+        word == "timer" || word == "disk") {
         const auto toggle = [this, word] {
-            if (word == "timer") {
-                const auto summon = [this] { island_->setSummoned(!island_->isSummoned()); };
+            if (word == "timer" || word == "disk") {
+                const auto summon = [this, word] {
+                    const auto drives = island_->drives();
+                    if (word == "disk" && drives.empty()) {
+                        island_->showNotice("internaldrive", "No Disks");
+                        return;
+                    }
+                    island_->setSummoned(!island_->isSummoned(), word == "disk" ? drives.front() : nullptr);
+                };
                 if (hasMenu_) {
                     afterMenu_ = summon;
                     status_->open({});

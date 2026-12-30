@@ -329,7 +329,9 @@ struct Desktop : Hands {
                              shownFrom = from;
                          },
                      .end = [this] { asked = "end"; }},
-                .ring = [this](bool isOn) { rings += isOn ? '+' : '-'; }
+                .ring = [this](bool isOn) { rings += isOn ? '+' : '-'; },
+                .openDrive = [this](const auto &drive) { asked = "open " + drive; },
+                .ejectDrive = [this](const auto &drive) { asked = "eject " + drive; }
             },
             [this](const std::vector<lightmorph::Rect> &parts) {
                 input = parts[0];
@@ -866,6 +868,72 @@ void timerWithKeys() {
         desktop.bar->launcher() && !island.isSummoned() && desktop.captures && desktop.isTall,
         "The launcher does not take its place"
     );
+}
+
+// A disk opens the island when it is plugged in, and is in the circle until it can be taken away.
+void drives() {
+    using Key = morphglass::Key;
+    Desktop desktop(1512, 900);
+    IslandView &island = desktop.island();
+    const Drive old{.path = "/old", .name = "Backups", .size = 2'000'000'000'000};
+    Drive stick{.path = "/stick", .name = "KINGSTON", .size = 32'000'000'000};
+    const auto set = [&](const std::vector<Drive> &all) {
+        island.setDrives(all);
+        desktop.scene.advance(0.8);
+    };
+    set({old});
+    desktop.requireIsland(Stage::Rest, 124, 30, "with a disk that was already there");
+    require(island.bubbleActivity() == island.drives()[0], "The disk is not in the circle");
+
+    set({old, stick});
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when a disk is plugged in");
+    const auto view = island.drives().at(0);
+    require(view->mode() == ActivityView::Mode::Card && view->buttons().size() == 2, "Its card is not there");
+    desktop.scene.advance(3);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "while the hand comes");
+    desktop.scene.advance(4);
+    desktop.requireIsland(Stage::Rest, 124, 30, "a while after it is plugged in");
+    set({stick});
+    require(island.bubbleActivity() == view, "The circle keeps the one that is gone");
+
+    desktop.scene.tap(desktop.scene.centerOf(island.bubble()));
+    desktop.scene.advance(0.8);
+    desktop.tap(view->buttons()[0]);
+    require(desktop.asked == "open /stick", "Its files do not open: " + desktop.asked);
+    desktop.scene.advance(0.8);
+    desktop.requireIsland(Stage::Rest, 124, 30, "after its files open");
+
+    // It cannot be asked for twice, and says when it is done.
+    desktop.bar->hear("disk");
+    desktop.scene.advance(0.8);
+    require(island.isSummoned() && desktop.captures, "The word does not open it");
+    desktop.key(Key::Tab);
+    desktop.key(Key::Space);
+    require(desktop.asked == "eject /stick", "It is not ejected: " + desktop.asked);
+    stick.isEjecting = true;
+    set({stick});
+    require(view->buttons().empty() && view->time() == "Ejecting…", "It does not say that it is on its way");
+    stick.isEjecting = false;
+    set({stick});
+    island.showEjected(false);
+    require(island.notice() == "Disk in Use" && view->buttons().size() == 2, "It cannot be tried again");
+    set({});
+    island.showEjected(true);
+    desktop.scene.advance(0.8);
+    desktop.requireIsland(Stage::Notice, 228, 44, "when it can be taken away");
+    require(island.notice() == "Safe to Remove" && !desktop.captures, "It does not say so");
+    desktop.scene.advance(3);
+    desktop.requireIsland(Stage::Rest, 124, 30, "without disks");
+    require(!island.bubbleActivity(), "The circle stays without a disk");
+
+    // The song stays in the pill, and the player open.
+    island.setMedia({song("music")});
+    desktop.scene.advance(0.8);
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    desktop.hover({756, 19});
+    set({stick});
+    require(island.stage() == Stage::Card, "The disk takes the place of what the user opened");
 }
 
 // The video of the screen, and the circle that has what is not in the pill.
@@ -6706,6 +6774,7 @@ int main() {
         notices();
         timer();
         timerWithKeys();
+        drives();
         activities();
         applications();
         movement();

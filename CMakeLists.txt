@@ -107,6 +107,7 @@ add_library(DewmorphShell STATIC
     Source/Display/BrightnessService.cpp
     Source/Display/IdleWatch.cpp
     Source/Display/NightLight.cpp
+    Source/Drives/DriveService.cpp
     Source/Images/ImageFile.cpp
     Source/Island/ActivityView.cpp
     Source/Island/IslandView.cpp

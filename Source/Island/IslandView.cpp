@@ -15,6 +15,7 @@
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 
@@ -48,6 +49,8 @@ constexpr double noticeSize = 13;
 constexpr double closingDelay = 1.5;
 // There is more to read.
 constexpr double songDelay = 2.5;
+// Its buttons are for a hand that comes from the plug.
+constexpr double driveDelay = 6;
 // What the wheel moves before it counts.
 constexpr double turnDistance = 12;
 
@@ -126,7 +129,7 @@ std::shared_ptr<IslandView> IslandView::create(
 
     // They are its own.
     auto *self = island.get();
-    island->activities_ = {
+    const std::array usual{
         ActivityView::create(
             ActivityKind::Timer,
             {.start = [self](
@@ -143,15 +146,6 @@ std::shared_ptr<IslandView> IslandView::create(
     island->bubble_->setBackgroundColor(Color::black());
     island->bubble_->setCornerConfiguration(CornerConfiguration::capsule());
     island->bubble_->setAlpha(0);
-    const double bubbleInset = (restingSize.height - bubbleMark) / 2;
-    for (size_t index = 0; index < island->activities_.size(); ++index) {
-        island->addSubview(island->activities_[index]);
-        auto &mark = island->bubbleMarks_[index];
-        mark = ActivityMark::create(island->activities_[index]->kind(), bubbleMark);
-        mark->setFrame({bubbleInset, bubbleInset, bubbleMark, bubbleMark});
-        mark->setAlpha(0);
-        island->bubble_->addSubview(mark);
-    }
     const auto bubbleTap = std::make_shared<TapGestureRecognizer>();
     bubbleTap->addTarget(island, &IslandView::pressBubble);
     island->bubble_->addGestureRecognizer(bubbleTap);
@@ -170,6 +164,9 @@ std::shared_ptr<IslandView> IslandView::create(
     island->rim_->setUserInteractionEnabled(false);
     island->rim_->setAlpha(0);
     island->addSubview(island->rim_);
+    for (const auto &activity : usual) {
+        island->add(activity);
+    }
 
     const auto hover = std::make_shared<HoverGestureRecognizer>();
     hover->addTarget(island, &IslandView::hover);
@@ -186,6 +183,21 @@ std::shared_ptr<IslandView> IslandView::create(
     wheel->addTarget(island, &IslandView::scroll);
     island->addGestureRecognizer(wheel);
     return island;
+}
+
+void IslandView::add(std::shared_ptr<ActivityView> activity) {
+    constexpr double inset = (restingSize.height - bubbleMark) / 2;
+    const auto mark = ActivityMark::create(activity->kind(), bubbleMark);
+    mark->setFrame({inset, inset, bubbleMark, bubbleMark});
+    mark->setAlpha(0);
+    bubble_->addSubview(mark);
+    // The last disk is the one that the user has at hand.
+    const auto place = std::min<std::ptrdiff_t>(2, std::ssize(activities_));
+    bubbleMarks_.insert(bubbleMarks_.begin() + place, mark);
+    activity->setFrame(bounds());
+    // Under the rim.
+    insertSubview(activity, subviews().size() - 1);
+    activities_.insert(activities_.begin() + place, std::move(activity));
 }
 
 lightmorph::Size IslandView::size() const {
@@ -397,7 +409,73 @@ void IslandView::setRecording(bool isRecording) {
     );
 }
 
-void IslandView::setSummoned(bool isSummoned) {
+void IslandView::setDrives(const std::vector<Drive> &drives) {
+    const bool isFirst = !std::exchange(knowsDrives_, true);
+    bool isOpenGone = false;
+    for (size_t index = activities_.size(); index-- > 2;) {
+        const auto view = activities_[index];
+        if (std::ranges::find(drives, view->drive().path, &Drive::path) != drives.end()) {
+            continue;
+        }
+        isOpenGone = isOpenGone || view == openActivity_;
+        view->removeFromSuperview();
+        bubbleMarks_[index]->removeFromSuperview();
+        activities_.erase(activities_.begin() + static_cast<std::ptrdiff_t>(index));
+        bubbleMarks_.erase(bubbleMarks_.begin() + static_cast<std::ptrdiff_t>(index));
+    }
+    std::shared_ptr<ActivityView> added;
+    for (const Drive &drive : drives) {
+        const auto all = this->drives();
+        const auto known =
+            std::ranges::find(all, drive.path, [](const auto &view) { return view->drive().path; });
+        if (known != all.end()) {
+            (*known)->setDrive(drive);
+            continue;
+        }
+        added = ActivityView::create(
+            ActivityKind::Drive,
+            {.stop = [this, path = drive.path] { activityActions_.ejectDrive(path); },
+             .open =
+                 [this, path = drive.path] {
+                     activityActions_.openDrive(path);
+                     setSummoned(false);
+                     present(Stage::Rest);
+                 }}
+        );
+        added->setDrive(drive);
+        add(added);
+    }
+    if (isOpenGone) {
+        openActivity_ = timer();
+        setSummoned(false);
+        if (stage_ == Stage::ActivityCard) {
+            settle();
+        }
+    }
+    // Not over what the user opened.
+    if (added && !isFirst && stage_ != Stage::Card && stage_ != Stage::Applications &&
+        stage_ != Stage::ActivityCard) {
+        openActivity_ = added;
+        present(Stage::ActivityCard);
+        closeLater(driveDelay);
+        return;
+    }
+    present(stage_);
+}
+
+void IslandView::showEjected(bool isSafe) {
+    // Whatever is open: the user waits for it with the disk in the hand.
+    if (stage_ == Stage::Card) {
+        present(Stage::Rest);
+    }
+    showNotice(
+        "eject.fill",
+        isSafe ? "Safe to Remove" : "Disk in Use",
+        isSafe ? std::nullopt : std::optional(Color::systemRed())
+    );
+}
+
+void IslandView::setSummoned(bool isSummoned, const std::shared_ptr<ActivityView> &activity) {
     if (std::exchange(isSummoned_, isSummoned) == isSummoned) {
         return;
     }
@@ -406,8 +484,11 @@ void IslandView::setSummoned(bool isSummoned) {
         settle();
         return;
     }
-    open(timer());
-    window()->focusSystem().focus(timer()->buttons().front());
+    open(activity ? activity : timer());
+    // One that is being ejected has none.
+    if (const auto buttons = openActivity_->buttons(); !buttons.empty()) {
+        window()->focusSystem().focus(buttons.front());
+    }
 }
 
 void IslandView::count() {
@@ -461,7 +542,9 @@ void IslandView::count() {
 
 void IslandView::settle() {
     if (isSummoned_ || timer()->state() == ActivityView::State::Done) {
-        openActivity_ = timer();
+        if (!isSummoned_) {
+            openActivity_ = timer();
+        }
         present(Stage::ActivityCard);
     } else {
         present(Stage::Rest);
@@ -647,6 +730,7 @@ void IslandView::turn(bool forward) {
         if (recording()->state() != ActivityView::State::Idle) {
             pages.push_back(recording());
         }
+        std::ranges::copy(drives(), std::back_inserter(pages));
     }
     if (pages.size() < 2) {
         return;
@@ -677,11 +761,12 @@ IslandView::Stage IslandView::available(Stage stage) const {
         return stage;
     }
     return current_ && current_->item().recent ? Stage::Media
-           : lasting().empty()                 ? Stage::Rest
-                                               : Stage::Activity;
+           // A disk may stay for days, and has only the circle.
+           : lasting().empty() || lasting().front()->kind() == ActivityKind::Drive ? Stage::Rest
+                                                                                   : Stage::Activity;
 }
 
-void IslandView::closeLater() {
+void IslandView::closeLater(double delay) {
     if (closing_) {
         closing_->invalidate();
         closing_.reset();
@@ -691,7 +776,9 @@ void IslandView::closeLater() {
         return;
     }
     closing_ = Timer::create(
-        stage_ == Stage::Song ? songDelay : closingDelay, false, [weak = weak_from_this()](Timer &) {
+        std::max(delay, stage_ == Stage::Song ? songDelay : closingDelay),
+        false,
+        [weak = weak_from_this()](Timer &) {
             const auto self = std::static_pointer_cast<IslandView>(weak.lock());
             if (!self) {
                 return;

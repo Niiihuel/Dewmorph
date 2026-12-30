@@ -6,6 +6,7 @@
 #include "Island/ActivityView.h"
 #include "Island/MediaView.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include <algorithm>
@@ -29,13 +30,18 @@ constexpr double timeSize = 40;
 constexpr double shortTimeSize = 24;
 constexpr lightmorph::Size choice{64, 40};
 constexpr double gap = 8;
+// Of a disk: its symbol, and how much it holds.
+constexpr double driveSymbol = 26;
+constexpr double driveText = 13;
 
 lightmorph::Rect rect(lightmorph::Point origin, lightmorph::Size size) {
     return {origin.x, origin.y, size.width, size.height};
 }
 
 Color colorOf(ActivityKind kind) {
-    return kind == ActivityKind::Timer ? Color::systemOrange() : Color::systemRed();
+    return kind == ActivityKind::Timer       ? Color::systemOrange()
+           : kind == ActivityKind::Recording ? Color::systemRed()
+                                             : Color::white();
 }
 
 } // namespace
@@ -50,6 +56,14 @@ std::shared_ptr<ActivityMark> ActivityMark::create(ActivityKind kind, double sid
         const double inner = side * 0.6;
         dot->setFrame({(side - inner) / 2, (side - inner) / 2, inner, inner});
         mark->addSubview(dot);
+        return mark;
+    }
+    if (kind == ActivityKind::Drive) {
+        const auto symbol = std::make_shared<ImageView>(Image::systemNamed("internaldrive"));
+        symbol->setTintColor(color);
+        symbol->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
+        symbol->setFrame(mark->bounds());
+        mark->addSubview(symbol);
         return mark;
     }
     const auto addLine = [&](const Color &paint) {
@@ -113,16 +127,18 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
     view->card_->setBounds(rect({}, cardSize));
     view->name_ = makeLabel(nameSize, FontWeight::Medium, color);
     view->time_ = makeLabel(
-        kind == ActivityKind::Timer ? timeSize : shortTimeSize,
+        kind == ActivityKind::Timer       ? timeSize
+        : kind == ActivityKind::Recording ? shortTimeSize
+                                          : driveText,
         kind == ActivityKind::Timer ? FontWeight::Light : FontWeight::Medium,
-        color
+        kind == ActivityKind::Drive ? color.withAlphaComponent(0.6F) : color
     );
     view->card_->addSubview(view->name_);
     view->card_->addSubview(view->time_);
     view->cardHolder_ = RevealView::create(view->card_);
     view->addSubview(view->cardHolder_);
 
-    const auto [start, pause, stop] = std::move(handlers);
+    const auto [start, pause, stop, open] = std::move(handlers);
     const lightmorph::Rect first{inset, inset, roundSide, roundSide};
     const lightmorph::Rect second{inset + roundSide + gap, inset, roundSide, roundSide};
     if (kind == ActivityKind::Timer) {
@@ -144,6 +160,14 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         });
         const std::vector all{State::Running, State::Paused, State::Done};
         view->addButton(nullptr, "xmark", "Stop Timer", false, second, all, stop);
+    } else if (kind == ActivityKind::Drive) {
+        const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
+        const lightmorph::Rect before{last.origin.x - gap - roundSide, inset, roundSide, roundSide};
+        view->addButton(nullptr, "folder.fill", "Open Disk", true, before, {State::Running}, open);
+        view->addButton(nullptr, "eject.fill", "Eject Disk", true, last, {State::Running}, stop);
+        const auto symbol = ActivityMark::create(kind, driveSymbol);
+        symbol->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
+        view->card_->addSubview(symbol);
     } else {
         const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
         view->addButton(nullptr, nullptr, "Stop Recording", true, last, {State::Running}, stop);
@@ -204,9 +228,10 @@ void ActivityView::setState(State state) {
         item.button->setHidden(std::ranges::find(item.states, state) == item.states.end());
     }
     name_->setText(
-        kind_ == ActivityKind::Recording ? "Screen Recording"
-        : state == State::Done           ? "Time’s Up"
-                                         : "Timer"
+        kind_ == ActivityKind::Drive       ? drive_.name
+        : kind_ == ActivityKind::Recording ? "Screen Recording"
+        : state == State::Done             ? "Time’s Up"
+                                           : "Timer"
     );
     time_->setHidden(state == State::Idle);
     pillMark_->setAlpha(state == State::Paused ? 0.5 : 1);
@@ -220,6 +245,13 @@ void ActivityView::show(double seconds, double part) {
     time_->setText(text);
     pillMark_->setPart(part);
     setNeedsLayout();
+}
+
+void ActivityView::setDrive(Drive drive) {
+    drive_ = std::move(drive);
+    g_autofree char *size = g_format_size(drive_.size);
+    time_->setText(drive_.isEjecting ? "Ejecting…" : size);
+    setState(drive_.isEjecting ? State::Paused : State::Running);
 }
 
 void ActivityView::setMode(Mode mode) {
@@ -255,6 +287,14 @@ void ActivityView::layoutSubviews() {
 
     const auto name = name_->sizeThatFits({cardSize.width, 0});
     const auto time = time_->sizeThatFits({cardSize.width, 0});
+    if (kind_ == ActivityKind::Drive) {
+        const double left = textInset + driveSymbol + 10;
+        const double room = cardSize.width - left - inset - 2 * roundSide - 2 * gap;
+        const double top = (cardSize.height - name.height - time.height) / 2;
+        name_->setFrame({left, top, room, name.height});
+        time_->setFrame({left, top + name.height, room, time.height});
+        return;
+    }
     if (kind_ == ActivityKind::Recording) {
         const double top = (cardSize.height - name.height - time.height) / 2;
         name_->setFrame(rect({textInset, top}, name));
