@@ -550,6 +550,22 @@ void StatusBar::setDark(std::optional<bool> isDark) {
     }
 }
 
+void StatusBar::setUpdates(size_t updates) {
+    updates_ = updates;
+    if (listed_ == Menu::System) {
+        update();
+    }
+}
+
+void StatusBar::confirm(SessionAction action) {
+    asked_ = action;
+    if (wanted_ == Menu::System) {
+        update();
+    } else {
+        open(Menu::System);
+    }
+}
+
 void StatusBar::setNightShift(std::optional<bool> isOn) {
     isNightShift_ = isOn;
     item(Menu::NightShift).icon->setAlpha(isOn.value_or(false) ? 1 : offAlpha);
@@ -646,8 +662,15 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
     const auto back = [this] { closePage(0); };
     switch (menu) {
         case Menu::System:
+            if (asked_) {
+                return confirmationPage(*asked_, actions_, [this] {
+                    asked_.reset();
+                    update();
+                });
+            }
             return systemMenu(
                 actions_,
+                updates_,
                 [this, back] { openPage([back] { return computerPage(thisComputer(), back); }); },
                 [this, back](SessionAction action) {
                     openPage([this, back, action] { return confirmationPage(action, actions_, back); });
@@ -840,6 +863,9 @@ void StatusBar::refresh() {
 void StatusBar::open(std::optional<Menu> menu, bool atOnce) {
     if (wanted_ == menu) {
         return;
+    }
+    if (menu != Menu::System) {
+        asked_.reset();
     }
     if (wanted_.has_value() != menu.has_value()) {
         room_.capture(menu.has_value());

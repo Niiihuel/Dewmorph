@@ -27,6 +27,10 @@ struct ShellSettings {
     int idleMinutes = usualIdleMinutes;
     // The programs whose notifications are not seen as they come.
     std::set<std::string> silent{};
+    // Whether it looks for updates by itself.
+    bool checksUpdates = true;
+    // How many the last look found. Who looks keeps it, and not this.
+    size_t updates = 0;
 
     bool operator==(const ShellSettings &) const = default;
 };

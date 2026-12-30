@@ -64,6 +64,8 @@ struct MenuRow {
     std::optional<int> strength{};
     // Of a command, whose row is lower: a symbol at the start without a circle.
     std::string icon{};
+    // Of a password: whether it is something else, which is seen as it is written.
+    bool isReadable = false;
     // At the start, in place of a symbol.
     std::shared_ptr<const morphglass::Image> image{};
     // Whether there is only the room of that symbol, for its text to line up with the others.

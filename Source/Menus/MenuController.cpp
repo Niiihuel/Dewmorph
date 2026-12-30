@@ -473,7 +473,7 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
             row.view->sizeThatFits({0, 0}).width - 2 * sliderEnd;
     } else if (row.kind == Kind::PopUp) {
         add(makePopUp(row), CellAccessoryPlacement::Trailing);
-    } else if (!row.value.empty() && isForm() && !isProperty) {
+    } else if (!row.value.empty() && (isForm() || isCommand) && !isProperty) {
         const auto value = std::make_shared<Label>();
         value->setText(row.value);
         value->setFont(Font::systemFont(commandText));
@@ -582,7 +582,7 @@ std::shared_ptr<Button> MenuController::makePopUp(const MenuRow &row) {
 std::shared_ptr<View> MenuController::makeField(const MenuRow &row) {
     if (!field_ || field_->row != row.id) {
         field_ = std::make_shared<PasswordField>(row.id);
-        field_->setSecureTextEntry(true);
+        field_->setSecureTextEntry(!row.isReadable);
         field_->setFont(Font::systemFont(commandText));
         field_->setPlaceholder(row.title);
         field_->addAction(

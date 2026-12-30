@@ -1,0 +1,11 @@
+[Unit]
+Description=Install the updates of the system, for Dewmorph
+
+[Service]
+Type=oneshot
+# The computer does not sleep nor turn off in the middle, also with its lid closed.
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:shutdown:handle-lid-switch --who=Dewmorph "--why=Installing the updates" /usr/lib/dewmorph/dewmorph-update
+StandardInput=null
+# For as long as the computer is on.
+StandardOutput=append:/run/dewmorph-update.log
+StandardError=inherit

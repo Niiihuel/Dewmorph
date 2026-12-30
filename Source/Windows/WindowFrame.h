@@ -14,7 +14,7 @@ struct wl_callback;
 namespace dewmorph {
 
 // Starts this program again with a word, for one of its windows.
-void openOwnWindow(const char *word);
+void openOwnWindow(const char *word, const char *part = nullptr);
 
 // Whether no other program has the window of this word, which is then of this one until it ends.
 bool isOnlyWindow(const char *word);

@@ -14,6 +14,7 @@
 #include "Settings/SettingsController.h"
 #include "Settings/Shortcuts.h"
 #include "Windows/BareWindow.h"
+#include "Windows/FileDialog.h"
 #include "Windows/WindowFrame.h"
 #include <cstdio>
 #include <cstdlib>
@@ -107,7 +108,7 @@ struct KeyTaker {
 
 } // namespace
 
-int showSettings() {
+int showSettings(const std::string &part) {
     if (!isOnlyWindow("settings")) {
         return EXIT_SUCCESS;
     }
@@ -138,6 +139,7 @@ int showSettings() {
         root->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
         change([&](auto &state) { state.appearance = now; });
     });
+    UpdateService updates([&](const auto &now) { change([&](auto &state) { state.updates = now; }); });
     KeptWatch keptWatch([&] { change([](auto &state) { state.shell = keptShellSettings(); }); });
     ShellCaller shell;
     // It is told by who watches the file, as a change of the shell is.
@@ -190,6 +192,34 @@ int showSettings() {
     taker.leave = [&] { typeShortcut(""); };
     // Before there is anything in its queue, which this empties.
     SDL_SetEventFilter(KeyTaker::filter, &taker);
+    const auto changeKeyboard = [&](const std::function<void(Keyboard &)> &edit) {
+        if (!settings->state().keyboard) {
+            return;
+        }
+        Keyboard wanted = *settings->state().keyboard;
+        edit(wanted);
+        change([&](SettingsState &state) { state.keyboard = wanted; });
+        files.perform([&settings, wanted] {
+            const std::string problem = setUserKeyboard(wanted);
+            performOnMainThread([&settings, problem, now = userKeyboard()] {
+                settings->change([&](SettingsState &state) {
+                    state.keyboard = now;
+                    state.keyboardProblem = problem;
+                });
+            });
+        });
+    };
+    const auto readLoginItems = [&settings] {
+        performOnMainThread([&settings, all = loginItems()] {
+            settings->change([&](SettingsState &state) { state.loginItems = all; });
+        });
+    };
+    const auto readDefaultPrograms = [&settings] {
+        performOnMainThread([&settings, all = defaultPrograms()] {
+            settings->change([&](SettingsState &state) { state.defaultPrograms = all; });
+        });
+    };
+    std::unique_ptr<ApplicationService> applications;
     SettingsActions actions{
         .status =
             {.setPowerMode = [&](const auto &mode) { battery.setMode(mode); },
@@ -220,7 +250,55 @@ int showSettings() {
         .changeShell = changeShell,
         .say = [&](const std::string &word) { shell.say(word); },
         .chooseFolder = [&](auto chosen) { screenshots.chooseFolder(std::move(chosen)); },
-        .typeShortcut = typeShortcut
+        .typeShortcut = typeShortcut,
+        .checkUpdates = [&] { updates.check(); },
+        .installUpdates = [&] { updates.install(); },
+        .changeKeyboard = changeKeyboard,
+        .setDefaultProgram =
+            [&](const auto &title, const auto &id) {
+                files.perform([=] {
+                    setDefaultProgram(title, id);
+                    readDefaultPrograms();
+                });
+            },
+        .setLoginItem =
+            [&](const auto &id, bool isOn) {
+                files.perform([=] {
+                    setLoginItem(id, isOn);
+                    readLoginItems();
+                });
+            },
+        .addLoginItem =
+            [&](const auto &id) {
+                files.perform([=] {
+                    addLoginItem(id);
+                    readLoginItems();
+                });
+            },
+        .findApplications =
+            [&] {
+                if (!applications) {
+                    applications = std::make_unique<ApplicationService>([&](const auto &all) {
+                        change([&](SettingsState &state) { state.applications = all; });
+                    });
+                }
+            },
+        .setWired = [&](const auto &name, bool isOn) { network.setWired(name, isOn); },
+        .setTunnel = [&](const auto &path, bool isOn) { network.setTunnel(path, isOn); },
+        .setTunnelUser = [&](const auto &path, const auto &user) { network.setTunnelUser(path, user); },
+        .setTunnelPassword = [&](const auto &path,
+                                 const auto &password) { network.setTunnelPassword(path, password); },
+        .removeTunnel = [&](const auto &path) { network.removeTunnel(path); },
+        .addTunnel =
+            [&] {
+                chooseFile(window->window(), "VPN", "conf;ovpn", [&](const std::string &file) {
+                    files.perform([&settings, file] {
+                        performOnMainThread([&settings, problem = importTunnel(file)] {
+                            settings->change([&](SettingsState &state) { state.tunnelProblem = problem; });
+                        });
+                    });
+                });
+            }
     };
     morphglass::SDLHost::Options options;
     options.window = window->window();
@@ -248,13 +326,26 @@ int showSettings() {
         change([&](auto &state) { state.audio = now; });
     });
     const auto system = std::make_unique<SystemBus>(
-        std::vector<SystemService *>{&battery, &network, &bluetooth, &brightness}
+        std::vector<SystemService *>{&battery, &network, &bluetooth, &brightness, &updates}
     );
     const auto session = std::make_unique<SystemBus>(
         std::vector<SystemService *>{&appearance, &keptWatch, &shell}, G_BUS_TYPE_SESSION
     );
+    if (part == "updates") {
+        // Its tile is there once it is known that there is what finds them.
+        settings->change([](SettingsState &state) { state.updates.isPresent = true; });
+        settings->open(Pane::Updates);
+    }
     files.start([] { return true; }, [] {});
-    files.perform([&settings, silent = settings->state().shell.silent] {
+    files.perform([&settings, readDefaultPrograms, readLoginItems, silent = settings->state().shell.silent] {
+        performOnMainThread([&settings, keyboard = userKeyboard(), names = layoutNames()] {
+            settings->change([&](SettingsState &state) {
+                state.keyboard = keyboard;
+                state.layoutNames = names;
+            });
+        });
+        readDefaultPrograms();
+        readLoginItems();
         auto shortcuts = userShortcuts();
         auto programs = findPrograms(silent);
         performOnMainThread([&settings, shortcuts, programs] {
@@ -272,6 +363,7 @@ int showSettings() {
     host->run();
     SDL_SetEventFilter(nullptr, nullptr);
     files.stop();
+    applications.reset();
     audio.reset();
     return EXIT_SUCCESS;
 }

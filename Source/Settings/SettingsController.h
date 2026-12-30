@@ -105,6 +105,8 @@ class SettingsController final : public morphglass::ViewController,
 
     std::optional<std::vector<MenuSection>> networkSections(const std::string &name, bool isForgetting);
 
+    std::vector<MenuSection> tunnelSections(const std::string &path, bool isRemoving);
+
     std::vector<MenuSection> deviceSections(const std::string &path);
 
     void makeViews(Pane pane);
@@ -131,6 +133,7 @@ class SettingsController final : public morphglass::ViewController,
     PaneViews views_;
     std::shared_ptr<ScreenPreview> preview_;
     std::shared_ptr<SliderRow> slider_;
+    std::shared_ptr<ProgressBar> progress_;
     std::shared_ptr<ChoiceGrid> choices_;
     std::shared_ptr<ChoiceGrid> accents_;
     // The files that the choices are of.

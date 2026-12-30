@@ -90,6 +90,9 @@ class NotificationService final : public SystemService {
 
     void removeAll();
 
+    // One of the shell's own, with its title and its text. A press on it calls `opened` on the main thread.
+    void post(Notification notification, std::function<void()> opened);
+
     protected:
     void open(GDBusConnection *bus) override;
 
@@ -100,7 +103,9 @@ class NotificationService final : public SystemService {
 
     struct Entry {
         Notification notification;
+        // None for those of the shell, and for one that was kept from another time.
         std::string sender;
+        std::function<void()> opened{};
         std::vector<std::string> keys;
         bool isResident = false;
     };

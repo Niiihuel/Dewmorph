@@ -41,6 +41,17 @@ std::vector<std::filesystem::path> configurationFiles();
 
 std::map<std::string, std::string> userShortcuts();
 
+// Whether that is niri, or else Hyprland.
+bool isNiri();
+
+std::string readConfiguration(const std::filesystem::path &file);
+
+// A copy of it is left beside it the first time.
+bool writeConfiguration(const std::filesystem::path &file, const std::string &text);
+
+// What niri says of all of its configuration.
+bool isAccepted(const std::filesystem::path &configuration);
+
 // In the file of the user that has it, of which a copy is left beside it the first time. Empty keys take it
 // away. Says why it could not, or nothing. The compositor reads it again by itself.
 std::string setUserShortcut(const std::string &word, const std::string &keys);

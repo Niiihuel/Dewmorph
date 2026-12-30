@@ -25,12 +25,18 @@ constexpr const char *pointInterface = "org.freedesktop.NetworkManager.AccessPoi
 constexpr const char *activeInterface = "org.freedesktop.NetworkManager.Connection.Active";
 constexpr const char *settingsInterface = "org.freedesktop.NetworkManager.Settings.Connection";
 constexpr const char *addressInterface = "org.freedesktop.NetworkManager.IP4Config";
+constexpr const char *wiredInterface = "org.freedesktop.NetworkManager.Device.Wired";
+constexpr const char *openVPN = "org.freedesktop.NetworkManager.openvpn";
 constexpr const char *securitySetting = "802-11-wireless-security";
 
 // NetworkManager's names for where a device and a connection are.
 constexpr int devicePreparing = 40;
 constexpr int deviceActivated = 100;
+constexpr int deviceUnplugged = 20;
+constexpr double deviceOfCable = 1;
+constexpr int connectionActivating = 1;
 constexpr int connectionActivated = 2;
+constexpr int connectionDeactivating = 3;
 constexpr int connectionDeactivated = 4;
 
 // What an access point asks for: any key, and of which kinds.
@@ -60,6 +66,39 @@ std::string firstAddress(GVariant *list) {
     }
     const dbus::Value first(g_variant_get_child_value(list, 0));
     return dbus::text(dbus::Value(g_variant_lookup_value(first.get(), "address", nullptr)).get());
+}
+
+std::string textIn(GVariant *settings, const char *name) {
+    return settings ? dbus::text(dbus::Value(g_variant_lookup_value(settings, name, nullptr)).get()) : "";
+}
+
+// Nothing for the settings of something else.
+std::optional<Tunnel> tunnelOf(const std::string &path, GVariant *settings) {
+    const dbus::Value connection(g_variant_lookup_value(settings, "connection", G_VARIANT_TYPE_VARDICT));
+    const std::string type = textIn(connection.get(), "type");
+    Tunnel tunnel{.path = path, .name = textIn(connection.get(), "id"), .kind = "WireGuard"};
+    if (type == "wireguard") {
+        return tunnel;
+    }
+    if (type != "vpn") {
+        return std::nullopt;
+    }
+    const dbus::Value plugin(g_variant_lookup_value(settings, "vpn", G_VARIANT_TYPE_VARDICT));
+    const std::string service = textIn(plugin.get(), "service-type");
+    tunnel.kind = service.substr(service.rfind('.') + 1);
+    if (service == openVPN) {
+        const dbus::Value data(g_variant_lookup_value(plugin.get(), "data", G_VARIANT_TYPE("a{ss}")));
+        const auto has = [&](const char *name) {
+            const char *value = "";
+            return data && g_variant_lookup(data.get(), name, "&s", &value) ? std::string_view(value) : "";
+        };
+        tunnel.kind = "OpenVPN";
+        tunnel.hasPassword = has("connection-type").starts_with("password");
+        tunnel.needsUser = tunnel.hasPassword && has("username").empty();
+        // Of the others NetworkManager would ask a program that asks the user.
+        tunnel.needsPassword = tunnel.hasPassword && has("password-flags") != "0";
+    }
+    return tunnel;
 }
 
 } // namespace
@@ -93,6 +132,17 @@ struct NetworkService::Connection {
     std::map<std::string, std::string> known;
     std::optional<Joining> joining;
     std::string failed;
+
+    // The one that was asked for last, until it is on or is not.
+    struct Raising {
+        std::string path;
+        std::string active{};
+        bool isSettled = false;
+    };
+
+    std::map<std::string, Tunnel> tunnels;
+    std::optional<Raising> raising;
+    std::string failedTunnel;
 };
 
 NetworkService::NetworkService(Handler changed) : handler_(std::make_shared<Handler>(std::move(changed))) {}
@@ -151,6 +201,9 @@ void NetworkService::learn() {
         known[path] = before != connection_->known.end() ? before->second : "";
     });
     connection_->known = std::move(known);
+    std::erase_if(connection_->tunnels, [&](const auto &each) {
+        return !connection_->known.contains(each.first);
+    });
 }
 
 void NetworkService::learn(const std::string &path) {
@@ -160,6 +213,11 @@ void NetworkService::learn(const std::string &path) {
             return;
         }
         const dbus::Value settings(g_variant_get_child_value(reply, 0));
+        if (auto tunnel = tunnelOf(path, settings.get())) {
+            connection_->tunnels[path] = std::move(*tunnel);
+            read();
+            return;
+        }
         const dbus::Value wireless(
             g_variant_lookup_value(settings.get(), "802-11-wireless", G_VARIANT_TYPE_VARDICT)
         );
@@ -177,6 +235,7 @@ void NetworkService::read() {
         const dbus::ManagedObjects &objects = *connection_->objects;
         learn();
         if (const auto proxy = objects.find(managerPath, manager)) {
+            state.isManaged = true;
             state.isOn = dbus::isTrue(dbus::property(proxy.get(), "WirelessEnabled").get());
         }
 
@@ -291,10 +350,286 @@ void NetworkService::read() {
             return std::tuple(!network.isJoined, -network.strength, std::string_view(network.name));
         });
     }
+    if (connection_ && state.isManaged) {
+        readWired(state);
+        readTunnels(state);
+    }
     if (state != state_) {
         state_ = state;
         performOnMainThread([handler = handler_, state = std::move(state)] { (*handler)(state); });
     }
+}
+
+void NetworkService::readWired(NetworkState &state) {
+    const dbus::ManagedObjects &objects = *connection_->objects;
+    objects.forEach(wiredInterface, [&](GDBusProxy *cable) {
+        const auto device = objects.find(g_dbus_proxy_get_object_path(cable), deviceInterface);
+        const auto number = [](const dbus::Proxy &proxy, const char *name) {
+            return dbus::number(dbus::property(proxy.get(), name).get());
+        };
+        // Those of virtual machines and of containers have one too.
+        if (!device || number(device, "DeviceType") != deviceOfCable) {
+            return;
+        }
+        const double at = number(device, "State");
+        WiredLink link{
+            .name = dbus::text(dbus::property(device.get(), "Interface").get()),
+            .isPlugged = at > deviceUnplugged,
+            .isConnected = at == deviceActivated,
+            .isConnecting = at >= devicePreparing && at < deviceActivated
+        };
+        const auto speed = static_cast<int>(dbus::number(dbus::property(cable, "Speed").get()));
+        if (link.isPlugged && speed > 0) {
+            g_autofree char *text =
+                speed < 1000 ? g_strdup_printf("%d Mb/s", speed) : g_strdup_printf("%g Gb/s", speed / 1000.0);
+            link.speed = text;
+        }
+        if (const auto addresses =
+                link.isConnected
+                    ? objects.find(
+                          dbus::text(dbus::property(device.get(), "Ip4Config").get()), addressInterface
+                      )
+                    : nullptr) {
+            link.address = firstAddress(dbus::property(addresses.get(), "AddressData").get());
+            link.router = dbus::text(dbus::property(addresses.get(), "Gateway").get());
+        }
+        state.wired.push_back(std::move(link));
+    });
+    std::ranges::sort(state.wired, {}, &WiredLink::name);
+}
+
+void NetworkService::readTunnels(NetworkState &state) {
+    const dbus::ManagedObjects &objects = *connection_->objects;
+    std::map<std::string, int> active;
+    objects.forEach(activeInterface, [&](GDBusProxy *proxy) {
+        active[dbus::text(dbus::property(proxy, "Connection").get())] =
+            static_cast<int>(dbus::number(dbus::property(proxy, "State").get()));
+    });
+    const auto stateOf = [&](const std::string &path) {
+        const auto found = active.find(path);
+        return found == active.end() ? 0 : found->second;
+    };
+    if (auto &raising = connection_->raising; raising && !raising->active.empty()) {
+        const int at = stateOf(raising->path);
+        if (at == connectionActivated) {
+            raising.reset();
+        } else if (at == connectionDeactivated || (at == 0 && raising->isSettled)) {
+            connection_->failedTunnel = raising->path;
+            raising.reset();
+        }
+    }
+    for (const auto &[path, known] : connection_->tunnels) {
+        Tunnel tunnel = known;
+        const int at = stateOf(path);
+        tunnel.isOn = at == connectionActivated;
+        tunnel.isChanging = at == connectionActivating || at == connectionDeactivating ||
+                            (connection_->raising && connection_->raising->path == path);
+        tunnel.hasFailed = !tunnel.isOn && !tunnel.isChanging && connection_->failedTunnel == path;
+        state.tunnels.push_back(std::move(tunnel));
+    }
+    std::ranges::sort(state.tunnels, {}, [](const Tunnel &each) { return std::tie(each.name, each.path); });
+}
+
+void NetworkService::setWired(std::string name, bool isOn) {
+    perform([this, name = std::move(name), isOn] {
+        if (!connection_) {
+            return;
+        }
+        std::string path;
+        connection_->objects->forEach(deviceInterface, [&](GDBusProxy *proxy) {
+            if (dbus::text(dbus::property(proxy, "Interface").get()) == name) {
+                path = g_dbus_proxy_get_object_path(proxy);
+            }
+        });
+        if (path.empty()) {
+            return;
+        }
+        if (isOn) {
+            // NetworkManager chooses its settings.
+            call(managerPath, manager, "ActivateConnection", g_variant_new("(ooo)", "/", path.c_str(), "/"));
+        } else {
+            call(path, deviceInterface, "Disconnect", nullptr);
+        }
+    });
+}
+
+void NetworkService::setTunnel(std::string path, bool isOn) {
+    perform([this, path = std::move(path), isOn] {
+        if (!connection_ || !connection_->tunnels.contains(path)) {
+            return;
+        }
+        if (isOn) {
+            raise(path);
+            return;
+        }
+        connection_->raising.reset();
+        connection_->objects->forEach(activeInterface, [&](GDBusProxy *proxy) {
+            if (dbus::text(dbus::property(proxy, "Connection").get()) == path) {
+                call(
+                    managerPath,
+                    manager,
+                    "DeactivateConnection",
+                    g_variant_new("(o)", g_dbus_proxy_get_object_path(proxy))
+                );
+            }
+        });
+        read();
+    });
+}
+
+void NetworkService::raise(const std::string &path) {
+    connection_->failedTunnel.clear();
+    connection_->raising = {.path = path};
+    call(
+        managerPath,
+        manager,
+        "ActivateConnection",
+        g_variant_new("(ooo)", path.c_str(), "/", "/"),
+        [this, path](GVariant *reply) {
+            auto &raising = connection_->raising;
+            if (!raising || raising->path != path) {
+                return;
+            }
+            if (!reply) {
+                connection_->failedTunnel = path;
+                raising.reset();
+                read();
+                return;
+            }
+            const char *active = "";
+            g_variant_get(reply, "(&o)", &active);
+            raising->active = active;
+            perform(
+                [this, active = raising->active] {
+                    if (connection_ && connection_->raising && connection_->raising->active == active) {
+                        connection_->raising->isSettled = true;
+                        read();
+                    }
+                },
+                settlingTime
+            );
+            read();
+        }
+    );
+    read();
+}
+
+void NetworkService::setTunnelUser(std::string path, std::string user) {
+    perform([this, path = std::move(path), user = std::move(user)] {
+        if (connection_ && connection_->tunnels.contains(path)) {
+            changeTunnel(path, "username", user, false, [] {});
+        }
+    });
+}
+
+void NetworkService::setTunnelPassword(std::string path, std::string password) {
+    perform([this, path = std::move(path), password = std::move(password)] {
+        if (connection_ && connection_->tunnels.contains(path)) {
+            changeTunnel(path, "password", password, true, [this, path] { raise(path); });
+        }
+    });
+}
+
+void NetworkService::removeTunnel(std::string path) {
+    perform([this, path = std::move(path)] {
+        if (connection_ && connection_->tunnels.contains(path)) {
+            call(path, settingsInterface, "Delete", nullptr);
+        }
+    });
+}
+
+void NetworkService::changeTunnel(
+    const std::string &path,
+    const char *name,
+    const std::string &value,
+    bool isSecret,
+    std::function<void()> then
+) {
+    const auto change = [=, this](const dbus::Value &all, GVariant *kept) {
+        GVariantBuilder changed;
+        g_variant_builder_init(&changed, G_VARIANT_TYPE("a{sa{sv}}"));
+        for (gsize index = 0; index < g_variant_n_children(all.get()); ++index) {
+            const char *setting = nullptr;
+            GVariant *values = nullptr;
+            g_variant_get_child(all.get(), index, "{&s@a{sv}}", &setting, &values);
+            const dbus::Value owned(values);
+            if (std::string_view(setting) != "vpn") {
+                g_variant_builder_add(&changed, "{s@a{sv}}", setting, values);
+                continue;
+            }
+            const auto with = [&](GVariant *from, const std::map<std::string, std::string> &more) {
+                std::map<std::string, std::string> texts;
+                const dbus::Value list(from);
+                for (gsize each = 0; list && each < g_variant_n_children(list.get()); ++each) {
+                    const char *key = "";
+                    const char *text = "";
+                    g_variant_get_child(list.get(), each, "{&s&s}", &key, &text);
+                    texts[key] = text;
+                }
+                for (const auto &[key, text] : more) {
+                    texts[key] = text;
+                }
+                GVariantBuilder builder;
+                g_variant_builder_init(&builder, G_VARIANT_TYPE("a{ss}"));
+                for (const auto &[key, text] : texts) {
+                    g_variant_builder_add(&builder, "{ss}", key.c_str(), text.c_str());
+                }
+                return g_variant_builder_end(&builder);
+            };
+            const auto lookUp = [](GVariant *from, const char *key) {
+                return from ? g_variant_lookup_value(from, key, G_VARIANT_TYPE("a{ss}")) : nullptr;
+            };
+            const dbus::Value before(
+                kept ? g_variant_lookup_value(kept, "vpn", G_VARIANT_TYPE_VARDICT) : nullptr
+            );
+            using Texts = std::map<std::string, std::string>;
+            GVariantDict plugin;
+            g_variant_dict_init(&plugin, values);
+            // Without this NetworkManager does not keep it.
+            g_variant_dict_insert_value(
+                &plugin,
+                "data",
+                with(
+                    lookUp(values, "data"),
+                    isSecret ? Texts{{std::string(name) + "-flags", "0"}} : Texts{{name, value}}
+                )
+            );
+            g_variant_dict_insert_value(
+                &plugin,
+                "secrets",
+                with(lookUp(before.get(), "secrets"), isSecret ? Texts{{name, value}} : Texts{})
+            );
+            g_variant_builder_add(&changed, "{s@a{sv}}", setting, g_variant_dict_end(&plugin));
+        }
+        call(
+            path,
+            settingsInterface,
+            "Update",
+            g_variant_new("(a{sa{sv}})", &changed),
+            [then](GVariant *reply) {
+                if (reply) {
+                    then();
+                }
+            }
+        );
+    };
+    call(path, settingsInterface, "GetSettings", nullptr, [=, this](GVariant *reply) {
+        if (!reply) {
+            return;
+        }
+        // Its other secrets would be lost, since the settings come without them.
+        const std::shared_ptr<GVariant> all(g_variant_get_child_value(reply, 0), g_variant_unref);
+        call(
+            path,
+            settingsInterface,
+            "GetSecrets",
+            g_variant_new("(s)", "vpn"),
+            [change, all](GVariant *secrets) {
+                const dbus::Value kept(secrets ? g_variant_get_child_value(secrets, 0) : nullptr);
+                change(dbus::Value(g_variant_ref(all.get())), kept.get());
+            }
+        );
+    });
 }
 
 void NetworkService::setOn(bool on) {
@@ -517,6 +852,46 @@ void NetworkService::finishJoining(bool joined) {
         connection_->known[joining.added].clear();
         call(joining.added, settingsInterface, "Delete", nullptr);
     }
+}
+
+std::string importTunnel(const std::string &file) {
+    g_autofree char *text = nullptr;
+    if (!g_file_get_contents(file.c_str(), &text, nullptr, nullptr)) {
+        return "The file cannot be read";
+    }
+    const bool isWireGuard = std::string_view(text).find("[Interface]") != std::string_view::npos;
+    const auto run = [](std::vector<const char *> words, std::string &said) {
+        words.insert(words.begin(), "nmcli");
+        words.push_back(nullptr);
+        g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
+            static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE)
+        );
+        g_subprocess_launcher_setenv(launcher, "LC_ALL", "C.UTF-8", true);
+        g_autoptr(GSubprocess) program = g_subprocess_launcher_spawnv(launcher, words.data(), nullptr);
+        g_autofree char *output = nullptr;
+        if (!program ||
+            !g_subprocess_communicate_utf8(program, nullptr, nullptr, &output, nullptr, nullptr)) {
+            said = "NetworkManager is not there";
+            return false;
+        }
+        said = output ? g_strstrip(output) : "";
+        return g_subprocess_get_if_exited(program) && g_subprocess_get_exit_status(program) == 0;
+    };
+    std::string said;
+    if (!run(
+            {"connection", "import", "type", isWireGuard ? "wireguard" : "openvpn", "file", file.c_str()},
+            said
+        )) {
+        return said.starts_with("Error: ") ? said.substr(7) : said;
+    }
+    // "Connection 'home' (0d5…) successfully added." It is on only when it is asked for, and not from now on.
+    const size_t start = said.rfind(" (");
+    const size_t end = said.find(')', start);
+    if (start != std::string::npos && end != std::string::npos) {
+        const std::string id = said.substr(start + 2, end - start - 2);
+        run({"connection", "modify", "uuid", id.c_str(), "connection.autoconnect", "no"}, said);
+    }
+    return "";
 }
 
 } // namespace dewmorph

@@ -342,6 +342,9 @@ void NotificationService::invoke(uint32_t id, std::string action) {
         if (entry == entries_.end()) {
             return;
         }
+        if (entry->opened && action == defaultAction) {
+            performOnMainThread(entry->opened);
+        }
         if (std::ranges::find(entry->keys, action) != entry->keys.end()) {
             tell(*entry, "ActionInvoked", g_variant_new("(us)", id, action.c_str()));
         }
@@ -349,6 +352,24 @@ void NotificationService::invoke(uint32_t id, std::string action) {
             take(entry, Reason::Dismissed);
             publish();
         }
+    });
+}
+
+void NotificationService::post(Notification notification, std::function<void()> opened) {
+    perform([this, notification = std::move(notification), opened = std::move(opened)] {
+        // The last one of the same is enough.
+        std::erase_if(entries_, [&](const Entry &each) {
+            return each.sender.empty() && each.notification.application == notification.application;
+        });
+        Entry entry{.notification = notification, .opened = opened};
+        while (entry.notification.id == 0) {
+            entry.notification.id = find(++lastId_) == entries_.end() ? lastId_ : 0;
+        }
+        entry.notification.arrival = ++arrivals_;
+        entry.notification.time = morphglass::currentCalendarDate();
+        entry.notification.duration = usualDuration;
+        entries_.insert(entries_.begin(), std::move(entry));
+        publish();
     });
 }
 

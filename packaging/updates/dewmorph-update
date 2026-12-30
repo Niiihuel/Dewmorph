@@ -1,0 +1,33 @@
+#!/bin/bash
+# What `dewmorph-update.service` runs, as the administrator and with nobody to answer: installs the updates of the whole system.
+# The window that asked for them reads what this writes.
+set -uo pipefail
+export LC_ALL=C.UTF-8
+echo ':: Dewmorph installs the updates'
+
+fail() {
+    echo "error: $1"
+    exit 1
+}
+
+# A disk that fills up in the middle leaves a system that may not start.
+free=$(df --output=avail -k / /usr /var/cache/pacman | tail -n +2 | sort -n | head -n 1)
+[ "$free" -ge 2097152 ] || fail 'There has to be 2 GB free in the disk.'
+[ ! -e /var/lib/pacman/db.lck ] || fail 'Another program is installing something.'
+
+# snap-pac does this by itself around each change.
+if [ -e /etc/snapper/configs/root ] && ! pacman -Qq snap-pac > /dev/null 2>&1; then
+    snapper -c root create -c number -d 'Before the updates' || echo 'warning: there is no snapshot'
+fi
+
+pacman -Sy --noconfirm || fail 'The updates cannot be found now. Is there a connection?'
+# Who signs the new packages may be new too.
+keyrings=()
+for each in $(pacman -Qqo /usr/share/pacman/keyrings 2> /dev/null); do
+    # One of another place cannot be found again.
+    [[ $each == *-keyring ]] && pacman -Si "$each" > /dev/null 2>&1 && keyrings+=("$each")
+done
+if [ ${#keyrings[@]} -gt 0 ]; then
+    pacman -S --needed --noconfirm "${keyrings[@]}" || fail 'The keys that sign the updates cannot be installed.'
+fi
+exec pacman -Su --noconfirm

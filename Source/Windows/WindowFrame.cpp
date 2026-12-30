@@ -26,10 +26,10 @@ constexpr float clearness = 0.72F;
 
 } // namespace
 
-void openOwnWindow(const char *word) {
+void openOwnWindow(const char *word, const char *part) {
     g_autoptr(GError) error = nullptr;
     g_autoptr(GSubprocess) program =
-        g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "/proc/self/exe", word, nullptr);
+        g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, "/proc/self/exe", word, part, nullptr);
     if (!program) {
         std::fprintf(stderr, "Dewmorph: the window of the %s cannot be opened: %s\n", word, error->message);
     }

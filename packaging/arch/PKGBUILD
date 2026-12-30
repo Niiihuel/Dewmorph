@@ -4,7 +4,7 @@
 pkgbase=dewmorph
 pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-greeter dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
-pkgrel=5
+pkgrel=6
 arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
@@ -26,7 +26,7 @@ build() {
 package_dewmorph() {
     pkgdesc='A desktop shell for Wayland'
     depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire librsvg libwebp libwireplumber
-        libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
+        libxkbcommon pacman-contrib pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
     optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
         'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
         'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application')

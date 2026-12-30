@@ -136,6 +136,12 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setNightShift(std::optional<bool> isOn);
 
+    // How many there are to install.
+    void setUpdates(size_t updates);
+
+    // Opens the first menu where it asks before it does it.
+    void confirm(SessionAction action);
+
     // Those that have a camera of the computer open. The sound tells of the others.
     void setCameraPrograms(std::vector<std::string> programs);
 
@@ -389,6 +395,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::optional<MediaItem> media_;
     std::vector<Notification> notifications_;
     Quiet quiet_;
+    size_t updates_ = 0;
+    std::optional<SessionAction> asked_;
     std::optional<bool> isDark_;
     std::optional<bool> isNightShift_;
     std::vector<std::string> cameraPrograms_;

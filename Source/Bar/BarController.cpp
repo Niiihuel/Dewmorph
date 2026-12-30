@@ -219,9 +219,17 @@ void BarController::hear(const std::string &word) {
     if (word != "timer" && word != "disk") {
         island_->setSummoned(false);
     }
+    if (word == "restart" || word == "log-out") {
+        // It is asked here, over all that is open.
+        closeOverlay(true);
+        performLater([this, word] {
+            status_->confirm(word == "restart" ? SessionAction::Restart : SessionAction::LogOut);
+        });
+        return;
+    }
     if (word == "settings" || word == "activity") {
         closeOverlay(true);
-        word == "settings" ? statusActions_.openSettings() : statusActions_.openActivity();
+        word == "settings" ? statusActions_.openSettings("") : statusActions_.openActivity();
         return;
     }
     if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" || word == "search") {

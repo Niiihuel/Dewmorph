@@ -114,6 +114,26 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
     actions_.openHealth = [this] {
         openPage([this] { return batteryPage(state_.battery, [this] { closePage(1); }); });
     };
+    actions_.openUpdates = [this] {
+        openPage([this] { return updatesPage(state_.updates.found, [this] { closePage(1); }); });
+    };
+    actions_.openLayout = [this](const KeyboardLayout &layout) {
+        openPage([this, layout] { return layoutPage(state_, layout, actions_, [this] { closePage(1); }); });
+    };
+    actions_.openLayouts = [this](const std::string &language) {
+        openPage([this, language] {
+            return layoutsPage(state_, language, actions_, [this] { closePage(1); });
+        });
+    };
+    actions_.openApplications = [this] {
+        actions_.findApplications();
+        openPage([this] {
+            return applicationsPage(state_.applications, actions_, [this] { closePage(1); });
+        });
+    };
+    actions_.openTunnel = [this](const std::string &path) {
+        openPage([this, path] { return tunnelSections(path, false); });
+    };
 }
 
 void SettingsController::viewDidLoad() {
@@ -228,6 +248,9 @@ void SettingsController::open(Pane pane, const std::string &row) {
     if (pane == Pane::Bluetooth) {
         actions_.status.search(true);
     }
+    if (pane == Pane::Updates && !state_.updates.wasChecked) {
+        actions_.checkUpdates();
+    }
 }
 
 void SettingsController::openPage(
@@ -322,6 +345,7 @@ void SettingsController::didShow(
         views_ = {};
         preview_.reset();
         slider_.reset();
+        progress_.reset();
         choices_.reset();
         accents_.reset();
         shown_.clear();
@@ -361,6 +385,22 @@ SettingsController::networkSections(const std::string &name, bool isForgetting) 
     );
 }
 
+std::vector<MenuSection> SettingsController::tunnelSections(const std::string &path, bool isRemoving) {
+    const auto tunnel = std::ranges::find(state_.network.tunnels, path, &Tunnel::path);
+    if (tunnel == state_.network.tunnels.end()) {
+        return {};
+    }
+    if (isRemoving) {
+        return removingPage(*tunnel, actions_, [this] { closePage(2); });
+    }
+    return tunnelPage(
+        *tunnel,
+        actions_,
+        [this] { closePage(1); },
+        [this, path] { openPage([this, path] { return tunnelSections(path, true); }); }
+    );
+}
+
 std::vector<MenuSection> SettingsController::deviceSections(const std::string &path) {
     const auto device = std::ranges::find(state_.bluetooth.devices, path, &BluetoothDevice::path);
     if (!state_.bluetooth.isOn || device == state_.bluetooth.devices.end()) {
@@ -386,6 +426,8 @@ void SettingsController::makeViews(Pane pane) {
         });
     } else if (pane == Pane::Display) {
         slider_ = SliderRow::brightness(actions_.status.setBrightness);
+    } else if (pane == Pane::Updates) {
+        progress_ = std::make_shared<ProgressBar>();
     } else if (pane == Pane::Appearance) {
         choices_ = ChoiceGrid::create({.least = {196, 144}, .gap = 24}, [this](size_t index) {
             actions_.changeAppearance([index](Appearance &now) { now.isDark = index == 1; });
@@ -410,7 +452,13 @@ void SettingsController::makeViews(Pane pane) {
             actions_.changeAppearance([&](Appearance &now) { now.wallpaper = shown_.at(index); });
         });
     }
-    views_ = {.preview = preview_, .slider = slider_, .choices = choices_, .accents = accents_};
+    views_ = {
+        .preview = preview_,
+        .slider = slider_,
+        .choices = choices_,
+        .accents = accents_,
+        .progress = progress_
+    };
 }
 
 void SettingsController::updateViews() {
@@ -421,6 +469,9 @@ void SettingsController::updateViews() {
         slider_->setValue(
             pane_ == Pane::Sound ? heardVolume(state_.audio.output) : state_.brightness.value_or(0)
         );
+    }
+    if (progress_) {
+        progress_->setProgress(state_.updates.progress);
     }
     if (pane_ == Pane::Appearance) {
         const auto *wallpaper = state_.wallpaper();

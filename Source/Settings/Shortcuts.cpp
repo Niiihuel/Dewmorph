@@ -94,7 +94,9 @@ std::string joined(const std::vector<std::string> &lines) {
     return text;
 }
 
-std::string read(const fs::path &file) {
+} // namespace
+
+std::string readConfiguration(const fs::path &file) {
     std::ostringstream text;
     text << std::ifstream(file).rdbuf();
     return text.str();
@@ -104,7 +106,7 @@ bool isNiri() {
     return g_getenv("NIRI_SOCKET") != nullptr;
 }
 
-bool write(const fs::path &file, const std::string &text) {
+bool writeConfiguration(const fs::path &file, const std::string &text) {
     std::error_code error;
     // It may be a link to where the user keeps them all.
     const fs::path own = fs::canonical(file, error);
@@ -123,7 +125,6 @@ bool write(const fs::path &file, const std::string &text) {
                      );
 }
 
-// What niri says of all of its configuration.
 bool isAccepted(const fs::path &configuration) {
     std::string file = configuration.string();
     std::array<char *, 5> words{
@@ -142,8 +143,6 @@ bool isAccepted(const fs::path &configuration) {
            ) &&
            g_spawn_check_wait_status(status, nullptr);
 }
-
-} // namespace
 
 std::map<std::string, std::string> findShortcuts(const std::string &configuration) {
     std::map<std::string, std::string> found;
@@ -307,7 +306,7 @@ std::vector<fs::path> configurationFiles() {
     };
     for (size_t index = 0; index < files.size(); ++index) {
         const fs::path beside = files[index].parent_path();
-        for (const std::string &line : linesOf(read(files[index]))) {
+        for (const std::string &line : linesOf(readConfiguration(files[index]))) {
             std::smatch parts;
             if (!std::regex_search(line, parts, named)) {
                 continue;
@@ -329,7 +328,7 @@ std::vector<fs::path> configurationFiles() {
 std::map<std::string, std::string> userShortcuts() {
     std::map<std::string, std::string> all;
     for (const fs::path &file : configurationFiles()) {
-        all.merge(findShortcuts(read(file)));
+        all.merge(findShortcuts(readConfiguration(file)));
     }
     return all;
 }
@@ -343,7 +342,7 @@ std::string setUserShortcut(const std::string &word, const std::string &keys) {
     std::optional<std::pair<fs::path, std::string>> changed;
     std::string before;
     for (const fs::path &file : files) {
-        const std::string text = read(file);
+        const std::string text = readConfiguration(file);
         const auto words = findShortcuts(text);
         if (const auto known = words.find(word); known != words.end() && known->second == keys) {
             return "";
@@ -367,14 +366,14 @@ std::string setUserShortcut(const std::string &word, const std::string &keys) {
             return "";
         }
         const fs::path file = beside.value_or(files.front());
-        before = read(file);
+        before = readConfiguration(file);
         changed = {file, withNewShortcut(before, word, keys, isNiri())};
     }
-    if (!write(changed->first, changed->second)) {
+    if (!writeConfiguration(changed->first, changed->second)) {
         return changed->first.filename().string() + " cannot be written";
     }
     if (isNiri() && !isAccepted(files.front())) {
-        write(changed->first, before);
+        writeConfiguration(changed->first, before);
         return "niri does not accept it, and nothing was changed";
     }
     return "";

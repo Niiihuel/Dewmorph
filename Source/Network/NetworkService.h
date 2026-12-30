@@ -37,7 +37,47 @@ struct WiFiNetwork {
     bool operator==(const WiFiNetwork &) const = default;
 };
 
+// A socket for a cable.
+struct WiredLink {
+    // As the kernel calls it, `enp3s0`.
+    std::string name;
+    bool isPlugged = false;
+    bool isConnected = false;
+    bool isConnecting = false;
+    // "1 Gb/s", once there is a cable.
+    std::string speed{};
+    std::string address{};
+    std::string router{};
+
+    bool operator==(const WiredLink &) const = default;
+};
+
+// A private network that goes through the others: a VPN.
+struct Tunnel {
+    // Of its settings in NetworkManager, which it is known by.
+    std::string path;
+    std::string name;
+    // "WireGuard".
+    std::string kind;
+    bool isOn = false;
+    bool isChanging = false;
+    // The last time that it was asked for here.
+    bool hasFailed = false;
+    // Whether it is of those that ask who the user is, and what is not known of that.
+    // shortcut: only OpenVPN's name and password; ask for what another plugin wants when somebody has one.
+    bool hasPassword = false;
+    bool needsUser = false;
+    bool needsPassword = false;
+
+    bool operator==(const Tunnel &) const = default;
+};
+
 struct NetworkState {
+    // Whether there is who tells of them.
+    bool isManaged = false;
+    std::vector<WiredLink> wired{};
+    // By name.
+    std::vector<Tunnel> tunnels{};
     // Whether the computer has Wi-Fi.
     bool isPresent = false;
     bool isOn = false;
@@ -71,6 +111,17 @@ class NetworkService final : public SystemService {
     // Its password goes too, and it is left if it is the one in use.
     void forget(std::string network);
 
+    void setWired(std::string name, bool isOn);
+
+    void setTunnel(std::string path, bool isOn);
+
+    // Who the user is there. With the password it is tried at once.
+    void setTunnelUser(std::string path, std::string user);
+
+    void setTunnelPassword(std::string path, std::string password);
+
+    void removeTunnel(std::string path);
+
     protected:
     void open(GDBusConnection *bus) override;
 
@@ -86,6 +137,21 @@ class NetworkService final : public SystemService {
     void learn();
 
     void learn(const std::string &settings);
+
+    void readWired(NetworkState &state);
+
+    void readTunnels(NetworkState &state);
+
+    void raise(const std::string &path);
+
+    // One of the data of a tunnel, or of its secrets, which are not told with the others.
+    void changeTunnel(
+        const std::string &path,
+        const char *name,
+        const std::string &value,
+        bool isSecret,
+        std::function<void()> then
+    );
 
     void changePassword(const std::string &settings, const std::string &password, std::function<void()> then);
 
@@ -110,5 +176,9 @@ class NetworkService final : public SystemService {
     NetworkState state_;
     std::unique_ptr<Connection> connection_;
 };
+
+// Has NetworkManager take the settings of a VPN from a file, of WireGuard or of OpenVPN. Says why it could
+// not, or nothing. It waits for it.
+std::string importTunnel(const std::string &file);
 
 } // namespace dewmorph

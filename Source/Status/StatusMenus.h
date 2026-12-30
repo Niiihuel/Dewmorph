@@ -84,7 +84,8 @@ struct StatusActions {
     std::function<void(const Clipping &clipping)> copy{};
     // Those of the user's, read when they are asked for.
     std::function<std::vector<KeyBinding>()> keys{};
-    std::function<void()> openSettings{};
+    // At one of its parts, or at all of them.
+    std::function<void(const std::string &part)> openSettings{};
     std::function<void()> openActivity{};
     // Opens the strip with the wallpapers. The header does this one too.
     std::function<void()> showWallpapers{};
@@ -102,14 +103,25 @@ const char *deviceSymbol(const std::string &icon);
 // Whether it is something to hear with.
 bool isHeard(const BluetoothDevice &device);
 
-// What the menu of a Mac's apple has. What cannot be undone calls `confirm`, for its page.
+// What the menu of a Mac's apple has, with how many updates there are. What cannot be undone calls `confirm`,
+// for its page.
 std::vector<MenuSection> systemMenu(
     const StatusActions &actions,
+    size_t updates,
     const std::function<void()> &openComputer,
     const std::function<void(SessionAction action)> &confirm
 );
 
 std::vector<MenuSection> computerPage(const Computer &computer, std::function<void()> back);
+
+// What cannot be undone is asked for twice.
+std::vector<MenuSection> confirmationPage(
+    std::string title,
+    std::string warning,
+    std::string button,
+    std::function<void()> action,
+    std::function<void()> back
+);
 
 std::vector<MenuSection>
 confirmationPage(SessionAction action, const StatusActions &actions, std::function<void()> back);

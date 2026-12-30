@@ -6,8 +6,12 @@
 #pragma once
 
 #include "Appearance/AppearanceService.h"
+#include "Applications/ApplicationService.h"
+#include "Settings/Keyboard.h"
+#include "Settings/Programs.h"
 #include "Settings/ShellSettings.h"
 #include "Status/StatusMenus.h"
+#include "Updates/UpdateService.h"
 #include <array>
 #include <map>
 #include <string>
@@ -19,6 +23,7 @@ namespace dewmorph {
 enum class Pane : uint8_t {
     WiFi,
     Bluetooth,
+    Network,
     Appearance,
     Sound,
     Display,
@@ -28,7 +33,11 @@ enum class Pane : uint8_t {
     LockScreen,
     Battery,
     Screenshots,
+    Keyboard,
     Shortcuts,
+    DefaultPrograms,
+    LoginItems,
+    Updates,
     About
 };
 
@@ -65,6 +74,16 @@ struct SettingsState {
     std::string typed{};
     std::pair<std::string, std::string> refused{};
     Computer computer{};
+    UpdatesState updates{};
+    // None where it cannot be changed from here.
+    std::optional<Keyboard> keyboard{};
+    std::vector<LayoutName> layoutNames{};
+    std::string keyboardProblem{};
+    std::vector<DefaultProgram> defaultPrograms{};
+    std::vector<LoginItem> loginItems{};
+    // Those that may be one, once they are asked for.
+    std::vector<Application> applications{};
+    std::string tunnelProblem{};
 
     // The one on the desktop, or null.
     const Wallpaper *wallpaper() const;
@@ -83,6 +102,26 @@ struct SettingsActions {
     std::function<void(const std::string &network)> openNetwork{};
     std::function<void(const std::string &device)> openDevice{};
     std::function<void()> openHealth{};
+    std::function<void()> checkUpdates{};
+    std::function<void()> installUpdates{};
+    // All that there are.
+    std::function<void()> openUpdates{};
+    std::function<void(const std::function<void(Keyboard &)> &edit)> changeKeyboard{};
+    std::function<void(const KeyboardLayout &layout)> openLayout{};
+    // Those that can be added, or the ones of a language.
+    std::function<void(const std::string &language)> openLayouts{};
+    std::function<void(const std::string &title, const std::string &id)> setDefaultProgram{};
+    std::function<void(const std::string &id, bool isOn)> setLoginItem{};
+    std::function<void(const std::string &application)> addLoginItem{};
+    std::function<void()> findApplications{};
+    std::function<void()> openApplications{};
+    std::function<void(const std::string &name, bool isOn)> setWired{};
+    std::function<void(const std::string &path, bool isOn)> setTunnel{};
+    std::function<void(const std::string &path, const std::string &user)> setTunnelUser{};
+    std::function<void(const std::string &path, const std::string &password)> setTunnelPassword{};
+    std::function<void(const std::string &path)> removeTunnel{};
+    std::function<void()> addTunnel{};
+    std::function<void(const std::string &path)> openTunnel{};
 };
 
 // What a pane has besides its rows, while it is open.
@@ -91,6 +130,7 @@ struct PaneViews {
     std::shared_ptr<morphglass::View> slider{};
     std::shared_ptr<morphglass::View> choices{};
     std::shared_ptr<morphglass::View> accents{};
+    std::shared_ptr<morphglass::View> progress{};
 };
 
 // Whether the computer has what it is about.
@@ -102,6 +142,38 @@ std::string stateText(Pane pane, const SettingsState &state);
 std::vector<MenuSection> paneSections(
     Pane pane, const SettingsState &state, const SettingsActions &actions, const PaneViews &views = {}
 );
+
+// Of one that the user has, while there are others.
+std::vector<MenuSection> layoutPage(
+    const SettingsState &state,
+    const KeyboardLayout &layout,
+    const SettingsActions &actions,
+    std::function<void()> back
+);
+
+// Those of a language, or a page for each language that has several.
+std::vector<MenuSection> layoutsPage(
+    const SettingsState &state,
+    const std::string &language,
+    const SettingsActions &actions,
+    std::function<void()> back
+);
+
+std::vector<MenuSection> applicationsPage(
+    const std::vector<Application> &all, const SettingsActions &actions, std::function<void()> back
+);
+
+std::vector<MenuSection> tunnelPage(
+    const Tunnel &tunnel,
+    const SettingsActions &actions,
+    std::function<void()> back,
+    std::function<void()> remove
+);
+
+std::vector<MenuSection>
+removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function<void()> back);
+
+std::vector<MenuSection> updatesPage(const std::vector<Update> &updates, std::function<void()> back);
 
 // A row that has what is looked for.
 struct SettingsHit {

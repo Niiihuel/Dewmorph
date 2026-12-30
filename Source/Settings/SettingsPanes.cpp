@@ -263,12 +263,498 @@ std::vector<MenuSection> shortcutSections(const SettingsState &state, const Sett
     return {std::move(keys)};
 }
 
+MenuRow updateRow(const Update &update) {
+    return {
+        .kind = Kind::Property, .id = "update " + update.name, .title = update.name, .value = update.after
+    };
+}
+
+std::string countText(size_t count) {
+    return std::to_string(count) + (count == 1 ? " Update" : " Updates");
+}
+
+std::vector<MenuSection>
+updateSections(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
+    const UpdatesState &updates = state.updates;
+    const auto say = [&](const char *word) { return [say = actions.say, word] { say(word); }; };
+    MenuSection now{.title = ""};
+    const auto tell = [&](const char *id, std::string title, std::string detail) {
+        now.rows.push_back(
+            {.id = id, .title = std::move(title), .detail = std::move(detail), .isPlain = true}
+        );
+    };
+    if (updates.isInstalling) {
+        now.rows.push_back(sliderRow(updates.step, views.progress));
+        now.rows.back().id = "progress";
+        now.rows.back().detail = "This window can be closed";
+    } else if (updates.needsRestart || updates.needsLogOut) {
+        tell(
+            "restart",
+            "Almost Done",
+            updates.needsRestart ? "The computer has to restart" : "Log out to use the new version"
+        );
+        now.rows.push_back(
+            updates.needsRestart ? buttonRow("Restart…", say("restart"))
+                                 : buttonRow("Log Out…", say("log-out"))
+        );
+    } else if (updates.isChecking) {
+        tell("checking", "Looking for Updates…", "");
+        now.rows.back().mark = MenuRow::Mark::Progress;
+    }
+    if (!updates.problem.empty()) {
+        tell("problem", "It could not be done", updates.problem);
+    }
+    if (!updates.isInstalling && !updates.isChecking) {
+        if (!updates.found.empty()) {
+            // Without power in the middle, the computer may not start again.
+            const bool hasPower =
+                !state.battery.isPresent || state.battery.isPluggedIn || state.battery.level >= 0.3;
+            tell(
+                "found",
+                countText(updates.found.size()) + " Available",
+                !hasPower          ? "Plug in the computer to install them"
+                : updates.size > 0 ? downloadText(updates.size)
+                                   : ""
+            );
+            now.rows.push_back(buttonRow("Update Now", actions.installUpdates));
+            now.rows.back().isEnabled = hasPower;
+        } else if (updates.wasChecked) {
+            tell("found", "The Computer Is Up to Date", state.computer.system);
+        }
+        now.rows.push_back(buttonRow("Check Now", actions.checkUpdates));
+    }
+    std::vector<MenuSection> sections{std::move(now)};
+    if (!updates.found.empty() && !updates.isInstalling) {
+        MenuSection found{.title = "Updates"};
+        for (const Update &each : updates.found) {
+            if (each.name.starts_with("dewmorph")) {
+                found.rows.push_back(updateRow(each));
+            }
+        }
+        found.rows.push_back(
+            {.id = "all",
+             .title = "Show All",
+             .value = std::to_string(updates.found.size()),
+             .isPlain = true,
+             .isPage = true,
+             .action = actions.openUpdates}
+        );
+        sections.push_back(std::move(found));
+    }
+    sections.push_back(
+        {.title = "Automatic",
+         .rows = {switchRow(
+             "Check for Updates", state.shell.checksUpdates, [change = actions.changeShell](bool isOn) {
+                 change([isOn](ShellSettings &shell) { shell.checksUpdates = isOn; });
+             }
+         )}}
+    );
+    sections.back().rows.back().detail = "Once a day. They are only installed when it is asked for";
+    return sections;
+}
+
+// One of these with its own menu. What the user has may be none of them.
+template <class Value>
+MenuRow choiceRow(
+    std::string title,
+    const std::vector<std::pair<std::string, Value>> &choices,
+    const std::string &shown,
+    std::function<void(const Value &)> choose
+) {
+    MenuRow row{.kind = Kind::PopUp, .id = title, .title = std::move(title), .value = shown};
+    std::vector<Value> values;
+    for (const auto &[name, value] : choices) {
+        row.options.push_back(name);
+        values.push_back(value);
+    }
+    row.choose = [values = std::move(values), choose = std::move(choose)](size_t option) {
+        choose(values.at(option));
+    };
+    return row;
+}
+
+template <class Value>
+std::string
+nameOf(const std::vector<std::pair<std::string, Value>> &choices, const Value &value, std::string other) {
+    const auto found = std::ranges::find(choices, value, &std::pair<std::string, Value>::second);
+    return found == choices.end() ? std::move(other) : found->first;
+}
+
+std::string layoutId(const KeyboardLayout &layout) {
+    return "layout " + layout.name + " " + layout.variant;
+}
+
+MenuRow problemRow(const std::string &problem) {
+    return {.id = "problem", .title = "It could not be done", .detail = problem, .isPlain = true};
+}
+
+const std::vector<std::string> changingKinds{"grp:"};
+// Each of them says what the key does.
+const std::vector<std::string> capsKinds{"caps:", "ctrl:nocaps"};
+
+std::vector<MenuSection> keyboardSections(const SettingsState &state, const SettingsActions &actions) {
+    if (!state.keyboard) {
+        return {};
+    }
+    const Keyboard &keyboard = *state.keyboard;
+    MenuSection layouts{.title = "Layouts"};
+    const bool hasSeveral = keyboard.layouts.size() > 1;
+    for (const KeyboardLayout &each : keyboard.layouts) {
+        layouts.rows.push_back(
+            {.id = layoutId(each),
+             .title = layoutTitle(state.layoutNames, each),
+             .value = hasSeveral && each == keyboard.layouts.front() ? "First" : "",
+             .isPlain = true,
+             .isPage = hasSeveral}
+        );
+        if (hasSeveral) {
+            layouts.rows.back().action = [open = actions.openLayout, each] { open(each); };
+        }
+    }
+    if (keyboard.layouts.size() < Keyboard::mostLayouts) {
+        layouts.rows.push_back(buttonRow("Add a Layout…", [open = actions.openLayouts] { open(""); }));
+    }
+    const auto optionRow = [&](const char *title,
+                               const std::vector<std::string> &kinds,
+                               const std::vector<std::pair<std::string, std::string>> &choices) {
+        const std::string now = keyboard.option(kinds);
+        return choiceRow<std::string>(
+            title,
+            choices,
+            nameOf(choices, now, now),
+            [change = actions.changeKeyboard, kinds](const auto &option) {
+                change([&](Keyboard &edited) { edited.setOption(kinds, option); });
+            }
+        );
+    };
+    if (hasSeveral) {
+        layouts.rows.push_back(optionRow(
+            "Go to the Next One With",
+            changingKinds,
+            {{"Alt + Shift", "grp:alt_shift_toggle"},
+             {"Ctrl + Shift", "grp:ctrl_shift_toggle"},
+             {"Ctrl + Space", "grp:ctrl_space_toggle"},
+             {"Caps Lock", "grp:caps_toggle"},
+             {"None", ""}}
+        ));
+    }
+    const auto numberRow = [&](const char *title,
+                               int Keyboard::*field,
+                               const std::vector<std::pair<std::string, int>> &choices,
+                               const char *unit) {
+        const int now = keyboard.*field;
+        return choiceRow<int>(
+            title,
+            choices,
+            nameOf(choices, now, std::to_string(now) + unit),
+            [change = actions.changeKeyboard, field](int value) {
+                change([&](Keyboard &edited) { edited.*field = value; });
+            }
+        );
+    };
+    MenuSection keys{
+        .title = "Keys",
+        .rows = {
+            numberRow(
+                "Key Repeat Rate",
+                &Keyboard::rate,
+                {{"Slow", 12}, {"Normal", 25}, {"Fast", 40}, {"Very Fast", 60}, {"Off", 0}},
+                " a second"
+            ),
+            numberRow(
+                "Delay Until Repeat",
+                &Keyboard::delay,
+                {{"Long", 900}, {"Normal", 600}, {"Short", 350}, {"Very Short", 200}},
+                " ms"
+            ),
+            optionRow(
+                "Caps Lock Key",
+                capsKinds,
+                {{"Caps Lock", ""},
+                 {"Escape", "caps:escape"},
+                 {"Control", "ctrl:nocaps"},
+                 {"Super", "caps:super"},
+                 {"No Action", "caps:none"}}
+            )
+        }
+    };
+    if (!state.keyboardProblem.empty()) {
+        layouts.rows.push_back(problemRow(state.keyboardProblem));
+    }
+    return {std::move(layouts), std::move(keys)};
+}
+
+std::vector<MenuSection> defaultSections(const SettingsState &state, const SettingsActions &actions) {
+    MenuSection all{.title = "Open With"};
+    for (const DefaultProgram &each : state.defaultPrograms) {
+        all.rows.push_back(
+            {.kind = Kind::PopUp,
+             .id = "default " + each.title,
+             .title = each.title,
+             .value = each.chosen.empty() ? "None" : each.chosen,
+             .options = each.names,
+             .choose = [set = actions.setDefaultProgram, title = each.title, ids = each.ids](size_t option) {
+                 set(title, ids.at(option));
+             }}
+        );
+        all.rows.back().image = each.icon;
+    }
+    return {std::move(all)};
+}
+
+std::vector<MenuSection> loginSections(const SettingsState &state, const SettingsActions &actions) {
+    MenuSection all{.title = "Open When You Log In"};
+    for (const LoginItem &each : state.loginItems) {
+        all.rows.push_back(switchRow(
+            each.name, each.isOn, [set = actions.setLoginItem, id = each.id](bool isOn) { set(id, isOn); }
+        ));
+        all.rows.back().id = "login " + each.id;
+        all.rows.back().image = each.icon;
+    }
+    all.rows.push_back(buttonRow("Add an Application…", actions.openApplications));
+    return {std::move(all)};
+}
+
+std::string stateOf(const Tunnel &tunnel) {
+    return tunnel.isChanging  ? tunnel.isOn ? "Disconnecting…" : "Connecting…"
+           : tunnel.hasFailed ? "Could not connect"
+                              : "";
+}
+
+std::vector<MenuSection> connectionSections(const SettingsState &state, const SettingsActions &actions) {
+    std::vector<MenuSection> sections;
+    for (const WiredLink &link : state.network.wired) {
+        // One is enough to tell what it is.
+        MenuSection wired{
+            .title = state.network.wired.size() > 1 ? "Ethernet (" + link.name + ")" : "Ethernet"
+        };
+        MenuRow row = switchRow(
+            "Connected",
+            link.isConnected || link.isConnecting,
+            [set = actions.setWired, name = link.name](bool isOn) { set(name, isOn); }
+        );
+        row.id = "wired " + link.name;
+        row.detail = !link.isPlugged ? "There is no cable" : link.isConnecting ? "Connecting…" : "";
+        row.isEnabled = link.isPlugged;
+        wired.rows.push_back(std::move(row));
+        for (const auto &[title, value] :
+             {std::pair("IP Address", link.address),
+              std::pair("Router", link.router),
+              std::pair("Speed", link.speed)}) {
+            if (!value.empty()) {
+                wired.rows.push_back(
+                    {.kind = Kind::Property, .id = link.name + " " + title, .title = title, .value = value}
+                );
+            }
+        }
+        sections.push_back(std::move(wired));
+    }
+    MenuSection tunnels{.title = "VPN"};
+    for (const Tunnel &tunnel : state.network.tunnels) {
+        const auto open = [open = actions.openTunnel, path = tunnel.path] { open(path); };
+        MenuRow row = switchRow(
+            valid(tunnel.name),
+            tunnel.isOn != tunnel.isChanging,
+            [set = actions.setTunnel, path = tunnel.path](bool isOn) { set(path, isOn); }
+        );
+        if (tunnel.needsUser || tunnel.needsPassword) {
+            // It asks who the user is before.
+            row = {.title = row.title, .isPlain = true, .isPage = true, .action = open};
+        } else {
+            row.details = open;
+        }
+        row.id = "tunnel " + tunnel.path;
+        row.detail = stateOf(tunnel);
+        tunnels.rows.push_back(std::move(row));
+    }
+    tunnels.rows.push_back(buttonRow("Add From a File…", actions.addTunnel));
+    if (!state.tunnelProblem.empty()) {
+        tunnels.rows.push_back(problemRow(state.tunnelProblem));
+    }
+    sections.push_back(std::move(tunnels));
+    return sections;
+}
+
+MenuSection backSection(std::string title, std::function<void()> back) {
+    return {
+        .title = "",
+        .rows = {{.kind = Kind::Back, .id = "back", .title = std::move(title), .action = std::move(back)}}
+    };
+}
+
 } // namespace
+
+std::vector<MenuSection> layoutPage(
+    const SettingsState &state,
+    const KeyboardLayout &layout,
+    const SettingsActions &actions,
+    std::function<void()> back
+) {
+    if (!state.keyboard || state.keyboard->layouts.size() < 2 ||
+        std::ranges::find(state.keyboard->layouts, layout) == state.keyboard->layouts.end()) {
+        return {};
+    }
+    const auto change = [&](const auto &edit) {
+        return [change = actions.changeKeyboard, edit, layout, back] {
+            back();
+            change([&](Keyboard &edited) {
+                std::erase(edited.layouts, layout);
+                edit(edited);
+            });
+        };
+    };
+    MenuSection what{.title = " "};
+    if (layout != state.keyboard->layouts.front()) {
+        what.rows.push_back(buttonRow("Use It First", change([layout](Keyboard &edited) {
+                                          edited.layouts.insert(edited.layouts.begin(), layout);
+                                      })));
+    }
+    what.rows.push_back(buttonRow("Remove", change([](Keyboard &) {})));
+    return {backSection(layoutTitle(state.layoutNames, layout), back), std::move(what)};
+}
+
+std::vector<MenuSection> layoutsPage(
+    const SettingsState &state,
+    const std::string &language,
+    const SettingsActions &actions,
+    std::function<void()> back
+) {
+    if (!state.keyboard) {
+        return {};
+    }
+    std::map<std::string, size_t> counts;
+    for (const LayoutName &each : state.layoutNames) {
+        ++counts[each.layout.name];
+    }
+    MenuSection all{.title = " "};
+    for (const LayoutName &each : state.layoutNames) {
+        const auto &[name, variant] = each.layout;
+        if (language.empty() ? !variant.empty() : name != language) {
+            continue;
+        }
+        const bool isPage = language.empty() && counts[name] > 1;
+        const bool isThere =
+            std::ranges::find(state.keyboard->layouts, each.layout) != state.keyboard->layouts.end();
+        MenuRow row{.id = layoutId(each.layout), .title = each.title, .isPlain = true, .isPage = isPage};
+        if (isPage) {
+            row.action = [open = actions.openLayouts, name] { open(name); };
+        } else {
+            row.mark = isThere ? MenuRow::Mark::Check : MenuRow::Mark::None;
+            row.isEnabled = !isThere;
+            row.action = [change = actions.changeKeyboard, layout = each.layout, back] {
+                back();
+                change([&](Keyboard &edited) {
+                    edited.layouts.push_back(layout);
+                    // There has to be a way to it.
+                    if (edited.option(changingKinds).empty()) {
+                        edited.setOption(changingKinds, "grp:alt_shift_toggle");
+                    }
+                });
+            };
+        }
+        all.rows.push_back(std::move(row));
+    }
+    return {
+        backSection(language.empty() ? "Add a Layout" : layoutTitle(state.layoutNames, {language}), back),
+        std::move(all)
+    };
+}
+
+std::vector<MenuSection> applicationsPage(
+    const std::vector<Application> &all, const SettingsActions &actions, std::function<void()> back
+) {
+    MenuSection list{.title = " "};
+    for (const Application &each : all) {
+        list.rows.push_back(
+            {.id = "application " + each.id,
+             .title = each.name,
+             .isPlain = true,
+             .action = [add = actions.addLoginItem, id = each.id, back] {
+                 back();
+                 add(id);
+             }}
+        );
+        list.rows.back().image = each.icon;
+    }
+    if (all.empty()) {
+        list.rows.push_back(
+            {.id = "none", .title = "Looking for Them…", .isPlain = true, .mark = MenuRow::Mark::Progress}
+        );
+    }
+    return {backSection("Add an Application", back), std::move(list)};
+}
+
+std::vector<MenuSection> tunnelPage(
+    const Tunnel &tunnel,
+    const SettingsActions &actions,
+    std::function<void()> back,
+    std::function<void()> remove
+) {
+    MenuSection what{.title = stateOf(tunnel).empty() ? " " : stateOf(tunnel)};
+    const auto ask = [&](const char *title, const char *button, bool isReadable, const auto &set) {
+        const auto enter = [set, path = tunnel.path](const std::string &text) { set(path, text); };
+        what.rows.push_back(
+            {.kind = Kind::Password, .id = title, .title = title, .isReadable = isReadable, .enter = enter}
+        );
+        what.rows.push_back({.kind = Kind::Button, .id = button, .title = button, .enter = enter});
+    };
+    const bool isAsked = !tunnel.isOn && !tunnel.isChanging;
+    if (isAsked && tunnel.needsUser) {
+        ask("User Name", "Continue", true, actions.setTunnelUser);
+    } else if (isAsked && (tunnel.needsPassword || (tunnel.hasPassword && tunnel.hasFailed))) {
+        ask("Password", "Connect", false, actions.setTunnelPassword);
+    } else {
+        const bool isOn = tunnel.isOn || tunnel.isChanging;
+        what.rows.push_back(
+            buttonRow(isOn ? "Disconnect" : "Connect", [set = actions.setTunnel, path = tunnel.path, isOn] {
+                set(path, !isOn);
+            })
+        );
+    }
+    return {
+        backSection(valid(tunnel.name), std::move(back)),
+        std::move(what),
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Property, .id = "kind", .title = "Type", .value = tunnel.kind},
+             buttonRow("Remove This VPN…", std::move(remove))
+         }}
+    };
+}
+
+std::vector<MenuSection>
+removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function<void()> back) {
+    return confirmationPage(
+        "Remove “" + valid(tunnel.name) + "”?",
+        "Its settings and its password will be lost, and the file that it came from stays.",
+        "Remove",
+        [remove = actions.removeTunnel, path = tunnel.path] { remove(path); },
+        std::move(back)
+    );
+}
+
+std::vector<MenuSection> updatesPage(const std::vector<Update> &updates, std::function<void()> back) {
+    if (updates.empty()) {
+        return {};
+    }
+    MenuSection all{.title = " "};
+    std::ranges::transform(updates, std::back_inserter(all.rows), updateRow);
+    return {
+        {.title = "",
+         .rows =
+             {{.kind = Kind::Back,
+               .id = "back",
+               .title = countText(updates.size()),
+               .action = std::move(back)}}},
+        std::move(all)
+    };
+}
 
 const std::vector<PaneLook> &allPanes() {
     static const std::vector<PaneLook> all{
         {Pane::WiFi, "Wi-Fi", "wifi", Color::systemBlue(), true},
         {Pane::Bluetooth, "Bluetooth", "bluetooth", Color::systemBlue()},
+        {Pane::Network, "Network", "globe", Color::systemBlue()},
         {Pane::Appearance, "Appearance", "circle.righthalf.filled", Color::systemIndigo()},
         {Pane::Sound, "Sound", "speaker.wave.3.fill", Color::systemPink(), true},
         {Pane::Display, "Display", "sun.max.fill", Color::systemOrange()},
@@ -278,7 +764,11 @@ const std::vector<PaneLook> &allPanes() {
         {Pane::LockScreen, "Lock Screen", "lock.fill", Color::systemPurple()},
         {Pane::Battery, "Battery", "bolt.fill", Color::systemGreen()},
         {Pane::Screenshots, "Screenshots", "camera.fill", Color::systemTeal()},
-        {Pane::Shortcuts, "Keyboard Shortcuts", "keyboard.fill", Color::systemGray()},
+        {Pane::Keyboard, "Keyboard", "keyboard.fill", Color::systemGray()},
+        {Pane::Shortcuts, "Keyboard Shortcuts", "button.horizontal", Color::systemGray()},
+        {Pane::DefaultPrograms, "Default Apps", "square.grid.2x2.fill", Color::systemBlue()},
+        {Pane::LoginItems, "Login Items", "list.bullet", Color::systemGray()},
+        {Pane::Updates, "Software Update", "gear", Color::systemGray()},
         {Pane::About, "About", "laptopcomputer", Color::systemGray()}
     };
     return all;
@@ -292,7 +782,10 @@ const Wallpaper *SettingsState::wallpaper() const {
 bool isThere(Pane pane, const SettingsState &state) {
     return pane == Pane::WiFi        ? state.network.isPresent
            : pane == Pane::Bluetooth ? state.bluetooth.isPresent
+           : pane == Pane::Network   ? state.network.isManaged
+           : pane == Pane::Keyboard  ? state.keyboard.has_value()
            : pane == Pane::Battery   ? state.battery.isPresent
+           : pane == Pane::Updates   ? state.updates.isPresent
                                      : true;
 }
 
@@ -308,6 +801,13 @@ std::string stateText(Pane pane, const SettingsState &state) {
             const auto &devices = state.bluetooth.devices;
             const auto device = std::ranges::find(devices, true, &BluetoothDevice::isConnected);
             return !state.bluetooth.isOn ? "Off" : device != devices.end() ? device->name : "On";
+        }
+        case Pane::Network: {
+            const auto &[isManaged, wired, tunnels, isPresent, isOn, networks] = state.network;
+            const auto tunnel = std::ranges::find(tunnels, true, &Tunnel::isOn);
+            return tunnel != tunnels.end() ? valid(tunnel->name)
+                   : std::ranges::find(wired, true, &WiredLink::isConnected) != wired.end() ? "Ethernet"
+                                                                                            : "";
         }
         case Pane::Appearance:
             return !state.appearance.isDark ? "" : *state.appearance.isDark ? "Dark" : "Light";
@@ -326,12 +826,24 @@ std::string stateText(Pane pane, const SettingsState &state) {
             return state.wallpaper() ? state.wallpaper()->name : "";
         case Pane::Battery:
             return percent(state.battery.level);
+        case Pane::Updates:
+            return state.updates.isInstalling     ? "Installing…"
+                   : state.updates.needsRestart   ? "Restart to Finish"
+                   : !state.updates.found.empty() ? std::to_string(state.updates.found.size()) + " Available"
+                   : state.updates.wasChecked     ? "Up to Date"
+                                                  : "";
+        case Pane::Keyboard:
+            return state.keyboard && !state.keyboard->layouts.empty()
+                       ? layoutTitle(state.layoutNames, state.keyboard->layouts.front())
+                       : "";
         case Pane::About:
             return state.computer.name;
         case Pane::Bar:
         case Pane::LockScreen:
         case Pane::Screenshots:
         case Pane::Shortcuts:
+        case Pane::DefaultPrograms:
+        case Pane::LoginItems:
             break;
     }
     return "";
@@ -432,6 +944,21 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             break;
         case Pane::Shortcuts:
             add(shortcutSections(state, actions));
+            break;
+        case Pane::Network:
+            add(connectionSections(state, actions));
+            break;
+        case Pane::Keyboard:
+            add(keyboardSections(state, actions));
+            break;
+        case Pane::DefaultPrograms:
+            add(defaultSections(state, actions));
+            break;
+        case Pane::LoginItems:
+            add(loginSections(state, actions));
+            break;
+        case Pane::Updates:
+            add(updateSections(state, actions, views));
             break;
         case Pane::About: {
             auto page = computerPage(state.computer, {});

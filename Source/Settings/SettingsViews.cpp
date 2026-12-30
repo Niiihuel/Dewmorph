@@ -9,6 +9,7 @@
 #include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/ProgressView/ProgressView.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/TimelineView/TimelineView.h"
 #include "Status/Clock.h"
@@ -130,6 +131,26 @@ void PaneTile::layoutSubviews() {
         picture_->setFrame(bounds());
         shade_->setFrame(bounds());
     }
+}
+
+ProgressBar::ProgressBar() : bar_(std::make_shared<ProgressView>()) {}
+
+void ProgressBar::setProgress(double progress) {
+    bar_->setProgress(static_cast<float>(progress), window() != nullptr);
+}
+
+lightmorph::Size ProgressBar::sizeThatFits(lightmorph::Size) const {
+    return {240, 28};
+}
+
+void ProgressBar::layoutSubviews() {
+    View::layoutSubviews();
+    if (!bar_->superview()) {
+        addSubview(bar_);
+    }
+    const double height = bar_->sizeThatFits(bounds().size).height;
+    // It ends where the lines between the rows do.
+    bar_->setFrame({0, (bounds().size.height - height) / 2, bounds().size.width - 16, height});
 }
 
 std::vector<TilePlace> placeTiles(const std::vector<bool> &areWide, size_t columns) {

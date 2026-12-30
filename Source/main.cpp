@@ -5,6 +5,7 @@
 
 #include "Activity/ActivityWindow.h"
 #include "Appearance/AppearanceService.h"
+#include "Applications/ApplicationIcon.h"
 #include "Applications/ApplicationService.h"
 #include "Audio/AudioService.h"
 #include "Bar/BarController.h"
@@ -35,6 +36,7 @@
 #include "Settings/SettingsWindow.h"
 #include "Settings/ShellSettings.h"
 #include "Tray/TrayService.h"
+#include "Updates/UpdateService.h"
 #include "Wallpaper/DesktopWallpaper.h"
 #include "Windows/CompositorService.h"
 #include "Windows/LayerWindow.h"
@@ -165,12 +167,34 @@ int runShell(const std::string &screen, bool isMain) {
         bar->status()->setNotifications(all);
         bar->banners()->setNotifications(all);
     });
+    const auto openSettings = [&compositor](const std::string &part) {
+        compositor->focus(dewmorph::settingsIdentifier);
+        dewmorph::openOwnWindow("settings", part.empty() ? nullptr : part.c_str());
+    };
     dewmorph::AppearanceService appearance([&bar, &wallpapers](const dewmorph::Appearance &now) {
         bar->setAppearance(now);
         wallpapers.follow(now.wallpaper);
     });
     // What was last read of it, or written to it.
     dewmorph::ShellSettings settings = dewmorph::keptShellSettings();
+    dewmorph::UpdateService updates(
+        [&notifications, openSettings, isChecking = false](const dewmorph::UpdatesState &now) mutable {
+            if (std::exchange(isChecking, now.isChecking) && !now.isChecking && !now.found.empty() &&
+                now.problem.empty()) {
+                const size_t count = now.found.size();
+                notifications.post(
+                    {.application = "Software Update",
+                     .entry = dewmorph::settingsIdentifier,
+                     .title =
+                         count == 1 ? "1 Update Available" : std::to_string(count) + " Updates Available",
+                     .text = "Press to see them and install them.",
+                     .image = dewmorph::applicationIcon({"system-software-update"})},
+                    [openSettings] { openSettings("updates"); }
+                );
+            }
+        },
+        settings.checksUpdates
+    );
     const auto keep = [&settings](const auto &change) {
         const auto before = settings;
         change(settings);
@@ -345,11 +369,7 @@ int runShell(const std::string &screen, bool isMain) {
             .refuseToAuthorize = [&authorization](uint32_t request) { authorization->cancel(request); },
             .copy = [&clipboard](const auto &clipping) { clipboard->copy(clipping); },
             .keys = [] { return dewmorph::keyBindings(dewmorph::niriConfig()); },
-            .openSettings =
-                [&compositor] {
-                    compositor->focus(dewmorph::settingsIdentifier);
-                    dewmorph::openOwnWindow("settings");
-                },
+            .openSettings = openSettings,
             .openActivity =
                 [&compositor] {
                     compositor->focus(dewmorph::activityIdentifier);
@@ -460,6 +480,7 @@ int runShell(const std::string &screen, bool isMain) {
     bar->status()->setControlLayout(settings.layout);
     bar->setCaptureOptions(settings.capture);
     bar->banners()->setSilent(settings.silent);
+    bar->status()->setUpdates(settings.updates);
     std::optional<dewmorph::IdleWatch> idle;
     std::function<void()> watchIdle;
     // What the window of the settings changes.
@@ -484,6 +505,12 @@ int runShell(const std::string &screen, bool isMain) {
         if (settings.silent != before.silent) {
             bar->banners()->setSilent(settings.silent);
         }
+        if (settings.updates != before.updates) {
+            bar->status()->setUpdates(settings.updates);
+        }
+        if (settings.checksUpdates != before.checksUpdates) {
+            updates.setDaily(settings.checksUpdates);
+        }
         if (isMain && settings.idleMinutes != before.idleMinutes) {
             watchIdle();
         }
@@ -494,6 +521,7 @@ int runShell(const std::string &screen, bool isMain) {
     std::vector<dewmorph::SystemService *> ofSession{&appearance, &actions, &keptWatch};
     if (isMain) {
         ofSystem.push_back(&capsLock);
+        ofSystem.push_back(&updates);
         ofSession.push_back(&notifications);
         ofSession.push_back(&tray);
     }
@@ -677,8 +705,8 @@ int main(int count, char **words) {
     if ((count == 2 || count == 3) && std::string_view(words[1]) == "wallpaper") {
         return dewmorph::drawWallpaper(count == 3 ? words[2] : "");
     }
-    if (count == 2 && std::string_view(words[1]) == "settings") {
-        return dewmorph::showSettings();
+    if ((count == 2 || count == 3) && std::string_view(words[1]) == "settings") {
+        return dewmorph::showSettings(count == 3 ? words[2] : "");
     }
     if (count == 2 && std::string_view(words[1]) == "activity") {
         return dewmorph::showActivity();

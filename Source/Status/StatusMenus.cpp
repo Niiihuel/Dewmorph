@@ -68,7 +68,8 @@ void addProperty(std::vector<MenuRow> &rows, const char *name, std::string value
     }
 }
 
-// What cannot be undone is asked for twice.
+} // namespace
+
 std::vector<MenuSection> confirmationPage(
     std::string title,
     std::string warning,
@@ -89,6 +90,8 @@ std::vector<MenuSection> confirmationPage(
          }}
     };
 }
+
+namespace {
 
 std::string stateOf(const BluetoothDevice &device) {
     return device.isConnecting  ? "Connecting…"
@@ -141,6 +144,7 @@ const char *deviceSymbol(const std::string &icon) {
 
 std::vector<MenuSection> systemMenu(
     const StatusActions &actions,
+    size_t updates,
     const std::function<void()> &openComputer,
     const std::function<void(SessionAction action)> &confirm
 ) {
@@ -159,8 +163,11 @@ std::vector<MenuSection> systemMenu(
                .action = openComputer},
               {.id = "settings",
                .title = "System Settings…",
+               .value = updates == 0   ? ""
+                        : updates == 1 ? "1 update"
+                                       : std::to_string(updates) + " updates",
                .icon = "gearshape.fill",
-               .action = actions.openSettings},
+               .action = [open = actions.openSettings, part = updates > 0 ? "updates" : ""] { open(part); }},
               {.id = "activity", .title = "Activity", .icon = "waveform", .action = actions.openActivity},
               {.id = "applications",
                .title = "Applications",

@@ -5,6 +5,7 @@
 
 #include "Settings/ShellSettings.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
+#include "Updates/UpdateService.h"
 #include <algorithm>
 #include <sstream>
 
@@ -15,6 +16,7 @@ constexpr const char *quietName = "DoNotDisturbUntil";
 constexpr const char *nightShiftName = "NightShift";
 constexpr const char *idleName = "IdleMinutes";
 constexpr const char *silentName = "SilentPrograms";
+constexpr const char *noUpdatesName = "UpdatesByHand";
 
 } // namespace
 
@@ -22,7 +24,9 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
     ShellSettings settings{
         .isNightShift = kept(nightShiftName, folder) != 0,
         .layout = keptControlLayout(folder),
-        .capture = keptCaptureOptions(folder)
+        .capture = keptCaptureOptions(folder),
+        .checksUpdates = kept(noUpdatesName, folder) == 0,
+        .updates = static_cast<size_t>(std::max<int64_t>(kept(updatesFoundName, folder), 0))
     };
     const std::chrono::local_seconds quiet{std::chrono::seconds(kept(quietName, folder))};
     if (quiet > morphglass::currentCalendarDate()) {
@@ -54,6 +58,9 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     }
     if (now.idleMinutes != before.idleMinutes) {
         keep(idleName, now.idleMinutes, folder);
+    }
+    if (now.checksUpdates != before.checksUpdates) {
+        keep(noUpdatesName, !now.checksUpdates, folder);
     }
     if (now.silent != before.silent) {
         std::string names;

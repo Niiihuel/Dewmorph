@@ -175,6 +175,8 @@ add_library(DewmorphShell STATIC
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp
     Source/Session/SessionService.cpp
+    Source/Settings/Keyboard.cpp
+    Source/Settings/Programs.cpp
     Source/Settings/SettingsController.cpp
     Source/Settings/SettingsPanes.cpp
     Source/Settings/SettingsViews.cpp
@@ -188,6 +190,7 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusMenus.cpp
     Source/Status/WorkspacesView.cpp
     Source/Tray/TrayService.cpp
+    Source/Updates/UpdateService.cpp
     Source/Wallpaper/DesktopWallpaper.cpp
     Source/Wallpaper/Wallpaper.cpp
     Source/Wallpaper/WallpaperStrip.cpp
@@ -285,3 +288,6 @@ add_test(NAME DewmorphTests COMMAND DewmorphTests)
 # For a package: the program and what it draws with stay together, as it looks for it beside itself.
 install(TARGETS Dewmorph RUNTIME DESTINATION lib/dewmorph)
 install(FILES "$<TARGET_FILE_DIR:Dewmorph>/Morphglass.resources" DESTINATION lib/dewmorph)
+# What installs the updates, as the administrator.
+install(PROGRAMS packaging/updates/dewmorph-update DESTINATION lib/dewmorph)
+install(FILES packaging/updates/dewmorph-update.service DESTINATION lib/systemd/system)

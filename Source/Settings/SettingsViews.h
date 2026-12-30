@@ -17,6 +17,7 @@ namespace morphglass {
 class ControlTile;
 class ImageView;
 class Label;
+class ProgressView;
 class ShapeView;
 class TimelineView;
 } // namespace morphglass
@@ -52,6 +53,22 @@ class PaneTile final : public morphglass::View {
     // Of the wallpaper.
     std::shared_ptr<morphglass::ImageView> picture_;
     std::shared_ptr<morphglass::View> shade_;
+};
+
+// At the end of a row that tells what is being done.
+class ProgressBar final : public morphglass::View {
+    public:
+    ProgressBar();
+
+    void setProgress(double progress);
+
+    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    std::shared_ptr<morphglass::ProgressView> bar_;
 };
 
 // Where each tile goes, from left to right and down, with the later ones in the holes that a wide one leaves.

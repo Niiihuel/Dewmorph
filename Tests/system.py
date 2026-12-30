@@ -21,6 +21,7 @@ BATTERY = "/org/freedesktop/UPower/devices/battery_BAT0"
 UDISKS, UDISKS_PATH = "org.freedesktop.UDisks2", "/org/freedesktop/UDisks2"
 LOGIND, LOGIND_PATH = "org.freedesktop.login1", "/org/freedesktop/login1"
 WIFI, ADAPTER = f"{NM_PATH}/Devices/3", "/org/bluez/hci0"
+CABLE = f"{NM_PATH}/Devices/9"
 ADDRESSES = f"{NM_PATH}/IP4Config/1"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 V = GLib.Variant
@@ -30,14 +31,16 @@ METHODS = {
 <method name="Unmount"><arg type="a{sv}" direction="in"/></method>""",
     f"{UDISKS}.Drive": '<method name="PowerOff"><arg type="a{sv}" direction="in"/></method>',
     UPOWER: '<method name="EnumerateDevices"><arg type="ao" direction="out"/></method>',
-    NM: """<method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/>
+    NM: """<method name="DeactivateConnection"><arg type="o" direction="in"/></method>
+<method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/>
 <arg type="o" direction="in"/><arg type="o" direction="out"/></method>
 <method name="AddAndActivateConnection2"><arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/>
 <arg type="o" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/>
 <arg type="o" direction="out"/><arg type="a{sv}" direction="out"/></method>""",
     f"{NM}.Device": '<method name="Disconnect"/>',
     f"{NM}.Device.Wireless": '<method name="RequestScan"><arg type="a{sv}" direction="in"/></method>',
-    f"{NM}.Settings.Connection": """<method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
+    f"{NM}.Settings.Connection": """<method name="GetSecrets"><arg type="s" direction="in"/>
+<arg type="a{sa{sv}}" direction="out"/></method><method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
 <method name="Update"><arg type="a{sa{sv}}" direction="in"/></method><method name="Delete"/><signal name="Updated"/>
 <method name="Update2"><arg type="a{sa{sv}}" direction="in"/><arg type="u" direction="in"/>
 <arg type="a{sv}" direction="in"/><arg type="a{sv}" direction="out"/></method>""",
@@ -151,6 +154,22 @@ def activate(setting, point, count=[0]):
     return path
 
 
+def raise_tunnel(setting, count=[0]):
+    count[0] += 1
+    path = f"{NM_PATH}/ActiveConnection/tunnel{count[0]}"
+    add(path, **{f"{NM}.Connection.Active": {"State": V("u", 1), "Connection": V("o", setting)}})
+    secrets = settings[setting].get("vpn", {}).get("secrets")
+    joins = "vpn" not in settings[setting] or (secrets and secrets.unpack().get("password") == "password")
+
+    def finish():
+        if joins:
+            change(path, f"{NM}.Connection.Active", State=V("u", 2))
+        else:
+            remove(path)
+    GLib.timeout_add(700, finish)
+    return path
+
+
 def pair(path, invocation):
     """As BlueZ does it: it asks who wants it whether it may."""
     def asked(_bus, result):
@@ -204,16 +223,30 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
     elif method == "GetSettings":
         reply = V("(a{sa{sv}})", ({name: {key: value for key, value in setting.items() if key != "psk"}
                                    for name, setting in settings[path].items()},))
+    elif method == "GetSecrets":
+        reply = V("(a{sa{sv}})", ({"vpn": {"secrets": V("a{ss}", {"cert-pass": "kept"})}},))
+    elif method == "ActivateConnection" and arguments[1] == CABLE:
+        change(CABLE, f"{NM}.Device", State=V("u", 100))
+        reply = V("(o)", ("/",))
+    elif method == "ActivateConnection" and arguments[0] in settings and arguments[2] == "/":
+        reply = V("(o)", (raise_tunnel(arguments[0]),))
+    elif method == "DeactivateConnection":
+        remove(arguments[0])
     elif method == "ActivateConnection":
         network = bytes(objects[arguments[2]][f"{NM}.AccessPoint"]["Ssid"].unpack())
         setting = arguments[0] if arguments[0] != "/" else next(
-            each for each, value in settings.items() if bytes(value["802-11-wireless"]["ssid"].unpack()) == network)
+            each for each, value in settings.items()
+            if "802-11-wireless" in value and bytes(value["802-11-wireless"]["ssid"].unpack()) == network)
         reply = V("(o)", (activate(setting, arguments[2]),))
     elif method == "AddAndActivateConnection2":
         network = bytes(objects[arguments[2]][f"{NM}.AccessPoint"]["Ssid"].unpack()).decode()
         security = arguments[0].get("802-11-wireless-security")
         setting = know(network, security.get("psk", "") if security else None)
         reply = V("(ooa{sv})", (setting, activate(setting, arguments[2]), {}))
+    elif method == "Update" and "vpn" in arguments[0]:
+        settings[path]["vpn"] = {key: V("s" if isinstance(value, str) else "a{ss}", value)
+                                 for key, value in arguments[0]["vpn"].items()}
+        bus.emit_signal(None, path, interface, "Updated", None)
     elif method == "Update":
         security = arguments[0]["802-11-wireless-security"]
         settings[path]["802-11-wireless-security"]["psk"] = V("s", security["psk"])
@@ -223,6 +256,8 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
     elif method == "Delete":
         remove(path)
         del settings[path]
+    elif method == "Disconnect" and path == CABLE:
+        change(CABLE, f"{NM}.Device", State=V("u", 30))
     elif method == "Disconnect" and interface == f"{NM}.Device":
         leave()
     elif method in ("StartDiscovery", "StopDiscovery"):
@@ -339,6 +374,17 @@ add(ADDRESSES, **{f"{NM}.IP4Config": {
     "Gateway": V("s", "192.168.1.1")}})
 add(WIFI, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES)},
              f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0])}})
+
+add(CABLE, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES), "DeviceType": V("u", 1),
+                               "Interface": V("s", "enp3s0")},
+              f"{NM}.Device.Wired": {"Speed": V("u", 1000)}})
+for name, setting in (("Casa", {"connection": {"id": V("s", "Casa"), "type": V("s", "wireguard")}}),
+                      ("Oficina", {"connection": {"id": V("s", "Oficina"), "type": V("s", "vpn")},
+                                   "vpn": {"service-type": V("s", f"{NM}.openvpn"),
+                                           "data": V("a{ss}", {"connection-type": "password-tls", "remote": "a"})}})):
+    path = f"{NM_PATH}/Settings/vpn{name}"
+    settings[path] = setting
+    add(path, **{f"{NM}.Settings.Connection": {"Unsaved": V("b", False)}})
 
 add("/org/bluez", org_bluez_AgentManager1={})
 add(ADAPTER, org_bluez_Adapter1={"Powered": V("b", True), "PowerState": V("s", "on")})

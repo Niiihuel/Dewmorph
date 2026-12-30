@@ -7664,6 +7664,202 @@ void settings() {
     );
 }
 
+// What pacman wrote when nobody was there to answer.
+constexpr const char *updateLog = R"(:: Dewmorph installs the updates
+:: Synchronizing package databases...
+ dewmorph downloading...
+:: Starting full system upgrade...
+looking for conflicting packages...
+
+Packages (2) dewmorph-0.0.1-5  dewmorph-files-0.0.1-5
+
+Total Download Size:   13.12 MiB
+
+:: Proceed with installation? [Y/n] 
+:: Retrieving packages...
+ dewmorph-0.0.1-5-x86_64 downloading...
+)";
+
+void updates() {
+    require(
+        readUpdates("amd-ucode 1:20261224-2 -> 1:20261224-3\nnot one\nglibc 2.44-1 -> 2.44-2\n") ==
+            std::vector<Update>{{"amd-ucode", "1:20261224-2", "1:20261224-3"}, {"glibc", "2.44-1", "2.44-2"}},
+        "The updates are others"
+    );
+    const std::string began = updateLog;
+    require(readUpdateLog("").step == "Preparing", "It says something before it begins");
+    UpdatesState state = readUpdateLog(began);
+    require(
+        state.step == "Downloading 1 of 2" && state.progress == 0.25 && state.problem.empty(), state.step
+    );
+    const std::string done = began + " dewmorph-files-0.0.1-5-x86_64 downloading...\nchecking keyring...\n"
+                                     "upgrading dewmorph...\nupgrading dewmorph-files...\n";
+    state = readUpdateLog(done);
+    require(state.step == "Installing 2 of 2" && state.progress > 0.9 && !state.needsRestart, state.step);
+    // What was installed before stays so until the computer starts again, and its problems do not.
+    const std::string failed =
+        "error: failed to commit transaction (download library error)\nerror: another\n";
+    state = readUpdateLog(began + "upgrading glibc...\n" + failed + began);
+    require(
+        state.needsRestart && state.problem.empty() && state.step == "Downloading 1 of 2", "It has to restart"
+    );
+    require(
+        readUpdateLog(began + failed).problem == "failed to commit transaction (download library error)",
+        "What happened is not told"
+    );
+
+    // Its page: with updates, without power, while they are installed and after it.
+    int installs = 0;
+    std::string said;
+    const SettingsActions actions{
+        .say = [&](const std::string &word) { said = word; }, .installUpdates = [&] { ++installs; }
+    };
+    SettingsState settings{.updates = {.isPresent = true, .wasChecked = true, .found = {{"one", "1", "2"}}}};
+    const auto row = [&](const std::string &title) {
+        for (const MenuSection &section : paneSections(Pane::Updates, settings, actions)) {
+            for (const MenuRow &each : section.rows) {
+                if (each.title == title) {
+                    return std::optional(each);
+                }
+            }
+        }
+        return std::optional<MenuRow>();
+    };
+    require(row("1 Update Available") && row("Update Now")->isEnabled, "There is nothing to install");
+    row("Update Now")->action();
+    settings.battery = {.isPresent = true, .level = 0.1};
+    require(installs == 1 && !row("Update Now")->isEnabled, "It is installed without power");
+    settings.updates.isInstalling = true;
+    settings.updates.step = "Installing 1 of 1";
+    require(row("Installing 1 of 1") && !row("Update Now") && !row("Check Now"), "It is installed twice");
+    settings.updates = {.isPresent = true, .wasChecked = true, .needsRestart = true};
+    row("Restart…")->action();
+    require(
+        said == "restart" && stateText(Pane::Updates, settings) == "Restart to Finish", "It does not end"
+    );
+}
+
+void keyboards() {
+    const Keyboard read = readKeyboard(
+        "input {\n keyboard {\n  xkb {\n   layout \"de\"\n   variant \"nodeadkeys\"\n  }\n }\n}\n"
+        "layout {\n gaps 8\n}\n// layout \"fr\"\n"
+        "input { keyboard { xkb { layout \"us, latam\"; options \"caps:escape,compose:ralt\"; }; repeat-rate "
+        "40; } }"
+    );
+    require(
+        read ==
+            Keyboard{.layouts = {{"us"}, {"latam"}}, .options = {"caps:escape", "compose:ralt"}, .rate = 40},
+        "The keyboard is another"
+    );
+    Keyboard changed = read;
+    changed.layouts[1].variant = "dvorak";
+    changed.setOption({"caps:", "ctrl:nocaps"}, "ctrl:nocaps");
+    changed.setOption({"grp:"}, "grp:alt_shift_toggle");
+    require(readKeyboard(writtenKeyboard(changed)) == changed, "It is not written as it is read");
+    require(changed.options.front() == "compose:ralt", "The options of the user are lost");
+    const auto names = readLayoutNames(
+        "! model\n  pc86  Generic\n! layout\n  us   English (US)\n  custom A user-defined one\n"
+        "  latam  Spanish (Latin American)\n! variant\n  dvorak   latam: Spanish (Dvorak)\n! option\n  grp  "
+        "Switching\n"
+    );
+    require(
+        names.size() == 3 && layoutTitle(names, {"latam", "dvorak"}) == "Spanish (Dvorak)",
+        "It has another name"
+    );
+
+    // One is added from its page, and goes away from its own.
+    std::string opened;
+    SettingsState state{.keyboard = Keyboard{.layouts = {{"us"}}}, .layoutNames = names};
+    const SettingsActions actions{
+        .changeKeyboard = [&](const auto &edit) { edit(*state.keyboard); },
+        .openLayouts = [&](const std::string &language) { opened = language; }
+    };
+    const auto pages = layoutsPage(state, "", actions, [] {});
+    require(pages.back().rows.size() == 2 && !pages.back().rows[0].isEnabled, "There are other languages");
+    pages.back().rows[1].action();
+    require(opened == "latam", "The language has no page");
+    layoutsPage(state, "latam", actions, [] {}).back().rows.front().action();
+    require(
+        state.keyboard->layouts.size() == 2 && !state.keyboard->option({"grp:"}).empty(),
+        "There is no way to it"
+    );
+    layoutPage(state, {"us"}, actions, [] {}).back().rows.back().action();
+    require(
+        state.keyboard->layouts.size() == 1 && layoutPage(state, {"latam"}, actions, [] {}).empty(),
+        "It stays"
+    );
+}
+
+void loginPrograms() {
+    const auto folder =
+        std::filesystem::temp_directory_path() / ("dewmorph-login-" + std::to_string(getpid()));
+    const auto own = folder / "own";
+    const std::vector system{folder / "system"};
+    std::filesystem::create_directories(system.front());
+    const auto write = [&](const char *name, const std::string &more) {
+        std::ofstream(system.front() / name) << "[Desktop Entry]\nType=Application\nExec=true\n" << more;
+    };
+    write("one.desktop", "Name=One\nX-Kept=yes\n");
+    write("two.desktop", "Name=Two\nNoDisplay=true\n");
+    write("three.desktop", "Name=Three\nOnlyShowIn=Another;\n");
+    auto items = loginItems(own, system);
+    require(items.size() == 1 && items[0].name == "One" && items[0].isOn, "What opens is another");
+    require(setLoginItem("one.desktop", false, own, system), "It cannot be turned off");
+    items = loginItems(own, system);
+    require(items.size() == 1 && !items[0].isOn, "It is still on");
+    std::ifstream kept(own / "one.desktop");
+    const std::string text{std::istreambuf_iterator<char>(kept), {}};
+    require(text.find("X-Kept=yes") != std::string::npos, "The rest of it is lost");
+    require(
+        setLoginItem("one.desktop", true, own, system) && loginItems(own, system)[0].isOn, "It stays off"
+    );
+    require(!setLoginItem("none.desktop", true, own, system), "There is one that is not there");
+    std::filesystem::remove_all(folder);
+}
+
+void tunnels() {
+    std::string asked;
+    const SettingsActions actions{
+        .setTunnel = [&](const auto &path, bool isOn) { asked = path + (isOn ? " on" : " off"); },
+        .setTunnelUser = [&](const auto &path, const auto &user) { asked = path + " is " + user; },
+        .setTunnelPassword = [&](const auto &path,
+                                 const auto &password) { asked = path + " with " + password; },
+        .openTunnel = [&](const auto &path) { asked = "open " + path; }
+    };
+    Tunnel office{
+        .path = "/2",
+        .name = "Office",
+        .kind = "OpenVPN",
+        .hasPassword = true,
+        .needsUser = true,
+        .needsPassword = true
+    };
+    SettingsState state;
+    state.network.isManaged = true;
+    state.network.wired = {{.name = "enp3s0", .speed = "1 Gb/s"}};
+    state.network.tunnels = {{.path = "/1", .name = "Home", .kind = "WireGuard"}, office};
+    const auto sections = paneSections(Pane::Network, state, actions);
+    require(sections.size() == 2 && !sections[0].rows[0].isEnabled, "It is connected without a cable");
+    sections[1].rows[0].action();
+    require(asked == "/1 on", "It is not turned on: " + asked);
+    sections[1].rows[1].action();
+    require(asked == "open /2", "It does not ask who the user is: " + asked);
+    const auto rows = [&] { return tunnelPage(office, actions, [] {}, [] {})[1].rows; };
+    require(rows()[0].isReadable, "The name is hidden");
+    rows()[1].enter("me");
+    require(asked == "/2 is me", "The name is lost: " + asked);
+    office.needsUser = false;
+    require(!rows()[0].isReadable, "The password is seen");
+    rows()[0].enter("secret");
+    require(asked == "/2 with secret", "The password is lost: " + asked);
+    office.needsPassword = false;
+    office.isOn = true;
+    rows()[0].action();
+    require(asked == "/2 off", "It is not turned off: " + asked);
+    state.network.tunnels[1] = office;
+    require(stateText(Pane::Network, state) == "Office", "The tile does not tell it");
+}
+
 // Two pages with a word in each, and a link in the first one to the second.
 constexpr const char *twoPages = R"(%PDF-1.4
 1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj
@@ -8287,6 +8483,13 @@ int main(int count, char **words) {
         if (count > 1 && std::string(words[1]) == "files") {
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "updates") {
+            updates();
+            keyboards();
+            loginPrograms();
+            tunnels();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "editor") {
             texts();
             editorWindow();
@@ -8336,6 +8539,10 @@ int main(int count, char **words) {
         usage();
         usageDetails();
         usageWindow();
+        updates();
+        keyboards();
+        loginPrograms();
+        tunnels();
         texts();
         editorWindow();
         documents();
