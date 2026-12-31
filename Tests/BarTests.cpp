@@ -12,6 +12,7 @@
 #include "Notifications/NotificationHistory.h"
 #include "Services/CapsLock.h"
 #include "Player/PlayerController.h"
+#include "Storage/StorageController.h"
 #include "Screenshots/MarkupView.h"
 #include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
@@ -8860,3 +8861,214 @@ int main(int count, char **words) {
     }
     return 0;
 }
+void storage() {
+    const TestFolder folder;
+    const std::string root = folder.path.string();
+    const std::string large(3 << 20, 'x');
+    folder.write("big/one.bin", large);
+    folder.write("big/deep/two.bin", large);
+    folder.write("big/note.txt", "a");
+    folder.write("small/three.bin", large);
+    std::filesystem::create_hard_link(folder.path / "small/three.bin", folder.path / "small/same.bin");
+    std::filesystem::create_symlink(folder.path / "big", folder.path / "small/shortcut");
+    folder.write("closed/hidden.bin", large);
+    std::filesystem::permissions(folder.path / "closed", std::filesystem::perms::none);
+
+    const auto found = scanStorage(root, {});
+    std::filesystem::permissions(folder.path / "closed", std::filesystem::perms::owner_all);
+    require(found.has_value(), "The folder is not measured");
+    StorageTree tree{root, *found};
+    const auto *big = tree.find(root + "/big");
+    const auto *small = tree.find(root + "/small");
+    require(big && small && big->size > 2 * large.size() - 1, "What is in the folders is not counted");
+    require(tree.item.children.front().name == "big" && big->count == 3, "The largest is not the first");
+    require(
+        small->size < 2 * large.size() && small->count == 3,
+        "A file of two names is counted twice, or a shortcut is followed"
+    );
+    require(
+        getuid() == 0 || (tree.item.unread == 1 && tree.find(root + "/closed")->size < large.size()),
+        "What cannot be read is not told"
+    );
+    require(!tree.find(root + "/big/note.txt") && !tree.find(root + "x/big"), "What is not there is found");
+
+    // The folders around what changes follow it.
+    const uint64_t before = tree.item.size;
+    const uint64_t deep = tree.find(root + "/big/deep")->size;
+    const auto kept = *tree.find(root + "/big/deep");
+    tree.replace(root + "/big/deep", std::nullopt);
+    require(tree.item.size == before - deep && !tree.find(root + "/big/deep"), "It is still counted");
+    tree.replace(root + "/big/deep", kept);
+    require(tree.item.size == before && tree.find(root + "/big/deep"), "It does not come back");
+
+    std::stop_source stop;
+    stop.request_stop();
+    require(!scanStorage(root, stop.get_token()), "It goes on after it is stopped");
+    require(!scanStorage(root + "/nowhere", {}), "What is not there has a size");
+
+    // The colors stay as others go.
+    const auto colors = storageColors(tree.item);
+    for (const auto &slice : StorageRing::slices(tree.item, colors)) {
+        uint64_t parts = 0;
+        for (const uint64_t part : slice.parts) {
+            parts += part;
+        }
+        require(!slice.color || parts == slice.size, "What is around the ring is not where it should be");
+    }
+    require(
+        StorageRing::slices(*tree.find(root + "/big/deep"), {{"two.bin", 0}}).front().parts.empty(),
+        "There is something in a file"
+    );
+    StorageItem less = tree.item;
+    less.children.erase(less.children.begin());
+    const auto after = storageColors(less, colors);
+    require(!after.contains("big") && after.at("small") == colors.at("small"), "The colors change");
+}
+
+void storageWindow() {
+    using morphglass::Key;
+    const TestFolder folder;
+    const std::string root = folder.path.string();
+    const std::string large(4 << 20, 'x');
+    folder.write("films/a.bin", large + large);
+    folder.write("films/old/b.bin", large);
+    folder.write("music/c.bin", large);
+    folder.write(".settings/d.bin", large.substr(0, 2 << 20));
+    folder.write("Trash/files/gone.bin", large.substr(0, 2 << 20));
+    folder.write("Trash/info/gone.bin.trashinfo", "");
+    Hands hands({980, 620});
+    std::vector<std::string> shown;
+    const auto storage = std::make_shared<StorageController>(
+        StorageActions{
+            .perform = [](StorageQueue, const auto &work, const auto &done) { work(), done(); },
+            .post = [](const auto &work) { work(); },
+            .showInFolder = [&](const std::string &path) { shown.push_back(path); },
+            .cleanPackages = [] { return std::string(); },
+            .close = [] {}
+        },
+        std::vector<StoragePlace>{
+            {.title = "Home", .symbol = "house", .path = root},
+            {.title = "Trash",
+             .symbol = "trash",
+             .path = root + "/Trash/files",
+             .kind = StoragePlace::Kind::Trash}
+        },
+        root
+    );
+    hands.scene.window->setRootViewController(StorageController::create(storage));
+    hands.scene.advance(1);
+    const auto list = storage->list();
+    const auto cell = [&](size_t row) {
+        return list->list()->cellForRowAtIndexPath(morphglass::IndexPath::forItem(row, 0));
+    };
+    const auto alert = [&]() -> std::shared_ptr<morphglass::AlertController> {
+        const auto window = hands.scene.window->rootViewController()->presentedViewController();
+        return std::dynamic_pointer_cast<morphglass::AlertController>(
+            window ? window : storage->presentedViewController()
+        );
+    };
+    require(list->count() >= 4 && !storage->button()->isEnabled(), "The folder is not shown");
+    const std::string whole = storage->ring()->size();
+
+    // The ring and the list tell of the same.
+    hands.tap(cell(0));
+    require(
+        list->selected() == "films" && storage->ring()->size() != whole && storage->button()->isEnabled(),
+        "The largest is not selected"
+    );
+    const auto ring = storage->ring();
+    const auto size = ring->bounds().size;
+    // Beside the top, where the first one begins.
+    const double radius = std::min(size.width, size.height - 34) / 2;
+    const lightmorph::Point place{size.width / 2 + radius * 0.3, (size.height - 34) / 2 - radius * 0.55};
+    require(
+        ring->sliceAt(place) == "films", "The largest does not begin at the top: " + ring->sliceAt(place)
+    );
+    require(ring->sliceAt({size.width / 2, (size.height - 34) / 2}).empty(), "The middle is of one of them");
+    const auto point = ring->convertPointToView(place, hands.scene.window);
+    require(point.has_value(), "The ring is not in the window");
+    // It is selected, so a press goes in.
+    hands.press(*point);
+    hands.scene.advance(0.6);
+    require(storage->path() == root + "/films", "A press on the ring does not go in: " + storage->path());
+    hands.tap(cell(0));
+    hands.key(Key::Left);
+    require(storage->path() == root && list->selected() == "films", "The arrow does not go out");
+    hands.scene.key(Key::Right);
+    hands.scene.advance(0.6);
+    require(storage->path() == root + "/films", "The arrow does not go in");
+    storage->goBack();
+    hands.scene.advance(0.6);
+    require(storage->path() == root, "It does not go back");
+
+    // Two presses go in too.
+    hands.press(hands.scene.centerOf(cell(0)));
+    hands.press(hands.scene.centerOf(cell(0)));
+    hands.scene.advance(0.6);
+    require(storage->path() == root + "/films", "Two presses do not go in");
+    storage->leave();
+    hands.scene.advance(0.6);
+
+    // From the list to the ring, what is under the pointer is told, and the arrow of a row goes in.
+    const auto told = [&] { return storage->ring()->size(); };
+    list->select("");
+    hands.hover(hands.scene.centerOf(cell(1)));
+    const std::string second = told();
+    hands.hover(*point);
+    require(second != whole && told() != second && told() != whole, "The ring does not tell what is under");
+    const auto row = cell(0)->bounds().size;
+    const auto arrow = cell(0)->convertPointToView({row.width - 26, 4}, hands.scene.window);
+    require(arrow.has_value(), "The row is not in the window");
+    hands.press(*arrow);
+    hands.scene.advance(0.6);
+    require(storage->path() == root + "/films", "The arrow of the row does not go in");
+    // The keyboard goes on from there.
+    hands.key(Key::Left);
+    require(storage->path() == root, "The keyboard is not in the list");
+
+    // What programs keep is asked about, and the trash is not put in itself.
+    list->select(".settings");
+    hands.key(Key::Delete);
+    require(alert() != nullptr && std::filesystem::exists(folder.path / ".settings"), "It does not ask");
+    alert()->dismiss();
+    hands.scene.advance(0.6);
+    list->select("Trash");
+    require(!storage->button()->isEnabled(), "The trash can be thrown away");
+
+    // Emptying asks, and then leaves nothing.
+    hands.tap(storage->places()->row(1));
+    hands.scene.advance(0.6);
+    require(list->count() == 1 && storage->button()->isEnabled(), "The trash is not shown");
+    storage->trashSelected();
+    hands.tap(storage->button()->view());
+    require(alert() && std::filesystem::exists(folder.path / "Trash/files/gone.bin"), "It does not ask");
+    hands.scene.advance(1);
+    for (const auto &label : morphglass::testing::all<morphglass::Label>(alert()->view())) {
+        if (label->text() == "Empty Trash") {
+            hands.tap(label);
+            break;
+        }
+    }
+    hands.scene.advance(1);
+    require(
+        !std::filesystem::exists(folder.path / "Trash/files/gone.bin") &&
+            !std::filesystem::exists(folder.path / "Trash/info/gone.bin.trashinfo") &&
+            std::filesystem::exists(folder.path / "music/c.bin"),
+        "The trash is not empty, or something else is gone"
+    );
+    require(storage->ring()->size() == "Empty" && !storage->button()->isEnabled(), "It is not told");
+}
+
+        if (count > 1 && std::string(words[1]) == "storage") {
+            storage();
+            storageWindow();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "wallpapers") {
+            wallpapers();
+            livingWallpaper();
+            wallpaperPicker();
+            return 0;
+        }
+        storage();
+        storageWindow();

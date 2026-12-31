@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Storage
+Name[es]=Almacenamiento
+Comment=See what takes room in the disk, and free it up
+Comment[es]=Ver qué ocupa lugar en el disco, y liberarlo
+Icon=drive-harddisk
+Exec=dewmorph-storage
+Categories=System;Filesystem;
+Keywords=disk;space;usage;clean;free;disco;espacio;liberar;limpiar;
+StartupNotify=false

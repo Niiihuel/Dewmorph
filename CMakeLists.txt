@@ -192,6 +192,10 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Status/WorkspacesView.cpp
+    Source/Storage/StorageController.cpp
+    Source/Storage/StorageScan.cpp
+    Source/Storage/StorageViews.cpp
+    Source/Storage/StorageWindow.cpp
     Source/Tray/TrayService.cpp
     Source/Updates/UpdateService.cpp
     Source/Wallpaper/DesktopWallpaper.cpp
@@ -251,6 +255,12 @@ add_executable(DewmorphCalculator Source/Calculator/main.cpp)
 target_link_libraries(DewmorphCalculator PRIVATE DewmorphShell)
 set_target_properties(DewmorphCalculator PROPERTIES OUTPUT_NAME dewmorph-calculator CXX_EXTENSIONS OFF)
 add_dependencies(DewmorphCalculator Dewmorph)
+
+# What takes room in the disk.
+add_executable(DewmorphStorage Source/Storage/main.cpp)
+target_link_libraries(DewmorphStorage PRIVATE DewmorphShell)
+set_target_properties(DewmorphStorage PROPERTIES OUTPUT_NAME dewmorph-storage CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphStorage Dewmorph)
 
 # A text in a window.
 add_executable(DewmorphEditor Source/Editor/main.cpp)
