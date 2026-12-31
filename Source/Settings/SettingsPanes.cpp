@@ -997,7 +997,7 @@ const std::vector<PaneLook> &allPanes() {
         {Pane::Wallpaper, tr("Wallpaper"), "photo.fill", Color::systemCyan(), true},
         {Pane::Bar, tr("Bar & Controls"), "switch.2", Color::systemGray()},
         {Pane::LockScreen, tr("Lock Screen"), "lock.fill", Color::systemPurple()},
-        {Pane::Battery, tr("Battery"), "bolt.fill", Color::systemGreen()},
+        {Pane::Battery, tr("Battery"), "battery.100percent", Color::systemGreen()},
         {Pane::Screenshots, tr("Screenshots"), "camera.fill", Color::systemTeal()},
         {Pane::Language, tr("Language"), "flag.fill", Color::systemBlue()},
         {Pane::Keyboard, tr("Keyboard"), "keyboard.fill", Color::systemGray()},

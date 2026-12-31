@@ -465,7 +465,7 @@ void ScreenPreview::update(const SettingsState &state) {
     if (shows_ != Shows::Lock) {
         const BatteryState &battery = state.battery;
         battery_->setHidden(!battery.isPresent);
-        battery_->setLevel(battery.level, battery.isPluggedIn, battery.mode == "power-saver");
+        battery_->setState(battery);
         battery_->setShowsLevel(state.appearance.showsBatteryLevel);
         for (const auto &icon : std::exchange(icons_, {})) {
             icon->removeFromSuperview();

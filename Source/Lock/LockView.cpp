@@ -418,7 +418,7 @@ void LockView::setDark(bool isDark, std::function<void()> then) {
 
 void LockView::setBattery(const BatteryState &state) {
     battery_->setHidden(!state.isPresent);
-    battery_->setLevel(state.level, state.isPluggedIn, state.mode == "power-saver");
+    battery_->setState(state);
     charge_->setHidden(!state.isPresent);
     charge_->setText(std::to_string(std::lround(state.level * 100)) + "%");
     setNeedsLayout();

@@ -591,7 +591,10 @@ void BarController::setBattery(const BatteryState &state) {
     if (state.isPresent) {
         const bool wasPluggedIn = std::exchange(isPluggedIn_, state.isPluggedIn).value_or(true);
         if (state.isPluggedIn && !wasPluggedIn) {
-            island_->showNotice("bolt.fill", tr("Plugged In, ") + percent, morphglass::Color::systemGreen());
+            // Whether it charges is known a moment later.
+            BatteryState shown = state;
+            shown.isCharging = true;
+            island_->showBattery(shown, tr("Plugged In, ") + percent);
         }
     }
     if (!state.isPresent || state.isPluggedIn) {
@@ -601,7 +604,7 @@ void BarController::setBattery(const BatteryState &state) {
     for (const double level : {0.05, 0.1, 0.2}) {
         if (state.level <= level && level < toldBattery_) {
             toldBattery_ = level;
-            island_->showNotice("bolt.fill", percent + tr(" of Battery"), morphglass::Color::systemRed());
+            island_->showBattery(state, percent + tr(" of Battery"));
             return;
         }
     }

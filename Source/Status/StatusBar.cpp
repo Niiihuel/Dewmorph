@@ -377,7 +377,7 @@ void StatusBar::setWorkspaces(const std::vector<Workspace> &workspaces) {
 
 void StatusBar::setBattery(BatteryState state) {
     battery_ = std::move(state);
-    batteryIcon_->setLevel(battery_.level, battery_.isPluggedIn, battery_.mode == "power-saver");
+    batteryIcon_->setState(battery_);
     if (controls_) {
         controls_->setBattery(battery_);
     }

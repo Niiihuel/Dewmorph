@@ -11,6 +11,29 @@ set(MORPHGLASS_BUILD_TESTS OFF)
 set(MORPHGLASS_SYMBOL_SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Source")
 add_subdirectory("${DEWMORPH_MORPHGLASS}" "${CMAKE_CURRENT_BINARY_DIR}/_deps/morphglass-build" EXCLUDE_FROM_ALL)
 
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+# The kit's symbols and those of Symbols/, which it has none of, in the one archive that it reads.
+file(GLOB symbols CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Symbols/*.json")
+file(GLOB kitSymbols CONFIGURE_DEPENDS "${MORPHGLASS_SYSTEM_SYMBOLS_DIR}/*.json")
+set(symbolsManifest "${DEWMORPH_MORPHGLASS}/Resources/System.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${symbols} ${kitSymbols} "${symbolsManifest}")
+file(READ "${symbolsManifest}" manifest)
+foreach(symbol IN LISTS symbols)
+    get_filename_component(name "${symbol}" NAME_WLE)
+    string(JSON count LENGTH "${manifest}" symbols)
+    string(JSON manifest SET "${manifest}" symbols ${count} "\"${name}\"")
+endforeach()
+set(resources "${CMAKE_CURRENT_BINARY_DIR}/Resources")
+file(COPY ${kitSymbols} ${symbols} DESTINATION "${resources}/Symbols")
+file(CONFIGURE OUTPUT "${resources}/System.json" CONTENT "${manifest}" @ONLY)
+set(compiler "${DEWMORPH_MORPHGLASS}/script/resources/build_resources.py")
+add_custom_command(OUTPUT "${resources}/Morphglass.resources"
+    COMMAND "${Python3_EXECUTABLE}" "${compiler}" "${resources}/System.json" --symbols "${resources}/Symbols"
+        --output "${resources}/Morphglass.resources"
+    DEPENDS "${resources}/System.json" ${symbols} ${kitSymbols} "${compiler}"
+    VERBATIM)
+set_target_properties(MorphglassSystemResources PROPERTIES MORPHGLASS_ARCHIVE "${resources}/Morphglass.resources")
+
 find_package(SDL3 3.4 REQUIRED CONFIG)
 find_package(PkgConfig REQUIRED)
 find_package(CURL 7.85 REQUIRED)

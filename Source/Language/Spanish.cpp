@@ -138,6 +138,8 @@ const Translations &spanishTranslations() {
         {"Night Shift", "Luz nocturna"},
         {"Screenshot", "Captura"},
         {"Low Power", "Bajo consumo"},
+        {"%1 until %2", "%1 hasta el %2"},
+        {"%1 until full", "%1 para la carga completa"},
         {"Mute Mic", "Silenciar micrófono"},
         {"Display", "Pantalla"},
         {"Sound", "Sonido"},

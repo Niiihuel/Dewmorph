@@ -723,6 +723,22 @@ void keysWithSymbols() {
         lowers(0.05) == "Before" && lowers(0.05, true) == "Plugged In, 5%", "It does not tell that it charges"
     );
     require(lowers(0.06, true) == "Before", "It tells again of one that charges");
+
+    // The same colors wherever a battery is drawn.
+    const BatteryState low{.isPresent = true, .level = 0.1};
+    BatteryState held = low;
+    held.isPluggedIn = true;
+    BatteryState charges = held;
+    charges.isCharging = true;
+    BatteryState saves = charges;
+    saves.mode = "power-saver";
+    require(
+        batteryColor(low) == morphglass::Color::systemRed() &&
+            batteryColor(held) == morphglass::Color::white() &&
+            batteryColor(charges) == morphglass::Color::systemGreen() &&
+            batteryColor(saves) == morphglass::Color::systemYellow(),
+        "The battery has the color of something else"
+    );
     require(lowers(0.09) == "9% of Battery", "It does not tell again");
 
     desktop.bar->status()->setMedia({song("music")});

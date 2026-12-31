@@ -276,9 +276,9 @@ std::vector<MenuSection> batteryMenu(
                         std::lround(state.minutesLeft * (state.chargeLimit - state.level) / (1 - state.level))
                     )
                   : state.minutesLeft;
-        title.detail +=
-            "\n" + (left ? timeText(left) + " until " + (stops ? percent(state.chargeLimit) : "full")
-                         : tr("Charging"));
+        title.detail += "\n" + (left ? stops ? tr("%1 until %2", {timeText(left), percent(state.chargeLimit)})
+                                             : tr("%1 until full", {timeText(left)})
+                                     : tr("Charging"));
     } else if (state.isPluggedIn) {
         title.detail += state.isChargeLimited ? tr("\nCharging on Hold") : tr("\nNot Charging");
     } else if (state.minutesLeft) {

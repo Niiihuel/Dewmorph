@@ -23,6 +23,9 @@ class Timer;
 
 namespace dewmorph {
 
+class BatteryIcon;
+struct BatteryState;
+
 // The island of the header. At rest it is a black pill, with the picture of the song while something plays.
 // Pressed, it opens into the card of the song, or asks for the search when it has nothing; the wheel goes
 // through both, the other players and the volume of each application. When the volume changes it shows that,
@@ -102,6 +105,9 @@ class IslandView final : public morphglass::View {
 
     // A symbol and a few words. What should be noticed has a color.
     void showNotice(const char *symbol, std::string text, std::optional<morphglass::Color> color = {});
+
+    // The same with the battery of the header.
+    void showBattery(const BatteryState &state, std::string text);
 
     // The words of the last one.
     const std::string &notice() const;
@@ -264,6 +270,7 @@ class IslandView final : public morphglass::View {
     std::shared_ptr<RevealView> notice_;
     std::shared_ptr<morphglass::ImageView> noticeIcon_;
     std::shared_ptr<morphglass::Label> noticeText_;
+    std::shared_ptr<BatteryIcon> noticeBattery_;
 
     std::shared_ptr<MediaActions> actions_;
     // As the service orders them.

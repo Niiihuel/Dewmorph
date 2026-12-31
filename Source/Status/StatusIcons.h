@@ -5,10 +5,12 @@
 
 #pragma once
 
+#include "Battery/BatteryService.h"
 #include "Morphglass/Views/View/View.h"
 #include <optional>
 
 namespace morphglass {
+class Canvas;
 class ImageView;
 class Label;
 } // namespace morphglass
@@ -49,14 +51,19 @@ class WiFiIcon final : public morphglass::View {
     std::shared_ptr<morphglass::ImageView> reached_;
 };
 
-// A battery that is filled up to its level, as in the menu bar of a Mac.
+// What the charge of a battery is painted with, wherever it is drawn. Green while it charges or is full, and
+// white while the power is there and it is on hold.
+morphglass::Color batteryColor(const BatteryState &state);
+
+// A battery that is filled up to its level, as in iOS 27: one solid piece without an outline, of which what
+// is left to charge is dimmed. A bolt, cut out of it, says that the power is there, and nothing else does.
 class BatteryIcon final : public morphglass::View {
     public:
-    static constexpr lightmorph::Size size{25, 12};
+    static constexpr lightmorph::Size size{26, 13};
 
     static std::shared_ptr<BatteryIcon> create();
 
-    void setLevel(double level, bool isPluggedIn, bool savesPower);
+    void setState(const BatteryState &state);
 
     // In numbers too, before it.
     void setShowsLevel(bool shows);
@@ -70,10 +77,8 @@ class BatteryIcon final : public morphglass::View {
     BatteryIcon() = default;
 
     std::shared_ptr<morphglass::Label> level_;
-    std::shared_ptr<morphglass::View> battery_;
-
-    std::shared_ptr<morphglass::View> charge_;
-    std::shared_ptr<morphglass::View> bolt_;
+    std::shared_ptr<morphglass::Canvas> battery_;
+    BatteryState state_;
 };
 
 // A bell, or a moon while it does not ring, with a dot while there is something to see.

@@ -398,7 +398,7 @@ ControlCenterController::ControlCenterController(
     );
     captures_ = std::make_shared<View>();
     lowPower_ = tile(
-        "bolt.fill",
+        "battery.25percent",
         tr("Low Power"),
         [this, set = actions.setPowerMode](bool isOn) { set(isOn ? lowPowerMode : usualMode_); },
         {}

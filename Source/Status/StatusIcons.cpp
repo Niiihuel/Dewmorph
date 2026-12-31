@@ -4,6 +4,7 @@
 //
 
 #include "Status/StatusIcons.h"
+#include "Morphglass/Views/Canvas/Canvas.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
@@ -26,11 +27,16 @@ constexpr double dim = 0.3;
 constexpr double dotSide = 6;
 constexpr double dotGap = 5;
 
-const lightmorph::Rect body{0, 0, 22, 12};
-constexpr double bodyRadius = 3.8;
-constexpr double chargeInset = 2;
-constexpr double chargeRadius = 2;
-const lightmorph::Rect terminal{23, 4, 1.4, 4};
+// Of Apple's, whose body is 1.95 times as wide as it is tall. The bolt goes a little over its edges.
+const lightmorph::Rect body{0, 0.5, 23.5, 12};
+constexpr double bodyRadius = 4;
+const lightmorph::Rect terminal{24.4, 4.4, 1.6, 4.2};
+// In parts of the height of the body, from its middle: half of the bolt, which is the same turned around.
+constexpr double boltHalf[][2]{{0.17, -0.49}, {0.045, -0.105}, {0.33, -0.09}};
+// What its corners are rounded with, and the gap around it, in points.
+constexpr double boltRound = 0.7;
+constexpr double boltGap = 0.95;
+constexpr double fullLevel = 0.995;
 constexpr double lowLevel = 0.2;
 // The numbers of the battery, and the room after them.
 constexpr double levelSize = 12;
@@ -64,7 +70,61 @@ std::shared_ptr<ImageView> makeSymbol(const char *name, double pointSize, ImageS
     return view;
 }
 
+void drawBattery(GraphicsContext &context, const BatteryState &state) {
+    const Color color = batteryColor(state);
+    const Color rest = Color::white().withAlphaComponent(dim);
+    // Something is always seen of it.
+    const double end = std::max(2.0, body.size.width * state.level);
+    const auto part = [&](double from, double to, const Color &paint) {
+        auto one = context;
+        one.clip(Shape::rectangle().path({from, 0, to - from, BatteryIcon::size.height}));
+        one.fill(body, {bodyRadius, bodyRadius, bodyRadius, bodyRadius}, paint);
+    };
+    part(0, end, color);
+    if (end < body.size.width) {
+        part(end, body.size.width, rest);
+    }
+    const double round = terminal.size.width;
+    context.fill(terminal, {0, 0, round, round}, state.level < fullLevel ? rest : color);
+    if (!state.isPluggedIn) {
+        return;
+    }
+    lightmorph::Path bolt;
+    for (const double side : {1.0, -1.0}) {
+        for (const auto &[x, y] : boltHalf) {
+            const lightmorph::path::Vec2 point{
+                body.size.width / 2 + side * x * body.size.height,
+                BatteryIcon::size.height / 2 + side * y * body.size.height
+            };
+            bolt.empty() ? bolt.moveToPoint(point) : bolt.addLineToPoint(point);
+        }
+    }
+    bolt.closeSubpath();
+    const auto draw = [&](GraphicsContext one, double line) {
+        StrokeStyle style;
+        style.lineWidth = line;
+        style.lineJoin = lightmorph::path::LineJoin::Round;
+        one.stroke(bolt, Color::white(), style);
+        one.fill(bolt, Color::white());
+    };
+    // What is behind the icon is seen around it.
+    auto cut = context;
+    cut.setBlendMode(GraphicsContext::BlendMode::DestinationOut);
+    draw(cut, boltRound + 2 * boltGap);
+    draw(context, boltRound);
+}
+
 } // namespace
+
+Color batteryColor(const BatteryState &state) {
+    if (state.mode == "power-saver") {
+        return Color::systemYellow();
+    }
+    if (state.isPluggedIn) {
+        return state.isCharging || state.isFull ? Color::systemGreen() : Color::white();
+    }
+    return state.level <= lowLevel ? Color::systemRed() : Color::white();
+}
 
 std::shared_ptr<WiFiIcon> WiFiIcon::create(double pointSize) {
     std::shared_ptr<WiFiIcon> icon(new WiFiIcon());
@@ -203,59 +263,18 @@ std::shared_ptr<BatteryIcon> BatteryIcon::create() {
     icon->level_->setTextColor(Color::white());
     icon->level_->setHidden(true);
     icon->addSubview(icon->level_);
-    icon->battery_ = std::make_shared<View>();
+    icon->battery_ = Canvas::create([self = icon.get()](GraphicsContext &context, lightmorph::Size) {
+        drawBattery(context, self->state_);
+    });
     icon->addSubview(icon->battery_);
-    const auto outline = ShapeView::create(Shape::roundedRectangle(bodyRadius), std::nullopt);
-    outline->setStroke(Color::white().withAlphaComponent(0.5));
-    StrokeStyle line;
-    line.isInside = true;
-    outline->setStrokeStyle(line);
-    outline->setFrame(body);
-    icon->battery_->addSubview(outline);
-    const auto end = std::make_shared<View>();
-    end->setBackgroundColor(Color::white().withAlphaComponent(0.5));
-    end->layer()->setCornerRadius(terminal.size.width / 2);
-    end->setFrame(terminal);
-    icon->battery_->addSubview(end);
-    icon->charge_ = std::make_shared<View>();
-    icon->charge_->layer()->setCornerRadius(chargeRadius);
-    icon->charge_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    icon->battery_->addSubview(icon->charge_);
-
-    // White over a black one that is a little larger, to be seen over any level.
-    icon->bolt_ = std::make_shared<View>();
-    icon->bolt_->setFrame(body);
-    for (const auto &[pointSize, color] :
-         {std::pair{14.5, Color::black()}, std::pair{11.0, Color::white()}}) {
-        const auto bolt = makeSymbol("bolt.fill", pointSize, ImageSymbolWeight::Regular);
-        bolt->setTintColor(color);
-        const auto fitting = bolt->sizeThatFits({100, 100});
-        bolt->setFrame(
-            {(body.size.width - fitting.width) / 2,
-             (body.size.height - fitting.height) / 2,
-             fitting.width,
-             fitting.height}
-        );
-        icon->bolt_->addSubview(bolt);
-    }
-    icon->battery_->addSubview(icon->bolt_);
-    icon->setLevel(1, false, false);
+    icon->setState({.level = 1});
     return icon;
 }
 
-void BatteryIcon::setLevel(double level, bool isPluggedIn, bool savesPower) {
-    const double width = body.size.width - 2 * chargeInset;
-    // Something is always seen of it.
-    charge_->setFrame(
-        {chargeInset, chargeInset, std::max(1.5, width * level), body.size.height - 2 * chargeInset}
-    );
-    charge_->setBackgroundColor(
-        savesPower                          ? Color::systemYellow()
-        : level <= lowLevel && !isPluggedIn ? Color::systemRed()
-                                            : Color::white()
-    );
-    bolt_->setHidden(!isPluggedIn);
-    level_->setText(std::to_string(std::lround(level * 100)) + "%");
+void BatteryIcon::setState(const BatteryState &state) {
+    state_ = state;
+    battery_->setNeedsDisplay();
+    level_->setText(std::to_string(std::lround(state.level * 100)) + "%");
     setNeedsLayout();
 }
 

@@ -4,6 +4,8 @@
 //
 
 #include "Island/IslandView.h"
+#include "Battery/BatteryService.h"
+#include "Status/StatusIcons.h"
 #include "Language/Language.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -137,6 +139,15 @@ std::shared_ptr<IslandView> IslandView::create(
     island->noticeText_->setFrame({textStart, 0, openWidth - textStart - noticeInset, rowHeight});
     notice->addSubview(island->noticeIcon_);
     notice->addSubview(island->noticeText_);
+    island->noticeBattery_ = BatteryIcon::create();
+    island->noticeBattery_->setFrame(
+        {noticeInset,
+         (rowHeight - BatteryIcon::size.height) / 2,
+         BatteryIcon::size.width,
+         BatteryIcon::size.height}
+    );
+    island->noticeBattery_->setHidden(true);
+    notice->addSubview(island->noticeBattery_);
     island->notice_ = RevealView::create(notice);
     notice->setFrame({0, 0, openWidth, rowHeight});
     island->notice_->setFrame({0, margin, openWidth, rowHeight});
@@ -360,6 +371,8 @@ void IslandView::showNotice(const char *symbol, std::string text, std::optional<
     if (isOffering_) {
         return;
     }
+    noticeIcon_->setHidden(false);
+    noticeBattery_->setHidden(true);
     noticeIcon_->setImage(Image::systemNamed(symbol));
     noticeIcon_->setTintColor(color.value_or(Color::white().withAlphaComponent(0.65)));
     noticeText_->setText(std::move(text));
@@ -368,6 +381,16 @@ void IslandView::showNotice(const char *symbol, std::string text, std::optional<
         present(Stage::Notice);
         closeLater();
     }
+}
+
+void IslandView::showBattery(const BatteryState &state, std::string text) {
+    if (isOffering_) {
+        return;
+    }
+    showNotice("battery.100percent", std::move(text), batteryColor(state));
+    noticeBattery_->setState(state);
+    noticeIcon_->setHidden(true);
+    noticeBattery_->setHidden(false);
 }
 
 const std::string &IslandView::notice() const {
@@ -517,6 +540,8 @@ void IslandView::setInstalling(const std::string &title, const std::string &step
 void IslandView::setOffer(const std::string &text) {
     const bool wasOffering = std::exchange(isOffering_, !text.empty());
     if (isOffering_) {
+        noticeIcon_->setHidden(false);
+        noticeBattery_->setHidden(true);
         noticeIcon_->setImage(Image::systemNamed("plus.circle.fill"));
         noticeIcon_->setTintColor(Color::white());
         noticeText_->setText(text);
