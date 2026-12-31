@@ -150,7 +150,7 @@ A program cannot see what is behind its own window, so as a menu opens the shell
 
 ## Build and run
 
-It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, xkbcommon, GLib (GIO), PAM, polkit, librsvg, libcurl 7.85, the libraries of FFmpeg 7.1, and a checkout of Morphglass on its branch `dewmorph` in `../UIKit-dewmorph` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
+It needs Clang or GCC, CMake, Ninja, SDL 3.4, Vulkan, Wayland with `wayland-protocols`, Pango, WirePlumber 0.5, xkbcommon, GLib (GIO), PAM, polkit, librsvg, libcurl 7.85, the libraries of FFmpeg 7.1, and a checkout of Morphglass in `../Morphglass` (or in `-DDEWMORPH_MORPHGLASS=<path>`).
 
 ```sh
 cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release

@@ -2,8 +2,7 @@ cmake_minimum_required(VERSION 3.22)
 project(Dewmorph VERSION 0.0.1 LANGUAGES C CXX)
 
 # Morphglass from a checkout beside this one.
-# shortcut: only a local checkout, whose branch `dewmorph` has the window this needs; fetch it from GitHub by commit
-# once that is published.
+# shortcut: only a local checkout; fetch it from GitHub by the commit of packaging/arch/PKGBUILD for who has none.
 set(DEWMORPH_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../Morphglass" CACHE PATH "Checkout of Morphglass")
 set(MORPHGLASS_BUILD_SDL ON)
 # Over what a build from before has kept.
