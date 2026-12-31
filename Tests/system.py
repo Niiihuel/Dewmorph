@@ -31,6 +31,7 @@ METHODS = {
 <method name="Unmount"><arg type="a{sv}" direction="in"/></method>""",
     f"{UDISKS}.Drive": '<method name="PowerOff"><arg type="a{sv}" direction="in"/></method>',
     UPOWER: '<method name="EnumerateDevices"><arg type="ao" direction="out"/></method>',
+    f"{UPOWER}.Device": '<method name="EnableChargeThreshold"><arg type="b" direction="in"/></method>',
     NM: """<method name="DeactivateConnection"><arg type="o" direction="in"/></method>
 <method name="ActivateConnection"><arg type="o" direction="in"/><arg type="o" direction="in"/>
 <arg type="o" direction="in"/><arg type="o" direction="out"/></method>
@@ -220,6 +221,8 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
     reply = None
     if method == "EnumerateDevices":
         reply = V("(ao)", ([BATTERY],))
+    elif method == "EnableChargeThreshold":
+        change(BATTERY, f"{UPOWER}.Device", ChargeThresholdEnabled=V("b", arguments[0]))
     elif method == "GetSettings":
         reply = V("(a{sa{sv}})", ({name: {key: value for key, value in setting.items() if key != "psk"}
                                    for name, setting in settings[path].items()},))
@@ -351,7 +354,9 @@ add(DISPLAY, **{f"{UPOWER}.Device": {
     "TimeToEmpty": V("x", 15120), "TimeToFull": V("x", 4500)}})
 add(BATTERY, **{f"{UPOWER}.Device": {
     "Type": V("u", 2), "PowerSupply": V("b", True), "Capacity": V("d", 86.9), "EnergyFull": V("d", 63.45),
-    "EnergyFullDesign": V("d", 73), "ChargeCycles": V("i", 214), "EnergyRate": V("d", 9.27)}})
+    "EnergyFullDesign": V("d", 73), "ChargeCycles": V("i", 214), "EnergyRate": V("d", 9.27),
+    "ChargeThresholdSupported": V("b", True), "ChargeThresholdEnabled": V("b", False),
+    "ChargeEndThreshold": V("u", 80)}})
 add("/org/freedesktop/UPower/PowerProfiles", **{PROFILES: {
     "ActiveProfile": V("s", "balanced"),
     "Profiles": V("aa{sv}", [{"Profile": V("s", name)} for name in ("power-saver", "balanced", "performance")])}})

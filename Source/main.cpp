@@ -301,6 +301,7 @@ int runShell(const std::string &screen, bool isMain) {
         mediaActions,
         dewmorph::StatusActions{
             .setPowerMode = [&battery](const auto &mode) { battery.setMode(mode); },
+            .setChargeLimited = [&battery](bool isLimited) { battery.setChargeLimited(isLimited); },
             .setWiFi = [&network](bool on) { network.setOn(on); },
             .scan = [&network] { network.scan(); },
             .join = [&network](const auto &name, const auto &password) { network.join(name, password); },

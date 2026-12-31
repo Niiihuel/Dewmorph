@@ -223,6 +223,7 @@ int showSettings(const std::string &part) {
     SettingsActions actions{
         .status =
             {.setPowerMode = [&](const auto &mode) { battery.setMode(mode); },
+             .setChargeLimited = [&](bool isLimited) { battery.setChargeLimited(isLimited); },
              .setWiFi = [&](bool on) { network.setOn(on); },
              .scan = [&] { network.scan(); },
              .join = [&](const auto &name, const auto &password) { network.join(name, password); },

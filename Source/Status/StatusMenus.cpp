@@ -258,9 +258,18 @@ std::vector<MenuSection> batteryMenu(
     if (state.isFull) {
         title.detail += "\nFully Charged";
     } else if (state.isCharging) {
-        title.detail += "\n" + (state.minutesLeft ? timeText(state.minutesLeft) + " until full" : "Charging");
+        // UPower counts until it is full, and it does not get there.
+        const bool stops = state.isChargeLimited && state.level < state.chargeLimit;
+        const int left =
+            stops ? static_cast<int>(
+                        std::lround(state.minutesLeft * (state.chargeLimit - state.level) / (1 - state.level))
+                    )
+                  : state.minutesLeft;
+        title.detail +=
+            "\n" +
+            (left ? timeText(left) + " until " + (stops ? percent(state.chargeLimit) : "full") : "Charging");
     } else if (state.isPluggedIn) {
-        title.detail += "\nNot Charging";
+        title.detail += state.isChargeLimited ? "\nCharging on Hold" : "\nNot Charging";
     } else if (state.minutesLeft) {
         title.detail += "\n" + timeText(state.minutesLeft) + " remaining";
     }
@@ -276,11 +285,22 @@ std::vector<MenuSection> batteryMenu(
              .action = [set = actions.setPowerMode, mode] { set(mode); }}
         );
     }
-    if (state.health > 0) {
-        sections.push_back(
-            {.title = "",
-             .rows = {{.id = "health", .title = "Battery Health", .isPage = true, .action = openHealth}}}
+    std::vector<MenuRow> care;
+    if (state.canLimitCharge) {
+        care.push_back(
+            {.kind = Kind::Switch,
+             .id = "limit",
+             .title =
+                 state.chargeLimit > 0 ? "Limit Charge to " + percent(state.chargeLimit) : "Limit Charge",
+             .isOn = state.isChargeLimited,
+             .action = [set = actions.setChargeLimited, on = !state.isChargeLimited] { set(on); }}
         );
+    }
+    if (state.health > 0) {
+        care.push_back({.id = "health", .title = "Battery Health", .isPage = true, .action = openHealth});
+    }
+    if (!care.empty()) {
+        sections.push_back({.title = "", .rows = std::move(care)});
     }
     return sections;
 }

@@ -44,6 +44,7 @@ struct Capture {
 // What the menus ask for. They show it once the services tell that it is so.
 struct StatusActions {
     std::function<void(const std::string &mode)> setPowerMode;
+    std::function<void(bool isLimited)> setChargeLimited;
     std::function<void(bool on)> setWiFi;
     std::function<void()> scan;
     std::function<void(const std::string &network, const std::string &password)> join;

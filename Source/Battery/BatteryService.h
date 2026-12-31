@@ -30,6 +30,11 @@ struct BatteryState {
     int cycles = 0;
     // What it gives or takes, in watts.
     double power = 0;
+    // Whether it can be left short of full, for it to last more years, and whether it is.
+    bool canLimitCharge = false;
+    bool isChargeLimited = false;
+    // Where it stops then, from 0 to 1. 0 when nobody knows.
+    double chargeLimit = 0;
     // Of power-profiles-daemon: the ones there are, from the quietest on, and the one in use.
     std::vector<std::string> modes{};
     std::string mode{};
@@ -37,7 +42,8 @@ struct BatteryState {
     bool operator==(const BatteryState &) const = default;
 };
 
-// The battery of the computer through UPower, and how much power it uses through power-profiles-daemon.
+// The battery of the computer through UPower, with asusd for where the charge ends in an Asus, and how much
+// power it uses through power-profiles-daemon.
 class BatteryService final : public SystemService {
     public:
     // Called on the main thread.
@@ -48,6 +54,8 @@ class BatteryService final : public SystemService {
     ~BatteryService() override;
 
     void setMode(std::string mode);
+
+    void setChargeLimited(bool isLimited);
 
     protected:
     void open(GDBusConnection *bus) override;

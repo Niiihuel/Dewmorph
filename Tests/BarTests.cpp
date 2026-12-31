@@ -216,6 +216,7 @@ struct Desktop : Hands {
             },
             StatusActions{
                 .setPowerMode = [this](const auto &mode) { asked = "mode " + mode; },
+                .setChargeLimited = [this](bool on) { asked = on ? "limit on" : "limit off"; },
                 .setWiFi = [this](bool on) { asked = on ? "wifi on" : "wifi off"; },
                 .scan = [this] { asked = "scan"; },
                 .join = [this](
@@ -1378,6 +1379,34 @@ void icons() {
         return !cell->accessories().empty();
     };
     require(isChecked("mode power-saver") && !isChecked("mode balanced"), "It is not checked once it is so");
+
+    // It stops before it is full, for it to last, and tells when it gets there.
+    require(!status.menu()->rows().contains("limit"), "It limits a charge that it cannot");
+    BatteryState limited = battery;
+    limited.canLimitCharge = true;
+    limited.chargeLimit = 0.8;
+    limited.level = 0.5;
+    limited.isPluggedIn = limited.isCharging = true;
+    limited.minutesLeft = 100;
+    status.setBattery(limited);
+    desktop.scene.advance(0.5);
+    require(
+        row("limit").title == "Limit Charge to 80%" && row("title").detail.ends_with("\n1:40 until full"),
+        "It does not offer to stop"
+    );
+    desktop.tap(morphglass::testing::all<morphglass::Switch>(status.menu()->view()).front());
+    require(desktop.asked == "limit on", "It does not stop: " + desktop.asked);
+    limited.isChargeLimited = true;
+    status.setBattery(limited);
+    desktop.scene.advance(0.5);
+    require(row("title").detail.ends_with("\n1:00 until 80%"), "It is told as full: " + row("title").detail);
+    limited.level = 0.8;
+    limited.isCharging = false;
+    status.setBattery(limited);
+    desktop.scene.advance(0.5);
+    require(row("title").detail.ends_with("\nCharging on Hold"), "It does not tell why it stops");
+    status.setBattery(battery);
+    desktop.scene.advance(0.5);
 
     // Over another icon it goes there, and with nothing open it does not.
     desktop.hover(desktop.scene.centerOf(status.icon(Menu::Bluetooth)));

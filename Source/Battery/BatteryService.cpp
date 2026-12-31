@@ -18,6 +18,13 @@ constexpr const char *upower = "org.freedesktop.UPower";
 constexpr const char *upowerDevice = "org.freedesktop.UPower.Device";
 constexpr const char *profiles = "org.freedesktop.UPower.PowerProfiles";
 constexpr const char *profilesPath = "/org/freedesktop/UPower/PowerProfiles";
+constexpr const char *asus = "xyz.ljones.Asusd";
+constexpr const char *asusPath = "/xyz/ljones";
+constexpr const char *asusPlatform = "xyz.ljones.Platform";
+constexpr const char *asusLimit = "ChargeControlEndThreshold";
+
+// What UPower has for nearly every battery, for an Asus that it says nothing of.
+constexpr double usualLimit = 0.8;
 
 // UPower's names for what a battery does, and for what kind it is.
 constexpr int charging = 1;
@@ -35,6 +42,8 @@ struct BatteryService::Connection {
     dbus::Proxy modes;
     // The battery itself: the sum does not tell how old it is.
     dbus::Proxy cell;
+    // It writes its own limit again each time that it starts, over that of UPower.
+    dbus::Proxy asus;
 };
 
 BatteryService::BatteryService(Handler changed) : handler_(std::make_shared<Handler>(std::move(changed))) {}
@@ -59,6 +68,7 @@ void BatteryService::open(GDBusConnection *bus) {
     connection_->power = follow(upower, "/org/freedesktop/UPower", upower);
     connection_->battery = follow(upower, "/org/freedesktop/UPower/devices/DisplayDevice", upowerDevice);
     connection_->modes = follow(profiles, profilesPath, profiles);
+    connection_->asus = follow(asus, asusPath, asusPlatform);
     // shortcut: the first battery of those there are when this starts; follow `DeviceAdded` and add them up
     // for a computer with two, or whose battery is changed while it is on.
     const dbus::Value devices(
@@ -94,7 +104,11 @@ void BatteryService::open(GDBusConnection *bus) {
 void BatteryService::close() {
     if (connection_) {
         for (const auto *proxy :
-             {&connection_->power, &connection_->battery, &connection_->modes, &connection_->cell}) {
+             {&connection_->power,
+              &connection_->battery,
+              &connection_->modes,
+              &connection_->cell,
+              &connection_->asus}) {
             if (*proxy) {
                 g_signal_handlers_disconnect_by_data(proxy->get(), this);
             }
@@ -133,6 +147,21 @@ void BatteryService::read() {
         state.designCharge = ofCell("EnergyFullDesign");
         state.cycles = std::max(static_cast<int>(ofCell("ChargeCycles")), 0);
         state.power = std::round(ofCell("EnergyRate") * 10) / 10;
+        if (dbus::isTrue(property(connection_->cell, "ChargeThresholdSupported").get())) {
+            state.canLimitCharge = true;
+            state.isChargeLimited = dbus::isTrue(property(connection_->cell, "ChargeThresholdEnabled").get());
+            state.chargeLimit = std::clamp(ofCell("ChargeEndThreshold") / 100, 0.0, 1.0);
+        }
+        if (const dbus::Value limit = property(connection_->asus, asusLimit)) {
+            const double end = dbus::number(limit.get()) / 100;
+            state.canLimitCharge = true;
+            state.isChargeLimited = end > 0 && end < 1;
+            if (state.isChargeLimited) {
+                state.chargeLimit = end;
+            } else if (state.chargeLimit <= 0) {
+                state.chargeLimit = usualLimit;
+            }
+        }
         const dbus::Value list = property(connection_->modes, "Profiles");
         if (list && g_variant_is_of_type(list.get(), G_VARIANT_TYPE("aa{sv}"))) {
             for (gsize index = 0; index < g_variant_n_children(list.get()); ++index) {
@@ -159,6 +188,35 @@ void BatteryService::setMode(std::string mode) {
                 {profiles, profilesPath, profiles},
                 "ActiveProfile",
                 g_variant_new_string(mode.c_str()),
+                ending()
+            );
+        }
+    });
+}
+
+void BatteryService::setChargeLimited(bool isLimited) {
+    perform([this, isLimited] {
+        if (!connection_) {
+            return;
+        }
+        // Both keep it for the next time that the computer starts, so both are told the same.
+        if (connection_->cell &&
+            dbus::isTrue(dbus::property(connection_->cell.get(), "ChargeThresholdSupported").get())) {
+            dbus::call(
+                connection_->bus,
+                {upower, g_dbus_proxy_get_object_path(connection_->cell.get()), upowerDevice},
+                "EnableChargeThreshold",
+                g_variant_new("(b)", isLimited),
+                ending()
+            );
+        }
+        if (connection_->asus && dbus::property(connection_->asus.get(), asusLimit)) {
+            const double end = isLimited ? state_.chargeLimit : 1;
+            dbus::setProperty(
+                connection_->bus,
+                {asus, asusPath, asusPlatform},
+                asusLimit,
+                g_variant_new_byte(static_cast<guint8>(std::lround(end * 100))),
                 ending()
             );
         }
