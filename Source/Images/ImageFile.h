@@ -27,7 +27,8 @@ std::vector<uint8_t> encode(const morphglass::Image &picture);
 std::shared_ptr<const morphglass::Image> tinted(const std::shared_ptr<const morphglass::Image> &icon);
 
 // As large as this at its longest side, in points, each pixel the average of those it stands for: a picture
-// of the whole screen would lose most of them. One that is smaller stays as it is.
+// of the whole screen would lose most of them. One that is smaller stays as it is, and one that could not be
+// read is still none.
 std::shared_ptr<const morphglass::Image>
 shrunk(const std::shared_ptr<const morphglass::Image> &picture, double longestSide);
 

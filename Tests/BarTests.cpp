@@ -3136,6 +3136,7 @@ void screenshots() {
             small->source()->rasterize(2, 1, {2, 1}, bytes) && bytes[0] == 0x18 && bytes[4] == 0,
         "A small one is not the average"
     );
+    require(!shrunk(loadImage("/dev/null"), 2), "There is a small one of none");
 }
 
 // What Shift-Command-5 and Shift-Command-4 show on a Mac.

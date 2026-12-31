@@ -121,6 +121,9 @@ std::shared_ptr<const Image> tinted(const std::shared_ptr<const Image> &icon) {
 }
 
 std::shared_ptr<const Image> shrunk(const std::shared_ptr<const Image> &picture, double longestSide) {
+    if (!picture) {
+        return nullptr;
+    }
     const auto size = picture->size();
     const double ratio = longestSide / std::max(size.width, size.height);
     const auto whole = picture->pixelSize();
