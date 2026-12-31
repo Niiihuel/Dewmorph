@@ -209,6 +209,24 @@ int showSettings(const std::string &part) {
             });
         });
     };
+    const auto setScale = [&](double scale) {
+        if (!settings->state().screen || settings->state().screen->scale == scale) {
+            return;
+        }
+        const Screen screen = *settings->state().screen;
+        change([&](SettingsState &state) { state.screen->scale = scale; });
+        files.perform([&settings, screen, scale] {
+            const std::string problem = setUserScale(screen, scale);
+            performOnMainThread([&settings, screen, problem] {
+                settings->change([&](SettingsState &state) {
+                    state.screenProblem = problem;
+                    if (!problem.empty()) {
+                        state.screen = screen;
+                    }
+                });
+            });
+        });
+    };
     const auto readLoginItems = [&settings] {
         performOnMainThread([&settings, all = loginItems()] {
             settings->change([&](SettingsState &state) { state.loginItems = all; });
@@ -254,6 +272,7 @@ int showSettings(const std::string &part) {
         .checkUpdates = [&] { updates.check(); },
         .installUpdates = [&] { updates.install(); },
         .changeKeyboard = changeKeyboard,
+        .setScale = setScale,
         .setDefaultProgram =
             [&](const auto &title, const auto &id) {
                 files.perform([=] {
@@ -338,12 +357,15 @@ int showSettings(const std::string &part) {
     }
     files.start([] { return true; }, [] {});
     files.perform([&settings, readDefaultPrograms, readLoginItems, silent = settings->state().shell.silent] {
-        performOnMainThread([&settings, keyboard = userKeyboard(), names = layoutNames()] {
-            settings->change([&](SettingsState &state) {
-                state.keyboard = keyboard;
-                state.layoutNames = names;
-            });
-        });
+        performOnMainThread(
+            [&settings, keyboard = userKeyboard(), names = layoutNames(), screen = userScreen()] {
+                settings->change([&](SettingsState &state) {
+                    state.keyboard = keyboard;
+                    state.layoutNames = names;
+                    state.screen = screen;
+                });
+            }
+        );
         readDefaultPrograms();
         readLoginItems();
         auto shortcuts = userShortcuts();

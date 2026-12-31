@@ -8205,6 +8205,39 @@ void viewer() {
     };
     const auto command = [&](const char *input) { press(Key::Unknown, morphglass::ControlModifier, input); };
     require(sheets->page() == 0 && sheets->sheet(0) && sheets->sheet(0)->image(), "The first page is not drawn");
+    // All of the screen as large as in a Mac at first, and then more or less.
+    const auto screen = readScreen(
+        R"j({"name":"eDP-1","make":"Some (Corp.)","model":"X-0","serial":null,"physical_size":[300,190],)j"
+        R"j("modes":[{"width":1920,"height":1200},{"width":2880,"height":1800}],"current_mode":1,)j"
+        R"j("logical":{"x":0,"y":0,"width":1440,"height":900,"scale":2.0,"transform":"Normal"}})j"
+    );
+    require(screen && screen->width == 2880 && screen->scale == 2, "The screen is another");
+    require(!readScreen("null") && !readScreen(""), "There is a screen where there is none");
+    require(
+        screenScales(*screen) == std::vector{2.5, 2.25, 2.0, 1.8, 1.6} &&
+            screenSizeText(*screen, 1.8) == "1600 × 1000",
+        "The sizes are others"
+    );
+    Screen odd = *screen;
+    odd.scale = 1.75;
+    require(screenScales(odd)[3] == 1.8 && screenScales(odd)[4] == 1.75, "The one of now is not there");
+    const auto few = screenScales({.width = 1920, .height = 1080, .length = 530});
+    require(
+        few.size() == 3 && few[1] == 1.2 && few[2] == 1, "A screen of few pixels has less than one for a point"
+    );
+    const std::string kept = "/- output \"eDP-1\" {\n    scale 1\n}\n";
+    require(
+        withScale(kept + "output \"eDP-1\" {\n    // scale 3\n    scale 2 // {\n}\n", *screen, 1.8) ==
+            kept + "output \"eDP-1\" {\n    // scale 3\n    scale 1.8 // {\n}\n",
+        "Another line is changed"
+    );
+    require(
+        withScale("output \"some (corp.) x-0 unknown\" { mode \"1x1\"; }", *screen, 2.5) ==
+            "output \"some (corp.) x-0 unknown\" {\n    scale 2.5\n mode \"1x1\"; }",
+        "It has no scale by its other name"
+    );
+    require(!withScale(kept + "output \"DP-1\" {}", *screen, 1), "The one of another screen is changed");
+
     require(viewer->thumbnails()->cell(1) != nullptr, "The pages are not at the side");
 
     // As wide as the window, then with its own size and larger, and turned.

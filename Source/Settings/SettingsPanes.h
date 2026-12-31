@@ -8,6 +8,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationService.h"
 #include "Settings/Keyboard.h"
+#include "Settings/ScreenSize.h"
 #include "Settings/Programs.h"
 #include "Settings/ShellSettings.h"
 #include "Status/StatusMenus.h"
@@ -79,6 +80,9 @@ struct SettingsState {
     std::optional<Keyboard> keyboard{};
     std::vector<LayoutName> layoutNames{};
     std::string keyboardProblem{};
+    // None where its size cannot be changed from here.
+    std::optional<Screen> screen{};
+    std::string screenProblem{};
     std::vector<DefaultProgram> defaultPrograms{};
     std::vector<LoginItem> loginItems{};
     // Those that may be one, once they are asked for.
@@ -108,6 +112,8 @@ struct SettingsActions {
     std::function<void()> openUpdates{};
     std::function<void(const std::function<void(Keyboard &)> &edit)> changeKeyboard{};
     std::function<void(const KeyboardLayout &layout)> openLayout{};
+    // Of all that is on the screen.
+    std::function<void(double scale)> setScale{};
     // Those that can be added, or the ones of a language.
     std::function<void(const std::string &language)> openLayouts{};
     std::function<void(const std::string &title, const std::string &id)> setDefaultProgram{};
@@ -130,6 +136,7 @@ struct PaneViews {
     std::shared_ptr<morphglass::View> slider{};
     std::shared_ptr<morphglass::View> choices{};
     std::shared_ptr<morphglass::View> accents{};
+    std::shared_ptr<morphglass::View> sizes{};
     std::shared_ptr<morphglass::View> progress{};
 };
 

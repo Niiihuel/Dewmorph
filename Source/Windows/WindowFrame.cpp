@@ -23,6 +23,8 @@ namespace {
 // How near the edge of the window makes it larger, in points.
 constexpr int edge = 5;
 constexpr float clearness = 0.72F;
+// Over what is in the bar.
+constexpr double barMargin = 8;
 
 } // namespace
 
@@ -41,6 +43,11 @@ bool isOnlyWindow(const char *word) {
     // For as long as the program runs.
     const int file = open(lock.c_str(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     return file < 0 || flock(file, LOCK_EX | LOCK_NB) == 0;
+}
+
+void setUpBar(morphglass::NavigationController &navigation) {
+    navigation.navigationBar()->setItemHeight(barItemHeight);
+    navigation.setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
 }
 
 bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point) {

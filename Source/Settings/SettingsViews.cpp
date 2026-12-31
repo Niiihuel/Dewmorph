@@ -29,6 +29,8 @@ constexpr double tileRadius = 32;
 constexpr double ringWidth = 2.5;
 constexpr double nameHeight = 22;
 constexpr double nameSize = 11;
+constexpr Size buttonSize{62, 28};
+constexpr double buttonText = 13;
 constexpr double gridMargin = 8;
 // Of the small screen, which is a tenth of a usual one.
 constexpr Size screenSize{288, 180};
@@ -220,6 +222,22 @@ void ChoiceView::setWindow(UserInterfaceStyle style) {
     picture_->addSubview(window_);
 }
 
+void ChoiceView::setButton(double scale) {
+    if (!button_) {
+        button_ = makeLabel(buttonText, FontWeight::Medium, Color::white());
+        button_->setText("Open");
+        button_->setTextAlignment(TextAlignment::Center);
+        button_->setClipsToBounds(true);
+        picture_->setBackgroundColor(Color::tertiarySystemFill());
+        picture_->addSubview(button_);
+    }
+    buttonScale_ = scale;
+    button_->setFont(Font::systemFont(buttonText * scale, FontWeight::Medium));
+    button_->setBackgroundColor(accentColor());
+    button_->layer()->setCornerRadius(buttonSize.height * scale / 2);
+    setNeedsLayout();
+}
+
 void ChoiceView::stateDidChange() {
     Control::stateDidChange();
     if (ring_) {
@@ -246,6 +264,15 @@ void ChoiceView::layoutSubviews() {
              inside.size.height * 0.3,
              inside.size.width * 0.78,
              inside.size.height * 0.8}
+        );
+    }
+    if (button_) {
+        const Size own{buttonSize.width * buttonScale_, buttonSize.height * buttonScale_};
+        button_->setFrame(
+            {(inside.size.width - own.width) / 2,
+             (inside.size.height - own.height) / 2,
+             own.width,
+             own.height}
         );
     }
     if (name_) {

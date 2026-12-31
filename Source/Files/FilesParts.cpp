@@ -46,10 +46,9 @@ constexpr double headerStart = 17;
 constexpr double ejectSide = 24;
 constexpr double topMargin = 4;
 
-constexpr double waySide = 34;
-constexpr double wayWidth = 40;
+constexpr double waySide = barItemHeight - 8;
+constexpr double wayWidth = 34;
 
-constexpr double barMargin = 8;
 // Of the width of the window.
 constexpr double mostTitle = 0.22;
 
@@ -327,7 +326,7 @@ ViewSwitch::create(std::vector<Way> ways, std::function<void(size_t way)> choose
         const auto way = std::make_shared<Control>();
         way->layer()->setCornerRadius(waySide / 2);
         way->setAccessibilityLabel(ways[index].name);
-        way->addSubview(makeSymbol(ways[index].symbol, 15, Color::label()));
+        way->addSubview(makeSymbol(ways[index].symbol, barSymbolSize, Color::label()));
         way->addAction([choose, index](const auto &) { choose(index); }, ControlEvent::TouchUpInside);
         all->addSubview(way);
         all->ways_.push_back(way);
@@ -852,7 +851,7 @@ std::shared_ptr<BarButtonItem> placesButton(const std::weak_ptr<SplitViewControl
     });
     button->setImage(
         Image::systemNamed(
-            "sidebar.left", ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Medium)
+            "sidebar.left", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
         )
     );
     return button;
@@ -877,7 +876,7 @@ void setColumns(
     window.setColumnWidth({.minimum = 150, .preferred = 190, .maximum = 280}, Column::Primary);
     window.setDisplayModeButtonVisibility(SplitViewController::ButtonVisibility::Never);
     for (const auto column : {Column::Primary, Column::Secondary}) {
-        window.navigationController(column)->setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
+        setUpBar(*window.navigationController(column));
     }
     // That of the Finder.
     KeyCommand key{.input = "s", .modifiers = KeyCommand::Primary | Option};

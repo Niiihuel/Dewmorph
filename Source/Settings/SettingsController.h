@@ -136,6 +136,8 @@ class SettingsController final : public morphglass::ViewController,
     std::shared_ptr<ProgressBar> progress_;
     std::shared_ptr<ChoiceGrid> choices_;
     std::shared_ptr<ChoiceGrid> accents_;
+    std::shared_ptr<ChoiceGrid> sizes_;
+    std::vector<double> scales_;
     // The files that the choices are of.
     std::vector<std::filesystem::path> shown_;
 };

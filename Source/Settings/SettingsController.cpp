@@ -29,10 +29,7 @@ using lightmorph::Size;
 
 constexpr double margin = 22;
 constexpr double topMargin = 8;
-// Over what is in the bar.
-constexpr double barMargin = 8;
-// The middle of its buttons is that of the title, which leaves them room.
-constexpr double barHeight = 44;
+// The title leaves the buttons of the bar room.
 constexpr double titleMargin = 72;
 constexpr double fadingTime = 0.2;
 constexpr double gap = ControlTile::spacing;
@@ -45,6 +42,7 @@ constexpr double widest = 860;
 // The looks to choose from.
 constexpr double lookRadius = 12;
 constexpr double accentSide = 34;
+constexpr lightmorph::Size sizeCard{92, 76};
 
 std::shared_ptr<MenuController> makeForm() {
     return std::make_shared<MenuController>(MenuController::width, MenuController::Style::Form);
@@ -70,14 +68,14 @@ SettingsController::create(const std::shared_ptr<SettingsController> &settings) 
     const auto navigation = std::make_shared<Pages>();
     navigation->setViewControllers({settings});
     navigation->setDelegate(settings);
-    navigation->setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
+    setUpBar(*navigation);
     // That of the kit comes from the side, and the pages from their tiles: one for all of them fades from
     // each name to the next.
     const auto bar = navigation->navigationBar();
     bar->addSubview(settings->title_);
     navigation->laidOut = [bar = bar.get(), title = settings->title_.get()] {
         title->setFrame(
-            {titleMargin, 0, std::max(0.0, bar->bounds().size.width - 2 * titleMargin), barHeight}
+            {titleMargin, 0, std::max(0.0, bar->bounds().size.width - 2 * titleMargin), barItemHeight}
         );
     };
     const auto addKey = [&](KeyCommand key, void (SettingsController::*act)()) {
@@ -101,7 +99,7 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
     setTitle("Settings");
     title_ = std::make_shared<Label>();
     title_->setText(title());
-    title_->setFont(Font::preferredFont(FontTextStyle::Headline));
+    title_->setFont(Font::systemFont(15, FontWeight::Bold));
     title_->setTextColor(Color::label());
     title_->setTextAlignment(TextAlignment::Center);
     title_->setContentTransition(ContentTransition::opacity());
@@ -348,6 +346,7 @@ void SettingsController::didShow(
         progress_.reset();
         choices_.reset();
         accents_.reset();
+        sizes_.reset();
         shown_.clear();
     }
 }
@@ -426,6 +425,10 @@ void SettingsController::makeViews(Pane pane) {
         });
     } else if (pane == Pane::Display) {
         slider_ = SliderRow::brightness(actions_.status.setBrightness);
+        scales_.clear();
+        sizes_ = ChoiceGrid::create({.least = sizeCard, .gap = 10}, [this](size_t index) {
+            actions_.setScale(scales_.at(index));
+        });
     } else if (pane == Pane::Updates) {
         progress_ = std::make_shared<ProgressBar>();
     } else if (pane == Pane::Appearance) {
@@ -457,6 +460,7 @@ void SettingsController::makeViews(Pane pane) {
         .slider = slider_,
         .choices = choices_,
         .accents = accents_,
+        .sizes = sizes_,
         .progress = progress_
     };
 }
@@ -483,6 +487,20 @@ void SettingsController::updateViews() {
         );
         const auto chosen = std::ranges::find(allAccents(), state_.appearance.accent, &Accent::name);
         accents_->setChosen(static_cast<size_t>(chosen - allAccents().begin()));
+    } else if (pane_ == Pane::Display && state_.screen) {
+        const Screen &screen = *state_.screen;
+        // The one that it had stays, to go back to.
+        if (std::ranges::find(scales_, screen.scale) == scales_.end()) {
+            scales_ = screenScales(screen);
+            std::vector<std::shared_ptr<ChoiceView>> buttons;
+            for (const double each : scales_) {
+                buttons.push_back(ChoiceView::create(screenSizeText(screen, each), lookRadius, true));
+                buttons.back()->setButton(each / usualScale(screen));
+            }
+            sizes_->setChoices(buttons);
+        }
+        const auto size = std::ranges::find(scales_, screen.scale);
+        sizes_->setChosen(static_cast<size_t>(size - scales_.begin()));
     } else if (pane_ == Pane::Wallpaper) {
         std::vector<std::filesystem::path> files;
         std::ranges::transform(state_.wallpapers, std::back_inserter(files), &Wallpaper::file);

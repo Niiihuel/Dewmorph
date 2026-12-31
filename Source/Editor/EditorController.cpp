@@ -14,6 +14,7 @@
 #include "Morphglass/Interactions/FindInteraction/FindInteraction.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <utility>
 
@@ -22,7 +23,6 @@ namespace {
 using namespace morphglass;
 using Elements = std::vector<std::shared_ptr<MenuElement>>;
 
-constexpr double barMargin = 6;
 constexpr EdgeInsets textInset{6, 16, 16, 16};
 constexpr int64_t usualFontSize = 14;
 constexpr int64_t leastFontSize = 8;
@@ -84,7 +84,7 @@ std::shared_ptr<NavigationController>
 EditorController::create(const std::shared_ptr<EditorController> &editor) {
     const auto window = std::make_shared<NavigationController>();
     window->setViewControllers({editor});
-    window->setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
+    setUpBar(*window);
     editor->addKeys(*window);
     return window;
 }
@@ -127,9 +127,9 @@ void EditorController::viewDidLoad() {
         text_->becomeFirstResponder();
         text_->findInteraction()->presentFindNavigator(false);
     });
-    find->setImage(symbol("magnifyingglass", 15));
+    find->setImage(symbol("magnifyingglass", barSymbolSize));
     menuButton_ = std::make_shared<BarButtonItem>("Actions", std::function<void()>());
-    menuButton_->setImage(symbol("ellipsis", 15));
+    menuButton_->setImage(symbol("ellipsis", barSymbolSize));
     navigationItem()->setTrailingItemGroups(
         {std::make_shared<BarButtonItemGroup>(std::vector{find, menuButton_})}
     );

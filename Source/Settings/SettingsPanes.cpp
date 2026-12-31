@@ -902,6 +902,14 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             if (state.brightness) {
                 auto &rows = sections.back().rows;
                 rows.insert(rows.begin(), sliderRow("Brightness", views.slider));
+            if (state.screen) {
+                constexpr const char *title = "Larger Text or More Space";
+                MenuSection sizes{.title = title, .rows = {viewRow(title, views.sizes)}};
+                if (!state.screenProblem.empty()) {
+                    sizes.rows.push_back(problemRow(state.screenProblem));
+                }
+                add({std::move(sizes)});
+            }
             }
             break;
         case Pane::Notifications:

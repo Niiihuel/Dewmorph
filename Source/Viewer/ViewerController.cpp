@@ -13,6 +13,7 @@
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
@@ -24,7 +25,7 @@ using lightmorph::Point;
 using lightmorph::Size;
 
 constexpr double zoomStep = 1.25;
-constexpr double barHeight = 60;
+constexpr double barHeight = 52;
 constexpr double sideWidth = 190;
 constexpr double paperWidth = 860;
 constexpr double screenShare = 0.85;
@@ -33,7 +34,7 @@ constexpr double screenShare = 0.85;
 constexpr double leastDelay = 0.02;
 
 std::shared_ptr<const Image> barImage(const char *name) {
-    return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Medium));
+    return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium));
 }
 
 std::string nameOf(const std::string &file) {
