@@ -6,6 +6,7 @@
 #include "Applications/ApplicationService.h"
 #include "Applications/ApplicationIcon.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <cstdio>
 #include <gio/gdesktopappinfo.h>
@@ -139,7 +140,7 @@ const char *kindName(ApplicationKind kind) {
         "Other"
     };
     static_assert(std::size(names) == applicationKinds);
-    return names[static_cast<size_t>(kind)];
+    return tr(names[static_cast<size_t>(kind)]);
 }
 
 ApplicationKind kindOf(const std::string &categories) {

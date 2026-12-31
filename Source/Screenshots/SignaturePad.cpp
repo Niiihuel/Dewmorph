@@ -4,6 +4,7 @@
 //
 
 #include "Screenshots/SignaturePad.h"
+#include "Language/Language.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/Canvas/Canvas.h"
@@ -35,12 +36,12 @@ class Pad final : public View {
         pad->setBackgroundColor(Color::secondarySystemFill());
         pad->layer()->setCornerRadius(padRadius);
         pad->setClipsToBounds(true);
-        pad->setAccessibilityLabel("Signature");
+        pad->setAccessibilityLabel(tr("Signature"));
         pad->canvas_ = Canvas::create([self = pad.get()](GraphicsContext &context, Size size) {
             if (self->signature_.strokes.empty()) {
                 context.draw(
                     AttributedString(
-                        "Sign Here",
+                        tr("Sign Here"),
                         {.font = Font::systemFont(13), .foregroundColor = Color::secondaryLabel()}
                     ),
                     lightmorph::Point{size.width / 2, size.height / 2}
@@ -119,10 +120,10 @@ makeSignaturePad(std::function<void(std::optional<Signature> signature)> finishe
     const auto pad = Pad::create([tell] { (*tell)(); });
     pad->setFrame({inset, inset, padSize.width, padSize.height});
     view->addSubview(pad);
-    const auto clear = addButton("Clear", [weak = std::weak_ptr(pad)] { weak.lock()->clear(); });
+    const auto clear = addButton(tr("Clear"), [weak = std::weak_ptr(pad)] { weak.lock()->clear(); });
     const auto done =
-        addButton("Done", [weak = std::weak_ptr(pad), finished] { finished(weak.lock()->signature()); });
-    const auto cancel = addButton("Cancel", [finished] { finished({}); });
+        addButton(tr("Done"), [weak = std::weak_ptr(pad), finished] { finished(weak.lock()->signature()); });
+    const auto cancel = addButton(tr("Cancel"), [finished] { finished({}); });
     const auto place = [&](const std::shared_ptr<Button> &button, double left) {
         const Size size = button->bounds().size;
         button->setFrame({left, buttons, size.width, size.height});
@@ -143,7 +144,7 @@ makeSignaturePad(std::function<void(std::optional<Signature> signature)> finishe
     (*tell)();
 
     const auto note = std::make_shared<Label>();
-    note->setText("Sign your name with the pointer.");
+    note->setText(tr("Sign your name with the pointer."));
     note->setFont(Font::systemFont(13));
     note->setTextColor(Color::secondaryLabel());
     note->setTextAlignment(TextAlignment::Center);

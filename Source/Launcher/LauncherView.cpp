@@ -6,6 +6,7 @@
 #include "Launcher/LauncherView.h"
 #include "Appearance/Accent.h"
 #include "Calculator/Calculation.h"
+#include "Language/Language.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
@@ -252,7 +253,7 @@ std::shared_ptr<LauncherView> LauncherView::create(
     look.image = Image::systemNamed(applicationsSymbol, ImageSymbolConfiguration::withPointSize(symbolSize));
     look.contentInsets = {};
     browse->setConfiguration(look);
-    browse->setAccessibilityLabel("Applications");
+    browse->setAccessibilityLabel(tr("Applications"));
     browse->setFrame({0, 0, barHeight, barHeight});
     browse->addAction([self](const auto &) { self->browse(); }, ControlEvent::TouchUpInside);
     view->browse_->contentView()->addSubview(browse);
@@ -263,7 +264,7 @@ std::shared_ptr<LauncherView> LauncherView::create(
     view->field_->setFont(Font::systemFont(fieldText));
     view->field_->setTintColor(Color::label());
     view->field_->setPlaceholderColor(Color::secondaryLabel());
-    view->field_->setPlaceholder("Search");
+    view->field_->setPlaceholder(tr("Search"));
     view->field_->press = [self](const KeyEvent &event) { return self->press(event); };
     view->field_->addAction([self](const auto &) { self->update(); }, ControlEvent::EditingChanged);
     view->body_->addSubview(view->field_);
@@ -438,7 +439,7 @@ void LauncherView::setApplications(
 
 void LauncherView::browse() {
     browses_ = true;
-    field_->setPlaceholder("Applications");
+    field_->setPlaceholder(tr("Applications"));
     symbol_->setImage(
         Image::systemNamed(applicationsSymbol, ImageSymbolConfiguration::withPointSize(symbolSize))
     );
@@ -511,10 +512,10 @@ void LauncherView::update() {
     field_->setContentInsets(start, margin + matchSide + kindGap);
     field_->setPlaceholder(
         kind_              ? ""
-        : isGrid           ? "Applications"
-        : showsClipboard() ? "Clipboard"
-        : showsKeys()      ? "Keybinds"
-                           : "Search"
+        : isGrid           ? tr("Applications")
+        : showsClipboard() ? tr("Clipboard")
+        : showsKeys()      ? tr("Keybinds")
+                           : tr("Search")
     );
     field_->setFrame({0, 0, width, barHeight});
     match_->setFrame({width - margin - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
@@ -548,7 +549,7 @@ void LauncherView::update() {
     }
     const double top = placeKinds(found, width);
     seconds_ = hasAnswer && !kind_ && handlers_.startTimer ? typedSeconds(text) : std::nullopt;
-    if (const auto answer = seconds_              ? std::optional(lengthText(*seconds_) + " Timer")
+    if (const auto answer = seconds_              ? std::optional(lengthText(*seconds_) + tr(" Timer"))
                             : hasAnswer && !kind_ ? calculated(text)
                                                   : std::nullopt) {
         applications_.back().name = *answer;
@@ -604,13 +605,13 @@ void LauncherView::update() {
         if (text.empty() && showsKeys()) {
             words = {};
             words.image = Image::systemNamed(keysSymbol);
-            words.text = "No Keybinds";
-            words.secondaryText = "Those of niri's configuration are here.";
+            words.text = tr("No Keybinds");
+            words.secondaryText = tr("Those of niri's configuration are here.");
         } else if (text.empty()) {
             words = {};
             words.image = Image::systemNamed(clipboardSymbol);
-            words.text = "Nothing Copied";
-            words.secondaryText = "What you copy is here for 8 hours.";
+            words.text = tr("Nothing Copied");
+            words.secondaryText = tr("What you copy is here for 8 hours.");
         }
         nothing_->setConfiguration(std::make_shared<ContentUnavailableConfiguration>(std::move(words)));
         y = largest.height - top;
@@ -707,11 +708,11 @@ void LauncherView::complete() {
     const Application &one = hasNothing ? nothing : applications_[shown_[*selected_].application];
     const auto rest = hasNothing ? std::nullopt : restOfName(one.name, text);
     completion_->setText(
-        hasNothing                   ? " — No Results"
-        : one.id == answerIdentifier ? (seconds_ ? " — Start Timer" : " = " + one.name)
-        : rest                       ? *rest + (showsClipboard() ? " — Copy"
+        hasNothing                   ? tr(" — No Results")
+        : one.id == answerIdentifier ? (seconds_ ? tr(" — Start Timer") : " = " + one.name)
+        : rest                       ? *rest + (showsClipboard() ? tr(" — Copy")
                                                 : showsKeys()    ? ""
-                                                                 : " — Open")
+                                                                 : tr(" — Open"))
                                      : " — " + one.name
     );
     match_->setImage(one.icon);

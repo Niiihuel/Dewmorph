@@ -8387,6 +8387,22 @@ Total Download Size:   13.12 MiB
  dewmorph-0.0.1-5-x86_64 downloading...
 )";
 
+void language() {
+    require(tr("Settings") == std::string("Settings"), "English is not what is written");
+    speak("es");
+    require(
+        tr("Settings") == std::string("Ajustes") && tr("A New One") == std::string("A New One"),
+        "It does not speak Spanish"
+    );
+    require(tr("%1 %2, %3", {"mayo", "%1", "2026"}) == "%1 de mayo de 2026", "The values are not in place");
+    for (const auto &[english, spanish] : spanishTranslations()) {
+        const auto places = [](std::string_view text) { return std::ranges::count(text, '%'); };
+        require(*spanish && places(english) == places(spanish), "It loses a value: " + std::string(english));
+    }
+    speak("en");
+    require(tr("Settings") == std::string("Settings"), "It does not go back to English");
+}
+
 // The first time that the user enters.
 void welcome() {
     using morphglass::Key;
@@ -9620,6 +9636,10 @@ int main(int count, char **words) {
             hidingHeader();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "language") {
+            language();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "welcome") {
             welcome();
             return 0;
@@ -9707,6 +9727,7 @@ int main(int count, char **words) {
         loginPrograms();
         tunnels();
         packages();
+        language();
         welcome();
         storage();
         storageWindow();

@@ -4,6 +4,7 @@
 //
 
 #include "Screenshots/MarkupView.h"
+#include "Language/Language.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Controllers/TextFormattingViewController/TextFormattingViewController.h"
 #include "Morphglass/Controllers/ActivityViewController/ActivityViewController.h"
@@ -107,14 +108,14 @@ struct Named {
 const std::array<Named, 8> &palette() {
     const auto fixed = [](const Color &color) { return Color(color.components()); };
     static const std::array<Named, 8> colors{
-        {{"Red", fixed(Color::systemRed())},
-         {"Orange", fixed(Color::systemOrange())},
-         {"Yellow", fixed(Color::systemYellow())},
-         {"Green", fixed(Color::systemGreen())},
-         {"Blue", fixed(Color::systemBlue())},
-         {"Purple", fixed(Color::systemPurple())},
-         {"Black", Color::black()},
-         {"White", Color::white()}}
+        {{tr("Red"), fixed(Color::systemRed())},
+         {tr("Orange"), fixed(Color::systemOrange())},
+         {tr("Yellow"), fixed(Color::systemYellow())},
+         {tr("Green"), fixed(Color::systemGreen())},
+         {tr("Blue"), fixed(Color::systemBlue())},
+         {tr("Purple"), fixed(Color::systemPurple())},
+         {tr("Black"), Color::black()},
+         {tr("White"), Color::white()}}
     };
     return colors;
 }
@@ -395,7 +396,7 @@ std::shared_ptr<MarkupView> MarkupView::create(
         draw(self->shown(), self->picture_, context);
     });
     view->canvas_->setClipsToBounds(true);
-    view->canvas_->setAccessibilityLabel("Screenshot");
+    view->canvas_->setAccessibilityLabel(tr("Screenshot"));
     view->addSubview(view->canvas_);
     view->handles_ = Canvas::create([self](GraphicsContext &context, Size) { self->drawHandles(context); });
     view->handles_->setUserInteractionEnabled(false);
@@ -528,7 +529,7 @@ void MarkupView::addTools() {
         button->addAction([open = std::move(open)](const auto &) { open(); }, ControlEvent::TouchDown);
         return button;
     };
-    add("Close",
+    add(tr("Close"),
         closeCenter,
         toolSize.width,
         [this](GraphicsContext &context, const Color &color) {
@@ -546,7 +547,7 @@ void MarkupView::addTools() {
     double middle = firstTool;
     addGroup(middle - toolSize.width / 2);
     addKind(
-        "Sketch",
+        tr("Sketch"),
         Kind::Pen,
         middle,
         sample(
@@ -565,39 +566,39 @@ void MarkupView::addTools() {
         )
     );
     middle += pitch + arrowRoom / 2;
-    shapes_ = addMenu("Shapes", middle, drawShapes, [this] { openShapes(); });
+    shapes_ = addMenu(tr("Shapes"), middle, drawShapes, [this] { openShapes(); });
     middle += pitch + arrowRoom / 2;
-    add("Text", middle, toolSize.width, drawText)
+    add(tr("Text"), middle, toolSize.width, drawText)
         ->addAction([this](const auto &) { insertText(); }, ControlEvent::TouchUpInside);
     middle += pitch;
-    addKind("Highlight", Kind::Highlight, middle, symbol("highlighter"));
+    addKind(tr("Highlight"), Kind::Highlight, middle, symbol("highlighter"));
     middle += pitch;
     middle += arrowRoom / 2;
-    sign_ = addMenu("Sign", middle, drawSign, [this] { openSignatures(); });
+    sign_ = addMenu(tr("Sign"), middle, drawSign, [this] { openSignatures(); });
     middle += pitch * 0.8;
     addGroup(middle);
     middle += pitch * 0.8;
-    sizes_ = addMenu("Line Style", middle, drawWeights, [this] { openSizes(); });
+    sizes_ = addMenu(tr("Line Style"), middle, drawWeights, [this] { openSizes(); });
     middle += pitch + arrowRoom;
     line_ = addMenu(
-        "Border Color",
+        tr("Border Color"),
         middle,
         [this](GraphicsContext &context, const Color &) { drawFrame(context, color()); },
         [this] { openColors(false); }
     );
     middle += pitch + arrowRoom;
     inside_ = addMenu(
-        "Fill Color",
+        tr("Fill Color"),
         middle,
         [this](GraphicsContext &context, const Color &) { drawFill(context, look_.fill); },
         [this] { openColors(true); }
     );
     middle += pitch + arrowRoom;
-    letters_ = addMenu("Text Style", middle, drawLetters, [this] { openLetters(); });
+    letters_ = addMenu(tr("Text Style"), middle, drawLetters, [this] { openLetters(); });
     middle += pitch * 0.8;
     addGroup(middle);
     middle += pitch * 0.6;
-    const auto turner = add("Rotate Left", middle, toolSize.width, drawTurn);
+    const auto turner = add(tr("Rotate Left"), middle, toolSize.width, drawTurn);
     turner->addAction(
         [this](const std::shared_ptr<Control> &button) {
             turn(std::static_pointer_cast<TurnButton>(button)->isRight);
@@ -605,11 +606,11 @@ void MarkupView::addTools() {
         ControlEvent::TouchUpInside
     );
     middle += pitch;
-    addKind("Crop", Kind::Crop, middle, drawCrop);
+    addKind(tr("Crop"), Kind::Crop, middle, drawCrop);
     middle += pitch * 0.6;
     addGroup(middle);
     middle += pitch * 0.6;
-    undo_ = add("Undo", middle, toolSize.width, symbol("arrow.uturn.backward"));
+    undo_ = add(tr("Undo"), middle, toolSize.width, symbol("arrow.uturn.backward"));
     undo_->addAction([this](const auto &) { undo(); }, ControlEvent::TouchUpInside);
 
     const auto addAtRight = [&](const char *label, const char *name) {
@@ -618,7 +619,7 @@ void MarkupView::addTools() {
         tools_.push_back(button);
         return button;
     };
-    remove_ = addAtRight("Delete", "trash");
+    remove_ = addAtRight(tr("Delete"), "trash");
     remove_->addAction(
         [remove = handlers_.remove](const auto &) {
             const auto now = remove;
@@ -626,13 +627,13 @@ void MarkupView::addTools() {
         },
         ControlEvent::TouchUpInside
     );
-    share_ = addAtRight("Share", "square.and.arrow.up");
+    share_ = addAtRight(tr("Share"), "square.and.arrow.up");
     share_->addAction([this](const auto &) { openSharing(); }, ControlEvent::TouchDown);
-    cropNow_ = makeCapsule("Crop", toolRadius, Color::secondarySystemFill());
-    cropNow_->setAccessibilityLabel("Crop to the Frame");
+    cropNow_ = makeCapsule(tr("Crop"), toolRadius, Color::secondarySystemFill());
+    cropNow_->setAccessibilityLabel(tr("Crop to the Frame"));
     cropNow_->addAction([this](const auto &) { cropNow(); }, ControlEvent::TouchUpInside);
     addSubview(cropNow_);
-    revert_ = makeCapsule("Revert", toolRadius, Color::clear());
+    revert_ = makeCapsule(tr("Revert"), toolRadius, Color::clear());
     revert_->addAction(
         [this](const auto &) {
             endText();
@@ -645,7 +646,7 @@ void MarkupView::addTools() {
         ControlEvent::TouchUpInside
     );
     addSubview(revert_);
-    finish_ = makeCapsule("Done", toolRadius, Color::systemBlue());
+    finish_ = makeCapsule(tr("Done"), toolRadius, Color::systemBlue());
     auto look = *finish_->configuration();
     look.foregroundColor = Color::white();
     look.contentInsets = {0, 14, 0, 14};
@@ -659,19 +660,19 @@ void MarkupView::openShapes() {
     const auto addShape = [&](const char *label, Kind kind, Drawing drawing) {
         choices.push_back({label, kind_ == kind, std::move(drawing), [this, kind] { setKind(kind); }});
     };
-    addShape("Arrow", Kind::Arrow, sample(Kind::Arrow, {{-7, 7}, {7, -7}}));
-    addShape("Line", Kind::Line, sample(Kind::Line, {{-7, 7}, {7, -7}}));
-    addShape("Rectangle", Kind::Rectangle, sample(Kind::Rectangle, {{-8, -6}, {8, 6}}));
-    addShape("Oval", Kind::Oval, sample(Kind::Oval, {{-8, -6}, {8, 6}}));
-    addShape("Loupe", Kind::Loupe, symbol("magnifyingglass"));
+    addShape(tr("Arrow"), Kind::Arrow, sample(Kind::Arrow, {{-7, 7}, {7, -7}}));
+    addShape(tr("Line"), Kind::Line, sample(Kind::Line, {{-7, 7}, {7, -7}}));
+    addShape(tr("Rectangle"), Kind::Rectangle, sample(Kind::Rectangle, {{-8, -6}, {8, 6}}));
+    addShape(tr("Oval"), Kind::Oval, sample(Kind::Oval, {{-8, -6}, {8, 6}}));
+    addShape(tr("Loupe"), Kind::Loupe, symbol("magnifyingglass"));
     open(shapes_, choices.size(), choices);
 }
 
 void MarkupView::openSizes() {
     std::vector<Choice> choices;
     for (size_t index = 0; index < weights.size(); ++index) {
-        static constexpr std::array<const char *, weights.size()> names{
-            "Thin", "Medium", "Thick", "Thickest"
+        const std::array<const char *, weights.size()> names{
+            tr("Thin"), tr("Medium"), tr("Thick"), tr("Thickest")
         };
         choices.push_back(
             {names[index],
@@ -689,7 +690,7 @@ void MarkupView::openColors(bool isFill) {
     std::vector<Choice> choices;
     if (isFill) {
         choices.push_back(
-            {"None",
+            {tr("None"),
              !look_.fill,
              [](GraphicsContext &context, const Color &) { drawFill(context, std::nullopt); },
              [this] { look_.fill.reset(); }}
@@ -795,7 +796,7 @@ void MarkupView::openSignatures() {
             signatureRow.width,
             signatureRow.height
         };
-        const auto one = makeTool("Signature", row, [signature](GraphicsContext &context, const Color &) {
+        const auto one = makeTool(tr("Signature"), row, [signature](GraphicsContext &context, const Color &) {
             const Size size = boxOf(signature).size;
             const double scale =
                 std::min(signatureDrawing.width / size.width, signatureDrawing.height / size.height);
@@ -818,7 +819,7 @@ void MarkupView::openSignatures() {
         );
         menu->view()->addSubview(one);
         const auto cross = makeTool(
-            "Delete the Signature",
+            tr("Delete the Signature"),
             {row.origin.x + row.size.width - removeRoom,
              row.origin.y + (row.size.height - removeRoom) / 2,
              removeRoom,
@@ -838,7 +839,7 @@ void MarkupView::openSignatures() {
         );
         menu->view()->addSubview(cross);
     }
-    const auto create = makeCapsule("Create Signature", createHeight / 2, Color::secondarySystemFill());
+    const auto create = makeCapsule(tr("Create Signature"), createHeight / 2, Color::secondarySystemFill());
     const double wide =
         std::ceil(create->sizeThatFits({signatureRow.width, createHeight}).width) + 2 * menuInset;
     create->setFrame({(width - wide) / 2, top, wide, createHeight});
@@ -897,14 +898,14 @@ void MarkupView::openSharing() {
         };
     };
     std::vector<Activity> activities{
-        activity("Copy", "doc.on.doc", Sharing::Copy),
-        activity("Open", "rectangle.portrait.and.arrow.right", Sharing::Open)
+        activity(tr("Copy"), "doc.on.doc", Sharing::Copy),
+        activity(tr("Open"), "rectangle.portrait.and.arrow.right", Sharing::Open)
     };
     if (handlers_.canMail()) {
-        activities.push_back(activity("Mail", "envelope", Sharing::Mail));
+        activities.push_back(activity(tr("Mail"), "envelope", Sharing::Mail));
     }
     const auto sheet = std::make_shared<ActivityViewController>(
-        std::vector<SharedItem>{{.text = "Screenshot", .image = picture_}}, std::move(activities)
+        std::vector<SharedItem>{{.text = tr("Screenshot"), .image = picture_}}, std::move(activities)
     );
     // Those are for the text.
     sheet->setExcludedActivities({Activity::copyIdentifier, Activity::mailIdentifier});
@@ -1007,7 +1008,8 @@ void MarkupView::insertText() {
     kind_.reset();
     frame_.reset();
     const Rect seen = part();
-    const Size box = boxOf({.kind = Kind::Text, .points = {{}}, .text = emptyText, .font = look_.font}).size;
+    const Size box =
+        boxOf({.kind = Kind::Text, .points = {{}}, .text = tr(emptyText), .font = look_.font}).size;
     fieldTurns_ = 0;
     write(
         {seen.origin.x + std::max((seen.size.width - box.width) / 2, 0.0),
@@ -1255,12 +1257,12 @@ void MarkupView::show(Guess guess) {
             keep();
         };
     };
-    addCell("Keep the Shape", guessClose, symbol("xmark.circle.fill"), [this] {
+    addCell(tr("Keep the Shape"), guessClose, symbol("xmark.circle.fill"), [this] {
         guess_.reset();
         guessPanel_->removeFromSuperview();
     });
-    guessOwn_ = addCell("My Drawing", guessOwn, miniature(guess.own), choose(&Guess::own));
-    guessShape_ = addCell("Shape", guessShape, miniature(guess.shape), choose(&Guess::shape));
+    guessOwn_ = addCell(tr("My Drawing"), guessOwn, miniature(guess.own), choose(&Guess::own));
+    guessShape_ = addCell(tr("Shape"), guessShape, miniature(guess.shape), choose(&Guess::shape));
     guess_ = std::move(guess);
     guessPanel_ = panel;
     addSubview(panel);
@@ -1465,8 +1467,8 @@ void MarkupView::write(Point corner, const std::string &text) {
     field_ = std::make_shared<TextField>();
     field_->setBorderStyle(TextFieldBorderStyle::None);
     field_->setText(text);
-    field_->setPlaceholder(emptyText);
-    field_->setAccessibilityLabel("Text on the Screenshot");
+    field_->setPlaceholder(tr(emptyText));
+    field_->setAccessibilityLabel(tr("Text on the Screenshot"));
     field_->addAction([this](const auto &) { endText(); }, ControlEvent::EditingDidEndOnExit);
     canvas_->addSubview(field_);
     field_->becomeFirstResponder();

@@ -6,6 +6,7 @@
 #include "Files/Archives.h"
 #include "Files/FileInfo.h"
 #include "Files/FilesController.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
@@ -134,7 +135,7 @@ void FilesController::undo() {
     }
     const Done last = undo_.back();
     undo_.pop_back();
-    change("", "Not everything is as it was", "Undoing…", [change = last.change](FileTask &) {
+    change("", tr("Not everything is as it was"), tr("Undoing…"), [change = last.change](FileTask &) {
         return undoChange(change);
     });
 }
@@ -182,7 +183,7 @@ void FilesController::openEach(const std::vector<std::string> &uris, const std::
         },
         [this, problem] {
             if (!problem->empty()) {
-                tell("It cannot be opened", *problem);
+                tell(tr("It cannot be opened"), *problem);
             }
         }
     );
@@ -234,7 +235,7 @@ void FilesController::goTo(const std::string &text) {
             if (found->problem.empty()) {
                 go(found->folder, found->file);
             } else {
-                tell("It is not there", found->problem);
+                tell(tr("It is not there"), found->problem);
             }
         }
     );
@@ -248,9 +249,9 @@ void FilesController::put(
     const std::vector<std::string> &uris, const std::string &folder, bool isMoved, bool selects
 ) {
     change(
-        isMoved ? "Move" : "Copy",
-        isMoved ? "Not everything was moved" : "Not everything was copied",
-        (isMoved ? "Moving " : "Copying ") + fileCountText(uris.size()),
+        isMoved ? tr("Move") : tr("Copy"),
+        isMoved ? tr("Not everything was moved") : tr("Not everything was copied"),
+        (isMoved ? tr("Moving ") : tr("Copying ")) + fileCountText(uris.size()),
         [uris, folder, isMoved](FileTask &task) { return copyFiles(uris, folder, isMoved, task); },
         selects
     );
@@ -281,8 +282,8 @@ void FilesController::newFolder() {
     }
     panes_[active_].renamesWanted = true;
     change(
-        "New Folder",
-        "There is no new folder",
+        tr("New Folder"),
+        tr("There is no new folder"),
         "",
         [folder = folder().uri](FileTask &) { return makeFolder(folder); },
         true
@@ -295,9 +296,9 @@ void FilesController::compressSelected() {
         return;
     }
     change(
-        "Compress",
-        "It cannot be compressed",
-        "Compressing " + fileCountText(uris.size()),
+        tr("Compress"),
+        tr("It cannot be compressed"),
+        tr("Compressing ") + fileCountText(uris.size()),
         [uris](FileTask &task) { return compressFiles(uris, task); },
         true
     );
@@ -311,26 +312,27 @@ void FilesController::extract(const std::string &uri, const std::string &passwor
     const std::string name = pathOf(uri).back().title;
     const auto ask = [this, uri, name, isWrong = !password.empty()] {
         const auto alert = AlertController::create(
-            "“" + name + "” has a password",
-            isWrong ? "That was not it." : "It is needed to extract what is in it."
+            "“" + name + tr("” has a password"),
+            isWrong ? tr("That was not it.") : tr("It is needed to extract what is in it.")
         );
         const auto field = alert->addTextField([](const std::shared_ptr<TextField> &field) {
-            field->setPlaceholder("Password");
+            field->setPlaceholder(tr("Password"));
             field->setSecureTextEntry(true);
         });
-        alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
-        const auto go =
-            AlertAction::create("Extract", AlertAction::Style::Default, [this, uri, field](AlertAction &) {
+        alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
+        const auto go = AlertAction::create(
+            tr("Extract"), AlertAction::Style::Default, [this, uri, field](AlertAction &) {
                 extract(uri, field->text());
-            });
+            }
+        );
         alert->addAction(go);
         alert->setPreferredAction(go);
         present(alert);
     };
     change(
-        "Extract",
-        "“" + name + "” cannot be extracted",
-        "Extracting “" + name + "”",
+        tr("Extract"),
+        "“" + name + tr("” cannot be extracted"),
+        tr("Extracting “") + name + "”",
         [uri, password](FileTask &task) { return extractArchive(uri, password, task); },
         true,
         ask
@@ -339,8 +341,8 @@ void FilesController::extract(const std::string &uri, const std::string &passwor
 
 void FilesController::rename(const FileEntry &entry, const std::string &name) {
     change(
-        "Rename",
-        "“" + entry.name + "” keeps its name",
+        tr("Rename"),
+        "“" + entry.name + tr("” keeps its name"),
         "",
         [uri = entry.uri, name](FileTask &) { return renameFile(uri, name); },
         true
@@ -353,10 +355,10 @@ void FilesController::trashSelected() {
         return;
     }
     if (isTrash()) {
-        deleteForGood(uris, "Delete " + fileCountText(uris.size()) + " for good?");
+        deleteForGood(uris, tr("Delete ") + fileCountText(uris.size()) + tr(" for good?"));
         return;
     }
-    change("Move to Trash", "Not everything is in the trash", "", [uris](FileTask &) {
+    change(tr("Move to Trash"), tr("Not everything is in the trash"), "", [uris](FileTask &) {
         return trashFiles(uris);
     });
 }
@@ -366,7 +368,7 @@ void FilesController::toggleTag(const std::string &tag) {
     // As in the Finder: all of them get it, unless they all have it.
     const bool isAdded =
         !std::ranges::all_of(selected, [&](const FileEntry &entry) { return isAmong(entry.tags, tag); });
-    change("", "Not everything has the tag", "", [selected, tag, isAdded](FileTask &) {
+    change("", tr("Not everything has the tag"), "", [selected, tag, isAdded](FileTask &) {
         FileOutcome outcome;
         for (const FileEntry &entry : selected) {
             auto tags = entry.tags;
@@ -393,7 +395,7 @@ void FilesController::showInfo() {
         [details, uri] { *details = readDetails(uri); },
         [this, details, uri] {
             if (!details->problem.empty()) {
-                tell("There is no information", details->problem);
+                tell(tr("There is no information"), details->problem);
                 return;
             }
             const FileEntry entry = details->entry;
@@ -409,7 +411,7 @@ void FilesController::showInfo() {
                         [problem, type, program] { *problem = setUsualProgram(type, program); },
                         [this, problem] {
                             if (!problem->empty()) {
-                                tell("It stays with the one before", *problem);
+                                tell(tr("It stays with the one before"), *problem);
                             }
                         }
                     );
@@ -529,9 +531,11 @@ void FilesController::choose() {
 
 void FilesController::chooseName(const std::string &name) {
     if (name.find('/') != std::string::npos || name == "." || name == "..") {
-        tell("“" + name + "” cannot be its name", "A name has no slashes, and is not only dots.", [this] {
-            chooser_->beginEditing();
-        });
+        tell(
+            "“" + name + tr("” cannot be its name"),
+            tr("A name has no slashes, and is not only dots."),
+            [this] { chooser_->beginEditing(); }
+        );
         return;
     }
 
@@ -564,13 +568,16 @@ void FilesController::chooseName(const std::string &name) {
                 return;
             }
             const auto alert = AlertController::create(
-                "“" + name + "” is already there. Do you want to replace it?", "What it has now will be lost."
+                "“" + name + tr("” is already there. Do you want to replace it?"),
+                tr("What it has now will be lost.")
             );
-            alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel, [this](AlertAction &) {
-                chooser_->beginEditing();
-            }));
             alert->addAction(
-                AlertAction::create("Replace", AlertAction::Style::Destructive, [answer](AlertAction &) {
+                AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel, [this](AlertAction &) {
+                    chooser_->beginEditing();
+                })
+            );
+            alert->addAction(
+                AlertAction::create(tr("Replace"), AlertAction::Style::Destructive, [answer](AlertAction &) {
                     answer();
                 })
             );
@@ -645,7 +652,7 @@ void FilesController::drop(const std::string &to, const DragSession &session) {
         return;
     }
     if (to == trashFolder) {
-        change("Move to Trash", "Not everything is in the trash", "", [uris](FileTask &) {
+        change(tr("Move to Trash"), tr("Not everything is in the trash"), "", [uris](FileTask &) {
             return trashFiles(uris);
         });
         return;
@@ -657,15 +664,15 @@ void FilesController::deleteForGood(std::vector<std::string> uris, const std::st
     if (uris.empty()) {
         return;
     }
-    const auto alert = AlertController::create(question, "You can’t undo this action.");
-    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    const auto alert = AlertController::create(question, tr("You can’t undo this action."));
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
     alert->addAction(
         AlertAction::create(
-            "Delete", AlertAction::Style::Destructive, [this, uris = std::move(uris)](AlertAction &) {
+            tr("Delete"), AlertAction::Style::Destructive, [this, uris = std::move(uris)](AlertAction &) {
                 change(
                     "",
-                    "Not everything was deleted",
-                    "Deleting " + fileCountText(uris.size()),
+                    tr("Not everything was deleted"),
+                    tr("Deleting ") + fileCountText(uris.size()),
                     [uris](FileTask &task) { return deleteFiles(uris, task); }
                 );
             }
@@ -690,7 +697,7 @@ std::shared_ptr<Menu> FilesController::orderMenu() {
     std::vector<std::shared_ptr<MenuElement>> all;
     for (const Order &each : orders) {
         const auto action =
-            Action::create(each.title, [this, order = each.order](Action &) { sortBy(order); });
+            Action::create(tr(each.title), [this, order = each.order](Action &) { sortBy(order); });
         action->setState(each.order == look_.order ? MenuElementState::On : MenuElementState::Off);
         all.push_back(action);
     }
@@ -711,35 +718,36 @@ std::shared_ptr<Menu> FilesController::programMenu(const FileEntry &entry) {
     for (const FileProgram &program : programs(entry.type)) {
         const bool isUsual = all.empty();
         all.push_back(
-            Action::create(program.name + (isUsual ? " (default)" : ""), [this, id = program.id](Action &) {
-                openEach(selectedUris(), id);
-            })
+            Action::create(
+                program.name + (isUsual ? tr(" (default)") : ""),
+                [this, id = program.id](Action &) { openEach(selectedUris(), id); }
+            )
         );
     }
-    return Menu::create("Open With", symbol("square.on.square"), "", MenuOptions::None, std::move(all));
+    return Menu::create(tr("Open With"), symbol("square.on.square"), "", MenuOptions::None, std::move(all));
 }
 
 std::shared_ptr<Menu> FilesController::tagMenu(const std::vector<FileEntry> &entries) {
     Elements all;
     for (const char *tag : fileTags) {
         const auto image = symbol("circle.fill")->withTintColor(tagColor(tag));
-        const auto one = Action::create(tag, image, "", [this, tag](Action &) { toggleTag(tag); });
+        const auto one = Action::create(tr(tag), image, "", [this, tag](Action &) { toggleTag(tag); });
         const bool isOn =
             std::ranges::all_of(entries, [&](const FileEntry &entry) { return isAmong(entry.tags, tag); });
         one->setState(isOn ? MenuElementState::On : MenuElementState::Off);
         all.push_back(one);
     }
-    return Menu::create("Tags", symbol("tag"), "", MenuOptions::None, std::move(all));
+    return Menu::create(tr("Tags"), symbol("tag"), "", MenuOptions::None, std::move(all));
 }
 
 std::shared_ptr<Menu> FilesController::trashMenu() {
     if (files()->selected().empty()) {
-        const auto empty = destructive("Empty Trash", [this] {
+        const auto empty = destructive(tr("Empty Trash"), [this] {
             std::vector<std::string> all;
             for (const FileEntry &entry : folder().entries) {
                 all.push_back(entry.uri);
             }
-            deleteForGood(all, "Empty the trash?");
+            deleteForGood(all, tr("Empty the trash?"));
         });
         empty->setAttributes(
             folder().entries.empty() ? MenuElementAttributes::Disabled : MenuElementAttributes::Destructive
@@ -749,40 +757,43 @@ std::shared_ptr<Menu> FilesController::trashMenu() {
     return Menu::create(
         Elements{
             action(
-                "Put Back",
+                tr("Put Back"),
                 "arrow.uturn.backward",
                 [this] {
-                    change("Put Back", "Not everything is back", "", [uris = selectedUris()](FileTask &) {
-                        return putBackFiles(uris);
-                    });
+                    change(
+                        tr("Put Back"),
+                        tr("Not everything is back"),
+                        "",
+                        [uris = selectedUris()](FileTask &) { return putBackFiles(uris); }
+                    );
                 }
             ),
-            destructive("Delete Immediately", [this] { trashSelected(); })
+            destructive(tr("Delete Immediately"), [this] { trashSelected(); })
         }
     );
 }
 
 std::shared_ptr<Menu> FilesController::folderMenu() {
-    const auto hidden = action("Show Hidden Files", "folder", [this] {
+    const auto hidden = action(tr("Show Hidden Files"), "folder", [this] {
         changeLook([](FilesLook &look) { look.showsHidden = !look.showsHidden; });
     });
     hidden->setState(look_.showsHidden ? MenuElementState::On : MenuElementState::Off);
     Elements all;
     if (takesFiles()) {
-        all.push_back(part({action("New Folder", "folder.badge.plus", [this] { newFolder(); })}));
-        all.push_back(part({action("Get Info", "info.circle", [this] { showInfo(); })}));
-        all.push_back(part({action("Paste", "doc.on.clipboard", [this] { paste(false); })}));
+        all.push_back(part({action(tr("New Folder"), "folder.badge.plus", [this] { newFolder(); })}));
+        all.push_back(part({action(tr("Get Info"), "info.circle", [this] { showInfo(); })}));
+        all.push_back(part({action(tr("Paste"), "doc.on.clipboard", [this] { paste(false); })}));
     }
     if (!undo_.empty()) {
-        const std::string title = "Undo " + undo_.back().title;
+        const std::string title = tr("Undo ") + undo_.back().title;
         all.push_back(part({action(title.c_str(), "arrow.uturn.backward", [this] { undo(); })}));
     }
-    const auto path = action("Show Path Bar", "chevron.right", [this] { togglePath(); });
+    const auto path = action(tr("Show Path Bar"), "chevron.right", [this] { togglePath(); });
     path->setState(look_.showsPath ? MenuElementState::On : MenuElementState::Off);
     if (!pathUris().empty()) {
-        all.push_back(part({action("Copy Path", "link", [this] { copyPath(); })}));
+        all.push_back(part({action(tr("Copy Path"), "link", [this] { copyPath(); })}));
     }
-    all.push_back(part({action("New Tab", "plus", [this] { openTab(folder().uri); }), hidden, path}));
+    all.push_back(part({action(tr("New Tab"), "plus", [this] { openTab(folder().uri); }), hidden, path}));
     return Menu::create(std::move(all));
 }
 
@@ -790,12 +801,12 @@ std::shared_ptr<Menu> FilesController::pathMenu(const std::string &uri) {
     Elements all;
     // The last one may be a file.
     if (const FileEntry *entry = findEntry(uri); !entry || entry->isFolder) {
-        all.push_back(action("Open in New Tab", "plus", [this, uri] { openTab(uri); }));
-        all.push_back(action("Open in New Window", "plus.square.on.square", [this, uri] {
+        all.push_back(action(tr("Open in New Tab"), "plus", [this, uri] { openTab(uri); }));
+        all.push_back(action(tr("Open in New Window"), "plus.square.on.square", [this, uri] {
             actions_.openWindow(uri);
         }));
     }
-    all.push_back(action("Copy Path", "link", [this, uri] { actions_.copyText(pathText(uri)); }));
+    all.push_back(action(tr("Copy Path"), "link", [this, uri] { actions_.copyText(pathText(uri)); }));
     return Menu::create(std::move(all));
 }
 
@@ -811,12 +822,14 @@ std::shared_ptr<Menu> FilesController::menu() {
     const FileEntry &first = selected.front();
     const bool isPacked =
         std::ranges::all_of(selected, [](const FileEntry &entry) { return isArchive(entry.type); });
-    Elements opening{action(isPacked ? "Extract" : "Open", "arrow.up.left.and.arrow.down.right", [this] {
-        openSelected();
-    })};
+    Elements opening{
+        action(isPacked ? tr("Extract") : tr("Open"), "arrow.up.left.and.arrow.down.right", [this] {
+            openSelected();
+        })
+    };
     if (isOne && first.isFolder) {
-        opening.push_back(action("Open in New Tab", "plus", [this, uri = first.uri] { openTab(uri); }));
-        opening.push_back(action("Open in New Window", "plus.square.on.square", [this, uri = first.uri] {
+        opening.push_back(action(tr("Open in New Tab"), "plus", [this, uri = first.uri] { openTab(uri); }));
+        opening.push_back(action(tr("Open in New Window"), "plus.square.on.square", [this, uri = first.uri] {
             actions_.openWindow(uri);
         }));
     } else if (
@@ -826,24 +839,24 @@ std::shared_ptr<Menu> FilesController::menu() {
         opening.push_back(programMenu(first));
     }
     if (isOne && !takesFiles()) {
-        opening.push_back(action("Show in Its Folder", "folder", [this, uri = first.uri] {
+        opening.push_back(action(tr("Show in Its Folder"), "folder", [this, uri = first.uri] {
             go(uri.substr(0, uri.rfind('/')), uri);
         }));
     }
     Elements seeing{
-        action("Get Info", "info.circle", [this] { showInfo(); }),
-        action("Quick Look", "magnifyingglass", [this] { peek(); })
+        action(tr("Get Info"), "info.circle", [this] { showInfo(); }),
+        action(tr("Quick Look"), "magnifyingglass", [this] { peek(); })
     };
     Elements changing;
     if (isOne && first.canRename && shownWay() != FilesWay::Gallery) {
-        changing.push_back(action("Rename", "pencil", [this] { files()->beginRenaming(); }));
+        changing.push_back(action(tr("Rename"), "pencil", [this] { files()->beginRenaming(); }));
     }
     if (takesFiles()) {
-        changing.push_back(action("Duplicate", "plus.square.on.square", [this] { duplicate(); }));
+        changing.push_back(action(tr("Duplicate"), "plus.square.on.square", [this] { duplicate(); }));
     }
     if (takesFiles() && !isSearching()) {
-        const std::string title =
-            "Compress " + (isOne ? "“" + first.name + "”" : std::to_string(selected.size()) + " Items");
+        const std::string title = tr("Compress ") + (isOne ? "“" + first.name + "”"
+                                                           : std::to_string(selected.size()) + tr(" Items"));
         changing.push_back(action(title.c_str(), "archivebox", [this] { compressSelected(); }));
     }
     changing.push_back(tagMenu(selected));
@@ -853,11 +866,11 @@ std::shared_ptr<Menu> FilesController::menu() {
             part(std::move(seeing)),
             part(std::move(changing)),
             part(
-                {action("Cut", "scissors", [this] { copySelected(true); }),
-                 action("Copy", "doc.on.doc", [this] { copySelected(false); }),
-                 action("Copy Path", "link", [this] { copyPath(); })}
+                {action(tr("Cut"), "scissors", [this] { copySelected(true); }),
+                 action(tr("Copy"), "doc.on.doc", [this] { copySelected(false); }),
+                 action(tr("Copy Path"), "link", [this] { copyPath(); })}
             ),
-            part({destructive("Move to Trash", [this] { trashSelected(); })})
+            part({destructive(tr("Move to Trash"), [this] { trashSelected(); })})
         }
     );
 }

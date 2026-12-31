@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Authorization/AuthorizationView.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/KeyCommand/KeyCommand.h"
 #include "MorphglassSDLHost.h"
@@ -206,7 +207,7 @@ std::optional<std::string> PinDialogue::hear(std::string_view line) {
     }
     if (command == "GETPIN" || command == "CONFIRM" || command == "MESSAGE") {
         if (command == "GETPIN") {
-            request.prompt = prompt_.empty() ? "Password" : prompt_;
+            request.prompt = prompt_.empty() ? tr("Password") : prompt_;
             request.takesEmpty = true;
         } else if (command == "MESSAGE" || text == "--one-button") {
             request.refuse.clear();
@@ -236,7 +237,7 @@ std::optional<std::string> PinDialogue::hear(std::string_view line) {
     } else if (command == "SETERROR") {
         question_.error = text;
     } else if (command == "SETREPEAT") {
-        request.again = text.empty() ? "Again" : promptOf(text);
+        request.again = text.empty() ? tr("Again") : promptOf(text);
     } else if (command == "SETREPEATERROR") {
         request.different = text;
     } else if (command == "SETQUALITYBAR") {
@@ -281,9 +282,9 @@ PinQuestion PinDialogue::takeQuestion() {
     PinQuestion question = question_;
     auto &request = question.request;
     if (request.title.empty()) {
-        request.title = request.prompt.empty()  ? request.refuse.empty() ? "Message" : "Please Confirm"
-                        : request.again.empty() ? "Enter the Password"
-                                                : "Choose a Password";
+        request.title = request.prompt.empty() ? request.refuse.empty() ? tr("Message") : tr("Please Confirm")
+                        : request.again.empty() ? tr("Enter the Password")
+                                                : tr("Choose a Password");
     }
     question_.error.clear();
     question_.isRated = false;

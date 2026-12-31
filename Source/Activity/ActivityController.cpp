@@ -5,6 +5,7 @@
 
 #include "Activity/ActivityController.h"
 #include "Files/FileInfo.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
@@ -112,7 +113,7 @@ void ActivityController::viewDidLoad() {
     );
     view()->addSubview(table_);
     nothing_ = std::make_shared<Label>();
-    nothing_->setText("No Results");
+    nothing_->setText(tr("No Results"));
     nothing_->setTextColor(Color::secondaryLabel());
     nothing_->setTextAlignment(TextAlignment::Center);
     nothing_->setHidden(true);
@@ -120,17 +121,19 @@ void ActivityController::viewDidLoad() {
     search_ = SearchController::create();
     search_->setSearchResultsUpdater(std::static_pointer_cast<ActivityController>(shared_from_this()));
     search_->setHidesNavigationBarDuringPresentation(false);
-    search_->searchBar()->setPlaceholder("Search");
+    search_->searchBar()->setPlaceholder(tr("Search"));
     navigationItem()->setSearchController(search_);
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
     // In a small window it would be over the numbers.
     navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
     bar_.emplace(*this, window_.lock(), actions_.close);
-    info_ = std::make_shared<BarButtonItem>("Info", [this] { showInfo(); });
+    info_ = std::make_shared<BarButtonItem>(tr("Info"), [this] { showInfo(); });
     info_->setImage(
-        Image::systemNamed("info.circle", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium))
+        Image::systemNamed(
+            "info.circle", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
+        )
     );
-    quit_ = std::make_shared<BarButtonItem>("Quit", [this] { quit(false); });
+    quit_ = std::make_shared<BarButtonItem>(tr("Quit"), [this] { quit(false); });
     navigationItem()->setTrailingItemGroups(
         {std::make_shared<BarButtonItemGroup>(std::vector{info_}),
          std::make_shared<BarButtonItemGroup>(std::vector{quit_})}
@@ -193,16 +196,16 @@ void ActivityController::open(Resource resource) {
     std::vector<PlaceRow> rows;
     for (const Look &look : looks) {
         rows.push_back(
-            {.title = look.title,
+            {.title = tr(look.title),
              .symbol = look.symbol,
-             .header = rows.empty() ? "Resources" : "",
+             .header = rows.empty() ? tr("Resources") : "",
              .detail = uses_[look.resource].brief,
              .isTinted = true,
              .isSelected = look.resource == resource}
         );
     }
     places_->setRows(std::move(rows));
-    bar_->setTitle(lookOf(resource).title);
+    bar_->setTitle(tr(lookOf(resource).title));
     table_->setResources({Resource::Processor, Resource::Memory, resource});
     sort_ = {resource};
     showPanel();
@@ -212,7 +215,7 @@ void ActivityController::open(Resource resource) {
 void ActivityController::showPanel() {
     if (const auto use = uses_.find(shown_); use != uses_.end()) {
         const bool isOfBytes = shown_ == Resource::Disk || shown_ == Resource::Network;
-        panel_->show(lookOf(shown_).title, use->second, levels_[shown_], isOfBytes);
+        panel_->show(tr(lookOf(shown_).title), use->second, levels_[shown_], isOfBytes);
     }
 }
 
@@ -261,22 +264,22 @@ void ActivityController::showInfo() {
     const bool isOne = row.isProgram || row.kind == ActivityGroup::Kind::Application;
     const auto info = std::make_shared<InfoSheet>(
         row.title,
-        row.isProgram                                  ? "Program"
-        : row.kind == ActivityGroup::Kind::Application ? "Application"
-        : row.kind == ActivityGroup::Kind::Background  ? "Programs of yours without a window"
-                                                       : "Programs of the system",
+        row.isProgram                                  ? tr("Program")
+        : row.kind == ActivityGroup::Kind::Application ? tr("Application")
+        : row.kind == ActivityGroup::Kind::Background  ? tr("Programs of yours without a window")
+                                                       : tr("Programs of the system"),
         iconOf(row)
     );
-    FormSection use{.header = "Now"};
+    FormSection use{.header = tr("Now")};
     use.rows = {
         FormRow::labeled("CPU", percentText(row.processor)),
-        FormRow::labeled("Memory", sizeText(static_cast<double>(row.memory))),
+        FormRow::labeled(tr("Memory"), sizeText(static_cast<double>(row.memory))),
         FormRow::labeled("GPU", percentText(row.graphics)),
-        FormRow::labeled("Disk", sizeText(row.disk) + "/s"),
-        FormRow::labeled("Network", sizeText(row.network) + "/s")
+        FormRow::labeled(tr("Disk"), sizeText(row.disk) + "/s"),
+        FormRow::labeled(tr("Network"), sizeText(row.network) + "/s")
     };
     if (!row.isProgram) {
-        use.rows.push_back(FormRow::labeled("Programs", std::to_string(row.processes.size())));
+        use.rows.push_back(FormRow::labeled(tr("Programs"), std::to_string(row.processes.size())));
     }
     std::vector<FormSection> sections{std::move(use)};
     info->setSections(sections);
@@ -295,7 +298,7 @@ void ActivityController::showInfo() {
                 if (!info || facts.empty()) {
                     return;
                 }
-                FormSection general{.header = "General"};
+                FormSection general{.header = tr("General")};
                 for (const auto &[title, value] : facts) {
                     general.rows.push_back(FormRow::labeled(title, value));
                 }
@@ -324,24 +327,25 @@ void ActivityController::quit(bool isForced) {
     const ActivityRow row = *selected;
     const auto count = row.processes.size();
     const std::string message =
-        row.isProgram && isVital(row.processes.front()) ? "Your session may end with it."
-        : count > 1
-            ? "Its " + std::to_string(count) + " programs end with it. Forced, it loses what is not saved."
-            : "Forced, it loses what is not saved.";
-    const auto alert = AlertController::create("Quit “" + row.title + "”?", message);
+        row.isProgram && isVital(row.processes.front()) ? tr("Your session may end with it.")
+        : count > 1 ? tr("Its ") + std::to_string(count) +
+                          tr(" programs end with it. Forced, it loses what is not saved.")
+                    : tr("Forced, it loses what is not saved.");
+    const auto alert = AlertController::create(tr("Quit “") + row.title + "”?", message);
     const auto force =
-        AlertAction::create("Force Quit", AlertAction::Style::Destructive, [this, row](AlertAction &) {
+        AlertAction::create(tr("Force Quit"), AlertAction::Style::Destructive, [this, row](AlertAction &) {
             actions_.quit(row, true);
         });
     if (!isForced) {
-        const auto ask = AlertAction::create("Quit", AlertAction::Style::Default, [this, row](AlertAction &) {
-            actions_.quit(row, false);
-        });
+        const auto ask =
+            AlertAction::create(tr("Quit"), AlertAction::Style::Default, [this, row](AlertAction &) {
+                actions_.quit(row, false);
+            });
         alert->addAction(ask);
         alert->setPreferredAction(ask);
     }
     alert->addAction(force);
-    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
     present(alert);
 }
 

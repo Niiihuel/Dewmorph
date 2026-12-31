@@ -5,6 +5,7 @@
 
 #include "Screenshots/ScreenRecorder.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Screenshots/SoundTrack.h"
 #include "Screenshots/ThumbnailView.h"
 #include <algorithm>
@@ -306,7 +307,7 @@ ScreenRecorder::ScreenRecorder(
                folder = folder.empty() ? screenshotFolder() : std::move(folder),
                microphone = std::move(microphone),
                ended = std::move(ended)](const std::stop_token &stops) {
-          const auto file = screenshotFile(folder, screenshotTime(), "Screen Recording", ".mov");
+          const auto file = screenshotFile(folder, screenshotTime(), tr("Screen Recording"), ".mov");
           std::error_code error;
           std::filesystem::create_directories(folder, error);
           // A file that is being written is not a video yet.

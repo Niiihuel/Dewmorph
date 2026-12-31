@@ -30,12 +30,18 @@ std::string userLanguage();
 // What this program says from now on is in that language. Before it makes its views.
 void speak(const std::string &code);
 
-// A text of the shell in its language, or as it is without one, with the values in the places of "%1" and
-// "%2".
-std::string tr(std::string_view english, std::initializer_list<std::string_view> values = {});
+// A text of the shell in its language, or as it is without one. It lasts as long as the one that is given, so
+// it takes the place of a literal anywhere.
+const char *tr(const char *english);
 
-using Words = std::unordered_map<std::string_view, std::string_view>;
+std::string tr(const std::string &english);
 
-const Words &spanishWords();
+// With the values in the places of "%1" and "%2".
+std::string tr(const char *english, std::initializer_list<std::string_view> values);
+
+// Of literals.
+using Translations = std::unordered_map<std::string_view, const char *>;
+
+const Translations &spanishTranslations();
 
 } // namespace dewmorph

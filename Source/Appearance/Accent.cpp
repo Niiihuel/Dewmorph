@@ -4,6 +4,7 @@
 //
 
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include <algorithm>
 
 namespace dewmorph {
@@ -16,15 +17,15 @@ size_t chosen = 0;
 const std::vector<Accent> &allAccents() {
     using morphglass::Color;
     static const std::vector<Accent> all{
-        {"blue", "Blue", Color::systemBlue()},
-        {"purple", "Purple", Color::systemPurple()},
-        {"pink", "Pink", Color::systemPink()},
-        {"red", "Red", Color::systemRed()},
-        {"orange", "Orange", Color::systemOrange()},
-        {"yellow", "Yellow", Color::systemYellow()},
-        {"green", "Green", Color::systemGreen()},
-        {"teal", "Teal", Color::systemTeal()},
-        {"slate", "Graphite", Color::systemGray()}
+        {"blue", tr("Blue"), Color::systemBlue()},
+        {"purple", tr("Purple"), Color::systemPurple()},
+        {"pink", tr("Pink"), Color::systemPink()},
+        {"red", tr("Red"), Color::systemRed()},
+        {"orange", tr("Orange"), Color::systemOrange()},
+        {"yellow", tr("Yellow"), Color::systemYellow()},
+        {"green", tr("Green"), Color::systemGreen()},
+        {"teal", tr("Teal"), Color::systemTeal()},
+        {"slate", tr("Graphite"), Color::systemGray()}
     };
     return all;
 }

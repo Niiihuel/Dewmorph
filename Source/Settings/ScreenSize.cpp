@@ -4,6 +4,7 @@
 //
 
 #include "Settings/ScreenSize.h"
+#include "Language/Language.h"
 #include "Services/Json.h"
 #include "Settings/Shortcuts.h"
 #include <algorithm>
@@ -97,7 +98,7 @@ std::optional<Screen> readScreen(const std::string &answer) {
     }
     for (const char *part : {"make", "model", "serial"}) {
         const std::string word = text(member(output, part));
-        screen.fullName += (screen.fullName.empty() ? "" : " ") + (word.empty() ? "Unknown" : word);
+        screen.fullName += (screen.fullName.empty() ? "" : " ") + (word.empty() ? tr("Unknown") : word);
     }
     return screen;
 }
@@ -202,7 +203,7 @@ std::optional<Screen> userScreen() {
 std::string setUserScale(const Screen &screen, double scale) {
     const auto files = configurationFiles();
     if (!isNiri() || !std::filesystem::is_regular_file(files.front())) {
-        return "There is no configuration of niri to write it in";
+        return tr("There is no configuration of niri to write it in");
     }
     std::filesystem::path file = files.front();
     std::string before = readConfiguration(file);
@@ -218,11 +219,11 @@ std::string setUserScale(const Screen &screen, double scale) {
         }
     }
     if (!writeConfiguration(file, after)) {
-        return file.filename().string() + " cannot be written";
+        return file.filename().string() + tr(" cannot be written");
     }
     if (!isAccepted(files.front())) {
         writeConfiguration(file, before);
-        return "niri does not accept it, and nothing was changed";
+        return tr("niri does not accept it, and nothing was changed");
     }
     return "";
 }

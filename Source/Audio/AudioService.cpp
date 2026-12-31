@@ -8,6 +8,7 @@
 
 #include "Audio/AudioService.h"
 #include "Applications/ApplicationIcon.h"
+#include "Language/Language.h"
 #include "Services/ServiceLoop.h"
 #include <algorithm>
 #include <chrono>
@@ -474,7 +475,7 @@ class AudioService::Connection {
         }
         guint input = PW_ID_ANY;
         g_signal_emit_by_name(defaults_, "get-default-node", "Audio/Source", &input);
-        if (AudioStream stream{.nodes = {input}, .name = "Microphone"};
+        if (AudioStream stream{.nodes = {input}, .name = tr("Microphone")};
             input != PW_ID_ANY && readVolume(input, stream)) {
             state.input = std::move(stream);
         }

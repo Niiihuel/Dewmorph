@@ -5,6 +5,7 @@
 
 #include "Activity/ActivityPanel.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Morphglass/Charts/Chart.h"
 #include "Morphglass/Views/Label/Label.h"
 #include <algorithm>
@@ -86,12 +87,14 @@ std::shared_ptr<ActivityPanel> ActivityPanel::create() {
     panel->chart_ = makeChart();
     constexpr int last = static_cast<int>(length) - 1;
     panel->chart_->setXScale({.domain = {0, last}});
-    AxisMarks times = axisOf({0, last / 2, last}, {"2 min", "1 min", "Now"});
+    AxisMarks times = axisOf({0, last / 2, last}, {"2 min", "1 min", tr("Now")});
     times.preset = AxisMarkPreset::Aligned;
     panel->chart_->setXAxis(std::vector{std::move(times)});
     panel->chart_->setXSelectionHandler([self = panel.get()](const Plottable &time) {
         const double *number = time.number();
-        self->point(number ? std::optional(static_cast<size_t>(std::max(0L, std::lround(*number)))) : std::nullopt);
+        self->point(
+            number ? std::optional(static_cast<size_t>(std::max(0L, std::lround(*number)))) : std::nullopt
+        );
     });
     panel->partsTitle_ = makeLabel(12, FontWeight::Regular, Color::secondaryLabel());
     panel->parts_ = makeChart();
@@ -183,7 +186,7 @@ void ActivityPanel::showLevels() {
         }
         const size_t ago = (length - 1 - *pointed_) * secondsEach;
         value_->setText(textOf(sum));
-        about_->setText(about + (ago ? std::to_string(ago) + " s ago" : "now"));
+        about_->setText(about + (ago ? std::to_string(ago) + tr(" s ago") : "now"));
     } else {
         value_->setText(use_.value);
         about_->setText(use_.about);
@@ -192,9 +195,9 @@ void ActivityPanel::showLevels() {
     std::vector<ChartMark> marks;
     const auto add = [&](ChartMarkKind kind, size_t line, size_t index) -> ChartMark & {
         ChartMark mark{.kind = kind};
-        mark.x = {.label = "Time", .value = first + index};
+        mark.x = {.label = tr("Time"), .value = first + index};
         mark.y = {.label = name_, .value = levels_[index][line]};
-        mark.series = {.label = "Line", .value = std::to_string(line)};
+        mark.series = {.label = tr("Line"), .value = std::to_string(line)};
         mark.stacking = MarkStackingMethod::Unstacked;
         mark.interpolation = InterpolationMethod::monotone();
         mark.foregroundStyle = lineColor(line);
@@ -217,7 +220,7 @@ void ActivityPanel::showLevels() {
     }
     if (isPointed) {
         ChartMark rule{.kind = ChartMarkKind::Rule};
-        rule.x = {.label = "Time", .value = *pointed_};
+        rule.x = {.label = tr("Time"), .value = *pointed_};
         rule.foregroundStyle = Color::tertiaryLabel();
         rule.lineStyle = StrokeStyle{.lineWidth = 1};
         marks.push_back(std::move(rule));
@@ -228,8 +231,9 @@ void ActivityPanel::showLevels() {
     const double end = isOfBytes_ ? chartEnd(most) : 1;
     chart_->setYScale({.domain = {0, end}});
     AxisMarks levels = axisOf(
-        {0, end / 2, end}, isOfBytes_ ? std::vector{std::string("0"), textOf(end / 2), textOf(end)}
-                                      : std::vector<std::string>{"0%", "50%", "100%"}
+        {0, end / 2, end},
+        isOfBytes_ ? std::vector{std::string("0"), textOf(end / 2), textOf(end)}
+                   : std::vector<std::string>{"0%", "50%", "100%"}
     );
     levels.position = AxisMarkPosition::Trailing;
     chart_->setYAxis(std::vector{std::move(levels)});
@@ -241,8 +245,8 @@ void ActivityPanel::showParts(bool isOther) {
     for (size_t core = 0; core < use_.cores.size(); ++core) {
         const auto add = [&](const char *kind, double level, const Color &color) {
             ChartMark mark{.kind = ChartMarkKind::Bar};
-            mark.x = {.label = "Core", .value = std::to_string(core + 1)};
-            mark.y = {.label = "Use", .value = level};
+            mark.x = {.label = tr("Core"), .value = std::to_string(core + 1)};
+            mark.y = {.label = tr("Use"), .value = level};
             mark.stacking = MarkStackingMethod::Unstacked;
             mark.width = MarkDimension::ratio(0.62);
             mark.cornerRadius = 3;
@@ -318,7 +322,8 @@ void ActivityPanel::layoutSubviews() {
         part.dot->setFrame({side, top + (legendHeight - dotSide) / 2, dotSide, dotSide});
         part.title->setFrame({side + dotSide + 7, top, partsWidth / 2, legendHeight});
         part.value->setFrame({side + partsWidth / 2, top, partsWidth / 2, legendHeight});
-        for (const std::shared_ptr<View> &view : {std::shared_ptr<View>(part.title), std::shared_ptr<View>(part.value)}) {
+        for (const std::shared_ptr<View> &view :
+             {std::shared_ptr<View>(part.title), std::shared_ptr<View>(part.value)}) {
             view->setHidden(!hasParts || !isRing);
         }
         part.dot->setAlpha(hasParts ? 1 : 0);

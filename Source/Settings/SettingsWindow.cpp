@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Applications/ApplicationIcon.h"
 #include "Display/BrightnessService.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
 #include "Notifications/NotificationHistory.h"
@@ -18,6 +19,7 @@
 #include "Windows/WindowFrame.h"
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>
 
 namespace dewmorph {
 namespace {
@@ -113,7 +115,7 @@ int showSettings(const std::string &part) {
         return EXIT_SUCCESS;
     }
     SDL_SetHint(SDL_HINT_APP_ID, settingsIdentifier);
-    const auto window = BareWindow::create("Settings", 1, true, true);
+    const auto window = BareWindow::create(tr("Settings"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }
@@ -140,7 +142,14 @@ int showSettings(const std::string &part) {
         change([&](auto &state) { state.appearance = now; });
     });
     UpdateService updates([&](const auto &now) { change([&](auto &state) { state.updates = now; }); });
-    KeptWatch keptWatch([&] { change([](auto &state) { state.shell = keptShellSettings(); }); });
+    const std::string language = userLanguage();
+    KeptWatch keptWatch([&] {
+        if (userLanguage() != language) {
+            host->close();
+            return;
+        }
+        change([](auto &state) { state.shell = keptShellSettings(); });
+    });
     ShellCaller shell;
     // It is told by who watches the file, as a change of the shell is.
     const auto changeShell = [&](const std::function<void(ShellSettings &)> &edit) {
@@ -175,7 +184,7 @@ int showSettings(const std::string &part) {
         }
         if (keys.empty() && !isRemoved) {
             change([&](SettingsState &state) {
-                state.refused = {word, "It needs Super, Ctrl or Alt with another key"};
+                state.refused = {word, tr("It needs Super, Ctrl or Alt with another key")};
             });
             return;
         }
@@ -369,7 +378,9 @@ int showSettings(const std::string &part) {
     const auto session = std::make_unique<SystemBus>(
         std::vector<SystemService *>{&appearance, &keptWatch, &shell}, G_BUS_TYPE_SESSION
     );
-    if (part == "updates") {
+    if (part == "language") {
+        settings->open(Pane::Language);
+    } else if (part == "updates") {
         // Its tile is there once it is known that there is what finds them.
         settings->change([](SettingsState &state) { state.updates.isPresent = true; });
         settings->open(Pane::Updates);
@@ -407,6 +418,10 @@ int showSettings(const std::string &part) {
     applications.reset();
     packages.reset();
     audio.reset();
+    if (userLanguage() != language) {
+        // Everything is written again. What is open here goes, as its lock does.
+        execl("/proc/self/exe", "dewmorph", "settings", "language", nullptr);
+    }
     return EXIT_SUCCESS;
 }
 

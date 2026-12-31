@@ -5,6 +5,7 @@
 
 #include "Settings/Programs.h"
 #include "Applications/ApplicationIcon.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <gio/gdesktopappinfo.h>
 #include <gio/gio.h>
@@ -25,15 +26,15 @@ struct Kind {
 
 const std::vector<Kind> &allKinds() {
     static const std::vector<Kind> kinds{
-        {"Web Browser",
+        {tr("Web Browser"),
          {"x-scheme-handler/https", "x-scheme-handler/http", "text/html", "application/xhtml+xml"}},
-        {"Mail", {"x-scheme-handler/mailto"}},
-        {"Folders", {"inode/directory"}},
-        {"Pictures", {"image/png"}, "image/"},
-        {"Videos", {"video/mp4"}, "video/"},
-        {"Music", {"audio/mpeg"}, "audio/"},
-        {"PDF Documents", {"application/pdf"}},
-        {"Text", {"text/plain"}}
+        {tr("Mail"), {"x-scheme-handler/mailto"}},
+        {tr("Folders"), {"inode/directory"}},
+        {tr("Pictures"), {"image/png"}, "image/"},
+        {tr("Videos"), {"video/mp4"}, "video/"},
+        {tr("Music"), {"audio/mpeg"}, "audio/"},
+        {tr("PDF Documents"), {"application/pdf"}},
+        {tr("Text"), {"text/plain"}}
     };
     return kinds;
 }

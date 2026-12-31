@@ -6,6 +6,7 @@
 #include "Bar/BarController.h"
 #include "Appearance/Accent.h"
 #include "Audio/AudioService.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -365,7 +366,7 @@ void BarController::hear(const std::string &word) {
                 const auto summon = [this, word] {
                     const auto drives = island_->drives();
                     if (word == "disk" && drives.empty()) {
-                        island_->showNotice("internaldrive", "No Disks");
+                        island_->showNotice("internaldrive", tr("No Disks"));
                         return;
                     }
                     island_->setSummoned(!island_->isSummoned(), word == "disk" ? drives.front() : nullptr);
@@ -490,7 +491,7 @@ void BarController::openLauncher(bool browses, bool isOfIsland) {
                  closeOverlay(true);
                  if (auto copied = clippingOf("text/plain;charset=utf-8", result)) {
                      statusActions_.copy(*copied);
-                     island_->showNotice("doc.on.clipboard.fill", "Copied");
+                     island_->showNotice("doc.on.clipboard.fill", tr("Copied"));
                      remember(clippings_, std::move(copied), std::chrono::system_clock::now());
                  }
              },
@@ -522,7 +523,7 @@ void BarController::openClipboard() {
                  // terminal, Ctrl+Shift+V. Type it with a virtual keyboard if that is ever missed.
                  if (chosen != clippings_.end()) {
                      statusActions_.copy(*chosen);
-                     island_->showNotice("doc.on.clipboard.fill", "Copied");
+                     island_->showNotice("doc.on.clipboard.fill", tr("Copied"));
                      remember(clippings_, *chosen, std::chrono::system_clock::now());
                  }
              },
@@ -554,7 +555,7 @@ void BarController::setBattery(const BatteryState &state) {
     if (state.isPresent) {
         const bool wasPluggedIn = std::exchange(isPluggedIn_, state.isPluggedIn).value_or(true);
         if (state.isPluggedIn && !wasPluggedIn) {
-            island_->showNotice("bolt.fill", "Plugged In, " + percent, morphglass::Color::systemGreen());
+            island_->showNotice("bolt.fill", tr("Plugged In, ") + percent, morphglass::Color::systemGreen());
         }
     }
     if (!state.isPresent || state.isPluggedIn) {
@@ -564,7 +565,7 @@ void BarController::setBattery(const BatteryState &state) {
     for (const double level : {0.05, 0.1, 0.2}) {
         if (state.level <= level && level < toldBattery_) {
             toldBattery_ = level;
-            island_->showNotice("bolt.fill", percent + " of Battery", morphglass::Color::systemRed());
+            island_->showNotice("bolt.fill", percent + tr(" of Battery"), morphglass::Color::systemRed());
             return;
         }
     }
@@ -851,10 +852,12 @@ void BarController::showThumbnail(
     // One that was only copied is nowhere.
     if (!file.empty()) {
         if (canDraw) {
-            tools.push_back({"pencil", "Edit", [edit = actions.edit, file] { edit(file); }});
+            tools.push_back({"pencil", tr("Edit"), [edit = actions.edit, file] { edit(file); }});
         }
-        tools.push_back({"folder", "Show in Folder", [show = actions.showInFolder, file] { show(file); }});
-        tools.push_back({"trash", "Delete", [remove = actions.remove, file] { remove(file); }});
+        tools.push_back({"folder", tr("Show in Folder"), [show = actions.showInFolder, file] {
+                             show(file);
+                         }});
+        tools.push_back({"trash", tr("Delete"), [remove = actions.remove, file] { remove(file); }});
     }
     if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, tallestScreen})) {
         thumbnailDesktop_ = makeBackdrop(thumbnailGroup, picture);
@@ -915,7 +918,7 @@ void BarController::setDoNotDisturb(const Quiet &quiet) {
     if (std::exchange(isQuiet_, isQuiet).value_or(isQuiet) != isQuiet) {
         island_->showNotice(
             "moon.fill",
-            isQuiet ? "Do Not Disturb On" : "Do Not Disturb Off",
+            isQuiet ? tr("Do Not Disturb On") : tr("Do Not Disturb Off"),
             isQuiet ? std::optional(morphglass::Color::systemIndigo()) : std::nullopt
         );
     }

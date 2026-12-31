@@ -4,6 +4,7 @@
 //
 
 #include "Lock/Password.h"
+#include "Language/Language.h"
 #include <cstdlib>
 #include <cstring>
 #include <pwd.h>
@@ -50,7 +51,7 @@ int answer(int count, const pam_message **messages, pam_response **responses, vo
 int authenticate(const char *service, const std::string &password, std::string &message, const char *folder) {
     const passwd *user = getpwuid(getuid());
     if (!user) {
-        message = "The system does not know the user";
+        message = tr("The system does not know the user");
         return PAM_USER_UNKNOWN;
     }
     Conversation conversation{password, message};

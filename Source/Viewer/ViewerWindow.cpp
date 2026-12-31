@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Pasteboard.h"
 #include "Morphglass/Application/Window.h"
@@ -28,18 +29,19 @@ namespace {
 constexpr const char *identifier = "io.github.niiihuel.Dewmorph.Viewer";
 
 constexpr const char *kind = "Pictures and PDF";
-constexpr const char *extensions = "pdf;png;jpg;jpeg;gif;webp;avif;heic;heif;jxl;tif;tiff;bmp;svg;ico;qoi;exr";
+constexpr const char *extensions =
+    "pdf;png;jpg;jpeg;gif;webp;avif;heic;heif;jxl;tif;tiff;bmp;svg;ico;qoi;exr";
 
 } // namespace
 
 int showViewer(std::vector<std::string> files) {
     SDL_SetHint(SDL_HINT_APP_ID, identifier);
-    const auto window = BareWindow::create("Viewer", 1, true, true);
+    const auto window = BareWindow::create(tr("Viewer"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }
     if (files.empty()) {
-        const auto chosen = waitForFile(window->window(), kind, extensions);
+        const auto chosen = waitForFile(window->window(), tr(kind), extensions);
         if (!chosen) {
             return EXIT_SUCCESS;
         }
@@ -95,7 +97,7 @@ int showViewer(std::vector<std::string> files) {
             },
         .choose =
             [&] {
-                chooseFile(window->window(), kind, extensions, [](const std::string &chosen) {
+                chooseFile(window->window(), tr(kind), extensions, [](const std::string &chosen) {
                     openOwnWindow(chosen.c_str());
                 });
             },

@@ -5,6 +5,7 @@
 
 #include "Island/VolumeRow.h"
 #include "Applications/ApplicationIcon.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
@@ -47,7 +48,7 @@ std::shared_ptr<VolumeRow> VolumeRow::create(const AudioStream &stream, Kind kin
     slider->setThumblessTrack(7, 1.5);
     slider->setMinimumTrackTintColor(Color::white());
     slider->setMaximumTrackTintColor(Color::white().withAlphaComponent(0.1));
-    slider->setAccessibilityLabel(isApplication ? "Volume of " + stream.name : stream.name);
+    slider->setAccessibilityLabel(isApplication ? tr("Volume of ") + stream.name : stream.name);
     slider->setFrame(track);
     slider->addAction(
         [changed = std::move(changed), weak = std::weak_ptr<Slider>(slider)](const auto &) {

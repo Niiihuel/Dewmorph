@@ -13,6 +13,11 @@ namespace dewmorph {
 
 using morphglass::Localization;
 
+namespace {
+// None in English.
+const Translations *translations = nullptr;
+} // namespace
+
 const std::vector<Language> &languages() {
     static const std::vector<Language> all{{"en", "English", "English"}, {"es", "Español", "Spanish"}};
     return all;
@@ -36,20 +41,35 @@ std::string userLanguage() {
 }
 
 void speak(const std::string &code) {
+    translations = code == "es" ? &spanishTranslations() : nullptr;
+    // The views of the kit have words of their own.
     Localization::setLanguage(code);
-    if (code != "es") {
-        Localization::setTranslator({});
-        return;
-    }
-    Localization::setTranslator([](std::string_view english) -> std::optional<std::string> {
-        const auto found = spanishWords().find(english);
-        return found == spanishWords().end() ? std::nullopt
-                                             : std::optional<std::string>(std::string(found->second));
-    });
 }
 
-std::string tr(std::string_view english, std::initializer_list<std::string_view> values) {
-    return english.empty() ? std::string() : Localization::text(english, values);
+const char *tr(const char *english) {
+    if (!translations) {
+        return english;
+    }
+    const auto found = translations->find(english);
+    return found == translations->end() ? english : found->second;
+}
+
+std::string tr(const std::string &english) {
+    return tr(english.c_str());
+}
+
+std::string tr(const char *english, std::initializer_list<std::string_view> values) {
+    std::string text;
+    for (const char *at = tr(english); *at; ++at) {
+        const auto place = static_cast<size_t>(at[0] == '%' ? at[1] - '1' : -1);
+        if (place < values.size()) {
+            text += values.begin()[place];
+            ++at;
+        } else {
+            text += *at;
+        }
+    }
+    return text;
 }
 
 } // namespace dewmorph

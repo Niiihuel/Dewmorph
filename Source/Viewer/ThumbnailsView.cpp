@@ -5,6 +5,7 @@
 
 #include "Viewer/ThumbnailsView.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Views/CollectionView/CollectionView.h"
 #include "Morphglass/Views/CollectionView/CollectionViewCell.h"
@@ -112,7 +113,9 @@ class ThumbnailsView::Content final : public CollectionViewDataSource, public Co
             owner_.pictures_[place.item] = nullptr;
             owner_.handlers_.draw(
                 place.item,
-                [weak = std::weak_ptr<Responder>(owner_.shared_from_this()), turn = owner_.turn_, index = place.item](auto image) {
+                [weak = std::weak_ptr<Responder>(owner_.shared_from_this()),
+                 turn = owner_.turn_,
+                 index = place.item](auto image) {
                     const auto owner = std::static_pointer_cast<ThumbnailsView>(weak.lock());
                     if (!owner || owner->turn_ != turn) {
                         return;
@@ -158,7 +161,7 @@ std::shared_ptr<ThumbnailsView> ThumbnailsView::create(Handlers handlers) {
         cell->install(*self);
         return cell;
     });
-    view->list_->setAccessibilityLabel("Thumbnails");
+    view->list_->setAccessibilityLabel(tr("Thumbnails"));
     view->list_->setDataSource(view->content_);
     view->list_->setDelegate(view->content_);
     view->addSubview(view->list_);

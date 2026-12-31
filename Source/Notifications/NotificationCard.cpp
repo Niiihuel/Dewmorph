@@ -4,6 +4,7 @@
 //
 
 #include "Notifications/NotificationCard.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
@@ -133,7 +134,7 @@ void NotificationCard::show(const Notification &notification, Look look) {
         notification.image ? lightmorph::ContentGravity::ResizeAspectFill : lightmorph::ContentGravity::Center
     );
     auto closing = *close_->configuration();
-    closing.title = look_.others ? std::optional<std::string>("Clear All") : std::nullopt;
+    closing.title = look_.others ? std::optional<std::string>(tr("Clear All")) : std::nullopt;
     closing.image =
         look_.others
             ? nullptr
@@ -141,10 +142,10 @@ void NotificationCard::show(const Notification &notification, Look look) {
                   "xmark", ImageSymbolConfiguration::withPointSize(closeSymbol, ImageSymbolWeight::Bold)
               );
     close_->setConfiguration(closing);
-    close_->setAccessibilityLabel(look_.others ? "Clear All" : "Close");
+    close_->setAccessibilityLabel(look_.others ? tr("Clear All") : tr("Close"));
     press_->setAccessibilityLabel(
         notification.application + ", " + notification.title + ", " + notification.text +
-        (look_.others ? ", " + std::to_string(look_.others) + " more" : "")
+        (look_.others ? ", " + std::to_string(look_.others) + tr(" more") : "")
     );
     for (const auto &button : buttons_) {
         button->removeFromSuperview();

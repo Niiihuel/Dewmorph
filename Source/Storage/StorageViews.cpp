@@ -6,6 +6,7 @@
 #include "Storage/StorageViews.h"
 #include "Appearance/Accent.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Charts/Chart.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
@@ -141,7 +142,7 @@ StorageColors storageColors(const StorageItem &folder, const StorageColors &befo
 
 std::string storageTitle(const StorageItem &item) {
     if (item.kind == Kind::Rest) {
-        return "Smaller files";
+        return tr("Smaller files");
     }
     g_autofree char *title = g_filename_display_name(item.name.c_str());
     return title;
@@ -280,7 +281,7 @@ void StorageRing::draw(bool isAnimated) {
         const double strength = highlighted_.empty() || slice.name == highlighted_ ? 1 : paler;
         const ChartMark mark{
             .kind = ChartMarkKind::Sector,
-            .angle = {"Size", static_cast<double>(slice.size)},
+            .angle = {tr("Size"), static_cast<double>(slice.size)},
             .innerRadius = MarkDimension::ratio(hub),
             .outerRadius = MarkDimension::ratio(ringEnd),
             .angularInset = slices_.size() > 1 ? inset : 0,
@@ -299,7 +300,7 @@ void StorageRing::draw(bool isAnimated) {
             around.push_back(part);
         }
         for (size_t index = 0; index < slice.parts.size(); ++index) {
-            part.angle = {"Size", static_cast<double>(slice.parts[index])};
+            part.angle = {tr("Size"), static_cast<double>(slice.parts[index])};
             part.angularInset = inset;
             part.opacity = strength * (index % 2 ? 0.42 : 0.58);
             part.identifier = slice.name + "/" + std::to_string(index);
@@ -422,7 +423,7 @@ class StorageList::Row final : public View {
         size_->setText(line.size);
         dot_->setBackgroundColor(colorOf(line.color));
         arrow_->setHidden(line.kind != Kind::Folder);
-        arrow_->setAccessibilityLabel("Open " + line.title);
+        arrow_->setAccessibilityLabel(tr("Open ") + line.title);
         setNeedsLayout();
     }
 
@@ -596,16 +597,16 @@ class StorageList::Content final : public TableViewDataSource, public TableViewD
         return ContextMenuConfiguration::create(line.name, [this, line](const auto &) {
             std::vector<std::shared_ptr<MenuElement>> all;
             if (line.kind == Kind::Folder) {
-                all.push_back(Action::create("Open", [this, line](Action &) {
+                all.push_back(Action::create(tr("Open"), [this, line](Action &) {
                     list_.handlers_.open(line.name);
                 }));
             }
-            all.push_back(Action::create("Show in Files", [this, line](Action &) {
+            all.push_back(Action::create(tr("Show in Files"), [this, line](Action &) {
                 list_.handlers_.showInFolder(line.name);
             }));
             if (list_.handlers_.canTrash(line.name)) {
                 const auto trash =
-                    Action::create("Move to Trash", [this](Action &) { list_.handlers_.trash(); });
+                    Action::create(tr("Move to Trash"), [this](Action &) { list_.handlers_.trash(); });
                 trash->setAttributes(MenuElementAttributes::Destructive);
                 all.push_back(trash);
             }

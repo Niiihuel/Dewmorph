@@ -4,6 +4,7 @@
 //
 
 #include "Drives/DriveService.h"
+#include "Language/Language.h"
 #include "Services/DBus.h"
 #include <algorithm>
 
@@ -71,7 +72,7 @@ bool hasOpenSecret(const dbus::ManagedObjects &objects, const std::string &drive
 std::string nameOf(GDBusProxy *drive) {
     const auto model = dbus::text(dbus::property(drive, "Model").get());
     const auto name = model.empty() ? dbus::text(dbus::property(drive, "Vendor").get()) : model;
-    return name.empty() ? "Disk" : name;
+    return name.empty() ? tr("Disk") : name;
 }
 
 } // namespace

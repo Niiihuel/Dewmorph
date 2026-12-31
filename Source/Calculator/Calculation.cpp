@@ -4,6 +4,7 @@
 //
 
 #include "Calculator/Calculation.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -510,7 +511,7 @@ std::string textOf(const Formula &formula) {
 }
 
 std::string numberText(std::optional<long double> value, const NumberLook &look) {
-    return value && std::isfinite(*value) ? withMinus(plainNumber(*value, look)) : "Undefined";
+    return value && std::isfinite(*value) ? withMinus(plainNumber(*value, look)) : tr("Undefined");
 }
 
 // MARK: Writing

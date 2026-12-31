@@ -4,6 +4,7 @@
 //
 
 #include "Updates/UpdateService.h"
+#include "Language/Language.h"
 #include "Services/DBus.h"
 #include "Services/Kept.h"
 #include <algorithm>
@@ -128,7 +129,7 @@ std::vector<Update> readUpdates(std::string_view text) {
 }
 
 UpdatesState readUpdateLog(std::string_view text) {
-    UpdatesState state{.step = "Preparing"};
+    UpdatesState state{.step = tr("Preparing")};
     int all = 0;
     int downloaded = 0;
     int installed = 0;
@@ -138,7 +139,7 @@ UpdatesState readUpdateLog(std::string_view text) {
             return;
         }
         if (line.starts_with(beginning)) {
-            state.step = "Preparing";
+            state.step = tr("Preparing");
             state.progress = 0;
             state.problem.clear();
             all = 0;
@@ -154,15 +155,15 @@ UpdatesState readUpdateLog(std::string_view text) {
             downloaded = 0;
             installed = 0;
         } else if (line.starts_with(":: Running post-transaction hooks")) {
-            state.step = "Finishing";
+            state.step = tr("Finishing");
             state.progress = 0.95;
         } else if (all > 0 && words.back() == "downloading...") {
             downloaded = std::min(downloaded + 1, all);
-            state.step = "Downloading " + std::to_string(downloaded) + " of " + std::to_string(all);
+            state.step = tr("Downloading ") + std::to_string(downloaded) + tr(" of ") + std::to_string(all);
             state.progress = 0.5 * downloaded / all;
         } else if (all > 0 && words.size() == 2 && std::ranges::find(changes, words[0]) != changes.end()) {
             installed = std::min(installed + 1, all);
-            state.step = "Installing " + std::to_string(installed) + " of " + std::to_string(all);
+            state.step = tr("Installing ") + std::to_string(installed) + tr(" of ") + std::to_string(all);
             state.progress = 0.5 + 0.45 * installed / all;
             state.needsRestart = state.needsRestart || std::ranges::any_of(deep, [&](std::string_view each) {
                                      return words[1].starts_with(each);
@@ -174,7 +175,7 @@ UpdatesState readUpdateLog(std::string_view text) {
 
 std::string downloadText(uint64_t bytes) {
     g_autofree char *text = g_format_size(bytes);
-    return std::string(text) + " to download";
+    return std::string(text) + tr(" to download");
 }
 
 UpdateService::UpdateService(Handler changed, bool isDaily)
@@ -224,7 +225,7 @@ void UpdateService::checkNow() {
         constexpr int none = 2;
         state_.isChecking = false;
         if (status != 0 && status != none) {
-            state_.problem = "The updates cannot be found now. Is there a connection?";
+            state_.problem = tr("The updates cannot be found now. Is there a connection?");
             publish();
             return;
         }
@@ -287,7 +288,7 @@ void UpdateService::install() {
                 auto &self = *static_cast<UpdateService *>(data);
                 if (reply) {
                     self.state_.isInstalling = true;
-                    self.state_.step = "Preparing";
+                    self.state_.step = tr("Preparing");
                     self.state_.progress = 0;
                     self.publish();
                     self.follow();
@@ -341,7 +342,7 @@ void UpdateService::read(const std::string &state) {
         perform([this] { follow(); }, stepTime);
     } else if (wasInstalling || state == "failed") {
         state_.problem = state != "failed"     ? ""
-                         : log.problem.empty() ? "The updates were not installed."
+                         : log.problem.empty() ? tr("The updates were not installed.")
                                                : log.problem;
     }
     if (!state_.isInstalling) {

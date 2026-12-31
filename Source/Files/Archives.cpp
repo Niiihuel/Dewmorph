@@ -5,6 +5,7 @@
 
 #include "Files/Archives.h"
 #include "Files/GioFile.h"
+#include "Language/Language.h"
 #include <archive.h>
 #include <archive_entry.h>
 #include <array>
@@ -133,7 +134,7 @@ std::string uriOnDisk(const fs::path &path) {
 
 std::string problemOf(archive *one) {
     const char *text = archive_error_string(one);
-    return text ? text : "It cannot be read.";
+    return text ? text : tr("It cannot be read.");
 }
 
 FileOutcome failed(const std::string &problem) {
@@ -346,14 +347,14 @@ class Unpacker final {
     FileOutcome put(archive_entry *entry) {
         const bool isRaw = archive_format(source_) == ARCHIVE_FORMAT_RAW;
         if (isRaw && archive_filter_count(source_) < 2) {
-            return failed("It is not an archive.");
+            return failed(tr("It is not an archive."));
         }
         const std::string name = isRaw ? single_ : nameOf(entry);
         const auto type = archive_entry_filetype(entry);
         const char *link = archive_entry_hardlink(entry);
         const auto place = placeWithin(folder_, name);
         if (!place) {
-            return failed("“" + name + "” would go out of its folder.");
+            return failed("“" + name + tr("” would go out of its folder."));
         }
         if (*place == folder_ || isOfMac(name) ||
             (!link && type != AE_IFREG && type != AE_IFDIR && type != AE_IFLNK)) {
@@ -362,7 +363,7 @@ class Unpacker final {
         if (link) {
             const auto other = placeWithin(folder_, link);
             if (!other) {
-                return failed("“" + name + "” would go out of its folder.");
+                return failed("“" + name + tr("” would go out of its folder."));
             }
             archive_entry_copy_hardlink(entry, other->c_str());
         }
@@ -417,7 +418,7 @@ FileOutcome compressFiles(const std::vector<std::string> &uris, FileTask &task) 
     for (const std::string &uri : uris) {
         paths.push_back(pathOnDisk(uri));
         if (paths.back().empty()) {
-            return failed(notOnDisk);
+            return failed(tr(notOnDisk));
         }
     }
     if (paths.empty()) {
@@ -442,7 +443,7 @@ FileOutcome compressFiles(const std::vector<std::string> &uris, FileTask &task) 
             return failed(problem);
         }
     }
-    const std::string name = paths.size() == 1 ? paths.front().filename().string() : "Archive";
+    const std::string name = paths.size() == 1 ? paths.front().filename().string() : tr("Archive");
     return settleFile(uriOnDisk(made), uriOnDisk(folder), name + ".zip");
 }
 
@@ -453,7 +454,7 @@ FileOutcome extractArchive(const std::string &uri, const std::string &password, 
     const fs::path path = pathOnDisk(uri);
     const fs::path folder = path.empty() ? path : fs::canonical(path.parent_path(), error);
     if (folder.empty()) {
-        return failed(error ? error.message() : notOnDisk);
+        return failed(error ? error.message() : tr(notOnDisk));
     }
     std::string problem;
     const Archive source = openArchive(path, password, problem);
@@ -480,7 +481,7 @@ FileOutcome extractArchive(const std::string &uri, const std::string &password, 
         all.push_back(one.path());
     }
     if (all.empty()) {
-        return failed("There is nothing in it.");
+        return failed(tr("There is nothing in it."));
     }
     return all.size() == 1
                ? settleFile(uriOnDisk(all.front()), uriOnDisk(folder), all.front().filename().string())

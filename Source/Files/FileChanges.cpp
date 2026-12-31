@@ -6,6 +6,7 @@
 #include "Files/FileChanges.h"
 #include "Files/Folder.h"
 #include "Files/GioFile.h"
+#include "Language/Language.h"
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -33,8 +34,7 @@ bool isWithin(const File &folder, const File &source) {
     }
     const auto outer = realPath(source.get());
     const auto inner = realPath(folder.get());
-    return !outer.empty() && !inner.empty() &&
-           std::ranges::mismatch(outer, inner).in1 == outer.end();
+    return !outer.empty() && !inner.empty() && std::ranges::mismatch(outer, inner).in1 == outer.end();
 }
 
 // The names are read before anything changes.
@@ -59,7 +59,8 @@ constexpr auto copyFlags =
     static_cast<GFileCopyFlags>(G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_ALL_METADATA);
 
 bool isFolder(GFile *file) {
-    return g_file_query_file_type(file, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr) == G_FILE_TYPE_DIRECTORY;
+    return g_file_query_file_type(file, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr) ==
+           G_FILE_TYPE_DIRECTORY;
 }
 
 bool isThere(GFile *file) {
@@ -178,14 +179,15 @@ std::string numbered(const std::string &name, int time, bool isCopy) {
     // A name that begins with a dot is not an ending.
     const size_t dot = name.rfind('.');
     const size_t end = dot == std::string::npos || dot == 0 ? name.size() : dot;
-    const std::string number = isCopy ? time == 1 ? " copy" : " copy " + std::to_string(time)
+    const std::string number = isCopy ? time == 1 ? tr(" copy") : tr(" copy ") + std::to_string(time)
                                       : " " + std::to_string(time + 1);
     return name.substr(0, end) + number + name.substr(end);
 }
 
 // Each of them, with the first problem. The rest is still done, unless the user stops it.
 template <typename Act>
-FileOutcome forEach(FileChange::Kind kind, const std::vector<std::string> &uris, const FileTask &task, Act act) {
+FileOutcome
+forEach(FileChange::Kind kind, const std::vector<std::string> &uris, const FileTask &task, Act act) {
     FileOutcome outcome{.change = {.kind = kind}};
     for (const std::string &uri : uris) {
         if (task.isCancelled()) {
@@ -212,11 +214,13 @@ std::map<std::string, std::string> trashedPlaces() {
         std::string date;
         std::string uri;
     };
+
     std::map<std::string, Trashed> found;
     const File trash = fileOf("trash:///");
     g_autoptr(GFileEnumerator) list = g_file_enumerate_children(
         trash.get(),
-        G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_TRASH_ORIG_PATH "," G_FILE_ATTRIBUTE_TRASH_DELETION_DATE,
+        G_FILE_ATTRIBUTE_STANDARD_NAME "," G_FILE_ATTRIBUTE_TRASH_ORIG_PATH
+                                       "," G_FILE_ATTRIBUTE_TRASH_DELETION_DATE,
         G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
         nullptr,
         nullptr
@@ -226,7 +230,8 @@ std::map<std::string, std::string> trashedPlaces() {
         if (!info) {
             break;
         }
-        const char *path = g_file_info_get_attribute_byte_string(info.get(), G_FILE_ATTRIBUTE_TRASH_ORIG_PATH);
+        const char *path =
+            g_file_info_get_attribute_byte_string(info.get(), G_FILE_ATTRIBUTE_TRASH_ORIG_PATH);
         const std::string date = attribute(info, G_FILE_ATTRIBUTE_TRASH_DELETION_DATE);
         if (!path) {
             continue;
@@ -273,7 +278,8 @@ constexpr std::chrono::milliseconds tellingPause{80};
 
 } // namespace
 
-FileTask::FileTask(std::function<void()> moved) : moved_(std::move(moved)), cancellable_(g_cancellable_new()) {}
+FileTask::FileTask(std::function<void()> moved)
+    : moved_(std::move(moved)), cancellable_(g_cancellable_new()) {}
 
 FileTask::~FileTask() {
     g_object_unref(cancellable_);
@@ -323,7 +329,11 @@ copyFiles(const std::vector<std::string> &uris, const std::string &folder, bool 
         }
         if (isWithin(into, source)) {
             g_set_error(
-                &error.error, G_IO_ERROR, G_IO_ERROR_FAILED, "“%s” cannot be put inside itself.", name.c_str()
+                &error.error,
+                G_IO_ERROR,
+                G_IO_ERROR_FAILED,
+                tr("“%s” cannot be put inside itself."),
+                name.c_str()
             );
             return std::nullopt;
         }
@@ -360,16 +370,18 @@ FileOutcome settleFile(const std::string &uri, const std::string &folder, const 
 }
 
 FileOutcome trashFiles(const std::vector<std::string> &uris) {
-    return forEach(
-        FileChange::Kind::Trash, uris, FileTask(), [](const File &file, Error &error) {
-            return g_file_trash(file.get(), nullptr, &error.error) ? std::optional<std::string>("") : std::nullopt;
-        }
-    );
+    return forEach(FileChange::Kind::Trash, uris, FileTask(), [](const File &file, Error &error) {
+        return g_file_trash(file.get(), nullptr, &error.error) ? std::optional<std::string>("")
+                                                               : std::nullopt;
+    });
 }
 
 FileOutcome deleteFiles(const std::vector<std::string> &uris, FileTask &task) {
     return forEach(
-        FileChange::Kind::Move, uris, task, [&](const File &file, Error &error) -> std::optional<std::string> {
+        FileChange::Kind::Move,
+        uris,
+        task,
+        [&](const File &file, Error &error) -> std::optional<std::string> {
             deleteTree(file.get(), task.cancellable(), &error.error);
             // There is no way back.
             return std::nullopt;
@@ -381,7 +393,10 @@ FileOutcome putBackFiles(const std::vector<std::string> &uris) {
     FileTask task;
     // To undo it they go to the trash again.
     return forEach(
-        FileChange::Kind::Make, uris, task, [&](const File &file, Error &error) -> std::optional<std::string> {
+        FileChange::Kind::Make,
+        uris,
+        task,
+        [&](const File &file, Error &error) -> std::optional<std::string> {
             const Info info(g_file_query_info(
                 file.get(),
                 G_FILE_ATTRIBUTE_TRASH_ORIG_PATH,
@@ -398,7 +413,9 @@ FileOutcome putBackFiles(const std::vector<std::string> &uris) {
                     return uriOf(place);
                 }
             } else if (!error.error) {
-                g_set_error(&error.error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "It is not known where it was.");
+                g_set_error(
+                    &error.error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, tr("It is not known where it was.")
+                );
             }
             return std::nullopt;
         }
@@ -410,7 +427,7 @@ FileOutcome makeFolder(const std::string &parent) {
     std::string problem;
     for (int time = 0; time < mostNames; ++time) {
         Error error;
-        const File folder(g_file_get_child(into.get(), numbered("untitled folder", time, false).c_str()));
+        const File folder(g_file_get_child(into.get(), numbered(tr("untitled folder"), time, false).c_str()));
         if (g_file_make_directory(folder.get(), nullptr, &error.error)) {
             return {.change = {FileChange::Kind::Make, {{"", uriOf(folder)}}}};
         }
@@ -450,7 +467,9 @@ FileOutcome undoChange(const FileChange &change) {
         }
         Error error;
         if (now.empty()) {
-            g_set_error(&error.error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "It is not in the trash any longer.");
+            g_set_error(
+                &error.error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, tr("It is not in the trash any longer.")
+            );
         } else if (moveTree(fileOf(now).get(), fileOf(place->from).get(), task, &error.error)) {
             outcome.change.places.push_back({now, place->from});
         }

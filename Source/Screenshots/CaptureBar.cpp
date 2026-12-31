@@ -4,6 +4,7 @@
 //
 
 #include "Screenshots/CaptureBar.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -152,14 +153,14 @@ std::shared_ptr<View> makeIcon(CaptureMode mode, bool records) {
     icon->setBounds({0, 0, iconSize.width + (records ? discRight : 0), iconSize.height});
     if (mode == CaptureMode::Part) {
         icon->addSubview(makeLines(
-            records ? "Dashes With Disc" : "Dashes",
+            records ? tr("Dashes With Disc") : tr("Dashes"),
             [records](lightmorph::Rect, const auto &) { return dashes(records); },
             iconLine,
             false
         ));
     } else {
         icon->addSubview(makeLines(
-            records ? "Window With Disc" : "Window",
+            records ? tr("Window With Disc") : tr("Window"),
             [records](lightmorph::Rect, const auto &) { return outline(records); },
             iconLine,
             false
@@ -195,7 +196,7 @@ std::shared_ptr<View> makeIcon(CaptureMode mode, bool records) {
 std::shared_ptr<View> makeCross() {
     const auto disc = makeFilled({0, 0, closeSize, closeSize}, closeSize / 2);
     const auto lines = makeLines(
-        "Cross",
+        tr("Cross"),
         [](lightmorph::Rect rect, const auto &) {
             constexpr double reach = 2.8;
             const double center = rect.size.width / 2;
@@ -219,13 +220,13 @@ std::shared_ptr<View> makeCross() {
 const char *nameOf(CaptureMode mode, bool records) {
     switch (mode) {
         case CaptureMode::Screen:
-            return records ? "Record Entire Screen" : "Capture Entire Screen";
+            return records ? tr("Record Entire Screen") : tr("Capture Entire Screen");
         case CaptureMode::Window:
-            return records ? "Record Selected Window" : "Capture Selected Window";
+            return records ? tr("Record Selected Window") : tr("Capture Selected Window");
         case CaptureMode::Part:
             break;
     }
-    return records ? "Record Selected Portion" : "Capture Selected Portion";
+    return records ? tr("Record Selected Portion") : tr("Capture Selected Portion");
 }
 
 std::shared_ptr<Label> makeText(std::string text, Color color) {
@@ -264,7 +265,7 @@ std::shared_ptr<CaptureBar> CaptureBar::create(
     const auto &content = bar->contentView();
 
     const auto close = makeButton(closeSize);
-    close->setAccessibilityLabel("Close");
+    close->setAccessibilityLabel(tr("Close"));
     // Larger than what is seen of it.
     const lightmorph::Size closeRoom{firstMode - 6, modeSize.height};
     close->setFrame(
@@ -291,9 +292,9 @@ std::shared_ptr<CaptureBar> CaptureBar::create(
     }
 
     bar->options_ = makeButton(optionsRadius);
-    bar->options_->setAccessibilityLabel("Options");
+    bar->options_->setAccessibilityLabel(tr("Options"));
     bar->options_->setFrame({left + gap, middle - modeSize.height / 2, optionsWidth, modeSize.height});
-    const auto options = makeText("Options", gray());
+    const auto options = makeText(tr("Options"), gray());
     centerIn(*options, bar->options_->bounds().size);
     options->setCenter({options->center().x - 6, options->center().y});
     const auto arrow = std::make_shared<ImageView>(Image::systemNamed(
@@ -384,7 +385,7 @@ void CaptureBar::setMode(CaptureMode mode, bool records) {
 }
 
 void CaptureBar::setSeconds(std::optional<int> seconds) {
-    const std::string title = seconds ? std::to_string(*seconds) : records_ ? "Record" : "Capture";
+    const std::string title = seconds ? std::to_string(*seconds) : records_ ? tr("Record") : tr("Capture");
     takeTitle_->setText(title);
     take_->setAccessibilityLabel(title);
     centerIn(*takeTitle_, take_->bounds().size);

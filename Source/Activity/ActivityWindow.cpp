@@ -9,6 +9,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationIcon.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -48,7 +49,7 @@ int showActivity() {
         return EXIT_SUCCESS;
     }
     SDL_SetHint(SDL_HINT_APP_ID, activityIdentifier);
-    const auto window = BareWindow::create("Activity", 1, true, true);
+    const auto window = BareWindow::create(tr("Activity"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }
@@ -82,7 +83,7 @@ int showActivity() {
                     }
                     if (!problem.empty()) {
                         performOnMainThread([&activity, title = row.title, problem] {
-                            activity->tell("“" + title + "” does not end", problem);
+                            activity->tell("“" + title + tr("” does not end"), problem);
                         });
                     }
                 });
@@ -101,7 +102,9 @@ int showActivity() {
         .describe =
             [&](int id, const auto &done) {
                 files.perform([done, id] {
-                    performOnMainThread([done, facts = describeProcess(id, std::time(nullptr))] { done(facts); });
+                    performOnMainThread([done, facts = describeProcess(id, std::time(nullptr))] {
+                        done(facts);
+                    });
                 });
             },
         .close = [&] { host->close(); }

@@ -5,6 +5,7 @@
 
 #include "ControlCenter/MediaTile.h"
 #include "Applications/ApplicationIcon.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/NowPlayingView/NowPlayingView.h"
 
 namespace dewmorph {
@@ -31,7 +32,7 @@ void MediaTile::setItem(const std::optional<MediaItem> &item) {
         player_.reset();
         nowPlaying_->setPlayer(nullptr);
         nowPlaying_->setTrackHandler({});
-        nowPlaying_->setNowPlaying(nullptr, "Not Playing", "");
+        nowPlaying_->setNowPlaying(nullptr, tr("Not Playing"), "");
         return;
     }
     if (player_ && player_->item().player == item->player) {

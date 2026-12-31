@@ -5,6 +5,7 @@
 
 #include "Player/PlayerController.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Views/Control/Control.h"
@@ -49,7 +50,7 @@ void PlayerController::viewDidLoad() {
     glass_->setContinuousCornerRadius(buttonSide / 2);
     top_->addSubview(glass_);
     close_ = std::make_shared<Control>();
-    close_->setAccessibilityLabel("Close");
+    close_->setAccessibilityLabel(tr("Close"));
     close_->addSubview(makeSymbol("xmark", 12, Color::label()));
     close_->addAction([this](const auto &) { actions_.close(); }, ControlEvent::TouchUpInside);
     glass_->contentView()->addSubview(close_);
@@ -110,7 +111,7 @@ void PlayerController::update() {
     }
     if (!media_->error().empty() && !hasFailed_) {
         hasFailed_ = true;
-        const auto alert = AlertController::create("“" + name_ + "” cannot be opened", media_->error());
+        const auto alert = AlertController::create("“" + name_ + tr("” cannot be opened"), media_->error());
         const auto okay = AlertAction::create("OK", AlertAction::Style::Cancel, [this](AlertAction &) {
             actions_.close();
         });

@@ -4,6 +4,7 @@
 //
 
 #include "Status/StatusMenus.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Status/Clock.h"
 #include <algorithm>
@@ -23,9 +24,9 @@ std::string timeText(int minutes) {
 
 // As a Mac calls them.
 std::string modeName(const std::string &mode) {
-    return mode == "power-saver"   ? "Low Power"
-           : mode == "balanced"    ? "Automatic"
-           : mode == "performance" ? "High Power"
+    return mode == "power-saver"   ? tr("Low Power")
+           : mode == "balanced"    ? tr("Automatic")
+           : mode == "performance" ? tr("High Power")
                                    : mode;
 }
 
@@ -36,24 +37,24 @@ std::string shown(const std::string &name) {
 }
 
 std::string stateOf(const WiFiNetwork &network) {
-    return network.isJoining   ? "Connecting…"
-           : network.hasFailed ? "Could not connect"
-           : network.isJoined  ? "Connected"
+    return network.isJoining   ? tr("Connecting…")
+           : network.hasFailed ? tr("Could not connect")
+           : network.isJoined  ? tr("Connected")
                                : "";
 }
 
 const char *sessionName(SessionAction action) {
     switch (action) {
         case SessionAction::Sleep:
-            return "Sleep";
+            return tr("Sleep");
         case SessionAction::Restart:
-            return "Restart";
+            return tr("Restart");
         case SessionAction::ShutDown:
-            return "Shut Down";
+            return tr("Shut Down");
         case SessionAction::Lock:
-            return "Lock Screen";
+            return tr("Lock Screen");
         case SessionAction::LogOut:
-            return "Log Out";
+            return tr("Log Out");
     }
     return "";
 }
@@ -110,9 +111,9 @@ std::vector<MenuSection> confirmationPage(
 namespace {
 
 std::string stateOf(const BluetoothDevice &device) {
-    return device.isConnecting  ? "Connecting…"
-           : device.hasFailed   ? "Could not connect"
-           : device.isConnected ? "Connected"
+    return device.isConnecting  ? tr("Connecting…")
+           : device.hasFailed   ? tr("Could not connect")
+           : device.isConnected ? tr("Connected")
                                 : "";
 }
 
@@ -120,7 +121,7 @@ MenuRow deviceRow(const BluetoothDevice &device, std::function<void()> action) {
     return {
         .id = "device " + device.path,
         .title = device.name,
-        .detail = device.battery ? "Battery " + std::to_string(*device.battery) + "%" : stateOf(device),
+        .detail = device.battery ? tr("Battery ") + std::to_string(*device.battery) + "%" : stateOf(device),
         .symbol = deviceSymbol(device.iconName),
         .mark = device.isConnecting ? Mark::Progress : Mark::None,
         .isOn = device.isConnected,
@@ -148,10 +149,10 @@ MenuRow windowRow(const char *title, const char *icon, WindowAction action, cons
 AuthorizationRequest leaveRequest(SessionAction action) {
     const std::string name = sessionName(action);
     return {
-        .message = "The applications will close, and what is not saved will be lost.",
-        .title = action == SessionAction::LogOut     ? "Are you sure you want to log out?"
-                 : action == SessionAction::ShutDown ? "Are you sure you want to shut down the computer?"
-                                                     : "Are you sure you want to restart the computer?",
+        .message = tr("The applications will close, and what is not saved will be lost."),
+        .title = action == SessionAction::LogOut     ? tr("Are you sure you want to log out?")
+                 : action == SessionAction::ShutDown ? tr("Are you sure you want to shut down the computer?")
+                                                     : tr("Are you sure you want to restart the computer?"),
         .prompt = "",
         .accept = name,
         .symbol = sessionSymbol(action)
@@ -184,23 +185,23 @@ systemMenu(const StatusActions &actions, size_t updates, const std::function<voi
         {.title = "",
          .rows =
              {{.id = "computer",
-               .title = "About This Computer",
+               .title = tr("About This Computer"),
                .icon = "info.circle",
                .action = openComputer},
               {.id = "settings",
-               .title = "System Settings",
+               .title = tr("System Settings"),
                .value = updates == 0   ? ""
                         : updates == 1 ? "1 update"
-                                       : std::to_string(updates) + " updates",
+                                       : std::to_string(updates) + tr(" updates"),
                .icon = "gearshape.fill",
                .action = [open = actions.openSettings, part = updates > 0 ? "updates" : ""] { open(part); }},
-              {.id = "activity", .title = "Activity", .icon = "waveform", .action = actions.openActivity},
+              {.id = "activity", .title = tr("Activity"), .icon = "waveform", .action = actions.openActivity},
               {.id = "applications",
-               .title = "Applications",
+               .title = tr("Applications"),
                .icon = "square.grid.2x2.fill",
                .action = actions.showApplications},
               {.id = "wallpapers",
-               .title = "Wallpapers",
+               .title = tr("Wallpapers"),
                .icon = "photo.fill",
                .action = actions.showWallpapers}}},
         {.title = "",
@@ -217,10 +218,10 @@ std::vector<MenuSection> computerPage(const Computer &computer, std::function<vo
         {.title = "", .rows = {backRow(computer.name, std::move(back))}}, {.title = ""}
     };
     for (const auto &[title, detail] :
-         {std::pair("Processor", computer.processor),
-          std::pair("Memory", computer.memory),
-          std::pair("System", computer.system),
-          std::pair("Kernel", computer.kernel)}) {
+         {std::pair(tr("Processor"), computer.processor),
+          std::pair(tr("Memory"), computer.memory),
+          std::pair(tr("System"), computer.system),
+          std::pair(tr("Kernel"), computer.kernel)}) {
         // Not every processor tells its name.
         addProperty(sections.back().rows, title, detail);
     }
@@ -228,23 +229,23 @@ std::vector<MenuSection> computerPage(const Computer &computer, std::function<vo
 }
 
 std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions) {
-    MenuRow quit = windowRow("Quit", "power", WindowAction::Quit, actions);
+    MenuRow quit = windowRow(tr("Quit"), "power", WindowAction::Quit, actions);
     quit.title += " " + shown(state.name);
-    MenuRow zoom = windowRow("Zoom", "plus", WindowAction::Zoom, actions);
+    MenuRow zoom = windowRow(tr("Zoom"), "plus", WindowAction::Zoom, actions);
     zoom.mark = state.isZoomed ? Mark::Check : Mark::None;
     MenuRow full =
-        windowRow("Full Screen", "arrow.up.left.and.arrow.down.right", WindowAction::FullScreen, actions);
-    full.title = state.isFullScreen ? "Exit Full Screen" : "Enter Full Screen";
+        windowRow(tr("Full Screen"), "arrow.up.left.and.arrow.down.right", WindowAction::FullScreen, actions);
+    full.title = state.isFullScreen ? tr("Exit Full Screen") : tr("Enter Full Screen");
     std::vector<MenuRow> rows;
     if (state.canMinimize) {
-        rows.push_back(windowRow("Minimize", "minus", WindowAction::Minimize, actions));
+        rows.push_back(windowRow(tr("Minimize"), "minus", WindowAction::Minimize, actions));
     }
     rows.push_back(std::move(zoom));
     rows.push_back(std::move(full));
     return {
         {.title = "", .rows = std::move(rows)},
         {.title = "",
-         .rows = {windowRow("Close Window", "xmark", WindowAction::Close, actions), std::move(quit)}}
+         .rows = {windowRow(tr("Close Window"), "xmark", WindowAction::Close, actions), std::move(quit)}}
     };
 }
 
@@ -261,12 +262,12 @@ std::vector<MenuSection> batteryMenu(
     MenuRow title{
         .kind = Kind::Title,
         .id = "title",
-        .title = "Battery",
-        .detail = state.isPluggedIn ? "Power Source: Power Adapter" : "Power Source: Battery",
+        .title = tr("Battery"),
+        .detail = state.isPluggedIn ? tr("Power Source: Power Adapter") : tr("Power Source: Battery"),
         .value = percent(state.level)
     };
     if (state.isFull) {
-        title.detail += "\nFully Charged";
+        title.detail += tr("\nFully Charged");
     } else if (state.isCharging) {
         // UPower counts until it is full, and it does not get there.
         const bool stops = state.isChargeLimited && state.level < state.chargeLimit;
@@ -276,16 +277,16 @@ std::vector<MenuSection> batteryMenu(
                     )
                   : state.minutesLeft;
         title.detail +=
-            "\n" +
-            (left ? timeText(left) + " until " + (stops ? percent(state.chargeLimit) : "full") : "Charging");
+            "\n" + (left ? timeText(left) + " until " + (stops ? percent(state.chargeLimit) : "full")
+                         : tr("Charging"));
     } else if (state.isPluggedIn) {
-        title.detail += state.isChargeLimited ? "\nCharging on Hold" : "\nNot Charging";
+        title.detail += state.isChargeLimited ? tr("\nCharging on Hold") : tr("\nNot Charging");
     } else if (state.minutesLeft) {
-        title.detail += "\n" + timeText(state.minutesLeft) + " remaining";
+        title.detail += "\n" + timeText(state.minutesLeft) + tr(" remaining");
     }
     std::vector<MenuSection> sections{{.title = "", .rows = {std::move(title)}}};
     if (!state.modes.empty()) {
-        sections.push_back({.title = "Energy Mode"});
+        sections.push_back({.title = tr("Energy Mode")});
     }
     for (const std::string &mode : state.modes) {
         sections.back().rows.push_back(
@@ -300,14 +301,14 @@ std::vector<MenuSection> batteryMenu(
         care.push_back(
             {.kind = Kind::Switch,
              .id = "limit",
-             .title =
-                 state.chargeLimit > 0 ? "Limit Charge to " + percent(state.chargeLimit) : "Limit Charge",
+             .title = state.chargeLimit > 0 ? tr("Limit Charge to ") + percent(state.chargeLimit)
+                                            : tr("Limit Charge"),
              .isOn = state.isChargeLimited,
              .action = [set = actions.setChargeLimited, on = !state.isChargeLimited] { set(on); }}
         );
     }
     if (state.health > 0) {
-        care.push_back({.id = "health", .title = "Battery Health", .isPage = true, .action = openHealth});
+        care.push_back({.id = "health", .title = tr("Battery Health"), .isPage = true, .action = openHealth});
     }
     if (!care.empty()) {
         sections.push_back({.title = "", .rows = std::move(care)});
@@ -320,13 +321,15 @@ std::vector<MenuSection> batteryPage(const BatteryState &state, std::function<vo
         return {};
     }
     std::vector<MenuRow> rows;
-    addProperty(rows, "Maximum Capacity", percent(state.health));
-    addProperty(rows, "Full Charge", measure(state.fullCharge, "Wh"));
-    addProperty(rows, "When New", measure(state.designCharge, "Wh"));
-    addProperty(rows, "Cycle Count", state.cycles ? std::to_string(state.cycles) : "");
-    addProperty(rows, state.isPluggedIn ? "Charging With" : "Power in Use", measure(state.power, "W"));
+    addProperty(rows, tr("Maximum Capacity"), percent(state.health));
+    addProperty(rows, tr("Full Charge"), measure(state.fullCharge, "Wh"));
+    addProperty(rows, tr("When New"), measure(state.designCharge, "Wh"));
+    addProperty(rows, tr("Cycle Count"), state.cycles ? std::to_string(state.cycles) : "");
+    addProperty(
+        rows, state.isPluggedIn ? tr("Charging With") : tr("Power in Use"), measure(state.power, "W")
+    );
     return {
-        {.title = "", .rows = {backRow("Battery Health", std::move(back))}},
+        {.title = "", .rows = {backRow(tr("Battery Health"), std::move(back))}},
         {.title = "", .rows = std::move(rows)}
     };
 }
@@ -341,7 +344,7 @@ std::vector<MenuSection> networkMenu(
          .rows = {
              {.kind = Kind::Title,
               .id = "title",
-              .title = "Wi-Fi",
+              .title = tr("Wi-Fi"),
               .isOn = state.isOn,
               .action = [set = actions.setWiFi, on = !state.isOn] { set(on); }}
          }}
@@ -367,7 +370,7 @@ std::vector<MenuSection> networkMenu(
     for (const bool known : {true, false}) {
         const auto isShown = [&](const WiFiNetwork &network) { return network.isKnown == known; };
         if (std::ranges::any_of(state.networks, isShown)) {
-            sections.push_back({.title = known ? "Known Networks" : "Other Networks"});
+            sections.push_back({.title = known ? tr("Known Networks") : tr("Other Networks")});
             std::ranges::for_each(state.networks | std::views::filter(isShown), add);
         }
     }
@@ -393,35 +396,37 @@ std::vector<MenuSection> networkPage(
              .isEnabled = false}
         );
     } else if (network.isJoined) {
-        rows.push_back({.kind = Kind::Button, .id = "leave", .title = "Disconnect", .action = actions.leave});
+        rows.push_back(
+            {.kind = Kind::Button, .id = "leave", .title = tr("Disconnect"), .action = actions.leave}
+        );
     } else if (network.isSecured && (!network.isKnown || network.hasFailed)) {
         const auto enter = [join = actions.join, name = network.name](const std::string &password) {
             join(name, password);
         };
-        rows.push_back({.kind = Kind::Password, .id = "password", .title = "Password", .enter = enter});
-        rows.push_back({.kind = Kind::Button, .id = "join", .title = "Connect", .enter = enter});
+        rows.push_back({.kind = Kind::Password, .id = "password", .title = tr("Password"), .enter = enter});
+        rows.push_back({.kind = Kind::Button, .id = "join", .title = tr("Connect"), .enter = enter});
     } else {
         rows.push_back(
             {.kind = Kind::Button,
              .id = "join",
-             .title = "Connect",
+             .title = tr("Connect"),
              .action = [join = actions.join, name = network.name] { join(name, ""); }}
         );
     }
     // Nothing comes between somebody and the password.
     if (!rows.back().enter) {
         MenuSection properties{.title = ""};
-        addProperty(properties.rows, "Security", network.security);
+        addProperty(properties.rows, tr("Security"), network.security);
         addProperty(
             properties.rows,
-            "Signal",
-            network.strength == 3   ? "Strong"
-            : network.strength == 2 ? "Fair"
-                                    : "Weak"
+            tr("Signal"),
+            network.strength == 3   ? tr("Strong")
+            : network.strength == 2 ? tr("Fair")
+                                    : tr("Weak")
         );
-        addProperty(properties.rows, "Band", network.band);
-        addProperty(properties.rows, "IP Address", network.address);
-        addProperty(properties.rows, "Router", network.router);
+        addProperty(properties.rows, tr("Band"), network.band);
+        addProperty(properties.rows, tr("IP Address"), network.address);
+        addProperty(properties.rows, tr("Router"), network.router);
         sections.push_back(std::move(properties));
     }
     if (network.isKnown && !network.isJoining) {
@@ -430,7 +435,7 @@ std::vector<MenuSection> networkPage(
              .rows = {
                  {.kind = Kind::Button,
                   .id = "forget",
-                  .title = "Forget This Network",
+                  .title = tr("Forget This Network"),
                   .action = std::move(forget)}
              }}
         );
@@ -444,9 +449,9 @@ forgettingPage(const WiFiNetwork &network, const StatusActions &actions, std::fu
         return {};
     }
     return confirmationPage(
-        "Forget “" + shown(network.name) + "”?",
-        "This computer will no longer join it, and will ask for its password again.",
-        "Forget",
+        tr("Forget “") + shown(network.name) + "”?",
+        tr("This computer will no longer join it, and will ask for its password again."),
+        tr("Forget"),
         [forget = actions.forget, name = network.name] { forget(name); },
         std::move(back)
     );
@@ -462,7 +467,7 @@ std::vector<MenuSection> bluetoothMenu(
          .rows = {
              {.kind = Kind::Title,
               .id = "title",
-              .title = "Bluetooth",
+              .title = tr("Bluetooth"),
               .isOn = state.isOn,
               .action = [set = actions.setBluetooth, on = !state.isOn] { set(on); }}
          }}
@@ -470,8 +475,8 @@ std::vector<MenuSection> bluetoothMenu(
     if (!state.isOn) {
         return sections;
     }
-    MenuSection paired{.title = "Devices"};
-    MenuSection near{.title = "Nearby Devices"};
+    MenuSection paired{.title = tr("Devices")};
+    MenuSection near{.title = tr("Nearby Devices")};
     for (const BluetoothDevice &device : state.devices) {
         auto row =
             deviceRow(device, [set = actions.setConnected, path = device.path, on = !device.isConnected] {
@@ -483,11 +488,11 @@ std::vector<MenuSection> bluetoothMenu(
         (device.isPaired ? paired : near).rows.push_back(std::move(row));
     }
     if (paired.rows.empty()) {
-        paired.title = "No Paired Devices";
+        paired.title = tr("No Paired Devices");
     }
     if (near.rows.empty() && state.isSearching) {
         near.rows.push_back(
-            {.id = "searching", .title = "Searching…", .mark = Mark::Progress, .isEnabled = false}
+            {.id = "searching", .title = tr("Searching…"), .mark = Mark::Progress, .isEnabled = false}
         );
     }
     sections.push_back(std::move(paired));
@@ -505,8 +510,8 @@ devicePage(const BluetoothDevice &device, const StatusActions &actions, std::fun
         {.kind = Kind::Button,
          .id = "connect",
          .title = device.isConnecting  ? stateOf(device)
-                  : device.isConnected ? "Disconnect"
-                                       : "Connect",
+                  : device.isConnected ? tr("Disconnect")
+                                       : tr("Connect"),
          .mark = device.isConnecting ? Mark::Progress : Mark::None,
          .isEnabled = !device.isConnecting,
          .action = [set = actions.setConnected, path = device.path, on = !device.isConnected] {
@@ -514,8 +519,8 @@ devicePage(const BluetoothDevice &device, const StatusActions &actions, std::fun
          }}
     );
     MenuSection properties{.title = ""};
-    addProperty(properties.rows, "Battery", device.battery ? std::to_string(*device.battery) + "%" : "");
-    addProperty(properties.rows, "Address", device.address);
+    addProperty(properties.rows, tr("Battery"), device.battery ? std::to_string(*device.battery) + "%" : "");
+    addProperty(properties.rows, tr("Address"), device.address);
     if (!properties.rows.empty()) {
         sections.push_back(std::move(properties));
     }
@@ -537,9 +542,9 @@ std::vector<MenuSection> soundMenu(
     std::vector<MenuSection> sections{
         {.title = "",
          .rows =
-             {{.kind = Kind::Title, .id = "title", .title = "Sound"},
+             {{.kind = Kind::Title, .id = "title", .title = tr("Sound")},
               {.kind = Kind::View, .id = "volume", .view = std::move(volume)}}},
-        {.title = "Output"}
+        {.title = tr("Output")}
     };
     for (const AudioOutput &output : outputs) {
         sections.back().rows.push_back(
@@ -559,7 +564,7 @@ std::vector<MenuSection> soundMenu(
     if (receivers.empty()) {
         return sections;
     }
-    sections.push_back({.title = "On This Network"});
+    sections.push_back({.title = tr("On This Network")});
     for (const Receiver &receiver : receivers) {
         const char *protocol = receiver.protocol == Receiver::Protocol::Cast ? "Google Cast" : "AirPlay";
         // shortcut: they are found, but nothing sends them the sound yet; enable them when something does.
@@ -628,21 +633,21 @@ const TrayRow *findRow(const std::vector<TrayRow> &rows, int id) {
 } // namespace
 
 std::string captureText(const Capture &capture) {
-    return capture.program + " is using " +
-           (!capture.hasCamera       ? "the microphone"
-            : !capture.hasMicrophone ? "the camera"
-                                     : "the camera and the microphone");
+    return capture.program + tr(" is using ") +
+           (!capture.hasCamera       ? tr("the microphone")
+            : !capture.hasMicrophone ? tr("the camera")
+                                     : tr("the camera and the microphone"));
 }
 
 std::string quietText(std::chrono::local_seconds until, std::chrono::local_seconds now) {
     if (until == untilTurnedOff) {
-        return "On";
+        return tr("On");
     }
     const auto dates = regionalDates();
     const auto day = [](std::chrono::local_seconds time) {
         return std::chrono::floor<std::chrono::days>(time);
     };
-    return (day(until) == day(now) ? "Until " : "Until tomorrow, ") + momentText(until, until, dates);
+    return (day(until) == day(now) ? tr("Until ") : tr("Until tomorrow, ")) + momentText(until, until, dates);
 }
 
 std::vector<MenuSection>
@@ -652,7 +657,7 @@ focusMenu(const Quiet &quiet, std::chrono::local_seconds now, const StatusAction
     constexpr auto evening = 19h;
     const auto today = std::chrono::floor<std::chrono::days>(now);
     const auto set = actions.setDoNotDisturb;
-    MenuSection times{.title = "Turn On"};
+    MenuSection times{.title = tr("Turn On")};
     const auto add = [&](const char *title, std::chrono::local_seconds until) {
         times.rows.push_back(
             {.id = title,
@@ -662,20 +667,20 @@ focusMenu(const Quiet &quiet, std::chrono::local_seconds now, const StatusAction
         );
     };
     // The header looks at it when a minute begins.
-    add("For 1 Hour", std::chrono::floor<std::chrono::minutes>(now) + 1h);
+    add(tr("For 1 Hour"), std::chrono::floor<std::chrono::minutes>(now) + 1h);
     if (now < today + morning) {
-        add("Until This Morning", today + morning);
+        add(tr("Until This Morning"), today + morning);
     }
     if (now < today + evening) {
-        add("Until This Evening", today + evening);
+        add(tr("Until This Evening"), today + evening);
     }
-    add("Until Tomorrow", today + std::chrono::days(1) + morning);
+    add(tr("Until Tomorrow"), today + std::chrono::days(1) + morning);
     return {
         {.title = "",
          .rows =
              {{.kind = Kind::Title,
                .id = "title",
-               .title = "Do Not Disturb",
+               .title = tr("Do Not Disturb"),
                .detail = quiet && *quiet != untilTurnedOff ? quietText(*quiet, now) : "",
                .isOn = quiet.has_value(),
                .action = [set, isOn = quiet.has_value()] { set(isOn ? Quiet() : untilTurnedOff); }}}},
@@ -688,7 +693,7 @@ trayMenu(const TrayItem &item, const TrayActions &actions, const std::function<v
     auto sections = groupsOf(item.rows, item.number, actions, open);
     // A press on the icon is for its menu here, so what it does elsewhere is the first of its rows.
     if (item.canOpen && !sections.empty()) {
-        MenuRow row = trayRow("open", "Open " + item.name, item.rows, false);
+        MenuRow row = trayRow("open", tr("Open ") + item.name, item.rows, false);
         row.action = [ask = actions.open, number = item.number] { ask(number); };
         sections.insert(sections.begin(), MenuSection{.title = "", .rows = {std::move(row)}});
     }

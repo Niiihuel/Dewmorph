@@ -7,6 +7,7 @@
 #include "Applications/ApplicationService.h"
 #include "DataControl.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Windows/BareWindow.h"
 #include <algorithm>
 #include <array>
@@ -164,7 +165,7 @@ std::optional<Clipping> clippingOf(std::string type, std::string data) {
             return {};
         }
         const auto size = picture->pixelSize();
-        one.title = "Image, " + std::to_string(std::lround(size.width)) + " × " +
+        one.title = tr("Image, ") + std::to_string(std::lround(size.width)) + " × " +
                     std::to_string(std::lround(size.height));
         one.icon = shrunk(picture, 2 * Application::iconSide);
     } else if (one.type == files) {
@@ -180,7 +181,8 @@ std::optional<Clipping> clippingOf(std::string type, std::string data) {
                 one.words += name + " ";
             }
         }
-        one.title = lineOf(one.title) + (count > 1 ? " and " + std::to_string(count - 1) + " more" : "");
+        one.title =
+            lineOf(one.title) + (count > 1 ? tr(" and ") + std::to_string(count - 1) + tr(" more") : "");
     } else {
         const std::string text = readable(data);
         one.title = lineOf(text);

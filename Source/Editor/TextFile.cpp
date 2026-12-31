@@ -4,6 +4,7 @@
 //
 
 #include "Editor/TextFile.h"
+#include "Language/Language.h"
 #include <cerrno>
 #include <cstring>
 #include <fcntl.h>
@@ -69,11 +70,11 @@ OpenedText openText(const std::filesystem::path &file) {
         return opened;
     }
     if (g_file_info_get_file_type(info) != G_FILE_TYPE_REGULAR) {
-        opened.problem = "It is not a file.";
+        opened.problem = tr("It is not a file.");
         return opened;
     }
     if (g_file_info_get_size(info) > largest) {
-        opened.problem = "It is larger than 8 MB.";
+        opened.problem = tr("It is larger than 8 MB.");
         return opened;
     }
     g_autofree char *contents = nullptr;
@@ -95,14 +96,14 @@ OpenedText openText(const std::filesystem::path &file) {
         text.erase(0, mark.size());
     }
     if (text.find('\0') != std::string::npos) {
-        opened.problem = "It is not a text.";
+        opened.problem = tr("It is not a text.");
         return opened;
     }
     if (!isUTF8(text)) {
         opened.form.encoding = Encoding::Western;
         const auto made = converted(text, "UTF-8", "WINDOWS-1252");
         if (!made) {
-            opened.problem = "It is not a text, or its encoding is not known.";
+            opened.problem = tr("It is not a text, or its encoding is not known.");
             return opened;
         }
         text = *made;

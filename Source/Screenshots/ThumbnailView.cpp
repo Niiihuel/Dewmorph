@@ -4,6 +4,7 @@
 //
 
 #include "Screenshots/ThumbnailView.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -61,7 +62,7 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
     view->contentView()->addSubview(image);
     const auto button = std::make_shared<Button>();
     button->setFrame({0, 0, size.width + 2 * border, size.height + border});
-    button->setAccessibilityLabel("Open Screenshot");
+    button->setAccessibilityLabel(tr("Open Screenshot"));
     view->add(button, std::move(open));
     const double width = size.width / static_cast<double>(std::max<size_t>(tools.size(), 1));
     for (size_t index = 0; index < tools.size(); ++index) {

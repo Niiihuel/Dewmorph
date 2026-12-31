@@ -6,6 +6,7 @@
 #include "Wallpaper/Wallpaper.h"
 #include "Images/ImageFile.h"
 #include "Images/Pixels.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -53,7 +54,7 @@ std::string nameOf(const std::filesystem::path &file) {
 
 std::filesystem::path wallpaperFolder() {
     const char *pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
-    return std::filesystem::path(pictures ? pictures : g_get_home_dir()) / "Wallpapers";
+    return std::filesystem::path(pictures ? pictures : g_get_home_dir()) / tr("Wallpapers");
 }
 
 std::filesystem::path ownWallpaperFolder() {

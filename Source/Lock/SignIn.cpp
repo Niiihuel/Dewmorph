@@ -4,6 +4,7 @@
 //
 
 #include "Lock/SignIn.h"
+#include "Language/Language.h"
 #include "Services/Json.h"
 #include <cstdint>
 #include <cstdlib>
@@ -93,7 +94,7 @@ signIn(const std::string &user, const std::string &password, const std::vector<s
         }
     }
     if (!answer) {
-        return {.message = "The login service does not answer"};
+        return {.message = tr("The login service does not answer")};
     }
     // That the password is wrong is seen without the words of greetd for it.
     if (message.empty() && text(member(answer, "error_type")) != "auth_error") {

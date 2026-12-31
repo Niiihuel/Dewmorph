@@ -794,7 +794,7 @@ void WelcomeAssistant::updateApplications() {
             const auto cell = Cell::create(
                 {.identifier = each.name,
                  .name = name,
-                 .text = tr(each.isInstalled ? "Installed" : each.summary),
+                 .text = tr(each.isInstalled ? "Already Installed" : each.summary),
                  .icon = each.application.icon,
                  .letters = name.substr(0, 1),
                  .isEnabled = !each.isInstalled}

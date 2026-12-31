@@ -4,6 +4,7 @@
 //
 
 #include "Settings/Shortcuts.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <array>
 #include <fstream>
@@ -336,7 +337,7 @@ std::map<std::string, std::string> userShortcuts() {
 std::string setUserShortcut(const std::string &word, const std::string &keys) {
     const auto files = configurationFiles();
     if (!fs::is_regular_file(files.front())) {
-        return "There is no configuration of niri or Hyprland to write it in";
+        return tr("There is no configuration of niri or Hyprland to write it in");
     }
     std::optional<fs::path> beside;
     std::optional<std::pair<fs::path, std::string>> changed;
@@ -348,7 +349,7 @@ std::string setUserShortcut(const std::string &word, const std::string &keys) {
             return "";
         }
         if (const size_t line = keys.empty() ? 0 : lineWithKeys(text, keys)) {
-            return keys + " is in use already: line " + std::to_string(line) + " of " +
+            return keys + tr(" is in use already: line ") + std::to_string(line) + tr(" of ") +
                    file.filename().string();
         }
         if (!beside && !words.empty()) {
@@ -370,11 +371,11 @@ std::string setUserShortcut(const std::string &word, const std::string &keys) {
         changed = {file, withNewShortcut(before, word, keys, isNiri())};
     }
     if (!writeConfiguration(changed->first, changed->second)) {
-        return changed->first.filename().string() + " cannot be written";
+        return changed->first.filename().string() + tr(" cannot be written");
     }
     if (isNiri() && !isAccepted(files.front())) {
         writeConfiguration(changed->first, before);
-        return "niri does not accept it, and nothing was changed";
+        return tr("niri does not accept it, and nothing was changed");
     }
     return "";
 }

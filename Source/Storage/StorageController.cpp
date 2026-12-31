@@ -4,6 +4,7 @@
 //
 
 #include "Storage/StorageController.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
@@ -65,31 +66,31 @@ std::string countText(uint64_t count) {
 
 std::vector<StoragePlace> storagePlaces(const std::string &home) {
     std::vector<StoragePlace> places{
-        {.title = "Home", .symbol = "house", .path = home, .header = "Storage"},
-        {.title = "Computer", .symbol = "internaldrive", .path = "/"}
+        {.title = tr("Home"), .symbol = "house", .path = home, .header = tr("Storage")},
+        {.title = tr("Computer"), .symbol = "internaldrive", .path = "/"}
     };
     const auto add = [&](StoragePlace place) {
         std::error_code error;
         // The same place has one name, whatever shortcuts lead to it.
         place.path = std::filesystem::weakly_canonical(place.path, error).string();
         if (std::filesystem::is_directory(place.path, error) && place.path != home) {
-            place.header = places.size() == 2 ? "Free Up Space" : "";
+            place.header = places.size() == 2 ? tr("Free Up Space") : "";
             places.push_back(std::move(place));
         }
     };
     const char *downloads = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD);
     if (downloads) {
-        add({.title = "Downloads", .symbol = "arrow.down.circle", .path = downloads});
+        add({.title = tr("Downloads"), .symbol = "arrow.down.circle", .path = downloads});
     }
-    add({.title = "Caches", .symbol = "square.stack", .path = g_get_user_cache_dir()});
+    add({.title = tr("Caches"), .symbol = "square.stack", .path = g_get_user_cache_dir()});
     add(
-        {.title = "Packages",
+        {.title = tr("Packages"),
          .symbol = "archivebox",
          .path = "/var/cache/pacman/pkg",
          .kind = PlaceKind::Packages}
     );
     add(
-        {.title = "Trash",
+        {.title = tr("Trash"),
          .symbol = "trash",
          .path = storagePath(g_get_user_data_dir(), "Trash/files"),
          .kind = PlaceKind::Trash}
@@ -183,10 +184,11 @@ void StorageController::viewDidLoad() {
     );
     view()->addSubview(list_);
     view()->addSubview(ring_);
-    back_ = std::make_shared<BarButtonItem>("Back", [this] { goBack(); });
+    back_ = std::make_shared<BarButtonItem>(tr("Back"), [this] { goBack(); });
     back_->setImage(
         Image::systemNamed(
-            "chevron.backward", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
+            "chevron.backward",
+            ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
         )
     );
     bar_.emplace(
@@ -195,7 +197,7 @@ void StorageController::viewDidLoad() {
         actions_.close,
         ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{back_})}
     );
-    button_ = std::make_shared<BarButtonItem>("Move to Trash", [this] { clean(); });
+    button_ = std::make_shared<BarButtonItem>(tr("Move to Trash"), [this] { clean(); });
     navigationItem()->setTrailingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{button_})});
     // The disk only when it is asked for, since it takes the longest.
     for (const StoragePlace &place : all_) {
@@ -370,7 +372,12 @@ void StorageController::updateText() {
     const auto *place = placeAt(path_);
     const std::string title = place ? place->title : storageTitle({.name = nameOf(path_)});
     const bool isMeasured = measured_.contains(root_);
-    bar_->setTitle(title, !isMeasured ? "Measuring…" : free_ ? fileSizeText(*free_) + " available" : "");
+    bar_->setTitle(
+        title,
+        !isMeasured ? tr("Measuring…")
+        : free_     ? fileSizeText(*free_) + tr(" available")
+                    : ""
+    );
     const auto *item = shown();
     const std::string &named = pointed_.empty() ? list_->selected() : pointed_;
     const StorageItem *one = nullptr;
@@ -381,16 +388,16 @@ void StorageController::updateText() {
     ring_->setHighlighted(one ? named : "");
     std::string note;
     if (const StorageItem *told = one ? one : item; told && isMeasured) {
-        note = countText(told->count) + (told->count == 1 ? " file" : " files");
+        note = countText(told->count) + (told->count == 1 ? tr(" file") : tr(" files"));
         if (told->unread) {
-            note +=
-                " · " + countText(told->unread) + " protected " + (told->unread == 1 ? "folder" : "folders");
+            note += " · " + countText(told->unread) +
+                    (told->unread == 1 ? tr(" protected folder") : tr(" protected folders"));
         }
     }
     const bool isEmpty = isMeasured && (!item || item->size == 0);
     ring_->setText(
         one       ? fileSizeText(one->size)
-        : isEmpty ? "Empty"
+        : isEmpty ? tr("Empty")
         : item    ? fileSizeText(item->size)
                   : "",
         one ? storageTitle(*one) : title,
@@ -399,9 +406,9 @@ void StorageController::updateText() {
     back_->setEnabled(!past_.empty());
     const auto kind = place ? place->kind : PlaceKind::Folder;
     button_->setTitle(
-        kind == PlaceKind::Trash      ? "Empty Trash"
-        : kind == PlaceKind::Packages ? "Clean Up"
-                                      : "Move to Trash"
+        kind == PlaceKind::Trash      ? tr("Empty Trash")
+        : kind == PlaceKind::Packages ? tr("Clean Up")
+                                      : tr("Move to Trash")
     );
     button_->setEnabled(!isCleaning_ && (kind == PlaceKind::Folder ? canTrash(list_->selected()) : !isEmpty));
 }
@@ -441,10 +448,10 @@ void StorageController::trashSelected() {
                });
     };
     if (isInStorage(path, home_) && isKept()) {
-        ask("Move “" + storageTitle({.name = name}) + "” to the trash?",
-            "A program may keep its settings or your data there. It can come back until the trash is "
-            "emptied.",
-            "Move to Trash",
+        ask(tr("Move “") + storageTitle({.name = name}) + tr("” to the trash?"),
+            tr("A program may keep its settings or your data there. It can come back until the trash is "
+               "emptied."),
+            tr("Move to Trash"),
             [this, path] { trash(path); });
         return;
     }
@@ -458,7 +465,7 @@ void StorageController::trash(const std::string &path) {
         [path, outcome] { *outcome = trashFiles({uriOf(path)}); },
         [this, path, outcome] {
             if (outcome->change.places.empty()) {
-                tell("It is not in the trash", outcome->problem);
+                tell(tr("It is not in the trash"), outcome->problem);
                 return;
             }
             undo_.push_back(outcome->change);
@@ -494,7 +501,7 @@ void StorageController::undo() {
         [change, outcome] { *outcome = undoChange(change); },
         [this, change, outcome] {
             if (!outcome->problem.empty()) {
-                tell("It is not back", outcome->problem);
+                tell(tr("It is not back"), outcome->problem);
             }
             for (const FileChange::Place &place : change.places) {
                 g_autofree char *path = g_filename_from_uri(place.from.c_str(), nullptr, nullptr);
@@ -532,7 +539,10 @@ void StorageController::clean() {
                     undo_.clear();
                 }
                 if (!problem->empty()) {
-                    tell(isTrash ? "Not everything was deleted" : "The packages are still there", *problem);
+                    tell(
+                        isTrash ? tr("Not everything was deleted") : tr("The packages are still there"),
+                        *problem
+                    );
                 }
                 updateText();
                 refresh(path);
@@ -540,11 +550,14 @@ void StorageController::clean() {
         );
     };
     if (isTrash) {
-        ask("Empty the trash?", "You can’t undo this action.", "Empty Trash", act);
+        ask(tr("Empty the trash?"), tr("You can’t undo this action."), tr("Empty Trash"), act);
     } else {
-        ask("Clean up the packages?",
-            "The last version of each one stays. To go back to an older one it has to be downloaded again.",
-            "Clean Up",
+        ask(tr("Clean up the packages?"),
+            tr(
+                "The last version of each one stays. To go back to an older one it has to be downloaded "
+                "again."
+            ),
+            tr("Clean Up"),
             act);
     }
 }
@@ -553,7 +566,7 @@ void StorageController::ask(
     const std::string &title, const std::string &message, const std::string &button, std::function<void()> act
 ) {
     const auto alert = AlertController::create(title, message);
-    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
     alert->addAction(
         AlertAction::create(button, AlertAction::Style::Destructive, [act = std::move(act)](AlertAction &) {
             act();

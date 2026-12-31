@@ -5,6 +5,7 @@
 
 #include "Calculator/CalculatorController.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Pasteboard.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
@@ -144,7 +145,7 @@ CalculatorController::CalculatorController(CalculatorActions actions, std::files
       past_(readPast(folder_ / "calculations")) {
     // Lengths, until another one is chosen: one more than what it is, as 0 is what was never kept.
     const int64_t kind = kept("CalculatorUnitKind", folder_) - 1;
-    const auto lengths = std::ranges::find(unitKinds(), std::string_view("Length"), &UnitKind::name);
+    const auto lengths = std::ranges::find(unitKinds(), std::string_view(tr("Length")), &UnitKind::name);
     unitKind_ = kind >= 0 && kind < std::ssize(unitKinds())
                     ? static_cast<size_t>(kind)
                     : static_cast<size_t>(lengths - unitKinds().begin());
@@ -262,7 +263,7 @@ void CalculatorController::viewDidLoad() {
         view()->addSubview(unitButtons_[index]);
     }
     swap_ = std::make_shared<Control>();
-    swap_->setAccessibilityLabel("Swap Units");
+    swap_->setAccessibilityLabel(tr("Swap Units"));
     swap_->addSubview(makeSymbol("arrow.up.arrow.down", 13, Color::systemOrange()));
     swap_->addAction([self](const auto &) { self->press("swap"); }, ControlEvent::TouchUpInside);
     view()->addSubview(swap_);
@@ -273,7 +274,7 @@ void CalculatorController::viewDidLoad() {
     code_ = std::make_shared<SegmentedControl>();
     code_->setSegments({{.title = "ASCII"}, {.title = "Unicode"}});
     code_->setSelectedSegmentIndex(isUnicode_ ? 1 : 0);
-    code_->setAccessibilityLabel("Character");
+    code_->setAccessibilityLabel(tr("Character"));
     code_->addAction(
         [self](const auto &) {
             self->change([self] { self->isUnicode_ = self->code_->selectedSegmentIndex() == 1; });
@@ -308,7 +309,7 @@ void CalculatorController::viewDidLoad() {
 
     // Without a title, as that of a Mac.
     navigationItem()->setTitleView(std::make_shared<View>());
-    menuButton_ = std::make_shared<BarButtonItem>("Calculator", std::function<void()>());
+    menuButton_ = std::make_shared<BarButtonItem>(tr("Calculator"), std::function<void()>());
     menuButton_->setImage(symbol("calculator"));
     navigationItem()->setTrailingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{menuButton_})});
     makeKeys();
@@ -355,13 +356,13 @@ void CalculatorController::updateBar() {
     if (mode_ != Mode::Programmer) {
         std::vector<std::shared_ptr<BarButtonItem>> items;
         if (showsPast_) {
-            items.push_back(item("Clear History", "trash", [this] {
+            items.push_back(item(tr("Clear History"), "trash", [this] {
                 past_.clear();
                 writePast(folder_ / "calculations", past_);
                 update();
             }));
         }
-        items.push_back(item("History", "sidebar.left", [this] { setShowsPast(!showsPast_); }));
+        items.push_back(item(tr("History"), "sidebar.left", [this] { setShowsPast(!showsPast_); }));
         groups.push_back(std::make_shared<BarButtonItemGroup>(items));
     }
     navigationItem()->setLeadingItemGroups(groups);
@@ -372,9 +373,9 @@ void CalculatorController::updateMenu() {
     Elements choices;
     for (size_t index = 0; index < modes.size(); ++index) {
         const auto mode = static_cast<Mode>(index);
-        choices.push_back(choice(modes[index].name, mode == mode_, [this, mode] { setMode(mode); }));
+        choices.push_back(choice(tr(modes[index].name), mode == mode_, [this, mode] { setMode(mode); }));
     }
-    const auto units = choice("Convert", isConverting_ && mode_ != Mode::Programmer, [this] {
+    const auto units = choice(tr("Convert"), isConverting_ && mode_ != Mode::Programmer, [this] {
         setConverting(!isConverting_);
     });
     if (mode_ == Mode::Programmer) {
@@ -385,13 +386,13 @@ void CalculatorController::updateMenu() {
         change([this, changed] { calculation_.setLook(changed); });
         updateMenu();
     };
-    Elements places{choice("Automatic", !look.places, [=] { show({.hasGroups = look.hasGroups}); })};
+    Elements places{choice(tr("Automatic"), !look.places, [=] { show({.hasGroups = look.hasGroups}); })};
     for (const int count : {0, 1, 2, 3, 4, 6, 8, 10, 15}) {
         places.push_back(choice(std::to_string(count), look.places == count, [=] {
             show({.hasGroups = look.hasGroups, .places = count});
         }));
     }
-    const auto groups = choice("Thousands Separator", look.hasGroups, [=] {
+    const auto groups = choice(tr("Thousands Separator"), look.hasGroups, [=] {
         show({.hasGroups = !look.hasGroups, .places = look.places});
     });
     menuButton_->setMenu(
@@ -399,7 +400,8 @@ void CalculatorController::updateMenu() {
             {part(std::move(choices)),
              part({units}),
              part(
-                 {Menu::create("Decimal Places", nullptr, "", MenuOptions::None, std::move(places)), groups}
+                 {Menu::create(tr("Decimal Places"), nullptr, "", MenuOptions::None, std::move(places)),
+                  groups}
              )}
         )
     );
@@ -555,7 +557,7 @@ void CalculatorController::update() {
         bits_->setBits(bits);
         bits_->setAccessibilityValue(std::to_string(bits));
         character_->setText(characterOf(bits, isUnicode_));
-        bitsButton_->setTitle(showsBits_ ? "Hide Binary" : "Show Binary");
+        bitsButton_->setTitle(showsBits_ ? tr("Hide Binary") : tr("Show Binary"));
     }
     const auto &units = unitKinds()[unitKind_].units;
     for (size_t index = 0; index < fields_.size(); ++index) {
@@ -730,8 +732,8 @@ std::shared_ptr<ContextMenuConfiguration>
 CalculatorController::configurationForMenuAtLocation(ContextMenuInteraction &, Point) {
     return ContextMenuConfiguration::create("display", [this](const auto &) {
         return Menu::create(
-            {Action::create("Copy", symbol("doc.on.doc", 14), "", [this](Action &) { copy(); }),
-             Action::create("Paste", symbol("doc.on.clipboard", 14), "", [this](Action &) { paste(); })}
+            {Action::create(tr("Copy"), symbol("doc.on.doc", 14), "", [this](Action &) { copy(); }),
+             Action::create(tr("Paste"), symbol("doc.on.clipboard", 14), "", [this](Action &) { paste(); })}
         );
     });
 }

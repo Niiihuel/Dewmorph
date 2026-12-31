@@ -6,6 +6,7 @@
 #include "ControlCenter/ControlCenterController.h"
 #include "Appearance/Accent.h"
 #include "ControlCenter/SliderRow.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
@@ -56,9 +57,9 @@ constexpr double outputsRoom = 34;
 constexpr double outputsStart = 2 * usualPitch;
 constexpr double outputsEnd = outputsStart + 50;
 // "Edit Controls", as on a Mac, and what is around it.
-constexpr lightmorph::Size editSize{94, 24};
+constexpr lightmorph::Size leastEditSize{94, 24};
 constexpr double editMargin = 12;
-constexpr lightmorph::Size resetSize{64, 24};
+constexpr lightmorph::Size leastResetSize{64, 24};
 constexpr double resetGap = 8;
 // Measured on the Control Center of iOS 26 while it is edited, whose tiles are a little larger.
 constexpr double badgeSide = 22;
@@ -303,7 +304,7 @@ class ControlCenterController::SliderTile final : public Card {
                 return button;
             };
             tile->title_ = add(title);
-            const auto outputs = tile->outputs_ = add("Output");
+            const auto outputs = tile->outputs_ = add(tr("Output"));
             outputs->setBackgroundColor(Color::label().withAlphaComponent(0.22));
             outputs->layer()->setCornerRadius(outputsSide / 2);
             outputs->addSubview(makeSymbol("airplay.audio", outputsSymbol, outputsSide, Color::label()));
@@ -373,8 +374,8 @@ ControlCenterController::ControlCenterController(
         }
         return tile;
     };
-    wifi_ = tile("wifi", "Wi-Fi", actions.setWiFi, std::move(openWiFi));
-    bluetooth_ = tile("bluetooth", "Bluetooth", actions.setBluetooth, std::move(openBluetooth));
+    wifi_ = tile("wifi", tr("Wi-Fi"), actions.setWiFi, std::move(openWiFi));
+    bluetooth_ = tile("bluetooth", tr("Bluetooth"), actions.setBluetooth, std::move(openBluetooth));
 
     // A small one would be white, or black, while it is on.
     wifi_->setOnTintColor(accentColor());
@@ -382,15 +383,15 @@ ControlCenterController::ControlCenterController(
 
     focus_ = tile(
         "moon.fill",
-        "Focus",
+        tr("Focus"),
         [set = actions.setDoNotDisturb](bool isOn) { set(isOn ? Quiet(untilTurnedOff) : Quiet()); },
         std::move(openFocus)
     );
     focus_->setOnTintColor(Color::systemIndigo());
-    dark_ = tile("circle.righthalf.filled", "Dark Mode", actions.setDark, {});
-    night_ = tile("sun.horizon.fill", "Night Shift", actions.setNightShift, {});
+    dark_ = tile("circle.righthalf.filled", tr("Dark Mode"), actions.setDark, {});
+    night_ = tile("sun.horizon.fill", tr("Night Shift"), actions.setNightShift, {});
     night_->setOnTintColor(Color::systemOrange());
-    screenshot_ = tile("camera.fill", "Screenshot", [](bool) {}, {});
+    screenshot_ = tile("camera.fill", tr("Screenshot"), [](bool) {}, {});
     screenshot_->setToggle(false);
     screenshot_->addAction(
         [take = actions.takeScreenshot](const auto &) { take(); }, ControlEvent::TouchUpInside
@@ -398,13 +399,13 @@ ControlCenterController::ControlCenterController(
     captures_ = std::make_shared<View>();
     lowPower_ = tile(
         "bolt.fill",
-        "Low Power",
+        tr("Low Power"),
         [this, set = actions.setPowerMode](bool isOn) { set(isOn ? lowPowerMode : usualMode_); },
         {}
     );
     lowPower_->setOnTintColor(Color::systemYellow());
     muteMicrophone_ = tile(
-        "mic.fill", "Mute Mic", [this, set = actions.setMuted](bool isOn) { set(inputNodes_, isOn); }, {}
+        "mic.fill", tr("Mute Mic"), [this, set = actions.setMuted](bool isOn) { set(inputNodes_, isOn); }, {}
     );
     muteMicrophone_->setOnTintColor(Color::systemRed());
     // What the header does at a word.
@@ -426,9 +427,9 @@ ControlCenterController::ControlCenterController(
     media->contentView()->addSubview(nowPlaying_);
     media_ = media;
 
-    display_ = SliderTile::create("Display", SliderRow::brightness(actions.setBrightness), isGlass);
+    display_ = SliderTile::create(tr("Display"), SliderRow::brightness(actions.setBrightness), isGlass);
     sound_ = SliderTile::create(
-        "Sound",
+        tr("Sound"),
         SliderRow::volume([this, set = actions.setVolume](double volume) { set(outputNodes_, volume); }),
         isGlass,
         openSound
@@ -437,23 +438,24 @@ ControlCenterController::ControlCenterController(
     const std::vector<Size> any{{1, 1}, {2, 1}, {2, 2}};
     const std::vector<Size> slider{{2, 1}, {3, 1}, {4, 1}};
     tiles_ = {
-        {Control::WiFi, {"Wi-Fi", wifi_, any}},
-        {Control::Media, {"Now Playing", media_, {{2, 2}}}},
-        {Control::Bluetooth, {"Bluetooth", bluetooth_, any}},
-        {Control::Focus, {"Focus", focus_, any}},
-        {Control::Dark, {"Dark Mode", dark_, any}},
-        {Control::NightShift, {"Night Shift", night_, any}},
-        {Control::Display, {"Display", display_, slider}},
-        {Control::Sound, {"Sound", sound_, slider}},
-        {Control::Screenshot, {"Screenshot", screenshot_, any, isGlass}},
-        {Control::LowPower, {"Low Power", lowPower_, any, false}},
-        {Control::MuteMicrophone, {"Mute Mic", muteMicrophone_, any, false}},
-        {Control::Lock, {"Lock", command("lock.fill", "Lock", "lock"), any}},
-        {Control::Timer, {"Timer", command("clock.fill", "Timer", "timer"), any}},
-        {Control::Clipboard, {"Clipboard", command("doc.on.clipboard.fill", "Clipboard", "clipboard"), any}},
-        {Control::Wallpapers, {"Wallpapers", command("photo.fill", "Wallpapers", "wallpapers"), any}},
-        {Control::Activity, {"Activity", command("chart.bar.fill", "Activity", "activity"), any}},
-        {Control::Settings, {"Settings", command("gearshape.fill", "Settings", "settings"), any}}
+        {Control::WiFi, {tr("Wi-Fi"), wifi_, any}},
+        {Control::Media, {tr("Now Playing"), media_, {{2, 2}}}},
+        {Control::Bluetooth, {tr("Bluetooth"), bluetooth_, any}},
+        {Control::Focus, {tr("Focus"), focus_, any}},
+        {Control::Dark, {tr("Dark Mode"), dark_, any}},
+        {Control::NightShift, {tr("Night Shift"), night_, any}},
+        {Control::Display, {tr("Display"), display_, slider}},
+        {Control::Sound, {tr("Sound"), sound_, slider}},
+        {Control::Screenshot, {tr("Screenshot"), screenshot_, any, isGlass}},
+        {Control::LowPower, {tr("Low Power"), lowPower_, any, false}},
+        {Control::MuteMicrophone, {tr("Mute Mic"), muteMicrophone_, any, false}},
+        {Control::Lock, {tr("Lock"), command("lock.fill", tr("Lock"), "lock"), any}},
+        {Control::Timer, {tr("Timer"), command("clock.fill", tr("Timer"), "timer"), any}},
+        {Control::Clipboard,
+         {tr("Clipboard"), command("doc.on.clipboard.fill", tr("Clipboard"), "clipboard"), any}},
+        {Control::Wallpapers, {tr("Wallpapers"), command("photo.fill", tr("Wallpapers"), "wallpapers"), any}},
+        {Control::Activity, {tr("Activity"), command("chart.bar.fill", tr("Activity"), "activity"), any}},
+        {Control::Settings, {tr("Settings"), command("gearshape.fill", tr("Settings"), "settings"), any}}
     };
     firstPlaces_ = {
         {Control::WiFi, {.width = 2}},
@@ -495,7 +497,7 @@ ControlCenterController::ControlCenterController(
         }
 
         tile.adder = std::make_shared<Button>();
-        tile.adder->setAccessibilityLabel("Add " + std::string(tile.name));
+        tile.adder->setAccessibilityLabel(tr("Add ") + std::string(tile.name));
         tile.adder->setHidden(true);
         tile.caption = std::make_shared<Label>();
         tile.caption->setFont(Font::systemFont(captionSize));
@@ -520,7 +522,7 @@ ControlCenterController::ControlCenterController(
         label->setText(text);
         return label;
     };
-    othersTitle_ = label("Add Controls", FontWeight::Semibold, Color::secondaryLabel());
+    othersTitle_ = label(tr("Add Controls"), FontWeight::Semibold, Color::secondaryLabel());
     othersTitle_->setAlpha(0);
     const auto button = [&](lightmorph::Size size, const char *text, auto press) {
         const auto capsule = std::make_shared<Card>(isGlass);
@@ -536,10 +538,20 @@ ControlCenterController::ControlCenterController(
         capsule->contentView()->addSubview(button);
         return std::tuple(capsule, title, button);
     };
+    // For all that each one says, in any language.
+    const auto wide = [&](lightmorph::Size least, std::initializer_list<const char *> texts) {
+        for (const char *text : texts) {
+            const auto title = label(text, FontWeight::Medium, Color::label());
+            least.width = std::max(least.width, std::ceil(title->sizeThatFits({400, 100}).width) + 24);
+        }
+        return least;
+    };
+    editSize_ = wide(leastEditSize, {tr("Edit Controls"), tr("Done")});
+    resetSize_ = wide(leastResetSize, {tr("Reset"), tr("Sure?")});
     std::tie(editCapsule_, editTitle_, edit_) =
-        button(editSize, "Edit Controls", [this] { editing_.edit(!isEditing_); });
+        button(editSize_, tr("Edit Controls"), [this] { editing_.edit(!isEditing_); });
     std::shared_ptr<Button> reset;
-    std::tie(resetCapsule_, resetTitle_, reset) = button(resetSize, "Reset", [this] {
+    std::tie(resetCapsule_, resetTitle_, reset) = button(resetSize_, tr("Reset"), [this] {
         // There is no way back from it.
         if (!isResetting_) {
             setResetting(true);
@@ -739,7 +751,7 @@ void ControlCenterController::layoutTiles() {
     const double othersHeight =
         othersRows ? spacing + othersTitleHeight + othersRows * othersPitch - othersSpacing : 0;
     const double top = margin + captures_->bounds().size.height;
-    const double foot = editSize.height + 2 * editMargin;
+    const double foot = editSize_.height + 2 * editMargin;
 
     // One more to move them to, unless "Done" would be out of the screen for it. The panel does not shrink
     // under the pointer.
@@ -837,14 +849,14 @@ void ControlCenterController::layoutTiles() {
     marks_->setFrame({0, 0, contentWidth + 2 * margin, bottom});
     layoutSlots(top);
     const double width = contentWidth + 2 * margin;
-    const double left = (width - editSize.width - (isEditing_ ? resetSize.width + resetGap : 0)) / 2;
-    editCapsule_->setFrame({left, bottom + editMargin, editSize.width, editSize.height});
+    const double left = (width - editSize_.width - (isEditing_ ? resetSize_.width + resetGap : 0)) / 2;
+    editCapsule_->setFrame({left, bottom + editMargin, editSize_.width, editSize_.height});
     // From under the other one.
     resetCapsule_->setFrame(
-        {left + editSize.width + (isEditing_ ? resetGap : -resetSize.width),
+        {left + editSize_.width + (isEditing_ ? resetGap : -resetSize_.width),
          bottom + editMargin,
-         resetSize.width,
-         resetSize.height}
+         resetSize_.width,
+         resetSize_.height}
     );
     resetCapsule_->setAlpha(isEditing_ ? 1 : 0);
     setPreferredContentSize({width, bottom + foot});
@@ -924,7 +936,7 @@ void ControlCenterController::layoutMarks(
     // Only a picture there: all of the tile is what adds it.
     tile.badge->setUserInteractionEnabled(!isOther);
     tile.badge->setIsAccessibilityElement(!isOther);
-    const std::string label = (isOther ? "" : "Remove ") + std::string(tile.name);
+    const std::string label = (isOther ? "" : tr("Remove ")) + std::string(tile.name);
     if (isShown && tile.badge->accessibilityLabel() != label) {
         View::performWithoutAnimation([&] {
             const auto parts = tile.badge->subviews();
@@ -1003,7 +1015,7 @@ void ControlCenterController::layoutSlots(double top) {
 
 void ControlCenterController::setResetting(bool isResetting) {
     isResetting_ = isResetting;
-    resetTitle_->setText(isResetting ? "Sure?" : "Reset");
+    resetTitle_->setText(isResetting ? tr("Sure?") : tr("Reset"));
     resetTitle_->setTextColor(isResetting ? Color::systemRed() : Color::label());
 }
 
@@ -1016,7 +1028,7 @@ void ControlCenterController::setEditing(bool isEditing) {
     for (const auto &[control, tile] : tiles_) {
         tile.view->setUserInteractionEnabled(!isEditing);
     }
-    const char *title = isEditing ? "Done" : "Edit Controls";
+    const char *title = isEditing ? tr("Done") : tr("Edit Controls");
     editTitle_->setText(title);
     edit_->setAccessibilityLabel(title);
     animateCards(*view(), [this] {
@@ -1101,11 +1113,12 @@ std::shared_ptr<ContextMenuConfiguration> ControlCenterController::configuration
         const auto &all = tiles_.at(*control).sizes;
         std::vector<std::shared_ptr<MenuElement>> sizes;
         for (size_t index = 0; all.size() > 1 && index < all.size(); ++index) {
-            const auto size = action(names.at(index), [control = *control, size = all[index]](auto &self) {
-                if (self.arranged_.contains(control)) {
-                    self.resize(control, size);
-                }
-            });
+            const auto size =
+                action(tr(names.at(index)), [control = *control, size = all[index]](auto &self) {
+                    if (self.arranged_.contains(control)) {
+                        self.resize(control, size);
+                    }
+                });
             size->setState(
                 all[index].width == place->second.width && all[index].height == place->second.height
                     ? MenuElementState::On
@@ -1116,13 +1129,13 @@ std::shared_ptr<ContextMenuConfiguration> ControlCenterController::configuration
         if (!sizes.empty()) {
             elements.push_back(Menu::create({}, nullptr, {}, MenuOptions::DisplayInline, std::move(sizes)));
         }
-        elements.push_back(action("Remove", [control = *control](auto &self) {
+        elements.push_back(action(tr("Remove"), [control = *control](auto &self) {
             if (self.arranged_.contains(control)) {
                 self.remove(control);
             }
         }));
     } else {
-        elements.push_back(action("Add", [control = *control](auto &self) {
+        elements.push_back(action(tr("Add"), [control = *control](auto &self) {
             if (!self.arranged_.contains(control)) {
                 self.add(control);
             }
@@ -1383,13 +1396,13 @@ void ControlCenterController::setCaptures(const std::vector<Capture> &captures) 
 void ControlCenterController::setNetwork(const NetworkState &state) {
     const auto joined = std::ranges::find(state.networks, true, &WiFiNetwork::isJoined);
     wifi_->setSymbol(state.isOn ? "wifi" : "wifi.slash");
-    wifi_->setSubtitle(!state.isOn ? "Off" : joined != state.networks.end() ? joined->name : "On");
+    wifi_->setSubtitle(!state.isOn ? tr("Off") : joined != state.networks.end() ? joined->name : tr("On"));
     wifi_->setOn(state.isOn, true);
     setPresent(Control::WiFi, state.isPresent);
 }
 
 void ControlCenterController::setBluetooth(const BluetoothState &state) {
-    bluetooth_->setSubtitle(state.isOn ? "On" : "Off");
+    bluetooth_->setSubtitle(state.isOn ? tr("On") : tr("Off"));
     bluetooth_->setOn(state.isOn, true);
     setPresent(Control::Bluetooth, state.isPresent);
 }
@@ -1406,7 +1419,7 @@ void ControlCenterController::setOutput(const std::optional<AudioStream> &output
 }
 
 void ControlCenterController::setDoNotDisturb(const Quiet &quiet) {
-    focus_->setSubtitle(quiet ? quietText(*quiet, currentCalendarDate()) : "Off");
+    focus_->setSubtitle(quiet ? quietText(*quiet, currentCalendarDate()) : tr("Off"));
     focus_->setOn(quiet.has_value(), true);
 }
 

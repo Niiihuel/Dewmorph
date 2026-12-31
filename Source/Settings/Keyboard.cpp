@@ -4,6 +4,8 @@
 //
 
 #include "Settings/Keyboard.h"
+#include "Language/Language.h"
+#include "Language/Language.h"
 #include "Services/DBus.h"
 #include "Settings/Shortcuts.h"
 #include <algorithm>
@@ -136,9 +138,9 @@ std::vector<LayoutName> readLayoutNames(const std::string &rules) {
         if (line.starts_with("! ")) {
             part = line.substr(2);
         } else if (part == "layout" && std::regex_match(line, words, ofLayout) && words[1] != "custom") {
-            names.push_back({{words[1]}, words[2]});
+            names.push_back({{words[1]}, tr(words[2].str())});
         } else if (part == "variant" && std::regex_match(line, words, ofVariant)) {
-            names.push_back({{words[2], words[1]}, words[3]});
+            names.push_back({{words[2], words[1]}, tr(words[3].str())});
         }
     }
     std::ranges::stable_sort(names, {}, &LayoutName::title);
@@ -180,7 +182,7 @@ std::optional<Keyboard> userKeyboard() {
 std::string setUserKeyboard(const Keyboard &keyboard) {
     const fs::path configuration = configurationFiles().front();
     if (!isNiri() || !fs::is_regular_file(configuration)) {
-        return "There is no configuration of niri to write it in";
+        return tr("There is no configuration of niri to write it in");
     }
     const fs::path own = configuration.parent_path() / ownFile;
     const bool wasThere = fs::exists(own);
@@ -197,7 +199,7 @@ std::string setUserKeyboard(const Keyboard &keyboard) {
         }
     };
     if (!writeOwn(writtenKeyboard(keyboard))) {
-        return std::string(ownFile) + " cannot be written";
+        return std::string(ownFile) + tr(" cannot be written");
     }
     const auto files = configurationFiles();
     const std::string text = readConfiguration(configuration);
@@ -208,14 +210,14 @@ std::string setUserKeyboard(const Keyboard &keyboard) {
             text + (text.empty() || text.ends_with("\n") ? "" : "\n") + "include \"./" + ownFile + "\"\n"
         )) {
         undo();
-        return configuration.filename().string() + " cannot be written";
+        return configuration.filename().string() + tr(" cannot be written");
     }
     if (!isAccepted(configuration)) {
         if (!isIncluded) {
             writeConfiguration(configuration, text);
         }
         undo();
-        return "niri does not accept it, and nothing was changed";
+        return tr("niri does not accept it, and nothing was changed");
     }
     return "";
 }

@@ -6,6 +6,7 @@
 #include "Files/FilesController.h"
 #include "Applications/ApplicationIcon.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
@@ -69,7 +70,8 @@ class FilesController::Split final : public SplitViewController {
         // The arrows go from the place or the button that has the keyboard to the next one.
         const auto owner = view()->window();
         const bool isElsewhere = owner && owner->focusSystem().focusedView();
-        return (!isElsewhere && !files_.isCovered() && files_.files() && files_.files()->handleKeyEvent(event)) ||
+        return (!isElsewhere && !files_.isCovered() && files_.files() &&
+                files_.files()->handleKeyEvent(event)) ||
                SplitViewController::handleKeyEvent(event);
     }
 
@@ -80,8 +82,7 @@ class FilesController::Split final : public SplitViewController {
 FilesController::FilesController(FilesActions actions, FilesLook look)
     : actions_(std::move(actions)), look_(look), panes_(1), usual_(usualFolders()) {}
 
-std::shared_ptr<SplitViewController>
-FilesController::create(const std::shared_ptr<FilesController> &files) {
+std::shared_ptr<SplitViewController> FilesController::create(const std::shared_ptr<FilesController> &files) {
     const auto window = std::make_shared<Split>(*files);
     files->window_ = window;
     files->places_ = PlacesView::create(
@@ -101,10 +102,9 @@ FilesController::create(const std::shared_ptr<FilesController> &files) {
                  const std::string &uri = self->rows_[index].place.uri;
                  return uri.empty() ? DropOperation::Cancel : self->propose(uri, session);
              },
-         .drop =
-             [self = files.get()](size_t index, const DragSession &session) {
-                 self->drop(self->rows_[index].place.uri, session);
-             }}
+         .drop = [self = files.get()](
+                     size_t index, const DragSession &session
+                 ) { self->drop(self->rows_[index].place.uri, session); }}
     );
     files->updatePlaces();
     setColumns(window, files->places_, files->places_->scroll(), files, files->actions_.close);
@@ -135,9 +135,8 @@ void FilesController::addKeys(ViewController &window) {
     add({.input = "q"}, actions_.close);
     add({.input = "t"}, [this] { openTab(folder().uri); });
     add({.key = Key::Tab}, [this] { chooseTab((tab_ + 1) % tabs_.size()); });
-    add({.key = Key::Tab, .modifiers = primary | Shift}, [this] {
-        chooseTab((tab_ + tabs_.size() - 1) % tabs_.size());
-    });
+    add({.key = Key::Tab, .modifiers = primary | Shift},
+        [this] { chooseTab((tab_ + tabs_.size() - 1) % tabs_.size()); });
     add({.input = "f"}, [this] { search_->setActive(true); });
     add({.key = Key::Escape, .modifiers = 0}, [this] {
         if (quickLook_) {
@@ -158,7 +157,8 @@ void FilesController::addKeys(ViewController &window) {
     for (size_t index = 0; index < ways.size(); ++index) {
         add({.input = std::to_string(index + 1)}, [this, index] { setWay(static_cast<FilesWay>(index)); });
     }
-    add({.input = "h"}, [this] { changeLook([](FilesLook &look) { look.showsHidden = !look.showsHidden; }); });
+    add({.input = "h"},
+        [this] { changeLook([](FilesLook &look) { look.showsHidden = !look.showsHidden; }); });
     add({.input = "n"}, [this] { actions_.openWindow(isTag() ? usual_.front().uri : folder().uri); });
     add({.input = "n", .modifiers = primary | Shift}, [this] { newFolder(); });
     add({.input = "i"}, [this] { showInfo(); });
@@ -185,7 +185,9 @@ void FilesController::addKeys(ViewController &window) {
     add({.key = Key::Delete}, [this] { trashSelected(); });
     add({.key = Key::ForwardDelete, .modifiers = 0}, [this] { trashSelected(); });
     add({.key = Key::ForwardDelete, .modifiers = Shift}, [this] {
-        deleteForGood(selectedUris(), "Delete " + fileCountText(selectedUris().size()) + " for good?");
+        deleteForGood(
+            selectedUris(), tr("Delete ") + fileCountText(selectedUris().size()) + tr(" for good?")
+        );
     });
 }
 
@@ -243,8 +245,8 @@ void FilesController::addBar() {
         item->setImage(symbol(image));
         return item;
     };
-    backButton_ = button("chevron.backward", "Back", [this] { goBack(); });
-    forwardButton_ = button("chevron.forward", "Forward", [this] { goForward(); });
+    backButton_ = button("chevron.backward", tr("Back"), [this] { goBack(); });
+    forwardButton_ = button("chevron.forward", tr("Forward"), [this] { goForward(); });
     bar_.emplace(
         *this,
         window_.lock(),
@@ -254,13 +256,13 @@ void FilesController::addBar() {
     views_ = ViewSwitch::create({ways.begin(), ways.end()}, [this](size_t way) {
         setWay(static_cast<FilesWay>(way));
     });
-    const auto viewsItem = std::make_shared<BarButtonItem>("View", std::function<void()>());
+    const auto viewsItem = std::make_shared<BarButtonItem>(tr("View"), std::function<void()>());
     viewsItem->setCustomView(views_);
     // It stands for them where there is no room.
-    viewsButton_ = button("square.grid.2x2", "View", {});
+    viewsButton_ = button("square.grid.2x2", tr("View"), {});
     updateViewsButton();
-    orderButton_ = button("arrow.up.arrow.down", "Sort", {});
-    menuButton_ = button("ellipsis", "Actions", {});
+    orderButton_ = button("arrow.up.arrow.down", tr("Sort"), {});
+    menuButton_ = button("ellipsis", tr("Actions"), {});
     navigationItem()->setTrailingItemGroups(
         {std::make_shared<BarButtonItemGroup>(std::vector{viewsItem}, viewsButton_),
          std::make_shared<BarButtonItemGroup>(std::vector{orderButton_, menuButton_})}
@@ -268,7 +270,7 @@ void FilesController::addBar() {
     search_ = SearchController::create();
     search_->setSearchResultsUpdater(std::static_pointer_cast<FilesController>(shared_from_this()));
     search_->setHidesNavigationBarDuringPresentation(false);
-    search_->searchBar()->setPlaceholder("Search");
+    search_->searchBar()->setPlaceholder(tr("Search"));
     navigationItem()->setSearchController(search_);
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
     navigationItem()->setSearchBarPlacementAllowsToolbarIntegration(false);
@@ -279,7 +281,7 @@ void FilesController::updateViewsButton() {
     for (size_t index = 0; index < ways.size(); ++index) {
         const auto way = static_cast<FilesWay>(index);
         all.push_back(
-            Action::create(ways[index].name, symbol(ways[index].symbol, 14), "", [this, way](Action &) {
+            Action::create(tr(ways[index].name), symbol(ways[index].symbol, 14), "", [this, way](Action &) {
                 setWay(way);
             })
         );
@@ -325,7 +327,10 @@ void FilesController::viewDidLayoutSubviews() {
     nothing_->setFrame({start + margin, 0, std::max(0.0, width - 2 * margin), size.height});
     const auto [cardWidth, cardHeight] = ProgressCard::usualSize;
     card_->setFrame(
-        {std::max(start, size.width - cardWidth - cardGap), size.height - cardHeight - cardGap, cardWidth, cardHeight}
+        {std::max(start, size.width - cardWidth - cardGap),
+         size.height - cardHeight - cardGap,
+         cardWidth,
+         cardHeight}
     );
     if (quickLook_) {
         quickLook_->setFrame(quickLook_->superview()->bounds());
@@ -467,7 +472,8 @@ void FilesController::selectionChanged(size_t id) {
     if (shownWay() == FilesWay::Columns) {
         const auto index = static_cast<size_t>(pane - panes_.data());
         const auto selected = pane->files->selected();
-        const std::string next = selected.size() == 1 && selected.front().isFolder ? selected.front().uri : "";
+        const std::string next =
+            selected.size() == 1 && selected.front().isFolder ? selected.front().uri : "";
         const std::string now = index + 1 < panes_.size() ? panes_[index + 1].folder.uri : "";
         if (next != now) {
             keepPanes(index + 1);
@@ -557,8 +563,9 @@ FilesController::stepsMenu(std::vector<std::string> &from, std::vector<std::stri
     for (size_t steps = 1; steps <= std::min(from.size(), mostSteps); ++steps) {
         const std::string &uri = from[from.size() - steps];
         const bool isOfTag = uri.starts_with(tagScheme);
-        const FolderPlace place =
-            isOfTag ? FolderPlace{uri.substr(std::string_view(tagScheme).size()), "tag"} : pathOf(uri).back();
+        const FolderPlace place = isOfTag
+                                      ? FolderPlace{tr(uri.substr(std::string_view(tagScheme).size())), "tag"}
+                                      : pathOf(uri).back();
         all.push_back(
             Action::create(place.title, symbol(place.symbol, 14), "", [this, &from, &to, steps](Action &) {
                 goAlong(from, to, steps);
@@ -587,7 +594,7 @@ void FilesController::open(const std::string &uri, std::vector<std::string> sele
     pane.wanted = std::move(selected);
     pane.renamesWanted = false;
     if (isTag()) {
-        pane.folder.title = uri.substr(std::string_view(tagScheme).size());
+        pane.folder.title = tr(uri.substr(std::string_view(tagScheme).size()));
         pane.isOther = false;
         pane.files->setEntries({}, true);
         showName();
@@ -691,7 +698,7 @@ void FilesController::update(Pane &pane, bool isOther) {
     sortFiles(entries, isRecent ? FileOrder::Modified : look_.order, look_.isAscending != isRecent);
     if (isActive) {
         nothing_->setText(
-            isFound                         ? searching_ ? "Searching…" : "No Results"
+            isFound                        ? searching_ ? tr("Searching…") : tr("No Results")
             : !pane.folder.problem.empty() ? pane.folder.problem
                                            : ""
         );
@@ -891,7 +898,7 @@ void FilesController::search() {
     if (isTag()) {
         query.folder = usual_.front().uri;
         query.text.clear();
-        query.tag = folder().title;
+        query.tag = folder().uri.substr(std::string_view(tagScheme).size());
     }
     const auto task = std::make_shared<FileTask>();
     searching_ = task;
@@ -994,23 +1001,23 @@ void FilesController::setDrives(std::vector<Drive> drives) {
 }
 
 void FilesController::updatePlaces() {
-    rows_ = {{{"Recents", "clock", recentFolder}, ""}};
+    rows_ = {{{tr("Recents"), "clock", recentFolder}, ""}};
     const size_t favorites = rows_.size();
     for (const FolderPlace &place : usual_) {
         rows_.push_back({place, ""});
     }
     const size_t locations = rows_.size();
-    rows_.push_back({{"Computer", "laptopcomputer", computerFolder}, ""});
+    rows_.push_back({{tr("Computer"), "laptopcomputer", computerFolder}, ""});
     for (const Drive &drive : drives_) {
         const auto folder = driveFolders_.find(drive.path);
         rows_.push_back(
             {{drive.name, "internaldrive", folder == driveFolders_.end() ? "" : folder->second}, drive.path}
         );
     }
-    rows_.push_back({{"Trash", "trash", trashFolder}, ""});
+    rows_.push_back({{tr("Trash"), "trash", trashFolder}, ""});
     const size_t tags = rows_.size();
     for (const char *tag : fileTags) {
-        rows_.push_back({{tag, "", std::string(tagScheme) + tag}, ""});
+        rows_.push_back({{tr(tag), "", std::string(tagScheme) + tag}, ""});
     }
     std::vector<PlaceRow> rows;
     for (size_t index = 0; index < rows_.size(); ++index) {
@@ -1018,17 +1025,17 @@ void FilesController::updatePlaces() {
         rows.push_back(
             {.title = row.place.title,
              .symbol = row.place.symbol,
-             .header = index == favorites   ? "Favorites"
-                       : index == locations ? "Locations"
-                       : index == tags      ? "Tags"
+             .header = index == favorites   ? tr("Favorites")
+                       : index == locations ? tr("Locations")
+                       : index == tags      ? tr("Tags")
                                             : "",
-             .tag = index < tags ? "" : row.place.title,
+             .tag = index < tags ? "" : fileTags[index - tags],
              .isTinted = index < locations,
              .isSelected = !row.place.uri.empty() && row.place.uri == folder().uri,
              .canEject = !row.drive.empty(),
-             .isEjecting = std::ranges::any_of(drives_, [&](const Drive &drive) {
-                 return drive.path == row.drive && drive.isEjecting;
-             })}
+             .isEjecting = std::ranges::any_of(
+                 drives_, [&](const Drive &drive) { return drive.path == row.drive && drive.isEjecting; }
+             )}
         );
     }
     places_->setRows(std::move(rows));
@@ -1079,8 +1086,7 @@ std::shared_ptr<const Image> FilesController::lookOf(const FileEntry &entry, boo
                 }
             },
             [this, image, names, isFolder = entry.isFolder, isSmall] {
-                icons_[names] =
-                    *image ? *image : symbol(isFolder ? "folder.fill" : "doc", isSmall ? 14 : 48);
+                icons_[names] = *image ? *image : symbol(isFolder ? "folder.fill" : "doc", isSmall ? 14 : 48);
                 updateLooks();
             }
         );
@@ -1133,7 +1139,8 @@ lightmorph::Rect FilesController::selectedFrame() const {
     const auto selected = files()->selected();
     const auto window = window_.lock()->view();
     for (size_t index = 0; index < files()->entries().size() && !selected.empty(); ++index) {
-        const auto cell = files()->entries()[index].uri == selected.front().uri ? files()->cell(index) : nullptr;
+        const auto cell =
+            files()->entries()[index].uri == selected.front().uri ? files()->cell(index) : nullptr;
         const auto origin = cell ? cell->convertPointToView({0, 0}, window) : std::nullopt;
         if (origin) {
             return {origin->x, origin->y, cell->bounds().size.width, cell->bounds().size.height};

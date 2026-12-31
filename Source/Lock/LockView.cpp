@@ -4,6 +4,7 @@
 //
 
 #include "Lock/LockView.h"
+#include "Language/Language.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Interactions/KeyframeAnimator/KeyframeAnimator.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
@@ -180,7 +181,7 @@ void LockView::build(const Look &look) {
     name_->setText(look.name);
     scenery_->addSubview(name_);
     hint_ = makeText(hintSize, FontWeight::Semibold);
-    hint_->setText("Enter Password");
+    hint_->setText(tr("Enter Password"));
     hint_->setAlpha(hintAlpha);
     scenery_->addSubview(hint_);
     message_ = makeText(hintSize, FontWeight::Medium);
@@ -196,7 +197,7 @@ void LockView::build(const Look &look) {
     field->setFont(Font::systemFont(fieldText));
     field->setTextColor(Color::white());
     field->setTintColor(Color::white());
-    field->setPlaceholder("Enter Password");
+    field->setPlaceholder(tr("Enter Password"));
     field->setPlaceholderColor(Color::withWhite(1, 0.6F));
     field->setContentInsets(fieldInset, fieldInset);
     field->press = [this](const KeyEvent &event) { press(event); };
@@ -443,7 +444,7 @@ void LockView::setAsking(bool isAsking) {
 }
 
 void LockView::press(const KeyEvent &event) {
-    message_->setText(event.modifiers & CapsLock ? "Caps Lock is on" : "");
+    message_->setText(event.modifiers & CapsLock ? tr("Caps Lock is on") : "");
     if (event.key == Key::Escape) {
         field_->setText("");
     }
@@ -478,7 +479,7 @@ void LockView::refuse(const std::string &message) {
     field_->setText("");
     field_->becomeFirstResponder();
     const bool isStill = traitCollection().accessibilityReduceMotion;
-    message_->setText(message.empty() && isStill ? "Wrong Password" : message);
+    message_->setText(message.empty() && isStill ? tr("Wrong Password") : message);
     if (!isStill) {
         shake_->trigger();
     }

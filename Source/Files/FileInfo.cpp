@@ -5,6 +5,7 @@
 
 #include "Files/FileInfo.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Morphglass/Views/Form/Form.h"
@@ -22,7 +23,8 @@ constexpr double iconSide = 48;
 // Its icon, its name and what it is.
 class Head final : public View {
     public:
-    static std::shared_ptr<Head> create(const std::string &name, const std::string &kind, const std::shared_ptr<const Image> &picture) {
+    static std::shared_ptr<Head>
+    create(const std::string &name, const std::string &kind, const std::shared_ptr<const Image> &picture) {
         const auto head = std::make_shared<Head>();
         head->icon_ = std::make_shared<ImageView>(picture);
         head->icon_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
@@ -73,10 +75,10 @@ std::shared_ptr<ViewController> InfoSheet::withBar(const std::shared_ptr<InfoShe
 
 void InfoSheet::viewDidLoad() {
     ViewController::viewDidLoad();
-    setTitle("Info");
-    navigationItem()->setLeftBarButtonItem(
-        BarButtonItem::systemItem(BarButtonSystemItem::Close, [this] { dismiss(); })
-    );
+    setTitle(tr("Info"));
+    navigationItem()->setLeftBarButtonItem(BarButtonItem::systemItem(BarButtonSystemItem::Close, [this] {
+        dismiss();
+    }));
     form_ = Form::create({});
     view()->addSubview(form_);
     setSections(std::move(sections_));
@@ -117,13 +119,13 @@ void FileInfo::update() {
     const FileEntry &entry = details_.entry;
     const int64_t now = std::time(nullptr);
     std::vector<FormSection> sections;
-    FormSection general{.header = "General"};
+    FormSection general{.header = tr("General")};
     general.rows = {
-        FormRow::labeled("Size", size_),
-        FormRow::labeled("Where", details_.place),
-        FormRow::labeled("Created", dateText(details_.created, now)),
-        FormRow::labeled("Modified", dateText(entry.modified, now)),
-        FormRow::labeled("Last Opened", dateText(details_.opened, now))
+        FormRow::labeled(tr("Size"), size_),
+        FormRow::labeled(tr("Where"), details_.place),
+        FormRow::labeled(tr("Created"), dateText(details_.created, now)),
+        FormRow::labeled(tr("Modified"), dateText(entry.modified, now)),
+        FormRow::labeled(tr("Last Opened"), dateText(details_.opened, now))
     };
     sections.push_back(std::move(general));
     if (!programs_.empty() && !entry.isFolder) {
@@ -131,15 +133,15 @@ void FileInfo::update() {
         for (const FileProgram &program : programs_) {
             options.push_back({program.name});
         }
-        FormSection opening{.header = "Open With"};
-        opening.rows = {FormRow::picker("Application", std::move(options), 0, [this](size_t index) {
+        FormSection opening{.header = tr("Open With")};
+        opening.rows = {FormRow::picker(tr("Application"), std::move(options), 0, [this](size_t index) {
             choose_(programs_[index].id);
         })};
-        opening.footer = "It opens all the files of this kind.";
+        opening.footer = tr("It opens all the files of this kind.");
         sections.push_back(std::move(opening));
     }
     if (!details_.access.empty()) {
-        FormSection access{.header = "Sharing & Permissions"};
+        FormSection access{.header = tr("Sharing & Permissions")};
         for (const auto &[who, what] : details_.access) {
             access.rows.push_back(FormRow::labeled(who, what));
         }

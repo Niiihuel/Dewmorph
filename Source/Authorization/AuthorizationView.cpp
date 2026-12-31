@@ -5,6 +5,7 @@
 
 #include "Authorization/AuthorizationView.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Morphglass/Interactions/KeyframeAnimator/KeyframeAnimator.h"
 #include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
 #include "Morphglass/Views/Button/Button.h"
@@ -305,7 +306,7 @@ void AuthorizationView::retry(const std::shared_ptr<TextField> &field, const std
     }
     const bool isStill = traitCollection().accessibilityReduceMotion;
     if (!message.empty() || isStill) {
-        user_->setText(message.empty() ? "Wrong Password" : message);
+        user_->setText(message.empty() ? tr("Wrong Password") : message);
         place();
     }
     if (!isStill) {

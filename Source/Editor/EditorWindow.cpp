@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Editor/EditorController.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -39,7 +40,7 @@ int showEditor(const std::string &file) {
     SDL_SetHint(SDL_HINT_APP_ID, identifier);
     // It is the editor that says when.
     SDL_SetHint(SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
-    const auto window = BareWindow::create("Text Editor", 1, true, true);
+    const auto window = BareWindow::create(tr("Text Editor"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }
@@ -59,7 +60,7 @@ int showEditor(const std::string &file) {
             .rename = [&](const std::string &name) { SDL_SetWindowTitle(window->window(), name.c_str()); },
             .choose =
                 [&] {
-                    chooseFile(window->window(), "All Files", "*", [](const std::string &chosen) {
+                    chooseFile(window->window(), tr("All Files"), "*", [](const std::string &chosen) {
                         openOwnWindow(chosen.c_str());
                     });
                 },

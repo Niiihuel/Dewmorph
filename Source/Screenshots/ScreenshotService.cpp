@@ -5,6 +5,7 @@
 
 #include "Screenshots/ScreenshotService.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Scene/ImageContent.h"
 #include "Screenshots/ThumbnailView.h"
 #include <SDL3/SDL.h>
@@ -219,7 +220,7 @@ void ScreenshotService::chooseFolder(std::function<void(const std::filesystem::p
             bus_,
             {portalName, portalPath, "org.freedesktop.portal.FileChooser"},
             "OpenFile",
-            g_variant_new("(ssa{sv})", "", "Save To", &options),
+            g_variant_new("(ssa{sv})", "", tr("Save To"), &options),
             nullptr,
             [answer](GVariant *reply) {
                 if (!reply) {
@@ -348,8 +349,8 @@ void ScreenshotService::remove(const std::filesystem::path &file) {
 std::filesystem::path screenshotFolder() {
     const char *pictures = g_get_user_special_dir(G_USER_DIRECTORY_PICTURES);
     return (pictures ? std::filesystem::path(pictures)
-                     : std::filesystem::path(g_get_home_dir()) / "Pictures") /
-           "Screenshots";
+                     : std::filesystem::path(g_get_home_dir()) / tr("Pictures")) /
+           tr("Screenshots");
 }
 
 std::chrono::local_seconds screenshotTime() {

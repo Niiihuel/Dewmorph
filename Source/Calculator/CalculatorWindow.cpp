@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Calculator/CalculatorController.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -26,7 +27,7 @@ constexpr const char *identifier = "io.github.niiihuel.Dewmorph.Calculator";
 
 int showCalculator() {
     SDL_SetHint(SDL_HINT_APP_ID, identifier);
-    const auto window = BareWindow::create("Calculator", 1, true, true);
+    const auto window = BareWindow::create(tr("Calculator"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }

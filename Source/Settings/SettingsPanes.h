@@ -35,6 +35,7 @@ enum class Pane : uint8_t {
     LockScreen,
     Battery,
     Screenshots,
+    Language,
     Keyboard,
     Shortcuts,
     Applications,

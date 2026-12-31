@@ -218,7 +218,9 @@ int runShell(const std::string &screen, bool isMain) {
         .ejected = [&bar](bool isSafe) { bar->island()->showEjected(isSafe); },
     });
     dewmorph::CapsLock capsLock([&bar](bool isOn) {
-        bar->island()->showNotice("textformat", isOn ? "Caps Lock On" : "Caps Lock Off");
+        bar->island()->showNotice(
+            "textformat", isOn ? dewmorph::tr("Caps Lock On") : dewmorph::tr("Caps Lock Off")
+        );
     });
     dewmorph::NotificationService notifications([&bar](const auto &all) {
         bar->status()->setNotifications(all);
@@ -238,11 +240,11 @@ int runShell(const std::string &screen, bool isMain) {
                 now.problem.empty()) {
                 const size_t count = now.found.size();
                 notifications.post(
-                    {.application = "Software Update",
+                    {.application = dewmorph::tr("Software Update"),
                      .entry = dewmorph::settingsIdentifier,
-                     .title =
-                         count == 1 ? "1 Update Available" : std::to_string(count) + " Updates Available",
-                     .text = "Press to see them and install them.",
+                     .title = count == 1 ? dewmorph::tr("1 Update Available")
+                                         : std::to_string(count) + dewmorph::tr(" Updates Available"),
+                     .text = dewmorph::tr("Press to see them and install them."),
                      .image = dewmorph::applicationIcon({"system-software-update"})},
                     [openSettings] { openSettings("updates"); }
                 );
@@ -567,14 +569,17 @@ int runShell(const std::string &screen, bool isMain) {
             names.push_back(name);
         }
         keep([](auto &now) { now.wantedPackages.clear(); });
-        const std::string title =
-            names.size() == 1 ? "1 Application" : std::to_string(names.size()) + " Applications";
+        const std::string title = names.size() == 1
+                                      ? dewmorph::tr("1 Application")
+                                      : std::to_string(names.size()) + dewmorph::tr(" Applications");
         packages = std::make_unique<dewmorph::PackageService>(
             [&, title, isBegun = false](const dewmorph::PackagesState &now) mutable {
                 if (!now.changing.empty()) {
                     isBegun = true;
                     bar->island()->setInstalling(
-                        "Installing " + title, now.step.empty() ? "Waiting" : now.step, now.progress
+                        dewmorph::tr("Installing ") + title,
+                        now.step.empty() ? dewmorph::tr("Waiting") : now.step,
+                        now.progress
                     );
                 } else if (std::exchange(isBegun, false)) {
                     bar->island()->setInstalling({});
@@ -582,18 +587,18 @@ int runShell(const std::string &screen, bool isMain) {
                         // Who did not give the password knows it.
                     } else if (now.problem.empty()) {
                         notifications.post(
-                            {.application = "Applications",
+                            {.application = dewmorph::tr("Applications"),
                              .entry = dewmorph::settingsIdentifier,
-                             .title = title + " Installed",
-                             .text = "They are with the rest of them.",
+                             .title = dewmorph::tr("Installed: ") + title,
+                             .text = dewmorph::tr("They are with the rest of them."),
                              .image = dewmorph::applicationIcon({"system-software-install"})},
                             [&bar] { bar->hear("applications"); }
                         );
                     } else {
                         notifications.post(
-                            {.application = "Applications",
+                            {.application = dewmorph::tr("Applications"),
                              .entry = dewmorph::settingsIdentifier,
-                             .title = title + " Not Installed",
+                             .title = dewmorph::tr("Not Installed: ") + title,
                              .text = now.problem,
                              .image = dewmorph::applicationIcon({"system-software-install"})},
                             [openSettings] { openSettings(""); }

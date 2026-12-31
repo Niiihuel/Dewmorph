@@ -4,6 +4,7 @@
 //
 
 #include "Status/WorkspacesView.h"
+#include "Language/Language.h"
 #include "Status/HeaderButton.h"
 #include <algorithm>
 
@@ -48,7 +49,7 @@ void WorkspacesView::setWorkspaces(const std::vector<Workspace> &workspaces) {
             dots.push_back({each, button, mark});
         }
         const Dot &dot = dots.back();
-        dot.button->setAccessibilityLabel("Workspace " + std::to_string(each.index));
+        dot.button->setAccessibilityLabel(tr("Workspace ") + std::to_string(each.index));
         dot.button->setSelected(each.isActive);
         dot.mark->setAlpha(each.isActive ? 1 : each.hasWindows ? 0.6 : 0.3);
     }

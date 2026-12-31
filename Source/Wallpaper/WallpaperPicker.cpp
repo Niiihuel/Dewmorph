@@ -4,6 +4,7 @@
 //
 
 #include "Wallpaper/WallpaperPicker.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -158,8 +159,8 @@ void WallpaperPicker::setWallpapers(std::vector<Wallpaper> wallpapers, const std
     if (wallpapers_.empty()) {
         auto why = ContentUnavailableConfiguration::empty();
         why.image = Image::systemNamed("photo");
-        why.text = "No Wallpapers";
-        why.secondaryText = "The pictures in " + wallpaperFolder().string() + " are here.";
+        why.text = tr("No Wallpapers");
+        why.secondaryText = tr("The pictures in ") + wallpaperFolder().string() + tr(" are here.");
         nothing_->setConfiguration(std::make_shared<ContentUnavailableConfiguration>(why));
     }
     View::performWithoutAnimation([this] { place(); });

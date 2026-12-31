@@ -4,6 +4,7 @@
 //
 
 #include "Screenshots/CaptureOptions.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <cmath>
 #include <glib.h>
@@ -50,7 +51,7 @@ std::vector<MenuSection> captureMenu(
         };
     };
 
-    MenuSection places{.title = "Save to"};
+    MenuSection places{.title = tr("Save to")};
     const bool isInFolder = options.records || !options.goesToClipboard;
     const auto addFolder = [&](std::string title, const std::filesystem::path &folder) {
         places.rows.push_back(row(std::move(title), isInFolder && options.folder == folder, [&](auto &to) {
@@ -61,12 +62,12 @@ std::vector<MenuSection> captureMenu(
     const auto desktop = userFolder(G_USER_DIRECTORY_DESKTOP);
     const auto documents = userFolder(G_USER_DIRECTORY_DOCUMENTS);
     if (!desktop.empty()) {
-        addFolder("Desktop", desktop);
+        addFolder(tr("Desktop"), desktop);
     }
     if (!documents.empty()) {
-        addFolder("Documents", documents);
+        addFolder(tr("Documents"), documents);
     }
-    addFolder("Screenshots", "");
+    addFolder(tr("Screenshots"), "");
     if (!options.folder.empty() && options.folder != desktop && options.folder != documents) {
         // One of these names in another place.
         std::string name = options.folder.filename().string();
@@ -76,29 +77,29 @@ std::vector<MenuSection> captureMenu(
         addFolder(name, options.folder);
     }
     if (!options.records) {
-        places.rows.push_back(row("Clipboard", options.goesToClipboard, [](auto &to) {
+        places.rows.push_back(row(tr("Clipboard"), options.goesToClipboard, [](auto &to) {
             to.goesToClipboard = true;
         }));
     }
-    MenuRow other = row("Other Location", false, [](auto &) {});
+    MenuRow other = row(tr("Other Location"), false, [](auto &) {});
     other.action = std::move(chooseFolder);
     places.rows.push_back(std::move(other));
 
-    MenuSection timer{.title = "Timer"};
+    MenuSection timer{.title = tr("Timer")};
     for (const int seconds : {0, 5, 10}) {
-        timer.rows.push_back(row(
-            seconds ? std::to_string(seconds) + " Seconds" : "None", options.delay == seconds, [&](auto &to) {
-                to.delay = seconds;
-            }
-        ));
+        timer.rows.push_back(
+            row(seconds ? std::to_string(seconds) + tr(" Seconds") : tr("None"),
+                options.delay == seconds,
+                [&](auto &to) { to.delay = seconds; })
+        );
     }
 
-    MenuSection sound{.title = "Microphone"};
+    MenuSection sound{.title = tr("Microphone")};
     const bool isHeard =
         std::ranges::find(microphones, options.microphone, &AudioInput::node) != microphones.end();
-    sound.rows.push_back(row("None", !isHeard, [](auto &to) { to.microphone.clear(); }));
+    sound.rows.push_back(row(tr("None"), !isHeard, [](auto &to) { to.microphone.clear(); }));
     // The timer has one too.
-    sound.rows.back().id = "No Microphone";
+    sound.rows.back().id = tr("No Microphone");
     for (const AudioInput &each : microphones) {
         sound.rows.push_back(row(each.name, options.microphone == each.node, [&](auto &to) {
             to.microphone = each.node;
@@ -106,20 +107,22 @@ std::vector<MenuSection> captureMenu(
         sound.rows.back().id = each.node;
     }
 
-    MenuSection more{.title = "Options"};
-    more.rows.push_back(row("Show Floating Thumbnail", options.showsThumbnail, [](auto &to) {
+    MenuSection more{.title = tr("Options")};
+    more.rows.push_back(row(tr("Show Floating Thumbnail"), options.showsThumbnail, [](auto &to) {
         to.showsThumbnail = !to.showsThumbnail;
     }));
-    more.rows.push_back(row("Remember Last Selection", options.remembersPart, [](auto &to) {
+    more.rows.push_back(row(tr("Remember Last Selection"), options.remembersPart, [](auto &to) {
         to.remembersPart = !to.remembersPart;
     }));
     if (options.records) {
         return {std::move(places), std::move(timer), std::move(sound), std::move(more)};
     }
-    more.rows.push_back(row("Show Mouse Pointer", options.showsPointer, [](auto &to) {
+    more.rows.push_back(row(tr("Show Mouse Pointer"), options.showsPointer, [](auto &to) {
         to.showsPointer = !to.showsPointer;
     }));
-    more.rows.push_back(row("Freeze Screen", options.freezes, [](auto &to) { to.freezes = !to.freezes; }));
+    more.rows.push_back(row(tr("Freeze Screen"), options.freezes, [](auto &to) {
+        to.freezes = !to.freezes;
+    }));
     return {std::move(places), std::move(timer), std::move(more)};
 }
 

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Files/Folder.h"
+#include "Language/Language.h"
 #include <gio/gio.h>
 #include <optional>
 #include <string>
@@ -32,7 +33,7 @@ struct FileRequest {
     bool isMultiple = false;
     std::string title{};
     // What the button says.
-    std::string button = "Open";
+    std::string button = tr("Open");
     // Where it begins, or nothing for the folder of the user.
     std::string folder{};
     // Of what is to be written.

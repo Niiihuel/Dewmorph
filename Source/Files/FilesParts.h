@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Files/Folder.h"
+#include "Language/Language.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Interactions/DragSession/DragSession.h"
 #include "Morphglass/Menus/ContextMenuInteraction/ContextMenuInteraction.h"
@@ -335,8 +336,8 @@ class ProgressCard final : public morphglass::View {
     std::shared_ptr<morphglass::Control> cancel_;
 };
 
-// A window in the way of the files: the places at its side, or something else that scrolls, and beside them what
-// they open.
+// A window in the way of the files: the places at its side, or something else that scrolls, and beside them
+// what they open.
 void setColumns(
     const std::shared_ptr<morphglass::SplitViewController> &window,
     const std::shared_ptr<morphglass::View> &places,

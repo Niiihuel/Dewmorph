@@ -6,6 +6,7 @@
 #include "Files/FilePreview.h"
 #include "Activity/ActivityRows.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -86,7 +87,7 @@ std::shared_ptr<FilePreview> FilePreview::create(Handlers handlers, Facts facts)
         label->setHidden(facts == Facts::None);
         preview->addSubview(label);
     }
-    for (const char *title : {"Modified", "Size", "Tags"}) {
+    for (const char *title : {tr("Modified"), tr("Size"), tr("Tags")}) {
         preview->titles_.push_back(makeLabel(11, FontWeight::Regular, Color::secondaryLabel()));
         preview->titles_.back()->setText(title);
         preview->values_.push_back(makeLabel(11, FontWeight::Regular, Color::label()));
@@ -134,7 +135,7 @@ void FilePreview::update() {
     const bool isEmpty = entry_.uri.empty();
     const bool isText = !content_.picture && !content_.text.empty();
     picture_->setImage(
-        isEmpty || isText   ? nullptr
+        isEmpty || isText  ? nullptr
         : content_.picture ? content_.picture
                            : handlers_.look(entry_, false)
     );
@@ -148,7 +149,7 @@ void FilePreview::update() {
     kind_->setText(entry_.kind);
     std::string tags;
     for (const std::string &tag : entry_.tags) {
-        tags += (tags.empty() ? "" : ", ") + tag;
+        tags += (tags.empty() ? "" : ", ") + tr(tag);
     }
     values_[0]->setText(dateText(entry_.modified, std::time(nullptr)));
     values_[1]->setText(entry_.isFolder ? "--" : fileSizeText(entry_.size));
@@ -190,7 +191,10 @@ void FilePreview::layoutSubviews() {
     // In a column it is at the top, over its name.
     const double top = isBelow ? room.origin.y : room.origin.y + (room.size.height - shown.height) / 2;
     const Rect frame{
-        std::round(room.origin.x + (room.size.width - shown.width) / 2), std::round(top), shown.width, shown.height
+        std::round(room.origin.x + (room.size.width - shown.width) / 2),
+        std::round(top),
+        shown.width,
+        shown.height
     };
     picture_->setFrame(frame);
     picture_->layer()->setCornerRadius(content_.picture ? pictureRadius : 0);
@@ -199,7 +203,8 @@ void FilePreview::layoutSubviews() {
     text_->setFrame(room);
     const double width = isBeside ? besideWidth - margin : room.size.width;
     const double start = isBeside ? size.width - besideWidth : room.origin.x;
-    const double end = text_->isHidden() ? frame.origin.y + frame.size.height : room.origin.y + room.size.height;
+    const double end =
+        text_->isHidden() ? frame.origin.y + frame.size.height : room.origin.y + room.size.height;
     double y = isBeside ? std::max(edge, (size.height - factsHeight) / 2) : end + margin;
     const double nameHeight = std::ceil(name_->sizeThatFits({width, 60}).height);
     name_->setFrame({start, y, width, nameHeight});
@@ -217,7 +222,7 @@ void FilePreview::layoutSubviews() {
 
 std::shared_ptr<QuickLook> QuickLook::create(FilePreview::Handlers handlers, Handlers actions) {
     std::shared_ptr<QuickLook> look(new QuickLook);
-    look->setAccessibilityLabel("Quick Look");
+    look->setAccessibilityLabel(tr("Quick Look"));
     look->panel_ = std::make_shared<View>();
     look->panel_->setBackgroundColor(MenuController::formBackground());
     look->panel_->layer()->setCornerRadius(panelRadius);
@@ -235,11 +240,11 @@ std::shared_ptr<QuickLook> QuickLook::create(FilePreview::Handlers handlers, Han
         look->panel_->addSubview(made);
         return made;
     };
-    look->close_ = button("Close", actions.close);
+    look->close_ = button(tr("Close"), actions.close);
     look->close_->addSubview(makeSymbol("xmark", 11, Color::label()));
-    look->open_ = button("Open", actions.open);
+    look->open_ = button(tr("Open"), actions.open);
     look->openText_ = makeLabel(12, FontWeight::Medium, Color::label());
-    look->openText_->setText("Open");
+    look->openText_->setText(tr("Open"));
     look->openText_->setTextAlignment(TextAlignment::Center);
     look->open_->addSubview(look->openText_);
     look->name_ = makeLabel(13, FontWeight::Semibold, Color::label());
@@ -305,12 +310,15 @@ void QuickLook::layoutSubviews() {
         std::max(0.0, size.height - 2 * panelMargin - headerHeight - margin)
     };
     const Size content = preview_->sizeThatFits(room);
-    const double width = std::min(std::max(content.width + 2 * margin, leastPanel), size.width - 2 * panelMargin);
+    const double width =
+        std::min(std::max(content.width + 2 * margin, leastPanel), size.width - 2 * panelMargin);
     const double height = content.height + headerHeight + margin;
     // A frame has no meaning while it is on its way.
     panel_->setBounds({0, 0, width, height});
-    panel_->setCenter({std::round(size.width / 2 - width / 2) + width / 2,
-                       std::round(size.height / 2 - height / 2) + height / 2});
+    panel_->setCenter(
+        {std::round(size.width / 2 - width / 2) + width / 2,
+         std::round(size.height / 2 - height / 2) + height / 2}
+    );
     const double top = (headerHeight - buttonSide) / 2;
     close_->setFrame({top, top, buttonSide, buttonSide});
     close_->subviews().front()->setFrame(close_->bounds());
@@ -319,7 +327,9 @@ void QuickLook::layoutSubviews() {
     openText_->setFrame(open_->bounds());
     const double side = std::max(buttonSide, text) + 2 * top;
     name_->setFrame({side, 0, std::max(0.0, width - 2 * side), headerHeight});
-    preview_->setFrame({std::round((width - content.width) / 2), headerHeight, content.width, content.height});
+    preview_->setFrame(
+        {std::round((width - content.width) / 2), headerHeight, content.width, content.height}
+    );
 }
 
 } // namespace dewmorph

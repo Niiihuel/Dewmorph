@@ -6,6 +6,7 @@
 #include "Files/FilesView.h"
 #include "Appearance/Accent.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Interactions/DragInteraction/DragInteraction.h"
 #include "Morphglass/Interactions/DropInteraction/DropInteraction.h"
@@ -120,8 +121,10 @@ std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &co
 }
 
 bool intersects(const Rect &one, const Rect &other) {
-    return one.origin.x < other.origin.x + other.size.width && other.origin.x < one.origin.x + one.size.width &&
-           one.origin.y < other.origin.y + other.size.height && other.origin.y < one.origin.y + one.size.height;
+    return one.origin.x < other.origin.x + other.size.width &&
+           other.origin.x < one.origin.x + one.size.width &&
+           one.origin.y < other.origin.y + other.size.height &&
+           other.origin.y < one.origin.y + one.size.height;
 }
 
 std::string sizeOf(const FileEntry &entry) {
@@ -280,9 +283,8 @@ class FilesView::Cell final : public CollectionViewCell {
     void updateConfiguration(const CellConfigurationState &state) override {
         CollectionViewCell::updateConfiguration(state);
         const bool isRow = files_->isRow();
-        const bool isTarget =
-            !files_->target_.empty() && index_ < files_->entries_.size() &&
-            files_->entries_[index_].uri == files_->target_;
+        const bool isTarget = !files_->target_.empty() && index_ < files_->entries_.size() &&
+                              files_->entries_[index_].uri == files_->target_;
         auto background = BackgroundConfiguration::clear();
         if (isRow) {
             background.cornerRadius = rowRadius;
@@ -322,8 +324,7 @@ class FilesView::Cell final : public CollectionViewCell {
             values_[index]->setHidden(!isRow || frames[index].size.width == 0);
             values_[index]->setFrame(frames[index]);
         }
-        const double dotsWidth =
-            shownDots_ ? dotSide + dotStep * static_cast<double>(shownDots_ - 1) + 4 : 0;
+        const double dotsWidth = shownDots_ ? dotSide + dotStep * static_cast<double>(shownDots_ - 1) + 4 : 0;
         if (isRow) {
             const double start = rowMargin + rowIcon + 8;
             const double end = nameEnd(size.width, files_->way_);
@@ -337,7 +338,9 @@ class FilesView::Cell final : public CollectionViewCell {
         const auto text = name_->sizeThatFits({room, 100});
         const double width = std::min(room, std::ceil(text.width));
         const double top = iconSide + 2 * iconMargin + nameGap;
-        name_->setFrame({std::round((size.width - width + dotsWidth) / 2), top + 1, width, std::ceil(text.height)});
+        name_->setFrame(
+            {std::round((size.width - width + dotsWidth) / 2), top + 1, width, std::ceil(text.height)}
+        );
         pill_->setFrame(
             {name_->frame().origin.x - namePadding, top, width + 2 * namePadding, std::ceil(text.height) + 2}
         );
@@ -394,8 +397,7 @@ class FilesView::Grid final : public CollectionView {
         const auto touch = touches.empty() ? nullptr : touches.front();
         const auto point = touch ? touch->locationInView(shared_from_this()) : std::nullopt;
         // The other button opens the menu.
-        if (!point || touch_ ||
-            (event.buttonMask() & EventButtonMask::Secondary) != EventButtonMask::None) {
+        if (!point || touch_ || (event.buttonMask() & EventButtonMask::Secondary) != EventButtonMask::None) {
             return;
         }
         const auto lifetime = shared_from_this();
@@ -444,7 +446,8 @@ class FilesView::Grid final : public CollectionView {
             addSubview(box_);
         }
         box_->setFrame(box);
-        // shortcut: it does not scroll at the edges; do it when folders with more than a window are selected so.
+        // shortcut: it does not scroll at the edges; do it when folders with more than a window are selected
+        // so.
         auto selected = kept_;
         for (const auto &each : collectionViewLayout()->layoutAttributesForElementsInRect(box)) {
             if (intersects(each->frame(), box)) {
@@ -524,8 +527,8 @@ class FilesView::Content final : public CollectionViewDataSource,
     public:
     explicit Content(FilesView &files) : files_(files) {}
 
-    // Also for a press to be one of a pointer, which the kit's window makes a finger's where nothing is dragged: a
-    // finger scrolls, and a pointer draws a box.
+    // Also for a press to be one of a pointer, which the kit's window makes a finger's where nothing is
+    // dragged: a finger scrolls, and a pointer draws a box.
     std::vector<DragItem> itemsForBeginningDrag(DragInteraction &, Point location) override {
         const auto grid = std::static_pointer_cast<Grid>(files_.grid_);
         if (files_.field_ || !grid->fileAt(location)) {
@@ -622,13 +625,16 @@ class FilesView::Content final : public CollectionViewDataSource,
         } else if (!files_.selected_.contains(files_.entries_[*index].uri)) {
             files_.press(index, false, false);
         }
-        return ContextMenuConfiguration::create("files", [this](const auto &) { return files_.handlers_.menu(); });
+        return ContextMenuConfiguration::create("files", [this](const auto &) {
+            return files_.handlers_.menu();
+        });
     }
 
     private:
     std::string folderAt(const DragSession &session) const {
         const auto point = session.locationInView(files_.grid_);
-        const auto index = point ? std::static_pointer_cast<Grid>(files_.grid_)->fileAt(*point) : std::nullopt;
+        const auto index =
+            point ? std::static_pointer_cast<Grid>(files_.grid_)->fileAt(*point) : std::nullopt;
         return index && files_.entries_[*index].isFolder ? files_.entries_[*index].uri : "";
     }
 
@@ -652,7 +658,7 @@ std::shared_ptr<FilesView> FilesView::create(Handlers handlers) {
     });
     files->grid_->setAllowsMultipleSelection(true);
     files->grid_->setAlwaysBounceVertical(true);
-    files->grid_->setAccessibilityLabel("Files");
+    files->grid_->setAccessibilityLabel(tr("Files"));
     files->grid_->setDataSource(files->content_);
     files->grid_->setDelegate(files->content_);
     files->grid_->addInteraction(std::make_shared<DragInteraction>(files->content_));
@@ -665,7 +671,7 @@ std::shared_ptr<FilesView> FilesView::create(Handlers handlers) {
     const auto addTitle = [&](FileOrder order, const char *text) {
         Title title{.order = order};
         title.control = std::make_shared<Control>();
-        title.control->setAccessibilityLabel(std::string("Sort by ") + text);
+        title.control->setAccessibilityLabel(std::string(tr("Sort by ")) + text);
         title.label = makeLabel(11, FontWeight::Semibold, Color::secondaryLabel());
         title.label->setText(text);
         title.arrow = std::make_shared<ImageView>();
@@ -679,9 +685,9 @@ std::shared_ptr<FilesView> FilesView::create(Handlers handlers) {
         files->addSubview(title.control);
         files->titles_.push_back(std::move(title));
     };
-    addTitle(FileOrder::Name, "Name");
+    addTitle(FileOrder::Name, tr("Name"));
     for (const Column &column : columns) {
-        addTitle(column.order, column.title);
+        addTitle(column.order, tr(column.title));
     }
     files->setOrder(FileOrder::Name, true);
     return files;
@@ -946,9 +952,10 @@ bool FilesView::handleKeyEvent(const KeyEvent &event) {
     }
     const ptrdiff_t across = isRow() ? 0 : 1;
     const double room = bounds().size.width - 2 * tileMargin;
-    const ptrdiff_t along = isRow()                      ? 1
-                            : way_ == FilesWay::Gallery ? 0
-                                                        : std::max(1L, std::lround(room / layout_->itemSize().width));
+    const ptrdiff_t along = isRow() ? 1
+                            : way_ == FilesWay::Gallery
+                                ? 0
+                                : std::max(1L, std::lround(room / layout_->itemSize().width));
     const auto last = static_cast<ptrdiff_t>(entries_.size()) - 1;
     ptrdiff_t step = 0;
     switch (event.key) {
@@ -995,7 +1002,8 @@ bool FilesView::handleKeyEvent(const KeyEvent &event) {
     const ptrdiff_t next = lead ? std::clamp<ptrdiff_t>(from + step, 0, last) : from;
     // There is nothing above the first line, nor below the last one.
     const bool isAlong = event.key == Key::Up || event.key == Key::Down;
-    const bool isOut = isAlong && along > 0 && (from + step < 0 || (from + step > last && from / along == last / along));
+    const bool isOut =
+        isAlong && along > 0 && (from + step < 0 || (from + step > last && from / along == last / along));
     if (!lead || (next != from && !isOut)) {
         press(static_cast<size_t>(next), false, lead && (event.modifiers & Shift) != 0);
         if (way_ == FilesWay::Gallery) {
@@ -1021,7 +1029,7 @@ void FilesView::beginRenaming() {
     field_->setText(name);
     field_->setBackgroundColor(Color::systemBackground());
     field_->layer()->setCornerRadius(nameRadius);
-    field_->setAccessibilityLabel("Name");
+    field_->setAccessibilityLabel(tr("Name"));
     field_->addAction([this](const auto &) { endRenaming(true); }, ControlEvent::EditingDidEndOnExit);
     // Also once another field takes the keys.
     field_->addAction([this](const auto &) { endRenaming(true); }, ControlEvent::EditingDidEnd);
@@ -1102,7 +1110,9 @@ void FilesView::layoutSubviews() {
     }
     const double hairline = 1 / std::max(1.0, traitCollection().displayScale);
     line_->setHidden(!hasTitles);
-    line_->setFrame({rowInset, top + headerHeight - hairline, std::max(0.0, size.width - 2 * rowInset), hairline});
+    line_->setFrame(
+        {rowInset, top + headerHeight - hairline, std::max(0.0, size.width - 2 * rowInset), hairline}
+    );
     if (isRow()) {
         layout_->setItemSize({std::max(1.0, size.width), rowHeight});
         layout_->setMinimumLineSpacing(0);

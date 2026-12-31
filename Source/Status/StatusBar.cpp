@@ -5,6 +5,7 @@
 
 #include "Status/StatusBar.h"
 #include "ControlCenter/SliderRow.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
@@ -190,26 +191,26 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     const auto addControl = [&](Menu menu, const char *name, const char *title, const char *symbol) {
         add(menu, name, title, makeSymbol(symbol, controlSize));
     };
-    add(Menu::System, "system", "System", makeLogo());
-    add(Menu::Application, "application", "Application", bar->applicationIcon_);
-    add(Menu::Recording, "recording", "Stop Recording", makeStopIcon(stopSize));
-    addControl(Menu::Media, "media", "Now Playing", "music.note");
-    addControl(Menu::Screenshot, "screenshot", "Screenshot", "camera.fill");
-    addControl(Menu::Display, "display", "Display", "sun.max.fill");
-    add(Menu::Sound, "sound", "Sound", bar->soundIcon_);
-    addControl(Menu::Focus, "focus", "Focus", "moon.fill");
-    addControl(Menu::NightShift, "night-shift", "Night Shift", "sun.horizon.fill");
-    addControl(Menu::Dark, "dark-mode", "Dark Mode", "circle.righthalf.filled");
-    add(Menu::Bluetooth, "bluetooth", "Bluetooth", bar->bluetoothIcon_);
-    add(Menu::Battery, "battery", "Battery", bar->batteryIcon_);
-    add(Menu::WiFi, "wifi", "Wi-Fi", bar->wifiIcon_);
-    addControl(Menu::AddPanel, "add", "Add a Control Center", "plus.circle");
-    addControl(Menu::FourthPanel, "controls-4", "Control Center 4", "house.fill");
-    addControl(Menu::ThirdPanel, "controls-3", "Control Center 3", "heart.fill");
-    addControl(Menu::SecondPanel, "controls-2", "Control Center 2", "star.fill");
-    add(Menu::ControlCenter, "controls", "Control Center", bar->controlsIcon_);
-    add(Menu::Notifications, "notifications", "Notifications", bar->bell_);
-    add(Menu::Clock, "clock", "Clock", bar->clock_);
+    add(Menu::System, "system", tr("System"), makeLogo());
+    add(Menu::Application, "application", tr("Application"), bar->applicationIcon_);
+    add(Menu::Recording, "recording", tr("Stop Recording"), makeStopIcon(stopSize));
+    addControl(Menu::Media, "media", tr("Now Playing"), "music.note");
+    addControl(Menu::Screenshot, "screenshot", tr("Screenshot"), "camera.fill");
+    addControl(Menu::Display, "display", tr("Display"), "sun.max.fill");
+    add(Menu::Sound, "sound", tr("Sound"), bar->soundIcon_);
+    addControl(Menu::Focus, "focus", tr("Focus"), "moon.fill");
+    addControl(Menu::NightShift, "night-shift", tr("Night Shift"), "sun.horizon.fill");
+    addControl(Menu::Dark, "dark-mode", tr("Dark Mode"), "circle.righthalf.filled");
+    add(Menu::Bluetooth, "bluetooth", tr("Bluetooth"), bar->bluetoothIcon_);
+    add(Menu::Battery, "battery", tr("Battery"), bar->batteryIcon_);
+    add(Menu::WiFi, "wifi", tr("Wi-Fi"), bar->wifiIcon_);
+    addControl(Menu::AddPanel, "add", tr("Add a Control Center"), "plus.circle");
+    addControl(Menu::FourthPanel, "controls-4", tr("Control Center 4"), "house.fill");
+    addControl(Menu::ThirdPanel, "controls-3", tr("Control Center 3"), "heart.fill");
+    addControl(Menu::SecondPanel, "controls-2", tr("Control Center 2"), "star.fill");
+    add(Menu::ControlCenter, "controls", tr("Control Center"), bar->controlsIcon_);
+    add(Menu::Notifications, "notifications", tr("Notifications"), bar->bell_);
+    add(Menu::Clock, "clock", tr("Clock"), bar->clock_);
     bar->applyHeader({});
     for (const auto menu :
          {Menu::System,
@@ -389,7 +390,7 @@ void StatusBar::setNetwork(NetworkState state) {
     const bool isJoined = joined != network_.networks.end();
     wifiIcon_->setOn(network_.isOn);
     wifiIcon_->setStrength(isJoined ? joined->strength : 0);
-    setItem(Menu::WiFi, network_.isPresent, !network_.isOn ? "Off" : isJoined ? joined->name : "On");
+    setItem(Menu::WiFi, network_.isPresent, !network_.isOn ? tr("Off") : isJoined ? joined->name : tr("On"));
     if (controls_) {
         controls_->setNetwork(network_);
     }
@@ -414,7 +415,7 @@ void StatusBar::setAppearance(const Appearance &appearance) {
 void StatusBar::setBluetooth(BluetoothState state) {
     bluetooth_ = std::move(state);
     bluetoothIcon_->setAlpha(bluetooth_.isOn ? 1 : offAlpha);
-    setItem(Menu::Bluetooth, bluetooth_.isPresent, bluetooth_.isOn ? "On" : "Off");
+    setItem(Menu::Bluetooth, bluetooth_.isPresent, bluetooth_.isOn ? tr("On") : tr("Off"));
     if (controls_) {
         controls_->setBluetooth(bluetooth_);
     }
@@ -538,19 +539,19 @@ void StatusBar::setDoNotDisturb(const Quiet &quiet) {
     quiet_ = quiet;
     bell_->setQuiet(quiet.has_value());
     item(Menu::Notifications)
-        .button->setAccessibilityLabel(quiet ? "Notifications, Do Not Disturb" : "Notifications");
+        .button->setAccessibilityLabel(quiet ? tr("Notifications, Do Not Disturb") : tr("Notifications"));
     // The moon is not as wide.
     setNeedsLayout();
     if (controls_) {
         controls_->setDoNotDisturb(quiet_);
     }
     item(Menu::Focus).icon->setAlpha(quiet ? 1 : offAlpha);
-    setItem(Menu::Focus, true, quiet ? "On" : "Off");
+    setItem(Menu::Focus, true, quiet ? tr("On") : tr("Off"));
 }
 
 void StatusBar::setDark(std::optional<bool> isDark) {
     isDark_ = isDark;
-    setItem(Menu::Dark, isDark.has_value(), isDark.value_or(false) ? "On" : "Off");
+    setItem(Menu::Dark, isDark.has_value(), isDark.value_or(false) ? tr("On") : tr("Off"));
     if (controls_) {
         controls_->setDark(isDark_);
     }
@@ -566,7 +567,7 @@ void StatusBar::setUpdates(size_t updates) {
 void StatusBar::setNightShift(std::optional<bool> isOn) {
     isNightShift_ = isOn;
     item(Menu::NightShift).icon->setAlpha(isOn.value_or(false) ? 1 : offAlpha);
-    setItem(Menu::NightShift, isOn.has_value(), isOn.value_or(false) ? "On" : "Off");
+    setItem(Menu::NightShift, isOn.has_value(), isOn.value_or(false) ? tr("On") : tr("Off"));
     if (controls_) {
         controls_->setNightShift(isNightShift_);
     }
@@ -709,9 +710,9 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
                 slider_
             );
         case Menu::Display:
-            return contentMenu("Display", slider_);
+            return contentMenu(tr("Display"), slider_);
         case Menu::Media:
-            return contentMenu("Now Playing", mediaTile_);
+            return contentMenu(tr("Now Playing"), mediaTile_);
         case Menu::Focus:
             return focusMenu(quiet_, currentCalendarDate(), actions_);
         default:

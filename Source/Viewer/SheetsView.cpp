@@ -5,6 +5,7 @@
 
 #include "Viewer/SheetsView.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Morphglass/Events/Event.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Interactions/DragInteraction/DragInteraction.h"
@@ -28,8 +29,10 @@ constexpr double paperUnit = 96.0 / 72;
 constexpr double slack = 3;
 
 bool touches(const Rect &one, const Rect &other) {
-    return one.origin.x < other.origin.x + other.size.width && other.origin.x < one.origin.x + one.size.width &&
-           one.origin.y < other.origin.y + other.size.height && other.origin.y < one.origin.y + one.size.height;
+    return one.origin.x < other.origin.x + other.size.width &&
+           other.origin.x < one.origin.x + one.size.width &&
+           one.origin.y < other.origin.y + other.size.height &&
+           other.origin.y < one.origin.y + one.size.height;
 }
 
 } // namespace
@@ -40,7 +43,8 @@ class SheetsView::Scroll final : public ScrollView {
     explicit Scroll(SheetsView &sheets) : sheets_(sheets) {}
 
     void touchesBegan(const Touches &touches, const Event &event) override {
-        const auto point = touches.empty() ? std::nullopt : touches.front()->locationInView(shared_from_this());
+        const auto point =
+            touches.empty() ? std::nullopt : touches.front()->locationInView(shared_from_this());
         if (sheets_.isPicture_ || !point || touch_ ||
             (event.buttonMask() & EventButtonMask::Secondary) != EventButtonMask::None) {
             return;
@@ -96,7 +100,8 @@ class SheetsView::Scroll final : public ScrollView {
     bool hasMoved_ = false;
 };
 
-// For a press to be one of a pointer: the kit's window makes it a finger's, which scrolls, where nothing is dragged.
+// For a press to be one of a pointer: the kit's window makes it a finger's, which scrolls, where nothing is
+// dragged.
 class SheetsView::Pointer final : public DragInteractionDelegate {
     public:
     std::vector<DragItem> itemsForBeginningDrag(DragInteraction &, Point) override {
@@ -150,7 +155,8 @@ Size SheetsView::room() const {
     const auto safe = scroll_->safeAreaInsets();
     const double around = isPicture_ ? 0 : 2 * gap;
     return {
-        std::max(1.0, size.width - safe.left - safe.right - around), std::max(1.0, size.height - safe.top - safe.bottom)
+        std::max(1.0, size.width - safe.left - safe.right - around),
+        std::max(1.0, size.height - safe.top - safe.bottom)
     };
 }
 
@@ -234,7 +240,8 @@ void SheetsView::center() {
     const auto size = scroll_->bounds().size;
     const auto safe = scroll_->safeAreaInsets();
     const auto content = scroll_->contentSize();
-    const double x = std::max(isPicture_ ? 0.0 : gap, (size.width - safe.left - safe.right - content.width) / 2);
+    const double x =
+        std::max(isPicture_ ? 0.0 : gap, (size.width - safe.left - safe.right - content.width) / 2);
     const double y =
         std::max(isPicture_ ? 0.0 : gap / 2, (size.height - safe.top - safe.bottom - content.height) / 2);
     scroll_->setContentInset({y, x, y, x});
@@ -244,7 +251,8 @@ size_t SheetsView::page() const {
     const auto offset = scroll_->contentOffset();
     const double middle = (offset.y + scroll_->bounds().size.height / 2) / zoom();
     const auto after =
-        std::ranges::find_if(frames_, [&](const Rect &frame) { return frame.origin.y > middle; }) - frames_.begin();
+        std::ranges::find_if(frames_, [&](const Rect &frame) { return frame.origin.y > middle; }) -
+        frames_.begin();
     return static_cast<size_t>(std::max<std::ptrdiff_t>(0, after - 1));
 }
 
@@ -267,7 +275,9 @@ void SheetsView::scroll(double screens) {
     const double most =
         std::max(-inset.top_, scroll_->contentSize().height + inset.bottom_ - scroll_->bounds().size.height);
     const auto offset = scroll_->contentOffset();
-    scroll_->setContentOffset({offset.x, std::clamp(offset.y + screens * room().height, -inset.top_, most)}, true);
+    scroll_->setContentOffset(
+        {offset.x, std::clamp(offset.y + screens * room().height, -inset.top_, most)}, true
+    );
 }
 
 std::shared_ptr<ImageView> SheetsView::sheet(size_t page) const {
@@ -290,10 +300,7 @@ void SheetsView::update() {
     // Also what comes next, for it to be there by then.
     const double beyond = size.height / 2;
     const Rect seen{
-        0,
-        (offset.y - beyond) / zoom(),
-        content_->bounds().size.width,
-        (size.height + 2 * beyond) / zoom()
+        0, (offset.y - beyond) / zoom(), content_->bounds().size.width, (size.height + 2 * beyond) / zoom()
     };
     std::erase_if(sheets_, [&](auto &one) {
         if (touches(frames_[one.first], seen)) {
@@ -308,7 +315,8 @@ void SheetsView::update() {
     const auto first = std::ranges::find_if(frames_, [&](const Rect &frame) {
         return frame.origin.y + frame.size.height > seen.origin.y;
     });
-    for (auto each = first; each != frames_.end() && each->origin.y < seen.origin.y + seen.size.height; ++each) {
+    for (auto each = first; each != frames_.end() && each->origin.y < seen.origin.y + seen.size.height;
+         ++each) {
         const auto page = static_cast<size_t>(each - frames_.begin());
         Sheet &sheet = sheets_[page];
         if (!sheet.paper) {
@@ -326,7 +334,7 @@ void SheetsView::update() {
                 sheet.paper->layer()->setShadowOpacity(0.18F);
                 sheet.paper->layer()->setShadowRadius(4);
                 sheet.paper->layer()->setShadowOffset({0, 1});
-                sheet.paper->setAccessibilityLabel("Page " + std::to_string(page + 1));
+                sheet.paper->setAccessibilityLabel(tr("Page ") + std::to_string(page + 1));
             }
             sheet.paper->addSubview(sheet.picture);
             sheet.paper->addSubview(sheet.marks);
@@ -344,7 +352,8 @@ void SheetsView::update() {
             scale,
             turns_,
             sheet.isWanted,
-            [weak = std::weak_ptr(sheet.picture), isWanted = sheet.isWanted](std::shared_ptr<const Image> image) {
+            [weak = std::weak_ptr(sheet.picture),
+             isWanted = sheet.isWanted](std::shared_ptr<const Image> image) {
                 if (const auto picture = weak.lock(); picture && *isWanted && image) {
                     picture->setImage(std::move(image));
                 }
@@ -376,7 +385,10 @@ void SheetsView::showMarks(size_t page) {
             view->setBackgroundColor(color);
             view->layer()->setCornerRadius(radius);
             view->setFrame(
-                {shown.origin.x * unit(), shown.origin.y * unit(), shown.size.width * unit(), shown.size.height * unit()}
+                {shown.origin.x * unit(),
+                 shown.origin.y * unit(),
+                 shown.size.width * unit(),
+                 shown.size.height * unit()}
             );
             marks->addSubview(view);
         }
@@ -416,7 +428,8 @@ std::optional<Spot> SheetsView::spotAt(Point point) const {
         return std::nullopt;
     }
     // Between two pages it is of the one above.
-    const auto after = std::ranges::find_if(frames_, [&](const Rect &frame) { return frame.origin.y > inside->y; });
+    const auto after =
+        std::ranges::find_if(frames_, [&](const Rect &frame) { return frame.origin.y > inside->y; });
     const auto page = static_cast<size_t>(std::max<std::ptrdiff_t>(0, after - frames_.begin() - 1));
     const Rect &frame = frames_[page];
     const Size shown = turned(pages_[page], turns_);
@@ -464,7 +477,9 @@ void SheetsView::layoutSubviews() {
         const bool isAtTop = scroll_->contentOffset().y <= 0;
         fit(false);
         if (isAtTop) {
-            scroll_->setContentOffset({scroll_->contentOffset().x, -scroll_->adjustedContentInset().top_}, false);
+            scroll_->setContentOffset(
+                {scroll_->contentOffset().x, -scroll_->adjustedContentInset().top_}, false
+            );
         }
     } else {
         center();

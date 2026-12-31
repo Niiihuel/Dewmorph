@@ -4,6 +4,7 @@
 //
 
 #include "ControlCenter/SliderRow.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
@@ -42,11 +43,13 @@ class Track final : public Slider {
 } // namespace
 
 std::shared_ptr<SliderRow> SliderRow::brightness(std::function<void(double)> changed) {
-    return create("Display", {"sun.min.fill", 23, 36}, {"sun.max.fill", 23.5, 37}, std::move(changed));
+    return create(tr("Display"), {"sun.min.fill", 23, 36}, {"sun.max.fill", 23.5, 37}, std::move(changed));
 }
 
 std::shared_ptr<SliderRow> SliderRow::volume(std::function<void(double)> changed) {
-    return create("Sound", {"speaker.fill", 21, 34}, {"speaker.wave.3.fill", 26.5, 43}, std::move(changed));
+    return create(
+        tr("Sound"), {"speaker.fill", 21, 34}, {"speaker.wave.3.fill", 26.5, 43}, std::move(changed)
+    );
 }
 
 std::shared_ptr<SliderRow>

@@ -5,6 +5,7 @@
 
 #include "Applications/PackageService.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Updates/UpdateService.h"
 #include <algorithm>
 #include <cctype>
@@ -89,7 +90,7 @@ std::string problemIn(std::string_view text) {
     });
     if (found.starts_with("failed retrieving file")) {
         // The list that it is in is as old as the last update.
-        return "It cannot be downloaded. Install the updates first, and look at the connection.";
+        return tr("It cannot be downloaded. Install the updates first, and look at the connection.");
     }
     return found;
 }
@@ -688,7 +689,7 @@ void PackageService::run(
         static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE)
     );
     if (!program) {
-        end(isOfSystem ? "It needs systemd." : "It needs Flatpak.");
+        end(isOfSystem ? tr("It needs systemd.") : tr("It needs Flatpak."));
         return;
     }
     if (isOfSystem) {
@@ -722,8 +723,8 @@ void PackageService::run(
                 }
                 told = problemIn(log ? log : output.problem);
                 if (told.empty()) {
-                    told = has("not found") ? "It needs the package of Dewmorph to be installed."
-                                            : "Its installer ended without saying why.";
+                    told = has("not found") ? tr("It needs the package of Dewmorph to be installed.")
+                                            : tr("Its installer ended without saying why.");
                 }
             }
             work->end(told);

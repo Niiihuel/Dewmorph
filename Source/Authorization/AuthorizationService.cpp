@@ -4,6 +4,7 @@
 //
 
 #include "Authorization/AuthorizationService.h"
+#include "Language/Language.h"
 #include "Lock/FaceCheck.h"
 #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
 #include <algorithm>
@@ -115,7 +116,7 @@ struct AuthorizationService::Agent {
         GTask *task = g_task_new(listener, cancellable, callback, data);
         PolkitIdentity *identity = chosen(identities);
         if (!identity) {
-            g_task_return_new_error(task, POLKIT_ERROR, POLKIT_ERROR_FAILED, "Nobody can grant it");
+            g_task_return_new_error(task, POLKIT_ERROR, POLKIT_ERROR_FAILED, tr("Nobody can grant it"));
             g_object_unref(task);
             return;
         }
@@ -357,7 +358,7 @@ void AuthorizationService::end(uint32_t number, bool isGranted) {
     if (isGranted) {
         g_task_return_boolean(asking->task, TRUE);
     } else {
-        g_task_return_new_error(asking->task, POLKIT_ERROR, POLKIT_ERROR_CANCELLED, "It was cancelled");
+        g_task_return_new_error(asking->task, POLKIT_ERROR, POLKIT_ERROR_CANCELLED, tr("It was cancelled"));
     }
     if (isFirst) {
         begin();

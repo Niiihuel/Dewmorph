@@ -4,6 +4,7 @@
 //
 
 #include "Notifications/NotificationCenter.h"
+#include "Language/Language.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -69,11 +70,11 @@ std::shared_ptr<NotificationCenter> NotificationCenter::create(
     view->list_->setDelegate(view);
     view->column_->addSubview(view->list_);
     view->addSubview(view->column_);
-    view->clearAll_ = view->makeButton("Clear All", [self = view.get()] { self->actions_.removeAll(); });
+    view->clearAll_ = view->makeButton(tr("Clear All"), [self = view.get()] { self->actions_.removeAll(); });
     view->list_->addSubview(view->clearAll_);
     const auto nothing = makeGlass(view->group_);
     nothing->setContinuousCornerRadius(nothingHeight / 2);
-    const auto text = makeText("No Notifications", Color::secondaryLabel());
+    const auto text = makeText(tr("No Notifications"), Color::secondaryLabel());
     text->setFrame({0, 0, width, nothingHeight});
     nothing->contentView()->addSubview(text);
     nothing->setFrame({side, gap, width, nothingHeight});
@@ -107,8 +108,8 @@ NotificationCenter::Header NotificationCenter::makeHeader(const Notification &no
     const std::string program = notification.entry;
     Header header{
         .name = name,
-        .less = makeButton("Show Less", [this, program] { setOpen(program, false); }),
-        .clear = makeButton("Clear", [this, program] { clear(program); })
+        .less = makeButton(tr("Show Less"), [this, program] { setOpen(program, false); }),
+        .clear = makeButton(tr("Clear"), [this, program] { clear(program); })
     };
     for (const auto &each : {header.name, header.less, header.clear}) {
         each->setAlpha(0);

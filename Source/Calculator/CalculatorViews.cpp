@@ -5,6 +5,7 @@
 
 #include "Calculator/CalculatorViews.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/Menu/Menu.h"
@@ -45,69 +46,69 @@ struct KeyLook {
 const KeyLook &lookOf(const std::string &name) {
     using enum KeyStyle;
     static const std::map<std::string, KeyLook> all{
-        {"back", {{}, Clear, "Delete"}},
-        {"clear", {{{"AC"}}, Clear, "Clear"}},
-        {"%", {{{"%"}}, Clear, "Percent"}},
-        {"/", {{{"÷"}}, Operator, "Divide"}},
-        {"*", {{{"×"}}, Operator, "Multiply"}},
-        {"-", {{{"−"}}, Operator, "Subtract"}},
-        {"+", {{{"+"}}, Operator, "Add"}},
-        {"=", {{{"="}}, Operator, "Equals"}},
-        {"sign", {{{"+", 1}, {"/"}, {"−", -1}}, Digit, "Change Sign"}},
-        {".", {{{"."}}, Digit, "Point"}},
-        {"mc", {{{"mc"}}, Function, "Clear Memory"}},
-        {"m+", {{{"m+"}}, Function, "Add to Memory"}},
-        {"m-", {{{"m−"}}, Function, "Subtract from Memory"}},
-        {"mr", {{{"mr"}}, Function, "Recall Memory"}},
-        {"second", {{{"2"}, {"nd", 1}}, Function, "Second Functions"}},
-        {"sq", {{{"x"}, {"2", 1}}, Function, "Square"}},
-        {"cube", {{{"x"}, {"3", 1}}, Function, "Cube"}},
-        {"^", {{{"x"}, {"y", 1}}, Function, "Power"}},
-        {"exp", {{{.text = "e", .isItalic = true}, {"x", 1}}, Function, "Power of e"}},
-        {"tenpow", {{{"10"}, {"x", 1}}, Function, "Power of 10"}},
-        {"ypow", {{{"y"}, {"x", 1}}, Function, "Power of y"}},
-        {"twopow", {{{"2"}, {"x", 1}}, Function, "Power of 2"}},
-        {"inv", {{{"1", 1}, {"/"}, {"x", -1}}, Function, "Reciprocal"}},
-        {"sqrt", {{{"2", 1}, {"√x"}}, Function, "Square Root"}},
-        {"cbrt", {{{"3", 1}, {"√x"}}, Function, "Cube Root"}},
-        {"root", {{{"y", 1}, {"√x"}}, Function, "Root"}},
-        {"ln", {{{"ln"}}, Function, "Natural Logarithm"}},
-        {"log10", {{{"log"}, {"10", -1}}, Function, "Logarithm of Base 10"}},
-        {"logy", {{{"log"}, {"y", -1}}, Function, "Logarithm of Base y"}},
-        {"log2", {{{"log"}, {"2", -1}}, Function, "Logarithm of Base 2"}},
-        {"!", {{{"x!"}}, Function, "Factorial"}},
-        {"sin", {{{"sin"}}, Function, "Sine"}},
-        {"cos", {{{"cos"}}, Function, "Cosine"}},
-        {"tan", {{{"tan"}}, Function, "Tangent"}},
-        {"asin", {{{"sin"}, {"−1", 1}}, Function, "Inverse Sine"}},
-        {"acos", {{{"cos"}, {"−1", 1}}, Function, "Inverse Cosine"}},
-        {"atan", {{{"tan"}, {"−1", 1}}, Function, "Inverse Tangent"}},
-        {"sinh", {{{"sinh"}}, Function, "Hyperbolic Sine"}},
-        {"cosh", {{{"cosh"}}, Function, "Hyperbolic Cosine"}},
-        {"tanh", {{{"tanh"}}, Function, "Hyperbolic Tangent"}},
-        {"asinh", {{{"sinh"}, {"−1", 1}}, Function, "Inverse Hyperbolic Sine"}},
-        {"acosh", {{{"cosh"}, {"−1", 1}}, Function, "Inverse Hyperbolic Cosine"}},
-        {"atanh", {{{"tanh"}, {"−1", 1}}, Function, "Inverse Hyperbolic Tangent"}},
+        {"back", {{}, Clear, tr("Delete")}},
+        {"clear", {{{"AC"}}, Clear, tr("Clear")}},
+        {"%", {{{"%"}}, Clear, tr("Percent")}},
+        {"/", {{{"÷"}}, Operator, tr("Divide")}},
+        {"*", {{{"×"}}, Operator, tr("Multiply")}},
+        {"-", {{{"−"}}, Operator, tr("Subtract")}},
+        {"+", {{{"+"}}, Operator, tr("Add")}},
+        {"=", {{{"="}}, Operator, tr("Equals")}},
+        {"sign", {{{"+", 1}, {"/"}, {"−", -1}}, Digit, tr("Change Sign")}},
+        {".", {{{"."}}, Digit, tr("Point")}},
+        {"mc", {{{"mc"}}, Function, tr("Clear Memory")}},
+        {"m+", {{{"m+"}}, Function, tr("Add to Memory")}},
+        {"m-", {{{"m−"}}, Function, tr("Subtract from Memory")}},
+        {"mr", {{{"mr"}}, Function, tr("Recall Memory")}},
+        {"second", {{{"2"}, {"nd", 1}}, Function, tr("Second Functions")}},
+        {"sq", {{{"x"}, {"2", 1}}, Function, tr("Square")}},
+        {"cube", {{{"x"}, {"3", 1}}, Function, tr("Cube")}},
+        {"^", {{{"x"}, {"y", 1}}, Function, tr("Power")}},
+        {"exp", {{{.text = "e", .isItalic = true}, {"x", 1}}, Function, tr("Power of e")}},
+        {"tenpow", {{{"10"}, {"x", 1}}, Function, tr("Power of 10")}},
+        {"ypow", {{{"y"}, {"x", 1}}, Function, tr("Power of y")}},
+        {"twopow", {{{"2"}, {"x", 1}}, Function, tr("Power of 2")}},
+        {"inv", {{{"1", 1}, {"/"}, {"x", -1}}, Function, tr("Reciprocal")}},
+        {"sqrt", {{{"2", 1}, {"√x"}}, Function, tr("Square Root")}},
+        {"cbrt", {{{"3", 1}, {"√x"}}, Function, tr("Cube Root")}},
+        {"root", {{{"y", 1}, {"√x"}}, Function, tr("Root")}},
+        {"ln", {{{"ln"}}, Function, tr("Natural Logarithm")}},
+        {"log10", {{{"log"}, {"10", -1}}, Function, tr("Logarithm of Base 10")}},
+        {"logy", {{{"log"}, {"y", -1}}, Function, tr("Logarithm of Base y")}},
+        {"log2", {{{"log"}, {"2", -1}}, Function, tr("Logarithm of Base 2")}},
+        {"!", {{{"x!"}}, Function, tr("Factorial")}},
+        {"sin", {{{"sin"}}, Function, tr("Sine")}},
+        {"cos", {{{"cos"}}, Function, tr("Cosine")}},
+        {"tan", {{{"tan"}}, Function, tr("Tangent")}},
+        {"asin", {{{"sin"}, {"−1", 1}}, Function, tr("Inverse Sine")}},
+        {"acos", {{{"cos"}, {"−1", 1}}, Function, tr("Inverse Cosine")}},
+        {"atan", {{{"tan"}, {"−1", 1}}, Function, tr("Inverse Tangent")}},
+        {"sinh", {{{"sinh"}}, Function, tr("Hyperbolic Sine")}},
+        {"cosh", {{{"cosh"}}, Function, tr("Hyperbolic Cosine")}},
+        {"tanh", {{{"tanh"}}, Function, tr("Hyperbolic Tangent")}},
+        {"asinh", {{{"sinh"}, {"−1", 1}}, Function, tr("Inverse Hyperbolic Sine")}},
+        {"acosh", {{{"cosh"}, {"−1", 1}}, Function, tr("Inverse Hyperbolic Cosine")}},
+        {"atanh", {{{"tanh"}, {"−1", 1}}, Function, tr("Inverse Hyperbolic Tangent")}},
         {"e", {{{.text = "e", .isItalic = true}}, Function, "e"}},
         {"pi", {{{"π"}}, Function, "Pi"}},
-        {"ee", {{{"EE"}}, Function, "Times 10 to the Power"}},
-        {"rand", {{{"Rand"}}, Function, "Random Number"}},
-        {"rad", {{{"Rad"}}, Function, "Radians"}},
+        {"ee", {{{"EE"}}, Function, tr("Times 10 to the Power")}},
+        {"rand", {{{"Rand"}}, Function, tr("Random Number")}},
+        {"rad", {{{"Rad"}}, Function, tr("Radians")}},
         {"and", {{{"AND"}}}},
         {"or", {{{"OR"}}}},
         {"xor", {{{"XOR"}}}},
         {"nor", {{{"NOR"}}}},
         {"not", {{{"NOT"}}}},
-        {"neg", {{{"NEG"}}, Function, "Negate"}},
-        {"mod", {{{"mod"}}, Function, "Modulo"}},
-        {"lsh1", {{{"<<"}}, Function, "Shift Left"}},
-        {"rsh1", {{{">>"}}, Function, "Shift Right"}},
-        {"shl", {{{"X<<Y"}}, Function, "Shift Left by Y"}},
-        {"shr", {{{"X>>Y"}}, Function, "Shift Right by Y"}},
-        {"rol", {{{"RoL"}}, Function, "Rotate Left"}},
-        {"ror", {{{"RoR"}}, Function, "Rotate Right"}},
-        {"flip8", {{{"flip"}, {"8", -1}}, Function, "Flip Bytes"}},
-        {"flip16", {{{"flip"}, {"16", -1}}, Function, "Flip Words"}},
+        {"neg", {{{"NEG"}}, Function, tr("Negate")}},
+        {"mod", {{{"mod"}}, Function, tr("Modulo")}},
+        {"lsh1", {{{"<<"}}, Function, tr("Shift Left")}},
+        {"rsh1", {{{">>"}}, Function, tr("Shift Right")}},
+        {"shl", {{{"X<<Y"}}, Function, tr("Shift Left by Y")}},
+        {"shr", {{{"X>>Y"}}, Function, tr("Shift Right by Y")}},
+        {"rol", {{{"RoL"}}, Function, tr("Rotate Left")}},
+        {"ror", {{{"RoR"}}, Function, tr("Rotate Right")}},
+        {"flip8", {{{"flip"}, {"8", -1}}, Function, tr("Flip Bytes")}},
+        {"flip16", {{{"flip"}, {"16", -1}}, Function, tr("Flip Words")}},
     };
     static std::map<std::string, KeyLook> others;
     if (const auto found = all.find(name); found != all.end()) {
@@ -369,7 +370,7 @@ std::shared_ptr<BitsView> BitsView::create(std::function<void(int)> flip) {
     std::shared_ptr<BitsView> view(new BitsView);
     auto *self = view.get();
     self->flip_ = std::move(flip);
-    self->setAccessibilityLabel("Binary");
+    self->setAccessibilityLabel(tr("Binary"));
     for (auto &digit : self->digits_) {
         digit = std::make_shared<Label>();
         digit->setFont(Font::systemFont(11));
@@ -458,7 +459,7 @@ std::shared_ptr<PastView> PastView::create(Handlers handlers) {
     view->scroll_->setAlwaysBounceVertical(true);
     view->addSubview(view->scroll_);
     view->nothing_ = std::make_shared<Label>();
-    view->nothing_->setText("No History");
+    view->nothing_->setText(tr("No History"));
     view->nothing_->setFont(Font::systemFont(12));
     view->nothing_->setTextColor(Color::secondaryLabel());
     view->nothing_->setTextAlignment(TextAlignment::Center);
@@ -548,16 +549,16 @@ PastView::configurationForMenuAtLocation(ContextMenuInteraction &interaction, Po
                     [act = std::move(act)](Action &) { act(); }
                 );
             };
-            const auto remove = add("Delete", "trash", [this, index] {
+            const auto remove = add(tr("Delete"), "trash", [this, index] {
                 const auto act = handlers_.remove;
                 act(index);
             });
             remove->setAttributes(MenuElementAttributes::Destructive);
             return Menu::create(
-                {add("Copy Expression",
+                {add(tr("Copy Expression"),
                      "doc.on.doc",
                      [this, record] { handlers_.copy(Calculation::plainExpression(record)); }),
-                 add("Copy Result",
+                 add(tr("Copy Result"),
                      "doc.on.doc",
                      [this, record] { handlers_.copy(Calculation::plainResult(record)); }),
                  remove}

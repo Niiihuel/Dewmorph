@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Language/Language.h"
 #include "Services/ServiceLoop.h"
 #include <cstdint>
 #include <deque>
@@ -26,15 +27,15 @@ struct AuthorizationRequest {
     // The camera looks for their face meanwhile.
     bool looksForFace = false;
     // Of what is not from polkit.
-    std::string title = "Administrator Password";
+    std::string title = tr("Administrator Password");
     // What the field says, or nothing for a question of yes or no.
-    std::string prompt = "Password";
+    std::string prompt = tr("Password");
     // What a second one says, for a new password.
     std::string again{};
-    std::string different = "They are not the same";
+    std::string different = tr("They are not the same");
     std::string accept = "OK";
     // Nothing for there to be only the other button.
-    std::string refuse = "Cancel";
+    std::string refuse = tr("Cancel");
     bool takesEmpty = false;
     std::string symbol = "lock.fill";
 };

@@ -4,6 +4,7 @@
 //
 
 #include "Activity/ActivityRows.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -147,8 +148,8 @@ std::vector<ActivityRow> activityRows(
             .key = group.kind == ActivityGroup::Kind::Background ? "background"
                    : group.kind == ActivityGroup::Kind::System   ? "system"
                                                                  : "application " + group.application,
-            .title = group.kind == ActivityGroup::Kind::Background ? "Background"
-                     : group.kind == ActivityGroup::Kind::System   ? "System"
+            .title = group.kind == ActivityGroup::Kind::Background ? tr("Background")
+                     : group.kind == ActivityGroup::Kind::System   ? tr("System")
                      : name == names.end()                         ? group.application
                                                                    : name->second,
             .kind = group.kind,

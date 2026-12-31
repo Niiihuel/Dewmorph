@@ -7,6 +7,7 @@
 #include "Files/FileInfo.h"
 #include "Files/FilesParts.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
@@ -34,7 +35,9 @@ constexpr double screenShare = 0.85;
 constexpr double leastDelay = 0.02;
 
 std::shared_ptr<const Image> barImage(const char *name) {
-    return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium));
+    return Image::systemNamed(
+        name, ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
+    );
 }
 
 std::string nameOf(const std::string &file) {
@@ -67,7 +70,8 @@ ViewerController::~ViewerController() {
     *isFinding_ = false;
 }
 
-std::shared_ptr<SplitViewController> ViewerController::create(const std::shared_ptr<ViewerController> &viewer) {
+std::shared_ptr<SplitViewController>
+ViewerController::create(const std::shared_ptr<ViewerController> &viewer) {
     const auto window = std::make_shared<SplitViewController>();
     auto *self = viewer.get();
     self->window_ = window;
@@ -156,10 +160,10 @@ void ViewerController::viewDidLoad() {
         return made;
     };
     bar_.emplace(*this, window_.lock(), actions_.close);
-    smaller_ = item("Zoom Out", "minus", [this] { sheets_->setZoom(sheets_->zoom() / zoomStep); });
-    larger_ = item("Zoom In", "plus", [this] { sheets_->setZoom(sheets_->zoom() * zoomStep); });
-    turn_ = item("Rotate", "arrow.clockwise", [this] { sheets_->turn(); });
-    info_ = item("Info", "info.circle", [this] { showInfo(); });
+    smaller_ = item(tr("Zoom Out"), "minus", [this] { sheets_->setZoom(sheets_->zoom() / zoomStep); });
+    larger_ = item(tr("Zoom In"), "plus", [this] { sheets_->setZoom(sheets_->zoom() * zoomStep); });
+    turn_ = item(tr("Rotate"), "arrow.clockwise", [this] { sheets_->turn(); });
+    info_ = item(tr("Info"), "info.circle", [this] { showInfo(); });
     navigationItem()->setTrailingItemGroups(
         {std::make_shared<BarButtonItemGroup>(std::vector{info_}),
          std::make_shared<BarButtonItemGroup>(std::vector{smaller_, larger_}),
@@ -168,7 +172,7 @@ void ViewerController::viewDidLoad() {
     search_ = SearchController::create();
     search_->setSearchResultsUpdater(std::static_pointer_cast<ViewerController>(shared_from_this()));
     search_->setHidesNavigationBarDuringPresentation(false);
-    search_->searchBar()->setPlaceholder("Search");
+    search_->searchBar()->setPlaceholder(tr("Search"));
     show(std::move(first_));
 }
 
@@ -236,7 +240,7 @@ void ViewerController::showProblem() {
     if (needsPassword_) {
         askForPassword(false);
     } else {
-        tell("“" + nameOf(file()) + "” cannot be opened", problem_);
+        tell("“" + nameOf(file()) + tr("” cannot be opened"), problem_);
     }
 }
 
@@ -267,33 +271,34 @@ void ViewerController::open(size_t index) {
 
 void ViewerController::askForPassword(bool isWrong) {
     const auto alert = AlertController::create(
-        "“" + nameOf(file()) + "” needs a password", isWrong ? "That is not the password." : ""
+        "“" + nameOf(file()) + tr("” needs a password"), isWrong ? tr("That is not the password.") : ""
     );
     const auto field = alert->addTextField([](const std::shared_ptr<TextField> &field) {
-        field->setPlaceholder("Password");
+        field->setPlaceholder(tr("Password"));
         field->setSecureTextEntry(true);
     });
-    const auto open = AlertAction::create("Open", AlertAction::Style::Default, [this, field](AlertAction &) {
-        const auto opened = std::make_shared<OpenedDocument>();
-        actions_.perform(
-            ViewerQueue::Document,
-            [opened, file = file(), password = field->text()] { *opened = openDocument(file, password); },
-            [this, opened, isWanted = isOpen_] {
-                if (!*isWanted) {
-                    return;
-                }
-                if (opened->needsPassword) {
-                    askForPassword(true);
-                } else {
-                    show(std::move(*opened));
-                }
-            },
-            0
-        );
-    });
+    const auto open =
+        AlertAction::create(tr("Open"), AlertAction::Style::Default, [this, field](AlertAction &) {
+            const auto opened = std::make_shared<OpenedDocument>();
+            actions_.perform(
+                ViewerQueue::Document,
+                [opened, file = file(), password = field->text()] { *opened = openDocument(file, password); },
+                [this, opened, isWanted = isOpen_] {
+                    if (!*isWanted) {
+                        return;
+                    }
+                    if (opened->needsPassword) {
+                        askForPassword(true);
+                    } else {
+                        show(std::move(*opened));
+                    }
+                },
+                0
+            );
+        });
     alert->addAction(open);
     alert->setPreferredAction(open);
-    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel, [this](AlertAction &) {
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel, [this](AlertAction &) {
         actions_.close();
     }));
     present(alert);
@@ -311,10 +316,12 @@ void ViewerController::animate(double delay) {
     if (delay <= 0) {
         return;
     }
+
     struct Next {
         std::shared_ptr<const Image> image;
         double delay = 0;
     };
+
     const auto next = std::make_shared<Next>();
     // shortcut: the time that it takes to read each one is added to its own; take it off when one looks slow.
     actions_.perform(
@@ -352,12 +359,15 @@ void ViewerController::setShowsThumbnails(bool shows) {
 void ViewerController::updateTitle() {
     std::string about;
     if (document_ && document_->isPicture()) {
-        about = files_.size() > 1 ? std::to_string(file_ + 1) + " of " + std::to_string(files_.size()) : "";
+        about =
+            files_.size() > 1 ? std::to_string(file_ + 1) + tr(" of ") + std::to_string(files_.size()) : "";
     } else if (document_ && !searched_.empty()) {
-        about = found_.empty() ? (*isFinding_ ? "Searching…" : "Not found")
-                               : "Match " + std::to_string(current_ + 1) + " of " + std::to_string(found_.size());
+        about = found_.empty() ? (*isFinding_ ? tr("Searching…") : tr("Not found"))
+                               : tr("Match ") + std::to_string(current_ + 1) + tr(" of ") +
+                                     std::to_string(found_.size());
     } else if (document_) {
-        about = "Page " + std::to_string(sheets_->page() + 1) + " of " + std::to_string(document_->pages().size());
+        about = tr("Page ") + std::to_string(sheets_->page() + 1) + tr(" of ") +
+                std::to_string(document_->pages().size());
     }
     bar_->setTitle(nameOf(file()), about);
     if (document_ && !document_->isPicture()) {
@@ -379,15 +389,17 @@ void ViewerController::showInfo() {
     }
     const auto info = std::make_shared<InfoSheet>(
         nameOf(file()),
-        document_->isPicture() ? "Picture" : "PDF document",
-        Image::systemNamed(document_->isPicture() ? "photo" : "doc", ImageSymbolConfiguration::withPointSize(26))
+        document_->isPicture() ? tr("Picture") : "PDF document",
+        Image::systemNamed(
+            document_->isPicture() ? "photo" : "doc", ImageSymbolConfiguration::withPointSize(26)
+        )
     );
-    FormSection general{.header = "General"};
+    FormSection general{.header = tr("General")};
     for (const auto &[title, value] : document_->facts()) {
         general.rows.push_back(FormRow::labeled(title, value));
     }
     general.rows.push_back(
-        FormRow::labeled("Where", std::filesystem::absolute(file()).parent_path().string())
+        FormRow::labeled(tr("Where"), std::filesystem::absolute(file()).parent_path().string())
     );
     info->setSections({std::move(general)});
     const auto sheet = InfoSheet::withBar(info);
@@ -439,9 +451,8 @@ void ViewerController::addKeys(ViewController &window) {
     add({.input = "b"}, [this] { togglePlaces(*window_.lock()); });
     for (const char *input : {"+", "="}) {
         for (const uint32_t shift : {0U, static_cast<uint32_t>(Shift)}) {
-            add({.input = input, .modifiers = KeyCommand::Primary | shift}, [this] {
-                sheets_->setZoom(sheets_->zoom() * zoomStep);
-            });
+            add({.input = input, .modifiers = KeyCommand::Primary | shift},
+                [this] { sheets_->setZoom(sheets_->zoom() * zoomStep); });
         }
     }
     add({.input = "-"}, [this] { sheets_->setZoom(sheets_->zoom() / zoomStep); });
@@ -495,8 +506,10 @@ void ViewerController::press(Spot spot) {
             const std::string &address = (*link)->address;
             if ((*link)->spot) {
                 sheets_->go(*(*link)->spot);
-            } else if (address.starts_with("https://") || address.starts_with("http://") ||
-                       address.starts_with("mailto:")) {
+            } else if (
+                address.starts_with("https://") || address.starts_with("http://") ||
+                address.starts_with("mailto:")
+            ) {
                 // Not files nor programs: who wrote the document is not who reads it.
                 actions_.openAddress(address);
             }

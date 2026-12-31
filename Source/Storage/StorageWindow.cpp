@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Files/GioFile.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -39,14 +40,14 @@ std::string cleanPackages() {
         return error.text();
     }
     const int end = g_subprocess_get_if_exited(program) ? g_subprocess_get_exit_status(program) : -1;
-    return end == 0 || end == dismissed ? "" : "It needs paccache, of pacman-contrib, and the password.";
+    return end == 0 || end == dismissed ? "" : tr("It needs paccache, of pacman-contrib, and the password.");
 }
 
 } // namespace
 
 int showStorage() {
     SDL_SetHint(SDL_HINT_APP_ID, identifier);
-    const auto window = BareWindow::create("Storage", 1, true, true);
+    const auto window = BareWindow::create(tr("Storage"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }

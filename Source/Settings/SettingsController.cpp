@@ -6,6 +6,7 @@
 #include "Settings/SettingsController.h"
 #include "Appearance/Accent.h"
 #include "ControlCenter/SliderRow.h"
+#include "Language/Language.h"
 #include "Morphglass/Controllers/Transition/TransitionContext.h"
 #include "Morphglass/Controllers/Transition/TransitionCoordinator.h"
 #include "Morphglass/Controllers/Transition/ZoomTransition.h"
@@ -97,7 +98,7 @@ SettingsController::create(const std::shared_ptr<SettingsController> &settings) 
 
 SettingsController::SettingsController(SettingsActions actions, std::function<void()> close)
     : actions_(std::move(actions)), close_(std::move(close)) {
-    setTitle("Settings");
+    setTitle(tr("Settings"));
     title_ = std::make_shared<Label>();
     title_->setText(title());
     title_->setFont(Font::systemFont(15, FontWeight::Bold));
@@ -156,7 +157,7 @@ void SettingsController::viewDidLoad() {
     search_ = SearchController::create(results_);
     search_->setSearchResultsUpdater(std::static_pointer_cast<SettingsController>(shared_from_this()));
     search_->setHidesNavigationBarDuringPresentation(false);
-    search_->searchBar()->setPlaceholder("Search");
+    search_->searchBar()->setPlaceholder(tr("Search"));
     navigationItem()->setSearchController(search_);
     navigationItem()->setPreferredSearchBarPlacement(SearchBarPlacement::IntegratedButton);
     navigationItem()->setLeftBarButtonItem(BarButtonItem::systemItem(BarButtonSystemItem::Close, close_));
@@ -458,7 +459,7 @@ void SettingsController::makeViews(Pane pane) {
         });
     } else if (pane == Pane::Applications) {
         packageSearch_ = std::make_shared<SearchTextField>();
-        packageSearch_->setPlaceholder("Search Installed and New Applications");
+        packageSearch_->setPlaceholder(tr("Search Installed and New Applications"));
         packageSearch_->addAction(
             [this](const auto &) { actions_.findPackages(packageSearch_->text()); },
             ControlEvent::EditingChanged
@@ -474,11 +475,11 @@ void SettingsController::makeViews(Pane pane) {
                 actions_.changeAppearance([index](Appearance &now) { now.isDark = index == 1; });
             }
         });
-        const auto light = ChoiceView::create("Light", lookRadius, true);
+        const auto light = ChoiceView::create(tr("Light"), lookRadius, true);
         light->setWindow(UserInterfaceStyle::Light);
-        const auto dark = ChoiceView::create("Dark", lookRadius, true);
+        const auto dark = ChoiceView::create(tr("Dark"), lookRadius, true);
         dark->setWindow(UserInterfaceStyle::Dark);
-        const auto both = ChoiceView::create("Auto", lookRadius, true);
+        const auto both = ChoiceView::create(tr("Auto"), lookRadius, true);
         both->setBothWindows();
         choices_->setChoices({light, dark, both});
         accents_ = ChoiceGrid::create({.least = {accentSide, accentSide}, .gap = 10}, [this](size_t index) {
@@ -612,7 +613,9 @@ void SettingsController::updateSearchResults(SearchController &search) {
         );
     }
     if (found.rows.empty()) {
-        found.rows.push_back({.id = "nothing", .title = "No Results", .isPlain = true, .isEnabled = false});
+        found.rows.push_back(
+            {.id = "nothing", .title = tr("No Results"), .isPlain = true, .isEnabled = false}
+        );
     }
     results_->setSections({std::move(found)});
 }

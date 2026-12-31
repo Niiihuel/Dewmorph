@@ -7,6 +7,7 @@
 // NetworkManagerService. Copyright (c) 2026 Noctalia Authors, MIT: see Licenses/Noctalia.txt.
 
 #include "Network/NetworkService.h"
+#include "Language/Language.h"
 #include "Services/DBus.h"
 #include <algorithm>
 #include <optional>
@@ -283,13 +284,13 @@ void NetworkService::read() {
                                   : asks != 0 || (flags("Flags") & privacy) != 0 ? ""
                                                                                  : nullptr;
             const bool takesBoth = (asks & sharedKey) && (asks & simultaneous);
-            point.security = asks & company         ? "Enterprise"
+            point.security = asks & company         ? tr("Enterprise")
                              : takesBoth            ? "WPA2/WPA3 Personal"
                              : asks & simultaneous  ? "WPA3 Personal"
                              : asks & sharedKey     ? flags("RsnFlags") ? "WPA2 Personal" : "WPA Personal"
-                             : asks & opportunistic ? "Enhanced Open"
+                             : asks & opportunistic ? tr("Enhanced Open")
                              : point.keyManagement  ? "WEP"
-                                                    : "None";
+                                                    : tr("None");
             const unsigned megahertz = flags("Frequency");
             point.band = megahertz >= 5925   ? "6 GHz"
                          : megahertz >= 4900 ? "5 GHz"
@@ -857,7 +858,7 @@ void NetworkService::finishJoining(bool joined) {
 std::string importTunnel(const std::string &file) {
     g_autofree char *text = nullptr;
     if (!g_file_get_contents(file.c_str(), &text, nullptr, nullptr)) {
-        return "The file cannot be read";
+        return tr("The file cannot be read");
     }
     const bool isWireGuard = std::string_view(text).find("[Interface]") != std::string_view::npos;
     const auto run = [](std::vector<const char *> words, std::string &said) {
@@ -871,7 +872,7 @@ std::string importTunnel(const std::string &file) {
         g_autofree char *output = nullptr;
         if (!program ||
             !g_subprocess_communicate_utf8(program, nullptr, nullptr, &output, nullptr, nullptr)) {
-            said = "NetworkManager is not there";
+            said = tr("NetworkManager is not there");
             return false;
         }
         said = output ? g_strstrip(output) : "";

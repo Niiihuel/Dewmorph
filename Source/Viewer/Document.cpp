@@ -8,6 +8,7 @@
 #include "Files/FilesParts.h"
 #include "Files/GioFile.h"
 #include "Images/Pixels.h"
+#include "Language/Language.h"
 #include "Scene/ImageContent.h"
 #include <algorithm>
 #include <cairo.h>
@@ -28,8 +29,8 @@ using morphglass::Image;
 
 template <typename Object> using Owned = std::unique_ptr<Object, Release>;
 
-// shortcut: a page is drawn whole, so it is only sharp up to this side; draw the part that is seen when people
-// look at plans.
+// shortcut: a page is drawn whole, so it is only sharp up to this side; draw the part that is seen when
+// people look at plans.
 constexpr double mostSide = 5000;
 
 // A drawing has no pixels of its own: these are enough to make it larger.
@@ -54,20 +55,23 @@ class PagesDocument final : public Document {
                 facts_.emplace_back(title, value);
             }
         };
-        add("Title", taken(poppler_document_get_title(document)));
-        add("Author", taken(poppler_document_get_author(document)));
-        add("Pages", std::to_string(count));
+        add(tr("Title"), taken(poppler_document_get_title(document)));
+        add(tr("Author"), taken(poppler_document_get_author(document)));
+        add(tr("Pages"), std::to_string(count));
         if (count > 0) {
             // In millimeters, of which there are 25.4 in 72 points.
-            const auto millimeters = [](double points) { return std::to_string(std::lround(points * 25.4 / 72)); };
-            add("Page Size", millimeters(pages_[0].width) + " × " + millimeters(pages_[0].height) + " mm");
+            const auto millimeters = [](double points) {
+                return std::to_string(std::lround(points * 25.4 / 72));
+            };
+            add(tr("Page Size"),
+                millimeters(pages_[0].width) + " × " + millimeters(pages_[0].height) + " mm");
         }
-        add("Version", taken(poppler_document_get_pdf_version_string(document)));
-        add("Made With", taken(poppler_document_get_creator(document)));
+        add(tr("Version"), taken(poppler_document_get_pdf_version_string(document)));
+        add(tr("Made With"), taken(poppler_document_get_creator(document)));
         if (const time_t created = poppler_document_get_creation_date(document); created > 0) {
-            add("Created", dateText(created, std::time(nullptr)));
+            add(tr("Created"), dateText(created, std::time(nullptr)));
         }
-        add("Size", fileSizeText(std::filesystem::file_size(file)));
+        add(tr("Size"), fileSizeText(std::filesystem::file_size(file)));
     }
 
     std::shared_ptr<const Image> draw(size_t index, double scale, int turns) override {
@@ -89,7 +93,9 @@ class PagesDocument final : public Document {
             static_cast<int>(width * 4)
         );
         cairo_t *context = cairo_create(surface);
-        cairo_scale(context, static_cast<double>(width) / shown.width, static_cast<double>(height) / shown.height);
+        cairo_scale(
+            context, static_cast<double>(width) / shown.width, static_cast<double>(height) / shown.height
+        );
         const Point corner = turned(Point{}, size, turns);
         cairo_translate(context, corner.x, corner.y);
         cairo_rotate(context, turns * std::numbers::pi / 2);
@@ -128,7 +134,10 @@ class PagesDocument final : public Document {
                 cairo_rectangle_int_t place;
                 cairo_region_get_rectangle(region, one, &place);
                 mark.places.push_back(
-                    {place.x / precision, place.y / precision, place.width / precision, place.height / precision}
+                    {place.x / precision,
+                     place.y / precision,
+                     place.width / precision,
+                     place.height / precision}
                 );
             }
             cairo_region_destroy(region);
@@ -147,7 +156,9 @@ class PagesDocument final : public Document {
         for (const GList *each = found; each; each = each->next) {
             places.push_back(upright(*static_cast<PopplerRectangle *>(each->data), index));
         }
-        g_list_free_full(found, [](void *place) { poppler_rectangle_free(static_cast<PopplerRectangle *>(place)); });
+        g_list_free_full(found, [](void *place) {
+            poppler_rectangle_free(static_cast<PopplerRectangle *>(place));
+        });
         return places;
     }
 
@@ -177,7 +188,8 @@ class PagesDocument final : public Document {
     private:
     Owned<PopplerPage> pageAt(size_t index) const {
         return Owned<PopplerPage>(
-            index < pages_.size() ? poppler_document_get_page(document_.get(), static_cast<int>(index)) : nullptr
+            index < pages_.size() ? poppler_document_get_page(document_.get(), static_cast<int>(index))
+                                  : nullptr
         );
     }
 
@@ -312,7 +324,7 @@ class PictureDocument final : public Document {
             picture->take(gly_image_next_frame(picture->image_.get(), &error));
         }
         if (!picture->frame_) {
-            problem = error ? error->message : "There is nothing in it.";
+            problem = error ? error->message : tr("There is nothing in it.");
             return nullptr;
         }
         // An upright photograph is so in its frame, and not always in what is told of it.
@@ -323,9 +335,9 @@ class PictureDocument final : public Document {
         const auto number = [](double side) { return std::to_string(std::lround(side)); };
         g_autofree char *description = g_content_type_get_description(type.c_str());
         picture->facts_ = {
-            {"Kind", description},
-            {"Dimensions", number(picture->pages_[0].width) + " × " + number(picture->pages_[0].height)},
-            {"Size", fileSizeText(std::filesystem::file_size(file))}
+            {tr("Kind"), description},
+            {tr("Dimensions"), number(picture->pages_[0].width) + " × " + number(picture->pages_[0].height)},
+            {tr("Size"), fileSizeText(std::filesystem::file_size(file))}
         };
         return picture;
     }
@@ -390,7 +402,10 @@ Rect turned(Rect rect, Size page, int turns) {
     const Point other =
         turned(Point{rect.origin.x + rect.size.width, rect.origin.y + rect.size.height}, page, turns);
     return {
-        std::min(one.x, other.x), std::min(one.y, other.y), std::abs(one.x - other.x), std::abs(one.y - other.y)
+        std::min(one.x, other.x),
+        std::min(one.y, other.y),
+        std::abs(one.x - other.x),
+        std::abs(one.y - other.y)
     };
 }
 
@@ -401,7 +416,7 @@ Size turned(Size page, int turns) {
 OpenedDocument openDocument(const std::string &file, const std::string &password) {
     std::error_code error;
     if (!std::filesystem::is_regular_file(file, error)) {
-        return {.problem = error ? error.message() : "It is not a file."};
+        return {.problem = error ? error.message() : tr("It is not a file.")};
     }
     if (!typeOf(file).starts_with("application/pdf")) {
         OpenedDocument opened;
@@ -410,8 +425,9 @@ OpenedDocument openDocument(const std::string &file, const std::string &password
     }
     g_autoptr(GFile) place = g_file_new_for_path(file.c_str());
     g_autoptr(GError) problem = nullptr;
-    PopplerDocument *document =
-        poppler_document_new_from_gfile(place, password.empty() ? nullptr : password.c_str(), nullptr, &problem);
+    PopplerDocument *document = poppler_document_new_from_gfile(
+        place, password.empty() ? nullptr : password.c_str(), nullptr, &problem
+    );
     if (!document) {
         return {
             .problem = problem->message,
@@ -429,7 +445,8 @@ std::vector<std::string> picturesBeside(const std::string &file) {
     std::vector<std::pair<std::string, std::string>> all;
     std::error_code error;
     const std::filesystem::path own(file);
-    for (const auto &each : std::filesystem::directory_iterator(own.parent_path().empty() ? "." : own.parent_path(), error)) {
+    for (const auto &each :
+         std::filesystem::directory_iterator(own.parent_path().empty() ? "." : own.parent_path(), error)) {
         const std::string name = each.path().filename();
         const bool isOwn = name == own.filename();
         if (isOwn || (name[0] != '.' && isPictureFile(name) && each.is_regular_file(error))) {

@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Files/FileChanges.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
@@ -162,7 +163,7 @@ void EditorController::viewDidLoad() {
     text_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Automatic);
     text_->setAlwaysBounceVertical(true);
     text_->setTextContainerInset(textInset);
-    text_->setAccessibilityLabel("Text");
+    text_->setAccessibilityLabel(tr("Text"));
     text_->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
         return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? MenuController::formBackground()
                                                                      : Color::white();
@@ -180,7 +181,7 @@ void EditorController::viewDidLoad() {
     navigationItem()->setLeadingItemGroups({std::make_shared<BarButtonItemGroup>(
         std::vector{BarButtonItem::systemItem(BarButtonSystemItem::Close, [this] { close(); })}
     )});
-    menuButton_ = std::make_shared<BarButtonItem>("Actions", std::function<void()>());
+    menuButton_ = std::make_shared<BarButtonItem>(tr("Actions"), std::function<void()>());
     menuButton_->setImage(
         Image::systemNamed(
             "ellipsis", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
@@ -201,7 +202,7 @@ void EditorController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
     text_->becomeFirstResponder();
     if (!problem_.empty()) {
-        tell("It cannot be opened", std::exchange(problem_, ""));
+        tell(tr("It cannot be opened"), std::exchange(problem_, ""));
     }
 }
 
@@ -235,10 +236,11 @@ bool EditorController::isCovered() const {
 // MARK: Showing
 
 void EditorController::updateTitle() {
-    const std::string name = file_.empty() ? "Untitled" : std::filesystem::path(file_).filename().string();
+    const std::string name =
+        file_.empty() ? tr("Untitled") : std::filesystem::path(file_).filename().string();
     navigationItem()->setTitle(name);
     // That there is something to save is not told: it is saved by itself.
-    navigationItem()->setSubtitle(text_->isEditable() ? "" : "Locked");
+    navigationItem()->setSubtitle(text_->isEditable() ? "" : tr("Locked"));
     actions_.rename(name);
 }
 
@@ -256,65 +258,65 @@ void EditorController::updateMenu() {
     const std::string name = hasFile ? std::filesystem::path(file_).filename().string() : "";
     menuButton_->setMenu(Menu::create(
         {part(
-             {action("New", [this] { actions_.openWindow(""); }),
-              action("Open", actions_.choose),
-              action("Save", [this] { save(); }, !isLocked_)}
+             {action(tr("New"), [this] { actions_.openWindow(""); }),
+              action(tr("Open"), actions_.choose),
+              action(tr("Save"), [this] { save(); }, !isLocked_)}
          ),
          part(
              {group(
-                  "File",
+                  tr("File"),
                   {part(
-                       {action("Save As", [this] { saveAs(); }),
-                        action("Duplicate", [this] { duplicate(); }, hasFile),
+                       {action(tr("Save As"), [this] { saveAs(); }),
+                        action(tr("Duplicate"), [this] { duplicate(); }, hasFile),
                         action(
-                            "Rename",
+                            tr("Rename"),
                             [this, name] {
-                                ask("Rename “" + name + "”", name, "Rename", [this](const auto &to) {
+                                ask(tr("Rename “") + name + "”", name, tr("Rename"), [this](const auto &to) {
                                     rename(to);
                                 });
                             },
                             hasFile
                         ),
-                        action("Move To", [this] { move(); }, hasFile)}
+                        action(tr("Move To"), [this] { move(); }, hasFile)}
                    ),
                    part(
-                       {action("Show in Files", [this] { actions_.showInFolder(file_); }, hasFile),
-                        action("Revert to Opened", [this] { revert(); }, hasFile && text_->isEditable())}
+                       {action(tr("Show in Files"), [this] { actions_.showInFolder(file_); }, hasFile),
+                        action(tr("Revert to Opened"), [this] { revert(); }, hasFile && text_->isEditable())}
                    )}
               ),
               group(
-                  "Find",
-                  {action("Find", [this] { find(false); }),
-                   action("Find and Replace", [this] { find(true); }, text_->isEditable()),
-                   action("Go to Line", [this] { askForLine(); })}
+                  tr("Find"),
+                  {action(tr("Find"), [this] { find(false); }),
+                   action(tr("Find and Replace"), [this] { find(true); }, text_->isEditable()),
+                   action(tr("Go to Line"), [this] { askForLine(); })}
               ),
               group(
-                  "Text",
+                  tr("Text"),
                   {part(
-                       {letters("Make Upper Case", LetterCase::Upper),
-                        letters("Make Lower Case", LetterCase::Lower),
-                        letters("Capitalize", LetterCase::Capitalized)}
+                       {letters(tr("Make Upper Case"), LetterCase::Upper),
+                        letters(tr("Make Lower Case"), LetterCase::Lower),
+                        letters(tr("Capitalize"), LetterCase::Capitalized)}
                    ),
                    part(
-                       {kept("Smart Quotes", hasSmartQuotes_, "EditorHasSmartQuotes"),
-                        kept("Smart Dashes", hasSmartDashes_, "EditorHasSmartDashes")}
+                       {kept(tr("Smart Quotes"), hasSmartQuotes_, "EditorHasSmartQuotes"),
+                        kept(tr("Smart Dashes"), hasSmartDashes_, "EditorHasSmartDashes")}
                    ),
-                   part({option("Prevent Editing", !text_->isEditable(), [this] {
+                   part({option(tr("Prevent Editing"), !text_->isEditable(), [this] {
                        isPrevented_ = !isPrevented_;
                        updateOptions();
                    })})}
               ),
               group(
-                  "Font",
+                  tr("Font"),
                   {option(
-                       "Monospaced",
+                       tr("Monospaced"),
                        !isProportional_,
                        [this] { change(isProportional_, "EditorIsProportional"); }
                    ),
                    part(
-                       {size("Bigger", fontSize_ + 1),
-                        size("Smaller", fontSize_ - 1),
-                        size("Actual Size", usualFontSize)}
+                       {size(tr("Bigger"), fontSize_ + 1),
+                        size(tr("Smaller"), fontSize_ - 1),
+                        size(tr("Actual Size"), usualFontSize)}
                    )}
               )}
          )}
@@ -364,7 +366,7 @@ void EditorController::ask(
         field->setText(proposed);
         field->setAccessibilityLabel(title);
     });
-    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
     const auto go = AlertAction::create(
         accept, AlertAction::Style::Default, [field, done = std::move(done)](AlertAction &) {
             done(field->text());
@@ -376,7 +378,7 @@ void EditorController::ask(
 }
 
 void EditorController::askForLine() {
-    ask("Go to Line", "", "Go", [this](const std::string &answer) {
+    ask(tr("Go to Line"), "", tr("Go"), [this](const std::string &answer) {
         size_t line = 0;
         const auto end = answer.data() + answer.size();
         if (std::from_chars(answer.data(), end, line).ptr == end && line > 0) {
@@ -455,13 +457,14 @@ void EditorController::save(std::function<void()> done) {
             // It is not lost with the program, at least.
             draft_.write(text_->text());
             const auto alert = AlertController::create(
-                "“" + std::filesystem::path(file_).filename().string() + "” cannot be saved", saved.problem
+                "“" + std::filesystem::path(file_).filename().string() + tr("” cannot be saved"),
+                saved.problem
             );
             if (done) {
                 // Or the window could not be closed.
                 alert->addAction(
                     AlertAction::create(
-                        "Don’t Save", AlertAction::Style::Destructive, [this, done](AlertAction &) {
+                        tr("Don’t Save"), AlertAction::Style::Destructive, [this, done](AlertAction &) {
                             draft_.remove();
                             isEdited_ = false;
                             done();
@@ -470,11 +473,11 @@ void EditorController::save(std::function<void()> done) {
                 );
             }
             alert->addAction(
-                AlertAction::create("Save As", AlertAction::Style::Default, [this, done](AlertAction &) {
+                AlertAction::create(tr("Save As"), AlertAction::Style::Default, [this, done](AlertAction &) {
                     saveAs(done);
                 })
             );
-            alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+            alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
             present(alert);
             return;
         }
@@ -488,12 +491,12 @@ void EditorController::save(std::function<void()> done) {
 }
 
 void EditorController::saveAs(std::function<void()> done) {
-    const std::string proposed = file_.empty() ? "Untitled.txt" : file_;
+    const std::string proposed = file_.empty() ? tr("Untitled.txt") : file_;
     actions_.chooseNew(proposed, [this, done = std::move(done)](const std::string &chosen) {
         // The one that chooses has asked already whether it takes the place of another.
         const SavedText saved = saveText(chosen, text_->text(), form_, "");
         if (!saved.problem.empty()) {
-            tell("It cannot be saved there", saved.problem);
+            tell(tr("It cannot be saved there"), saved.problem);
             return;
         }
         file_ = chosen;
@@ -514,28 +517,30 @@ void EditorController::askWhich(std::function<void()> done) {
         return;
     }
     const auto alert = AlertController::create(
-        "“" + std::filesystem::path(file_).filename().string() + "” was changed by another program",
-        "Keep what is written here, or take what the file has now?"
+        "“" + std::filesystem::path(file_).filename().string() + tr("” was changed by another program"),
+        tr("Keep what is written here, or take what the file has now?")
     );
     alert->addAction(
-        AlertAction::create("Take the File", AlertAction::Style::Destructive, [this, done](AlertAction &) {
-            isAsking_ = false;
-            const OpenedText opened = openText(file_);
-            if (!opened.problem.empty()) {
-                tell("It cannot be opened", opened.problem);
-                return;
+        AlertAction::create(
+            tr("Take the File"), AlertAction::Style::Destructive, [this, done](AlertAction &) {
+                isAsking_ = false;
+                const OpenedText opened = openText(file_);
+                if (!opened.problem.empty()) {
+                    tell(tr("It cannot be opened"), opened.problem);
+                    return;
+                }
+                form_ = opened.form;
+                version_ = opened.version;
+                replace(opened.text);
+                isEdited_ = false;
+                if (done) {
+                    done();
+                }
             }
-            form_ = opened.form;
-            version_ = opened.version;
-            replace(opened.text);
-            isEdited_ = false;
-            if (done) {
-                done();
-            }
-        })
+        )
     );
     const auto own =
-        AlertAction::create("Keep This", AlertAction::Style::Default, [this, done](AlertAction &) {
+        AlertAction::create(tr("Keep This"), AlertAction::Style::Default, [this, done](AlertAction &) {
             isAsking_ = false;
             version_.clear();
             save(done);
@@ -565,7 +570,7 @@ void EditorController::duplicate() {
         if (made.problem.empty()) {
             actions_.openWindow(placeOf(made));
         } else {
-            tell("It cannot be duplicated", made.problem);
+            tell(tr("It cannot be duplicated"), made.problem);
         }
     });
 }
@@ -579,7 +584,7 @@ void EditorController::rename(const std::string &name) {
         if (renamed.problem.empty()) {
             follow(placeOf(renamed));
         } else {
-            tell("It keeps its name", renamed.problem);
+            tell(tr("It keeps its name"), renamed.problem);
         }
     });
 }
@@ -597,7 +602,7 @@ void EditorController::move() {
             if (g_file_move(from, to, G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &error)) {
                 follow(chosen);
             } else {
-                tell("It cannot be moved there", error->message);
+                tell(tr("It cannot be moved there"), error->message);
             }
         });
     });
@@ -623,15 +628,17 @@ void EditorController::close() {
         return;
     }
     const auto alert = AlertController::create(
-        "Do you want to keep this new document?", "It has not been saved in a file yet."
+        tr("Do you want to keep this new document?"), tr("It has not been saved in a file yet.")
     );
-    alert->addAction(AlertAction::create("Delete", AlertAction::Style::Destructive, [this](AlertAction &) {
-        draft_.remove();
-        isEdited_ = false;
-        actions_.close();
-    }));
-    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
-    const auto keeping = AlertAction::create("Save", AlertAction::Style::Default, [this](AlertAction &) {
+    alert->addAction(
+        AlertAction::create(tr("Delete"), AlertAction::Style::Destructive, [this](AlertAction &) {
+            draft_.remove();
+            isEdited_ = false;
+            actions_.close();
+        })
+    );
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel));
+    const auto keeping = AlertAction::create(tr("Save"), AlertAction::Style::Default, [this](AlertAction &) {
         saveAs(actions_.close);
     });
     alert->addAction(keeping);

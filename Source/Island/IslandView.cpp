@@ -4,6 +4,7 @@
 //
 
 #include "Island/IslandView.h"
+#include "Language/Language.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Application/Window.h"
@@ -244,7 +245,7 @@ void IslandView::setAudio(AudioState audio, bool isShown) {
         const bool isMuted = audio_.input->muted;
         showNotice(
             "mic.fill",
-            isMuted ? "Microphone Off" : "Microphone On",
+            isMuted ? tr("Microphone Off") : tr("Microphone On"),
             isMuted ? std::optional(Color::systemRed()) : std::nullopt
         );
         return;
@@ -319,7 +320,7 @@ void IslandView::setMedia(const std::vector<MediaItem> &items, bool isShown) {
 }
 
 void IslandView::showLight(double level) {
-    const AudioStream stream{.name = "Brightness", .volume = level};
+    const AudioStream stream{.name = tr("Brightness"), .volume = level};
     if (light_) {
         light_->setStream(stream);
     } else {
@@ -496,7 +497,7 @@ void IslandView::showEjected(bool isSafe) {
     }
     showNotice(
         "eject.fill",
-        isSafe ? "Safe to Remove" : "Disk in Use",
+        isSafe ? tr("Safe to Remove") : tr("Disk in Use"),
         isSafe ? std::nullopt : std::optional(Color::systemRed())
     );
 }

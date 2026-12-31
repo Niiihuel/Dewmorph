@@ -5,6 +5,7 @@
 
 #include "Island/ActivityView.h"
 #include "Island/MediaView.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -149,33 +150,33 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
     if (kind == ActivityKind::Timer) {
         double left = cardSize.width - inset - 3 * choice.width - 2 * gap;
         for (const auto &[title, name, minutes] :
-             {std::tuple("5 min", "5 Minutes", 5),
-              std::tuple("15 min", "15 Minutes", 15),
-              std::tuple("25 min", "25 Minutes", 25)}) {
+             {std::tuple("5 min", tr("5 Minutes"), 5),
+              std::tuple("15 min", tr("15 Minutes"), 15),
+              std::tuple("25 min", tr("25 Minutes"), 25)}) {
             const auto frame = rect({left, (cardSize.height - choice.height) / 2}, choice);
             view->addButton(title, nullptr, name, true, frame, {State::Idle}, [start, minutes] {
                 start(minutes * 60);
             });
             left += choice.width + gap;
         }
-        view->addButton(nullptr, "pause.fill", "Pause Timer", true, first, {State::Running}, pause);
-        view->addButton(nullptr, "play.fill", "Resume Timer", true, first, {State::Paused}, pause);
-        view->addButton(nullptr, "arrow.clockwise", "Repeat Timer", true, first, {State::Done}, [start] {
+        view->addButton(nullptr, "pause.fill", tr("Pause Timer"), true, first, {State::Running}, pause);
+        view->addButton(nullptr, "play.fill", tr("Resume Timer"), true, first, {State::Paused}, pause);
+        view->addButton(nullptr, "arrow.clockwise", tr("Repeat Timer"), true, first, {State::Done}, [start] {
             start({});
         });
         const std::vector all{State::Running, State::Paused, State::Done};
-        view->addButton(nullptr, "xmark", "Stop Timer", false, second, all, stop);
+        view->addButton(nullptr, "xmark", tr("Stop Timer"), false, second, all, stop);
     } else if (kind == ActivityKind::Drive) {
         const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
         const lightmorph::Rect before{last.origin.x - gap - roundSide, inset, roundSide, roundSide};
-        view->addButton(nullptr, "folder.fill", "Open Disk", true, before, {State::Running}, open);
-        view->addButton(nullptr, "eject.fill", "Eject Disk", true, last, {State::Running}, stop);
+        view->addButton(nullptr, "folder.fill", tr("Open Disk"), true, before, {State::Running}, open);
+        view->addButton(nullptr, "eject.fill", tr("Eject Disk"), true, last, {State::Running}, stop);
         const auto symbol = ActivityMark::create(kind, driveSymbol);
         symbol->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
         view->card_->addSubview(symbol);
     } else if (kind == ActivityKind::Recording) {
         const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
-        view->addButton(nullptr, nullptr, "Stop Recording", true, last, {State::Running}, stop);
+        view->addButton(nullptr, nullptr, tr("Stop Recording"), true, last, {State::Running}, stop);
         const auto square = std::make_shared<View>();
         square->setBackgroundColor(color);
         square->layer()->setCornerRadius(4);
@@ -235,9 +236,9 @@ void ActivityView::setState(State state) {
     name_->setText(
         kind_ == ActivityKind::Drive       ? drive_.name
         : kind_ == ActivityKind::Install   ? title_
-        : kind_ == ActivityKind::Recording ? "Screen Recording"
-        : state == State::Done             ? "Time’s Up"
-                                           : "Timer"
+        : kind_ == ActivityKind::Recording ? tr("Screen Recording")
+        : state == State::Done             ? tr("Time’s Up")
+                                           : tr("Timer")
     );
     time_->setHidden(state == State::Idle);
     pillMark_->setAlpha(state == State::Paused ? 0.5 : 1);
@@ -256,7 +257,7 @@ void ActivityView::show(double seconds, double part) {
 void ActivityView::setDrive(Drive drive) {
     drive_ = std::move(drive);
     g_autofree char *size = g_format_size(drive_.size);
-    time_->setText(drive_.isEjecting ? "Ejecting…" : size);
+    time_->setText(drive_.isEjecting ? tr("Ejecting…") : size);
     setState(drive_.isEjecting ? State::Paused : State::Running);
 }
 

@@ -5,6 +5,7 @@
 
 #include "Activity/ActivityViews.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
@@ -139,7 +140,7 @@ class ActivityTable::Row final : public View {
         icon_->setImage(row.isProgram ? nullptr : table_.handlers_.icon(row));
         arrow_->setHidden(row.isProgram);
         arrow_->setAccessibilityLabel(
-            (row.isExpanded ? "Hide the programs of " : "Show the programs of ") + row.title
+            (row.isExpanded ? tr("Hide the programs of ") : tr("Show the programs of ")) + row.title
         );
         arrowImage_->setImage(
             symbol(row.isExpanded ? "chevron.down" : "chevron.forward", 9, ImageSymbolWeight::Semibold)
@@ -337,7 +338,7 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
         cell.row->show(row);
         cell.setAccessibilityLabel(row.title);
         cell.setAccessibilityValue(
-            "CPU " + percentText(row.processor) + ", memory " + sizeText(static_cast<double>(row.memory))
+            "CPU " + percentText(row.processor) + tr(", memory ") + sizeText(static_cast<double>(row.memory))
         );
     }
 
@@ -359,13 +360,15 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
         table_.select(row.key);
         return ContextMenuConfiguration::create(
             row.key, [this, canQuit = table_.handlers_.canQuit(row)](const auto &) {
-                const auto info = Action::create("Get Info", [this](Action &) { table_.handlers_.info(); });
+                const auto info =
+                    Action::create(tr("Get Info"), [this](Action &) { table_.handlers_.info(); });
                 if (!canQuit) {
                     return Menu::create({info});
                 }
-                const auto quit = Action::create("Quit", [this](Action &) { table_.handlers_.quit(false); });
+                const auto quit =
+                    Action::create(tr("Quit"), [this](Action &) { table_.handlers_.quit(false); });
                 const auto force =
-                    Action::create("Force Quit", [this](Action &) { table_.handlers_.quit(true); });
+                    Action::create(tr("Force Quit"), [this](Action &) { table_.handlers_.quit(true); });
                 force->setAttributes(MenuElementAttributes::Destructive);
                 return Menu::create({info, quit, force});
             }
@@ -404,7 +407,7 @@ std::shared_ptr<ActivityTable> ActivityTable::create(Handlers handlers) {
     const auto addTitle = [&](Resource resource, const char *text) {
         Title title{.resource = resource};
         title.control = std::make_shared<Control>();
-        title.control->setAccessibilityLabel(std::string("Sort by ") + text);
+        title.control->setAccessibilityLabel(std::string(tr("Sort by ")) + text);
         title.label = makeLabel(11, FontWeight::Semibold, Color::secondaryLabel());
         title.label->setText(text);
         title.arrow = std::make_shared<ImageView>();
@@ -419,9 +422,9 @@ std::shared_ptr<ActivityTable> ActivityTable::create(Handlers handlers) {
         table->addSubview(title.control);
         table->titles_.push_back(std::move(title));
     };
-    addTitle(Resource::Name, "Name");
+    addTitle(Resource::Name, tr("Name"));
     for (const Column &column : columns) {
-        addTitle(column.resource, column.title);
+        addTitle(column.resource, tr(column.title));
     }
     return table;
 }

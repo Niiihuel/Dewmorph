@@ -265,7 +265,7 @@ void ChoiceView::stateDidChange() {
         ring_->setHidden(!isSelected());
         ring_->setStroke(accentColor());
         picture_->setAlpha(isHighlighted() ? 0.7F : 1);
-        setAccessibilityValue(isSelected() ? std::optional<std::string>("Selected") : std::nullopt);
+        setAccessibilityValue(isSelected() ? std::optional<std::string>(tr("Selected")) : std::nullopt);
     }
 }
 
@@ -410,7 +410,7 @@ std::shared_ptr<ScreenPreview> ScreenPreview::create(Shows shows) {
         view->battery_->setTransform(lightmorph::Transform3D::scale(batteryScale, batteryScale));
         view->screen_->addSubview(view->battery_);
         view->application_ = makeLabel(barText, FontWeight::Bold, Color::white());
-        view->application_->setText("Settings");
+        view->application_->setText(tr("Settings"));
         view->screen_->addSubview(view->application_);
     }
     if (shows == Shows::Notification) {
@@ -424,11 +424,11 @@ std::shared_ptr<ScreenPreview> ScreenPreview::create(Shows shows) {
         icon->setFrame({6, 6, 14, 14});
         view->banner_->addSubview(icon);
         const auto title = makeLabel(6.5, FontWeight::Semibold, Color::label());
-        title->setText("Messages");
+        title->setText(tr("Messages"));
         title->setFrame({25, 4, 66, 9});
         view->banner_->addSubview(title);
         const auto text = makeLabel(6.5, FontWeight::Regular, Color::secondaryLabel());
-        text->setText("See you at eight");
+        text->setText(tr("See you at eight"));
         text->setFrame({25, 13, 66, 9});
         view->banner_->addSubview(text);
         view->screen_->addSubview(view->banner_);

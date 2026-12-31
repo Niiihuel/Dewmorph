@@ -4,6 +4,7 @@
 //
 
 #include "Screenshots/CaptureView.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Events/EventDispatcher.h"

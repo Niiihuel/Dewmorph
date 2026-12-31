@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Language/Language.h"
 #include "Morphglass/Images/Image.h"
 #include "Screenshots/Annotations.h"
 #include "Services/ServiceLoop.h"
@@ -96,7 +97,7 @@ std::filesystem::path screenshotFolder();
 std::filesystem::path screenshotFile(
     const std::filesystem::path &folder,
     std::chrono::local_seconds time,
-    const char *kind = "Screenshot",
+    const char *kind = tr("Screenshot"),
     const char *extension = ".png"
 );
 

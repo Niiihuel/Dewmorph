@@ -5,6 +5,7 @@
 
 #include "Files/FileRequest.h"
 #include "Files/FilesWindow.h"
+#include "Language/Language.h"
 #include <algorithm>
 #include <csignal>
 #include <cstdio>
@@ -234,11 +235,11 @@ FileRequest readRequest(const std::string &method, const std::string &title, GVa
     request.isMultiple = method == "OpenFile" && isTrue("multiple");
     if (method == "SaveFile") {
         request.kind = FileRequest::Kind::Save;
-        request.button = "Save";
+        request.button = tr("Save");
         request.name = textOf(options, "current_name");
     } else if (method == "SaveFiles") {
         request.kind = FileRequest::Kind::Folder;
-        request.button = "Save";
+        request.button = tr("Save");
     } else if (isTrue("directory")) {
         request.kind = FileRequest::Kind::Folder;
     }

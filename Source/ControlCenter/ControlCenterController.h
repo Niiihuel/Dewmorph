@@ -211,6 +211,8 @@ class ControlCenterController final : public morphglass::ViewController,
     // Over the ones that are not in the grid.
     std::shared_ptr<morphglass::Label> othersTitle_;
     std::shared_ptr<morphglass::View> editCapsule_;
+    lightmorph::Size editSize_{};
+    lightmorph::Size resetSize_{};
     std::shared_ptr<morphglass::Label> editTitle_;
     std::shared_ptr<morphglass::Button> edit_;
     std::shared_ptr<morphglass::View> resetCapsule_;

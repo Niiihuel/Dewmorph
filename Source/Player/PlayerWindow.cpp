@@ -4,6 +4,7 @@
 //
 
 #include "Player/PlayerWindow.h"
+#include "Language/Language.h"
 #include "MorphglassFFmpegPlayer.h"
 #include "MorphglassSDLHost.h"
 #include "Player/PlayerController.h"
@@ -21,17 +22,19 @@ namespace {
 constexpr const char *identifier = "io.github.niiihuel.Dewmorph.Player";
 
 constexpr const char *kind = "Videos and music";
-constexpr const char *extensions = "mp4;m4v;mov;mkv;webm;avi;mpg;mpeg;ts;m2ts;wmv;flv;ogv;3gp;mp3;m4a;flac;ogg;opus;wav";
+constexpr const char *extensions =
+    "mp4;m4v;mov;mkv;webm;avi;mpg;mpeg;ts;m2ts;wmv;flv;ogv;3gp;mp3;m4a;flac;ogg;opus;wav";
 
 } // namespace
 
 int showPlayer(const char *file) {
     SDL_SetHint(SDL_HINT_APP_ID, identifier);
-    const auto window = BareWindow::create("Player", 1, true, true);
+    const auto window = BareWindow::create(tr("Player"), 1, true, true);
     if (!window) {
         return EXIT_FAILURE;
     }
-    const auto source = file ? std::optional<std::string>(file) : waitForFile(window->window(), kind, extensions);
+    const auto source =
+        file ? std::optional<std::string>(file) : waitForFile(window->window(), tr(kind), extensions);
     if (!source) {
         return EXIT_SUCCESS;
     }
@@ -53,14 +56,16 @@ int showPlayer(const char *file) {
                 );
                 const auto ratio = static_cast<float>(video.width / video.height);
                 SDL_SetWindowAspectRatio(window->window(), ratio, ratio);
-                SDL_SetWindowSize(window->window(), static_cast<int>(size.width), static_cast<int>(size.height));
+                SDL_SetWindowSize(
+                    window->window(), static_cast<int>(size.width), static_cast<int>(size.height)
+                );
             },
         // Only while it moves: a picture that stays wears the screen out.
         .play = [](bool plays) { plays ? SDL_DisableScreenSaver() : SDL_EnableScreenSaver(); },
         .fillScreen = [&](bool fills) { SDL_SetWindowFullscreen(window->window(), fills); },
         .choose =
             [&] {
-                chooseFile(window->window(), kind, extensions, [](const std::string &chosen) {
+                chooseFile(window->window(), tr(kind), extensions, [](const std::string &chosen) {
                     openOwnWindow(chosen.c_str());
                 });
             },

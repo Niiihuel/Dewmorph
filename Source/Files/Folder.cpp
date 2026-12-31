@@ -5,6 +5,8 @@
 
 #include "Files/Folder.h"
 #include "Files/GioFile.h"
+#include "Language/Language.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -57,9 +59,8 @@ FileEntry entryOf(const File &file, const Info &info) {
     entry.isHidden = isSet(G_FILE_ATTRIBUTE_STANDARD_IS_HIDDEN) || isSet(G_FILE_ATTRIBUTE_STANDARD_IS_BACKUP);
     entry.canRename = isSet(G_FILE_ATTRIBUTE_ACCESS_CAN_RENAME);
     entry.size = static_cast<uint64_t>(std::max<goffset>(0, g_file_info_get_size(info.get())));
-    entry.modified = static_cast<int64_t>(
-        g_file_info_get_attribute_uint64(info.get(), G_FILE_ATTRIBUTE_TIME_MODIFIED)
-    );
+    entry.modified =
+        static_cast<int64_t>(g_file_info_get_attribute_uint64(info.get(), G_FILE_ATTRIBUTE_TIME_MODIFIED));
     const char *type = g_file_info_get_content_type(info.get());
     entry.type = type ? type : "";
     entry.kind = type ? kindOf(type) : "";
@@ -90,13 +91,15 @@ FolderContent readFolder(const std::string &uri) {
     const File folder = fileOf(uri);
     FolderContent content{.uri = uriOf(folder)};
     if (content.uri == trashFolder) {
-        content.title = "Trash";
+        content.title = tr("Trash");
     } else if (content.uri == recentFolder) {
-        content.title = "Recents";
-    } else if (const Info info(g_file_query_info(
-                   folder.get(), G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME, G_FILE_QUERY_INFO_NONE, nullptr, nullptr
-               ));
-               info) {
+        content.title = tr("Recents");
+    } else if (
+        const Info info(g_file_query_info(
+            folder.get(), G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME, G_FILE_QUERY_INFO_NONE, nullptr, nullptr
+        ));
+        info
+    ) {
         content.title = attribute(info, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME);
     } else {
         content.title = taken(g_file_get_basename(folder.get()));
@@ -194,7 +197,7 @@ constexpr const char *noProgram = "The application is not there any longer.";
 std::string openFilesWith(const std::vector<std::string> &uris, const std::string &id) {
     const auto program = programOf(id);
     if (!program) {
-        return noProgram;
+        return tr(noProgram);
     }
     GList *all = nullptr;
     for (const std::string &uri : uris) {
@@ -212,7 +215,7 @@ std::string setUsualProgram(const std::string &type, const std::string &id) {
     if (program) {
         g_app_info_set_as_default_for_type(program.get(), type.c_str(), &error.error);
     }
-    return program ? error.text() : noProgram;
+    return program ? error.text() : tr(noProgram);
 }
 
 std::string foldedText(const std::string &text) {
@@ -233,8 +236,8 @@ std::string foldedText(const std::string &text) {
 void searchFiles(
     const FileQuery &query, const FileTask &task, const std::function<void(std::vector<FileEntry>)> &found
 ) {
-    // shortcut: it walks the disk each time, which with a cold disk takes seconds in a home of a million files;
-    // ask an index of the system once that is missed.
+    // shortcut: it walks the disk each time, which with a cold disk takes seconds in a home of a million
+    // files; ask an index of the system once that is missed.
     constexpr size_t mostFound = 2000;
     constexpr std::chrono::milliseconds pause{120};
     // They are not files, and have no end.
@@ -276,9 +279,12 @@ void searchFiles(
                     folders.push_back(std::move(uri));
                 }
             }
-            const bool isIt = query.tag.empty()
-                                  ? foldedText(attribute(info, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME)).find(text) != std::string::npos
-                                  : ("," + attribute(info, tagsAttribute) + ",").find("," + query.tag + ",") != std::string::npos;
+            const bool isIt =
+                query.tag.empty()
+                    ? foldedText(attribute(info, G_FILE_ATTRIBUTE_STANDARD_DISPLAY_NAME)).find(text) !=
+                          std::string::npos
+                    : ("," + attribute(info, tagsAttribute) + ",").find("," + query.tag + ",") !=
+                          std::string::npos;
             if (isIt) {
                 const Info whole(
                     g_file_query_info(file.get(), attributes, G_FILE_QUERY_INFO_NONE, nullptr, nullptr)
@@ -322,7 +328,10 @@ FileDetails readDetails(const std::string &uri) {
         const uint32_t mode = g_file_info_get_attribute_uint32(info.get(), G_FILE_ATTRIBUTE_UNIX_MODE);
         const auto access = [&](int shift) {
             const uint32_t bits = mode >> shift & 7;
-            return (bits & 6) == 6 ? "Read & Write" : bits & 4 ? "Read only" : bits & 2 ? "Write only" : "No Access";
+            return (bits & 6) == 6 ? tr("Read & Write")
+                   : bits & 4      ? tr("Read only")
+                   : bits & 2      ? tr("Write only")
+                                   : tr("No Access");
         };
         details.access = {
             {attribute(info, G_FILE_ATTRIBUTE_OWNER_USER), access(6)},
@@ -356,7 +365,11 @@ std::string readText(const std::string &uri, size_t most) {
 
 std::string diskOf(const std::string &uri) {
     const Info info(g_file_query_info(
-        fileOf(uri).get(), G_FILE_ATTRIBUTE_ID_FILESYSTEM, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS, nullptr, nullptr
+        fileOf(uri).get(),
+        G_FILE_ATTRIBUTE_ID_FILESYSTEM,
+        G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+        nullptr,
+        nullptr
     ));
     return info ? attribute(info, G_FILE_ATTRIBUTE_ID_FILESYSTEM) : "";
 }
@@ -366,10 +379,12 @@ std::vector<FolderPlace> usualFolders() {
     // As they are called on the disk, which is in the language of the user.
     const auto name = [](const char *path) { return taken(g_path_get_basename(path)); };
     std::vector<FolderPlace> places{{name(g_get_home_dir()), "house", uri(g_get_home_dir())}};
+
     struct Usual {
         GUserDirectory folder;
         const char *symbol;
     };
+
     for (const auto &[folder, symbol] :
          {Usual{G_USER_DIRECTORY_DESKTOP, "dock.rectangle"},
           Usual{G_USER_DIRECTORY_DOCUMENTS, "doc"},
@@ -403,13 +418,13 @@ std::vector<FolderPlace> pathOf(const std::string &uri) {
     std::ranges::reverse(path);
     FolderPlace &first = path.front();
     if (first.uri == trashFolder) {
-        first.title = "Trash";
+        first.title = tr("Trash");
         first.symbol = "trash.fill";
     } else if (first.uri == recentFolder) {
-        first.title = "Recents";
+        first.title = tr("Recents");
         first.symbol = "clock";
     } else if (first.uri == "file:///") {
-        first.title = "Computer";
+        first.title = tr("Computer");
         first.symbol = "laptopcomputer";
     }
     return path;
@@ -479,8 +494,15 @@ std::string dateText(int64_t date, int64_t now) {
         return g_date_time_get_year(then) == g_date_time_get_year(day) &&
                g_date_time_get_day_of_year(then) == g_date_time_get_day_of_year(day);
     };
+    // In the words of the shell, which may not be those of the system.
+    const std::string usual =
+        "%-d " + morphglass::CalendarLocale::current().shortMonths.at(g_date_time_get_month(then) - 1) +
+        " %Y, %H:%M";
     return taken(g_date_time_format(
-        then, isOn(today) ? "Today, %H:%M" : isOn(yesterday) ? "Yesterday, %H:%M" : "%-d %b %Y, %H:%M"
+        then,
+        isOn(today)       ? tr("Today, %H:%M")
+        : isOn(yesterday) ? tr("Yesterday, %H:%M")
+                          : usual.c_str()
     ));
 }
 

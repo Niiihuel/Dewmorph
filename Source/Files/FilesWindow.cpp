@@ -10,6 +10,7 @@
 #include "Files/DragSource.h"
 #include "Files/FilesController.h"
 #include "Files/FilesParts.h"
+#include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
@@ -125,7 +126,8 @@ struct FolderWatch {
     void add(const std::string &uri) {
         g_autoptr(GFile) folder = g_file_new_for_uri(uri.c_str());
         // Without one the folder is as it was when it was opened.
-        GFileMonitor *monitor = g_file_monitor_directory(folder, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+        GFileMonitor *monitor =
+            g_file_monitor_directory(folder, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
         if (!monitor) {
             return;
         }
@@ -144,7 +146,8 @@ struct FolderWatch {
         monitors[uri] = monitor;
     }
 
-    std::map<std::string, GFileMonitor *>::iterator stop(std::map<std::string, GFileMonitor *>::iterator one) {
+    std::map<std::string, GFileMonitor *>::iterator
+    stop(std::map<std::string, GFileMonitor *>::iterator one) {
         g_signal_handlers_disconnect_by_data(one->second, this);
         g_object_unref(one->second);
         return monitors.erase(one);
@@ -168,8 +171,9 @@ Beginning beginningOf(const char *word) {
         word ? g_file_new_for_commandline_arg(word) : g_file_new_for_path(g_get_home_dir());
     g_autofree char *uri = g_file_get_uri(place);
     // One of the network may take long to answer.
-    const bool isFile = g_file_is_native(place) &&
-                        g_file_query_file_type(place, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY;
+    const bool isFile =
+        g_file_is_native(place) &&
+        g_file_query_file_type(place, G_FILE_QUERY_INFO_NONE, nullptr) != G_FILE_TYPE_DIRECTORY;
     g_autoptr(GFile) parent = isFile ? g_file_get_parent(place) : nullptr;
     if (!parent) {
         return {uri, ""};
@@ -183,7 +187,7 @@ Beginning beginningOf(const char *word) {
 int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer) {
     SDL_SetHint(SDL_HINT_APP_ID, filesIdentifier);
     const auto window = BareWindow::create(
-        request && !request->title.empty() ? request->title.c_str() : "Files", 1, true, true
+        request && !request->title.empty() ? request->title.c_str() : tr("Files"), 1, true, true
     );
     if (!window) {
         return EXIT_FAILURE;
@@ -200,21 +204,21 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
         root->view()->setTintColor(accentColor());
         root->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
     });
-    DriveService drives({
-        .changed = [&](const std::vector<Drive> &all) { files->setDrives(all); },
-        .opened =
-            [&](const std::filesystem::path &place) {
-                g_autoptr(GFile) file = g_file_new_for_path(place.c_str());
-                g_autofree char *uri = g_file_get_uri(file);
-                files->go(uri);
-            },
-        .ejected =
-            [&](bool isSafe) {
-                if (!isSafe) {
-                    files->tell("It is not ready to be unplugged", "Something still uses it.");
-                }
-            }
-    });
+    DriveService drives(
+        {.changed = [&](const std::vector<Drive> &all) { files->setDrives(all); },
+         .opened =
+             [&](const std::filesystem::path &place) {
+                 g_autoptr(GFile) file = g_file_new_for_path(place.c_str());
+                 g_autofree char *uri = g_file_get_uri(file);
+                 files->go(uri);
+             },
+         .ejected =
+             [&](bool isSafe) {
+                 if (!isSafe) {
+                     files->tell(tr("It is not ready to be unplugged"), tr("Something still uses it."));
+                 }
+             }}
+    );
     std::array<ServiceLoop, filesQueueCount> loops;
     ServiceLoop &reading = loops[static_cast<size_t>(FilesQueue::Read)];
     FolderWatch watch{.loop = reading, .changed = [&] { files->refresh(); }};
@@ -222,12 +226,10 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
     FilesActions actions{
         .perform =
             [&](FilesQueue queue, std::function<void()> work, std::function<void()> done) {
-                loops[static_cast<size_t>(queue)].perform(
-                    [work = std::move(work), done = std::move(done)] {
-                        work();
-                        performOnMainThread(done);
-                    }
-                );
+                loops[static_cast<size_t>(queue)].perform([work = std::move(work), done = std::move(done)] {
+                    work();
+                    performOnMainThread(done);
+                });
             },
         .post = performOnMainThread,
         .watch = [&](
@@ -291,11 +293,14 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
         std::make_unique<SystemBus>(std::vector<SystemService *>{&appearance}, G_BUS_TYPE_SESSION);
     const auto system = std::make_unique<SystemBus>(std::vector<SystemService *>{&drives});
     for (ServiceLoop &loop : loops) {
-        loop.start([] { return true; }, [&loop, &reading, &watch] {
-            if (&loop == &reading) {
-                watch.stop();
+        loop.start(
+            [] { return true; },
+            [&loop, &reading, &watch] {
+                if (&loop == &reading) {
+                    watch.stop();
+                }
             }
-        });
+        );
     }
     const Beginning beginning = beginningOf(folder);
     files->go(beginning.folder, beginning.file);

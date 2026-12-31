@@ -4,6 +4,8 @@
 //
 
 #include "Calculator/PastCalculations.h"
+#include "Language/Language.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include <charconv>
 #include <ctime>
 #include <fstream>
@@ -65,14 +67,16 @@ std::string dayText(int64_t time, int64_t now) {
     };
     const std::tm day = dayOf(time);
     if (isSame(day, dayOf(now))) {
-        return "Today";
+        return tr("Today");
     }
     if (isSame(day, dayOf(now, 1))) {
-        return "Yesterday";
+        return tr("Yesterday");
     }
-    char text[64];
-    std::strftime(text, sizeof(text), day.tm_year == dayOf(now).tm_year ? "%B %-d" : "%B %-d, %Y", &day);
-    return text;
+    const std::string month = morphglass::CalendarLocale::current().months.at(day.tm_mon);
+    const std::string number = std::to_string(day.tm_mday);
+    return day.tm_year == dayOf(now).tm_year
+               ? tr("%1 %2", {month, number})
+               : tr("%1 %2, %3", {month, number, std::to_string(1900 + day.tm_year)});
 }
 
 } // namespace dewmorph
