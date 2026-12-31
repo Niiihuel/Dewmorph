@@ -8,9 +8,11 @@
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include <SDL3/SDL.h>
 #include <functional>
+#include <memory>
 
 struct wl_callback;
 #include <string>
+#include <vector>
 
 namespace dewmorph {
 
@@ -29,6 +31,11 @@ constexpr double barSymbolSize = 13;
 
 // Makes it as high as in macOS.
 void setUpBar(morphglass::NavigationController &navigation);
+
+// At the right of the bar, each in its glass, those that can be pressed now. The others are not there.
+void showUsable(
+    morphglass::NavigationItem &bar, const std::vector<std::shared_ptr<morphglass::BarButtonItem>> &buttons
+);
 
 // Whether a drag there moves the window: its bar, where it has nothing else.
 bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point);

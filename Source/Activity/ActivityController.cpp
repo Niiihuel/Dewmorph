@@ -134,10 +134,6 @@ void ActivityController::viewDidLoad() {
         )
     );
     quit_ = std::make_shared<BarButtonItem>(tr("Quit"), [this] { quit(false); });
-    navigationItem()->setTrailingItemGroups(
-        {std::make_shared<BarButtonItemGroup>(std::vector{info_}),
-         std::make_shared<BarButtonItemGroup>(std::vector{quit_})}
-    );
     open(shown_);
 }
 
@@ -246,6 +242,7 @@ void ActivityController::updateButtons() {
         const auto *row = table_->selected();
         quit_->setEnabled(row && canQuit(*row));
         info_->setEnabled(row);
+        showUsable(*navigationItem(), {info_, quit_});
     }
 }
 

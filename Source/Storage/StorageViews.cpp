@@ -208,7 +208,7 @@ std::shared_ptr<StorageRing> StorageRing::create(Handlers handlers) {
     ring->size_ = makeLabel(26, FontWeight::Semibold, Color::label());
     ring->name_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
     ring->name_->setLineBreakMode(LineBreakMode::TruncatingMiddle);
-    ring->note_ = makeLabel(12, FontWeight::Regular, Color::tertiaryLabel());
+    ring->note_ = makeLabel(12, FontWeight::Regular, Color::secondaryLabel());
     for (const auto &label : {ring->size_, ring->name_, ring->note_}) {
         label->setTextAlignment(TextAlignment::Center);
     }

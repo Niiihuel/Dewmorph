@@ -4,9 +4,12 @@
 //
 
 #include "Screenshots/MarkupWindow.h"
+#include "Appearance/Accent.h"
+#include "Appearance/AppearanceService.h"
 #include "MorphglassSDLHost.h"
 #include "Screenshots/MarkupView.h"
 #include "Screenshots/ScreenshotService.h"
+#include "Services/SystemBus.h"
 #include "Windows/BareWindow.h"
 #include "Windows/WindowFrame.h"
 #include <cstdio>
@@ -48,6 +51,11 @@ int markUp(const std::filesystem::path &file) {
     ScreenshotService screenshots;
     std::shared_ptr<morphglass::SDLHost> host;
     std::optional<WindowFrame> frame;
+    std::shared_ptr<MarkupView> view;
+    AppearanceService appearance([&](const Appearance &now) {
+        setAccent(now.accent);
+        view->window()->setOverrideUserInterfaceStyle(styleOf(now));
+    });
     const auto close = [&host] { host->close(); };
     morphglass::SDLHost::Options options;
     options.window = window->window();
@@ -76,7 +84,7 @@ int markUp(const std::filesystem::path &file) {
              .tools = [] { return keptMarkupTools(); },
              .keepTools = [](const auto &tools) { keep(tools); }}
         );
-        const auto view = std::static_pointer_cast<MarkupView>(controller->view());
+        view = std::static_pointer_cast<MarkupView>(controller->view());
         frame.emplace(
             window->window(),
             MarkupView::smallest,
@@ -89,6 +97,8 @@ int markUp(const std::filesystem::path &file) {
     if (!host) {
         return EXIT_FAILURE;
     }
+    const auto session =
+        std::make_unique<SystemBus>(std::vector<SystemService *>{&appearance}, G_BUS_TYPE_SESSION);
     host->run();
     return EXIT_SUCCESS;
 }

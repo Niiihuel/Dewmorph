@@ -198,7 +198,6 @@ void StorageController::viewDidLoad() {
         ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{back_})}
     );
     button_ = std::make_shared<BarButtonItem>(tr("Move to Trash"), [this] { clean(); });
-    navigationItem()->setTrailingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{button_})});
     // The disk only when it is asked for, since it takes the longest.
     for (const StoragePlace &place : all_) {
         if (place.path != "/") {
@@ -411,6 +410,7 @@ void StorageController::updateText() {
                                       : tr("Move to Trash")
     );
     button_->setEnabled(!isCleaning_ && (kind == PlaceKind::Folder ? canTrash(list_->selected()) : !isEmpty));
+    showUsable(*navigationItem(), {button_});
 }
 
 void StorageController::updatePlaces() {

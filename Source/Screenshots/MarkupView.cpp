@@ -629,11 +629,11 @@ void MarkupView::addTools() {
     );
     share_ = addAtRight(tr("Share"), "square.and.arrow.up");
     share_->addAction([this](const auto &) { openSharing(); }, ControlEvent::TouchDown);
-    cropNow_ = makeCapsule(tr("Crop"), toolRadius, Color::secondarySystemFill());
+    cropNow_ = makeCapsule(tr("Crop"), toolSize.height / 2, Color::secondarySystemFill());
     cropNow_->setAccessibilityLabel(tr("Crop to the Frame"));
     cropNow_->addAction([this](const auto &) { cropNow(); }, ControlEvent::TouchUpInside);
     addSubview(cropNow_);
-    revert_ = makeCapsule(tr("Revert"), toolRadius, Color::clear());
+    revert_ = makeCapsule(tr("Revert"), toolSize.height / 2, Color::clear());
     revert_->addAction(
         [this](const auto &) {
             endText();
@@ -646,7 +646,7 @@ void MarkupView::addTools() {
         ControlEvent::TouchUpInside
     );
     addSubview(revert_);
-    finish_ = makeCapsule(tr("Done"), toolRadius, Color::systemBlue());
+    finish_ = makeCapsule(tr("Done"), toolSize.height / 2, Color::systemBlue());
     auto look = *finish_->configuration();
     look.foregroundColor = Color::white();
     look.contentInsets = {0, 14, 0, 14};

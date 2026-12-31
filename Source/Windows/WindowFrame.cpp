@@ -6,10 +6,14 @@
 #include "Windows/WindowFrame.h"
 #include "Windows/BackgroundBlur.h"
 #include "Windows/BareWindow.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
+#include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/Control/Control.h"
 #include "Morphglass/Views/NavigationBar/NavigationBar.h"
+#include "Morphglass/Views/NavigationItem/NavigationItem.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "XDGShell.h"
+#include <algorithm>
 #include <cstdio>
 #include <fcntl.h>
 #include <filesystem>
@@ -67,6 +71,26 @@ bool isOnlyWindow(const char *word) {
 void setUpBar(morphglass::NavigationController &navigation) {
     navigation.navigationBar()->setItemHeight(barItemHeight);
     navigation.setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
+}
+
+void showUsable(
+    morphglass::NavigationItem &bar, const std::vector<std::shared_ptr<morphglass::BarButtonItem>> &buttons
+) {
+    std::vector<std::shared_ptr<morphglass::BarButtonItemGroup>> groups;
+    for (const auto &button : buttons) {
+        if (button->isEnabled()) {
+            groups.push_back(
+                std::make_shared<morphglass::BarButtonItemGroup>(
+                    std::vector<std::shared_ptr<morphglass::BarButtonItem>>{button}
+                )
+            );
+        }
+    }
+    // They are made again only when there are others.
+    const auto isSame = [](const auto &one, const auto &other) { return one->items() == other->items(); };
+    if (!std::ranges::equal(groups, bar.trailingItemGroups(), isSame)) {
+        bar.setTrailingItemGroups(std::move(groups), true);
+    }
 }
 
 bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point) {

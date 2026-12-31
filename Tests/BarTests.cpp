@@ -9667,12 +9667,15 @@ void storageWindow() {
         );
     };
     require(list->count() >= 4 && !storage->button()->isEnabled(), "The folder is not shown");
+    const auto hasButton = [&] { return !storage->navigationItem()->trailingItemGroups().empty(); };
+    require(!hasButton(), "There is a button for nothing");
     const std::string whole = storage->ring()->size();
 
     // The ring and the list tell of the same.
     hands.tap(cell(0));
     require(
-        list->selected() == "films" && storage->ring()->size() != whole && storage->button()->isEnabled(),
+        list->selected() == "films" && storage->ring()->size() != whole && storage->button()->isEnabled() &&
+            hasButton(),
         "The largest is not selected"
     );
     const auto ring = storage->ring();
