@@ -451,7 +451,12 @@ struct Desktop : Hands {
     }
 
     void requireIsland(Stage stage, double width, double height, const std::string &when) const {
-        const auto frame = island().frame();
+        // Without what it grows under the pointer.
+        const auto size = island().bounds().size;
+        const auto center = island().center();
+        const lightmorph::Rect frame{
+            center.x - size.width / 2, center.y - size.height / 2, size.width, size.height
+        };
         require(
             island().stage() == stage && near(frame.size.width, width, 0.5) &&
                 near(frame.size.height, height, 0.5),
@@ -474,6 +479,16 @@ void rest() {
         const Desktop desktop(width);
         desktop.requireIsland(Stage::Rest, 124, 30, "at rest");
     }
+
+    Desktop desktop;
+    const double middle = desktop.bar->view()->bounds().size.width / 2;
+    desktop.hover({middle, 19});
+    desktop.scene.advance(1);
+    require(near(desktop.island().frame().size.width, 124 * 1.06, 0.5), "It does not grow under the pointer");
+    desktop.requireIsland(Stage::Rest, 124, 30, "under the pointer");
+    desktop.hover({middle, 400}, true);
+    desktop.scene.advance(1);
+    require(near(desktop.island().frame().size.width, 124, 0.5), "It stays larger without the pointer");
 }
 
 // It opens when the volume changes, not when it is learned, and closes on its own.

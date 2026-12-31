@@ -168,7 +168,7 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
     view->cardHolder_ = RevealView::create(view->card_);
     view->addSubview(view->cardHolder_);
 
-    if (kind == ActivityKind::Install) {
+    if (kind == ActivityKind::Install || kind == ActivityKind::Timer) {
         view->cardMark_ = ActivityMark::create(kind, driveSymbol);
         view->cardMark_->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
         view->card_->addSubview(view->cardMark_);
@@ -292,7 +292,12 @@ void ActivityView::setState(State state) {
         : state == State::Done             ? tr("Time’s Up")
                                            : tr("Timer")
     );
-    time_->setHidden(state == State::Idle);
+    if (kind_ == ActivityKind::Timer) {
+        // One thing at a time: what the numbers are is seen.
+        name_->setAlpha(state == State::Done ? 1 : 0);
+        cardMark_->setHidden(state != State::Idle);
+    }
+    time_->setHidden(state == State::Idle || (kind_ == ActivityKind::Timer && state == State::Done));
     pillMark_->setAlpha(state == State::Paused ? 0.5 : 1);
     pillTime_->setAlpha(state == State::Paused ? 0.5 : 1);
     setNeedsLayout();
@@ -463,16 +468,12 @@ void ActivityView::layoutSubviews() {
         time_->setFrame(rect({textInset, top + name.height}, time));
         return;
     }
-    if (state_ == State::Idle) {
-        name_->setFrame(rect({textInset, (cardSize.height - name.height) / 2}, name));
-        return;
+    // Both end at the right edge, and only one is seen.
+    for (const auto &[label, size] : {std::pair(name_, name), std::pair(time_, time)}) {
+        label->setFrame(
+            rect({cardSize.width - textInset - size.width, (cardSize.height - size.height) / 2}, size)
+        );
     }
-    // Its name stands on the line of the time, before it.
-    const double top = (cardSize.height - time.height) / 2;
-    const double left = cardSize.width - textInset - time.width;
-    const double line = top + time_->font().ascender();
-    time_->setFrame(rect({left, top}, time));
-    name_->setFrame(rect({left - gap - name.width, line - name_->font().ascender()}, name));
 }
 
 } // namespace dewmorph

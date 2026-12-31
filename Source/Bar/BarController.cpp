@@ -1032,7 +1032,9 @@ void BarController::layoutIsland() {
         size.width,
         size.height
     };
-    island_->setFrame(frame);
+    // It has a scale of its own under the pointer, which a frame would undo.
+    island_->setBounds({0, 0, size.width, size.height});
+    island_->setCenter({frame.origin.x + size.width / 2, frame.origin.y + size.height / 2});
     island_->bubble()->setFrame(island_->bubbleFrame(frame));
     islandFrame_ = frame;
     tellMoved();

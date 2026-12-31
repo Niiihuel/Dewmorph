@@ -12,7 +12,6 @@
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
-#include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
@@ -51,12 +50,16 @@ constexpr double noticeSymbol = 18;
 constexpr double noticeSize = 13;
 
 constexpr double closingDelay = 1.5;
+// After the pointer leaves what it had opened.
+constexpr double leavingDelay = 0.5;
 // There is more to read.
 constexpr double songDelay = 2.5;
 // Its buttons are for a hand that comes from the plug.
 constexpr double driveDelay = 6;
 // What the wheel moves before it counts.
 constexpr double turnDistance = 12;
+// How much larger it is under the pointer, for it to be seen that it opens.
+constexpr double swollen = 1.06;
 
 bool isOpen(IslandView::Stage stage) {
     return stage != IslandView::Stage::Rest && stage != IslandView::Stage::Media &&
@@ -69,26 +72,12 @@ bool isHeld(const std::shared_ptr<View> &view) {
     return (control && control->isTracking()) || std::ranges::any_of(view->subviews(), isHeld);
 }
 
-// Black, which lets the desktop through toward the bottom edge while it is open.
-Gradient backgroundFor(IslandView::Stage stage, double height) {
-    const bool open = isOpen(stage);
-    const double fade = std::min(62 / height, 0.6);
-    return Gradient::linear(
-        {{Color::black(), open ? 1 - fade : 0}, {Color::black().withAlphaComponent(open ? 0.45 : 1), 1}}
-    );
-}
-
 } // namespace
 
 std::shared_ptr<ShapeView> IslandView::makeRim(double cornerRadius) {
     const auto rim = ShapeView::create(Shape::roundedRectangle(cornerRadius), std::nullopt);
-    rim->setStroke(
-        Gradient::linear(
-            {{Color::white().withAlphaComponent(0.06), 0},
-             {Color::white().withAlphaComponent(0.1), 0.6},
-             {Color::white().withAlphaComponent(0.55), 1}}
-        )
-    );
+    // Only for it to end somewhere over what is as dark.
+    rim->setStroke(Color::white().withAlphaComponent(0.12));
     StrokeStyle line;
     line.isInside = true;
     rim->setStrokeStyle(line);
@@ -122,8 +111,7 @@ std::shared_ptr<IslandView> IslandView::create(
     island->setCornerConfiguration(CornerConfiguration::capsule(cornerRadius));
     island->setClipsToBounds(true);
 
-    island->background_ = GradientView::create(backgroundFor(Stage::Rest, restingSize.height));
-    island->addSubview(island->background_);
+    island->setBackgroundColor(Color::black());
 
     island->volumes_ = std::make_shared<View>();
     island->volumes_->setBounds({0, 0, openWidth, largestSize.height});
@@ -775,7 +763,7 @@ void IslandView::present(Stage stage) {
     bubble_->setUserInteractionEnabled(beside != nullptr);
     const auto change = [&] {
         resize_();
-        background_->setGradient(backgroundFor(stage, size.height));
+        swell();
         rim_->setAlpha(isOpen(stage) ? 1 : 0);
         bubble_->setAlpha(beside ? 1 : 0);
         for (size_t index = 0; index < activities_.size(); ++index) {
@@ -790,10 +778,19 @@ void IslandView::present(Stage stage) {
         return;
     }
     const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
-    View::animateSpring(0.45, 0.2, 0, 0, options, change);
+    // It opens with a bounce, and goes back to its place without one.
+    isOpen(stage) ? View::animateSpring(0.45, 0.2, 0, 0, options, change)
+                  : View::animateSpring(0.38, 0.05, 0, 0, options, change);
+}
+
+void IslandView::swell() {
+    const bool isLarger = pointerInside_ && !isOpen(stage_) && !traitCollection().accessibilityReduceMotion;
+    const double scale = isLarger ? swollen : 1;
+    setTransform(lightmorph::Transform3D::scale(scale, scale));
 }
 
 void IslandView::hover(HoverGestureRecognizer &recognizer) {
+    const bool wasInside = pointerInside_;
     switch (recognizer.state()) {
         case GestureState::Began:
             pointerInside_ = true;
@@ -804,10 +801,18 @@ void IslandView::hover(HoverGestureRecognizer &recognizer) {
         case GestureState::Ended:
         case GestureState::Cancelled:
             pointerInside_ = false;
-            closeLater();
+            closeLater(
+                stage_ == Stage::Card || stage_ == Stage::Applications || stage_ == Stage::ActivityCard
+                    ? std::optional(leavingDelay)
+                    : std::nullopt
+            );
             break;
         default:
             break;
+    }
+    if (pointerInside_ != wasInside) {
+        const AnimationOptions options(AnimationCurve::EaseInOut, 1, false, false, false, true);
+        View::animateSpring(0.35, 0.3, 0, 0, options, [this] { swell(); });
     }
 }
 
@@ -896,7 +901,7 @@ IslandView::Stage IslandView::available(Stage stage) const {
                                                                                    : Stage::Activity;
 }
 
-void IslandView::closeLater(double delay) {
+void IslandView::closeLater(std::optional<double> delay) {
     if (closing_) {
         closing_->invalidate();
         closing_.reset();
@@ -906,7 +911,7 @@ void IslandView::closeLater(double delay) {
         return;
     }
     closing_ = Timer::create(
-        std::max(delay, stage_ == Stage::Song ? songDelay : closingDelay),
+        delay.value_or(stage_ == Stage::Song ? songDelay : closingDelay),
         false,
         [weak = weak_from_this()](Timer &) {
             const auto self = std::static_pointer_cast<IslandView>(weak.lock());
@@ -927,7 +932,6 @@ void IslandView::layoutSubviews() {
     View::layoutSubviews();
     // In each step of its springs, with the size it has then.
     const lightmorph::Size size = bounds().size;
-    background_->setFrame(bounds());
     rim_->setFrame(bounds());
     players_->setFrame(bounds());
     for (const auto &media : media_) {

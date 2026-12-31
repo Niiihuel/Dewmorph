@@ -14,7 +14,6 @@
 #include "Morphglass/Views/View/View.h"
 
 namespace morphglass {
-class GradientView;
 class ImageView;
 class Label;
 class ShapeView;
@@ -213,6 +212,9 @@ class IslandView final : public morphglass::View {
 
     void hover(morphglass::HoverGestureRecognizer &recognizer);
 
+    // Under the pointer, while it is a pill.
+    void swell();
+
     void press();
 
     void pressBubble();
@@ -248,7 +250,7 @@ class IslandView final : public morphglass::View {
 
     void updateRows();
 
-    void closeLater(double delay = 0);
+    void closeLater(std::optional<double> delay = {});
 
     std::function<void()> resize_;
     VolumeHandler setVolume_;
@@ -258,7 +260,6 @@ class IslandView final : public morphglass::View {
     bool pointerInside_ = false;
     std::shared_ptr<morphglass::Timer> closing_;
 
-    std::shared_ptr<morphglass::GradientView> background_;
     std::shared_ptr<morphglass::View> volumes_;
     std::shared_ptr<morphglass::View> players_;
     std::shared_ptr<morphglass::ShapeView> rim_;
