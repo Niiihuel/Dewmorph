@@ -4,7 +4,9 @@
 //
 
 #include "Calculator/CalculatorWindow.h"
+#include "Language/Language.h"
 
 int main() {
+    dewmorph::speak(dewmorph::userLanguage());
     return dewmorph::showCalculator();
 }

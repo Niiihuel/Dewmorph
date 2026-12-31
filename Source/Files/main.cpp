@@ -5,11 +5,13 @@
 
 #include "Files/FileRequest.h"
 #include "Files/FilesWindow.h"
+#include "Language/Language.h"
 #include <clocale>
 #include <string_view>
 
 int main(int count, char **arguments) {
-    // The names are sorted as in the language of the user. What the window says stays in English.
+    dewmorph::speak(dewmorph::userLanguage());
+    // The names are sorted as in the language of the user.
     std::setlocale(LC_COLLATE, "");
     std::setlocale(LC_CTYPE, "");
     const std::string_view word = count == 2 ? arguments[1] : "";

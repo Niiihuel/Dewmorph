@@ -4,6 +4,7 @@
 //
 
 #include "Applications/PackageService.h"
+#include "Language/Language.h"
 #include "Welcome/WelcomeAssistant.h"
 #include "Bluetooth/BluetoothMemory.h"
 #include "Activity/ActivityController.h"
@@ -8193,6 +8194,7 @@ void settings() {
     now.isBluetoothOff = true;
     now.isAutomatic = true;
     now.isWelcomed = true;
+    now.language = "es";
     now.wantedPackages = "firefox:zed";
     keep("NightShift", 1, folder);
     keep(now, before, folder);
@@ -8200,10 +8202,10 @@ void settings() {
     fs::remove_all(folder);
     require(before.idleMinutes == ShellSettings::usualIdleMinutes, "The screen does not go off at first");
     require(
-        after.isAutomatic && after.isWelcomed && after.wantedPackages == now.wantedPackages &&
-            !before.isWelcomed && before.wantedPackages.empty() && after.idleMinutes == 10 &&
-            after.silent == now.silent && after.isNightShift && after.isBluetoothOff &&
-            !before.isBluetoothOff,
+        after.isAutomatic && after.isWelcomed && after.language == "es" &&
+            after.wantedPackages == now.wantedPackages && !before.isWelcomed &&
+            before.wantedPackages.empty() && after.idleMinutes == 10 && after.silent == now.silent &&
+            after.isNightShift && after.isBluetoothOff && !before.isBluetoothOff,
         "The settings are not kept"
     );
 
@@ -8402,7 +8404,13 @@ void welcome() {
 
     std::string asked;
     const auto assistant = WelcomeAssistant::create(
-        {.changeAppearance =
+        {.setLanguage =
+             [&](const std::string &code) {
+                 asked += code + " ";
+                 speak(code);
+             },
+         .setLayout = [&](const KeyboardLayout &layout) { asked += layout.name + " "; },
+         .changeAppearance =
              [&](const auto &edit) {
                  Appearance now;
                  edit(now);
@@ -8422,7 +8430,10 @@ void welcome() {
     Hands hands({1440, 900});
     hands.scene.window->setRootViewController(assistant);
     hands.scene.advance(1);
-    require(!assistant->step() && assistant->steps() == std::vector{Step::Shortcuts}, "It does not greet");
+    require(
+        !assistant->step() && assistant->steps() == std::vector{Step::Language, Step::Shortcuts},
+        "It does not greet"
+    );
     const auto seen = [&](const std::string &text) -> std::shared_ptr<morphglass::Label> {
         for (const auto &each : morphglass::testing::all<morphglass::Label>(assistant->view())) {
             bool isSeen = each->text() == text;
@@ -8436,6 +8447,8 @@ void welcome() {
         return nullptr;
     };
     assistant->change([](WelcomeState &state) {
+        state.keyboard = Keyboard{.layouts = {{"us"}}};
+        state.layoutNames = {{{"us"}, "English (US)"}, {{"latam"}, "Spanish (Latin American)"}};
         state.appearance.isDark = true;
         state.appearance.accent = "blue";
         state.wallpapers = {{.file = "/a.png", .name = "a"}, {.file = "/b.png", .name = "b"}};
@@ -8448,22 +8461,41 @@ void welcome() {
     });
     require(
         assistant->steps() ==
-            std::vector{Step::Appearance, Step::Wallpaper, Step::Applications, Step::Shortcuts},
+            std::vector{
+                Step::Language,
+                Step::Keyboard,
+                Step::Appearance,
+                Step::Wallpaper,
+                Step::Applications,
+                Step::Shortcuts
+            },
         "It asks what cannot be chosen"
     );
     // Once the greeting is written.
     hands.scene.advance(8);
     hands.key(Key::Return);
     hands.scene.advance(3);
-    require(assistant->step() == Step::Appearance && seen("Set Up Later"), "It does not begin");
+    require(assistant->step() == Step::Language && seen("Set Up Later"), "It does not begin");
+    hands.tap(seen("Español"));
+    require(asked == "es " && seen("Elige tu idioma") && seen("Continuar"), "It does not speak it: " + asked);
+    hands.tap(seen("English"));
+    require(asked == "es en " && seen("Choose Your Language"), "It does not go back to English: " + asked);
+    hands.key(Key::Escape);
+    require(assistant->step() == Step::Language, "It goes back from the first one");
+    hands.key(Key::Return);
+    asked.clear();
+    // The keyboard is another matter.
+    require(assistant->step() == Step::Keyboard && !seen("Set Up Later"), "It does not ask for the keyboard");
+    hands.tap(seen("Latin American"));
+    require(asked == "latam ", asked);
+    hands.key(Key::Return);
+    asked.clear();
     hands.tap(seen("Light"));
     require(asked == "fixed light ", asked);
     hands.key(Key::Return);
     require(assistant->step() == Step::Wallpaper && !seen("Set Up Later"), "It does not go on");
     hands.key(Key::Escape);
     require(assistant->step() == Step::Appearance, "It does not go back");
-    hands.key(Key::Escape);
-    require(assistant->step() == Step::Appearance, "It goes back from the first one");
     hands.key(Key::Return);
     hands.key(Key::Return);
     asked.clear();

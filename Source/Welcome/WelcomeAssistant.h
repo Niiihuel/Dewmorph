@@ -8,6 +8,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Applications/PackageService.h"
 #include "Morphglass/Controllers/ViewController.h"
+#include "Settings/Keyboard.h"
 #include "Settings/ScreenSize.h"
 #include "Wallpaper/Wallpaper.h"
 #include <map>
@@ -27,6 +28,12 @@ class ChoiceGrid;
 class WallpaperView;
 
 struct WelcomeState {
+    // What the shell speaks: "es".
+    std::string language = "en";
+    // None where it cannot be changed from here.
+    std::optional<Keyboard> keyboard{};
+    std::vector<LayoutName> layoutNames{};
+    std::string keyboardProblem{};
     Appearance appearance{};
     // Dark at night and light by day.
     bool isAutomatic = false;
@@ -44,6 +51,10 @@ struct WelcomeState {
 };
 
 struct WelcomeActions {
+    // What is made after this speaks it.
+    std::function<void(const std::string &code)> setLanguage{};
+    // The one that the session begins with.
+    std::function<void(const KeyboardLayout &layout)> setLayout{};
     std::function<void(const std::function<void(Appearance &)> &edit)> changeAppearance{};
     std::function<void(bool isAutomatic)> setAutomatic{};
     std::function<void(double scale)> setScale{};
@@ -61,7 +72,7 @@ const std::vector<Suggestion> &suggestedApplications();
 // for later, and is in the settings too.
 class WelcomeAssistant final : public morphglass::ViewController {
     public:
-    enum class Step : uint8_t { Appearance, Wallpaper, Size, Applications, Shortcuts };
+    enum class Step : uint8_t { Language, Keyboard, Appearance, Wallpaper, Size, Applications, Shortcuts };
 
     static std::shared_ptr<WelcomeAssistant> create(WelcomeActions actions);
 
@@ -115,7 +126,16 @@ class WelcomeAssistant final : public morphglass::ViewController {
 
     void update();
 
+    // Of what there is to choose in `cells_`.
+    std::shared_ptr<morphglass::View> makeCells(size_t columns);
+
+    void updateLanguages();
+
+    void updateKeyboards();
+
     void updateApplications();
+
+    void select(const std::function<bool(const std::string &identifier)> &isChosen);
 
     void toggle(const std::string &package);
 
@@ -141,7 +161,7 @@ class WelcomeAssistant final : public morphglass::ViewController {
     std::shared_ptr<morphglass::ImageView> symbol_;
     std::shared_ptr<ChoiceGrid> choices_;
     std::shared_ptr<ChoiceGrid> accents_;
-    std::shared_ptr<morphglass::View> applications_;
+    std::shared_ptr<morphglass::View> cells_;
     std::shared_ptr<morphglass::Label> note_;
     std::vector<std::filesystem::path> shownWallpapers_;
     std::vector<double> scales_;

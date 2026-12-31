@@ -6,6 +6,7 @@
 #include "Welcome/WelcomeWindow.h"
 #include "Appearance/Accent.h"
 #include "Images/ImageFile.h"
+#include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
 #include "MorphglassSDLHost.h"
 #include "Services/DBus.h"
@@ -14,6 +15,7 @@
 #include "Welcome/WelcomeAssistant.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/WindowFrame.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <glib.h>
@@ -61,6 +63,32 @@ int showWelcome() {
         keep(now, before);
     };
     WelcomeActions actions{
+        .setLanguage =
+            [&](const std::string &code) {
+                keepSettings([&](ShellSettings &now) { now.language = code; });
+                speak(code);
+            },
+        .setLayout =
+            [&](const KeyboardLayout &layout) {
+                Keyboard keyboard = *assistant->state().keyboard;
+                // It takes the place of the first one, or changes it with that if it was there.
+                auto &layouts = keyboard.layouts;
+                if (const auto there = std::ranges::find(layouts, layout); there != layouts.end()) {
+                    std::iter_swap(layouts.begin(), there);
+                } else if (layouts.empty()) {
+                    layouts.push_back(layout);
+                } else {
+                    layouts.front() = layout;
+                }
+                files.perform([&, keyboard] {
+                    performOnMainThread([&, problem = setUserKeyboard(keyboard), now = userKeyboard()] {
+                        change([&](WelcomeState &state) {
+                            state.keyboard = now;
+                            state.keyboardProblem = problem;
+                        });
+                    });
+                });
+            },
         .changeAppearance =
             [&](const auto &edit) {
                 Appearance wanted = assistant->state().appearance;
@@ -109,6 +137,7 @@ int showWelcome() {
     host = morphglass::SDLHost::create(options, [&] {
         assistant = WelcomeAssistant::create(std::move(actions));
         assistant->change([&](WelcomeState &state) {
+            state.language = userLanguage();
             // It is behind the first thing that is seen.
             shown = chosenWallpaper();
             if (std::error_code error; !std::filesystem::is_regular_file(shown, error)) {
@@ -135,8 +164,14 @@ int showWelcome() {
         std::make_unique<SystemBus>(std::vector<SystemService *>{&appearance}, G_BUS_TYPE_SESSION);
     files.start([] { return true; }, [] {});
     files.perform([&] {
-        performOnMainThread([&, screen = userScreen(), shortcuts = userShortcuts()] {
+        performOnMainThread([&,
+                             screen = userScreen(),
+                             shortcuts = userShortcuts(),
+                             keyboard = userKeyboard(),
+                             names = layoutNames()] {
             change([&](WelcomeState &state) {
+                state.keyboard = keyboard;
+                state.layoutNames = names;
                 state.screen = screen;
                 state.shortcuts = shortcuts;
             });

@@ -17,6 +17,7 @@ constexpr const char *nightShiftName = "NightShift";
 constexpr const char *bluetoothName = "BluetoothOff";
 constexpr const char *headerName = "HidesHeader";
 constexpr const char *automaticName = "AutomaticAppearance";
+constexpr const char *languageName = "Language";
 constexpr const char *welcomedName = "Welcomed";
 constexpr const char *packagesName = "WantedPackages";
 constexpr const char *idleName = "IdleMinutes";
@@ -31,6 +32,7 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
         .isBluetoothOff = kept(bluetoothName, folder) != 0,
         .hidesHeader = kept(headerName, folder) != 0,
         .isAutomatic = kept(automaticName, folder) != 0,
+        .language = keptText(languageName, folder),
         .isWelcomed = kept(welcomedName, folder) != 0,
         .wantedPackages = keptText(packagesName, folder),
         .layout = keptControlLayout(folder),
@@ -68,6 +70,9 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     }
     if (now.isAutomatic != before.isAutomatic) {
         keep(automaticName, now.isAutomatic, folder);
+    }
+    if (now.language != before.language) {
+        keep({}, folder, {{languageName, now.language}});
     }
     if (now.isWelcomed != before.isWelcomed) {
         keep(welcomedName, now.isWelcomed, folder);

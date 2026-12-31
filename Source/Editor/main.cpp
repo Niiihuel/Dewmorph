@@ -4,10 +4,12 @@
 //
 
 #include "Editor/EditorWindow.h"
+#include "Language/Language.h"
 #include "Windows/WindowFrame.h"
 #include <filesystem>
 
 int main(int count, char **arguments) {
+    dewmorph::speak(dewmorph::userLanguage());
     // Each file has its own window.
     for (int index = 2; index < count; ++index) {
         dewmorph::openOwnWindow(arguments[index]);

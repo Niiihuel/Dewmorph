@@ -19,6 +19,7 @@
 #include "Display/IdleWatch.h"
 #include "Display/NightLight.h"
 #include "Drives/DriveService.h"
+#include "Language/Language.h"
 #include "Lock/FaceCheck.h"
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
@@ -138,10 +139,15 @@ void openWelcome() {
     poll(&told, 1, longest);
 }
 
+// What a shell ends with to begin again at once, as to speak another language.
+constexpr int againCode = 75;
+
 // On one screen. What there is once in the desktop is of the main one: the notifications, the icons of the
 // programs, the passwords, the lock and what is done when nobody is there.
 int runShell(const std::string &screen, bool isMain) {
     using dewmorph::BarController;
+    const std::string language = dewmorph::userLanguage();
+    dewmorph::speak(language);
     if (isMain && !dewmorph::keptShellSettings().isWelcomed) {
         openWelcome();
     }
@@ -615,6 +621,11 @@ int runShell(const std::string &screen, bool isMain) {
                 bar->status()->setNightShift(settings.isNightShift);
             }
         }
+        // What is already written stays as it is, so it is made again.
+        if (dewmorph::userLanguage() != language) {
+            host->close();
+            return;
+        }
         followNight();
         installWanted();
         if (settings.hidesHeader != before.hidesHeader) {
@@ -691,7 +702,7 @@ int runShell(const std::string &screen, bool isMain) {
     compositor.reset();
     media.reset();
     audio.reset();
-    return 0;
+    return dewmorph::userLanguage() != language ? againCode : 0;
 }
 
 volatile std::sig_atomic_t isAskedToEnd = 0;
@@ -750,12 +761,13 @@ int keepShells() {
             const bool wasShort = Clock::now() - shell.started < std::chrono::seconds(5);
             if (shell.isMain) {
                 result = code;
-                isHopeless =
-                    isHopeless || (!hasStarted && wasShort && WIFEXITED(status) && code != EXIT_SUCCESS);
+                isHopeless = isHopeless || (!hasStarted && wasShort && WIFEXITED(status) &&
+                                            code != EXIT_SUCCESS && code != againCode);
                 hasStarted = true;
             }
             // One that falls as it starts would take all of the processor.
-            shell.next = Clock::now() + std::chrono::seconds(shell.isLeaving ? 0 : wasShort ? 10 : 1);
+            const bool isAtOnce = shell.isLeaving || code == againCode;
+            shell.next = Clock::now() + std::chrono::seconds(isAtOnce ? 0 : wasShort ? 10 : 1);
             shell.process = 0;
             shell.isLeaving = false;
         }
@@ -824,6 +836,8 @@ int keepShells() {
 } // namespace
 
 int main(int count, char **words) {
+    // Each shell sees to its own, as it can change while they are kept.
+    dewmorph::speak(dewmorph::userLanguage());
     if (count == 2 && std::string_view(words[1]) == "lock") {
         return dewmorph::lockScreen();
     }

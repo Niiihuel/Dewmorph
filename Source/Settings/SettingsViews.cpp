@@ -5,6 +5,7 @@
 
 #include "Settings/SettingsViews.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Morphglass/Views/ControlTile/ControlTile.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
@@ -245,7 +246,7 @@ void ChoiceView::setBothWindows() {
 void ChoiceView::setButton(double scale) {
     if (!button_) {
         button_ = makeLabel(buttonText, FontWeight::Medium, Color::white());
-        button_->setText("Open");
+        button_->setText(tr("Open"));
         button_->setTextAlignment(TextAlignment::Center);
         button_->setClipsToBounds(true);
         picture_->setBackgroundColor(Color::tertiarySystemFill());

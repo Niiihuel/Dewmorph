@@ -3,11 +3,13 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Language/Language.h"
 #include "Storage/StorageWindow.h"
 #include <clocale>
 
 int main() {
-    // For the names of the files. What the window says stays in English.
+    dewmorph::speak(dewmorph::userLanguage());
+    // For the names of the files.
     std::setlocale(LC_CTYPE, "");
     return dewmorph::showStorage();
 }

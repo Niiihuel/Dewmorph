@@ -27,6 +27,8 @@ struct ShellSettings {
     bool hidesHeader = false;
     // Dark at night and light by day.
     bool isAutomatic = false;
+    // What the shell speaks, "es", or empty for that of the system.
+    std::string language{};
     // The welcome was already gone through.
     bool isWelcomed = false;
     // What was chosen there to be installed, until the shell does it: the packages, with a colon between

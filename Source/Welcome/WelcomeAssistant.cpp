@@ -5,14 +5,17 @@
 
 #include "Welcome/WelcomeAssistant.h"
 #include "Appearance/Accent.h"
+#include "Language/Language.h"
 #include "Morphglass/Controllers/WelcomeController/WelcomeController.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/TextField/TextField.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Settings/SettingsViews.h"
 #include "Wallpaper/WallpaperView.h"
+#include "Welcome/Greetings.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -66,6 +69,10 @@ struct Look {
 
 Look lookOf(Step step) {
     switch (step) {
+        case Step::Language:
+            return {"globe", "Choose Your Language", "It is that of the shell and its applications."};
+        case Step::Keyboard:
+            return {"keyboard.fill", "Choose Your Keyboard", "It does not have to be that of the language."};
         case Step::Appearance:
             return {"circle.righthalf.filled", "Choose Your Look", "Light, dark, or with the time of day."};
         case Step::Wallpaper:
@@ -86,7 +93,9 @@ Look lookOf(Step step) {
             break;
     }
     return {
-        "keyboard.fill", "You’re All Set", "These are the keys to begin with. The rest is in the settings."
+        "checkmark.circle.fill",
+        "You’re All Set",
+        "These are the keys to begin with. The rest is in the settings."
     };
 }
 
@@ -131,46 +140,55 @@ class Arranged final : public View {
     }
 };
 
-// An application, with a mark once it is chosen.
-class ApplicationCell final : public morphglass::Control {
+// One of several things, with a mark once it is chosen.
+class Cell final : public morphglass::Control {
     public:
-    static std::shared_ptr<ApplicationCell> create(const Package &package) {
-        const auto cell = std::make_shared<ApplicationCell>(package.name);
-        cell->fill(package);
+    struct Content {
+        std::string identifier;
+        std::string name;
+        std::string text;
+        std::shared_ptr<const Image> icon{};
+        // In the place of an icon.
+        std::string letters{};
+        bool isEnabled = true;
+    };
+
+    static std::shared_ptr<Cell> create(const Content &content) {
+        const auto cell = std::make_shared<Cell>(content.identifier);
+        cell->fill(content);
         return cell;
     }
 
-    explicit ApplicationCell(std::string package) : package_(std::move(package)) {}
+    explicit Cell(std::string identifier) : identifier_(std::move(identifier)) {}
 
-    const std::string &package() const {
-        return package_;
+    const std::string &identifier() const {
+        return identifier_;
     }
 
     private:
-    void fill(const Package &package) {
-        const std::string &name = package.application.name;
+    void fill(const Content &content) {
         setBackgroundColor(Color::tertiarySystemFill());
         layer()->setCornerRadius(lookRadius);
         layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-        if (package.application.icon) {
-            icon_ = std::make_shared<ImageView>(package.application.icon);
+        if (content.icon) {
+            icon_ = std::make_shared<ImageView>(content.icon);
             std::static_pointer_cast<ImageView>(icon_)->setContentGravity(
                 lightmorph::ContentGravity::ResizeAspect
             );
         } else {
-            // Its first letter, as for a person without a picture.
-            const auto letter = makeLabel(iconSide / 2, FontWeight::Semibold, Color::white());
-            letter->setText(name.substr(0, 1));
-            letter->setTextAlignment(TextAlignment::Center);
-            letter->setBackgroundColor(Color::systemGray());
-            letter->setClipsToBounds(true);
-            letter->layer()->setCornerRadius(iconSide / 4);
-            icon_ = letter;
+            const auto letters =
+                makeLabel(content.letters.size() > 2 ? 11 : 15, FontWeight::Semibold, Color::white());
+            letters->setText(content.letters);
+            letters->setTextAlignment(TextAlignment::Center);
+            letters->setBackgroundColor(Color::systemGray());
+            letters->setClipsToBounds(true);
+            letters->layer()->setCornerRadius(iconSide / 4);
+            icon_ = letters;
         }
         name_ = makeLabel(14, FontWeight::Medium, Color::label());
-        name_->setText(name);
+        name_->setText(content.name);
         kind_ = makeLabel(12, FontWeight::Regular, Color::secondaryLabel());
-        kind_->setText(package.isInstalled ? "Installed" : package.summary);
+        kind_->setText(content.text);
         mark_ = std::make_shared<ImageView>(
             Image::systemNamed("checkmark.circle.fill", ImageSymbolConfiguration::withPointSize(18))
         );
@@ -181,10 +199,10 @@ class ApplicationCell final : public morphglass::Control {
             addSubview(each);
         }
         setIsAccessibilityElement(true);
-        setAccessibilityLabel(name + ", " + kind_->text());
+        setAccessibilityLabel(content.name + ", " + content.text);
         setAccessibilityTraits(AccessibilityTraits::Button);
-        setEnabled(!package.isInstalled);
-        setAlpha(package.isInstalled ? 0.5 : 1);
+        setEnabled(content.isEnabled);
+        setAlpha(content.isEnabled ? 1 : 0.5);
         stateDidChange();
     }
 
@@ -195,7 +213,7 @@ class ApplicationCell final : public morphglass::Control {
             mark_->setTintColor(accentColor());
             mark_->setAlpha(isSelected() ? 1 : 0);
             setBackgroundColor(isHighlighted() ? Color::secondarySystemFill() : Color::tertiarySystemFill());
-            setAccessibilityValue(isSelected() ? std::optional<std::string>("Selected") : std::nullopt);
+            setAccessibilityValue(isSelected() ? std::optional(tr("Selected")) : std::nullopt);
         }
     }
 
@@ -207,7 +225,7 @@ class ApplicationCell final : public morphglass::Control {
         const double left = side + iconSide + 10;
         const double right = 34;
         const double name = name_->sizeThatFits(size).height;
-        const double kind = kind_->sizeThatFits(size).height;
+        const double kind = kind_->text().empty() ? 0 : kind_->sizeThatFits(size).height;
         const double first = (size.height - name - kind) / 2;
         name_->setFrame({left, first, size.width - left - right, name});
         kind_->setFrame({left, first + name, size.width - left - right, kind});
@@ -215,7 +233,7 @@ class ApplicationCell final : public morphglass::Control {
     }
 
     private:
-    const std::string package_;
+    const std::string identifier_;
     std::shared_ptr<View> icon_;
     std::shared_ptr<Label> name_;
     std::shared_ptr<Label> kind_;
@@ -231,7 +249,7 @@ std::shared_ptr<View> makeKeys(const std::string &keys) {
     g_auto(GStrv) names = g_strsplit(keys.c_str(), " + ", -1);
     for (char **name = names; *name; ++name) {
         const auto key = makeLabel(12, FontWeight::Medium, Color::label());
-        key->setText(*name);
+        key->setText(tr(*name));
         key->setTextAlignment(TextAlignment::Center);
         key->setBackgroundColor(Color::secondarySystemFill());
         key->setClipsToBounds(true);
@@ -293,28 +311,20 @@ void WelcomeAssistant::viewDidLoad() {
         "chevron.backward", ImageSymbolConfiguration::withPointSize(16, ImageSymbolWeight::Semibold)
     );
     back_->setConfiguration(back);
-    back_->setAccessibilityLabel("Back");
-    later_ = makeButton("Set Up Later", false, [this] { leaveForLater(); });
-    next_ = makeButton("Continue", true, [this] { goOn(); });
+    back_->setAccessibilityLabel(tr("Back"));
+    later_ = makeButton(tr("Set Up Later"), false, [this] { leaveForLater(); });
+    next_ = makeButton(tr("Continue"), true, [this] { goOn(); });
     for (const auto &button : {back_, later_, next_}) {
         front_->addSubview(button);
     }
-    greeting_ = WelcomeController::create(
-        {{"hello", "Get Started"},
-         {"hola", "Comenzar"},
-         {"bonjour", "Commencer"},
-         {"ciao", "Inizia"},
-         {"olá", "Começar"},
-         {"hallo", "Los geht’s"}},
-        [this] {
-            greeting_->willMoveToParent(nullptr);
-            greeting_->view()->removeFromSuperview();
-            greeting_->removeFromParent();
-            greeting_.reset();
-            becomeFirstResponder();
-            show(steps().front(), true);
-        }
-    );
+    greeting_ = WelcomeController::create(greetings(state_.language), [this] {
+        greeting_->willMoveToParent(nullptr);
+        greeting_->view()->removeFromSuperview();
+        greeting_->removeFromParent();
+        greeting_.reset();
+        becomeFirstResponder();
+        show(steps().front(), true);
+    });
     // It is written over the same colors that the rest has behind it.
     greeting_->view()->setBackgroundColor(Color::clear());
     addChild(greeting_);
@@ -346,7 +356,8 @@ void WelcomeAssistant::viewDidLayoutSubviews() {
     back_->setFrame({24, 24, backSide, backSide});
     const double middle = (size.width - buttonWidth) / 2;
     const double line = size.height - footHeight + 24;
-    next_->setFrame({middle, line, buttonWidth, buttonHeight});
+    const double wide = std::max(buttonWidth, std::ceil(next_->sizeThatFits({400, buttonHeight}).width));
+    next_->setFrame({(size.width - wide) / 2, line, wide, buttonHeight});
     later_->setFrame({middle, line + buttonHeight + 12, buttonWidth, laterHeight});
 }
 
@@ -358,7 +369,10 @@ void WelcomeAssistant::change(const std::function<void(WelcomeState &)> &edit) {
 }
 
 std::vector<Step> WelcomeAssistant::steps() const {
-    std::vector<Step> all;
+    std::vector<Step> all{Step::Language};
+    if (state_.keyboard) {
+        all.push_back(Step::Keyboard);
+    }
     if (state_.appearance.isDark) {
         all.push_back(Step::Appearance);
     }
@@ -444,10 +458,11 @@ bool WelcomeAssistant::handleKeyEvent(const KeyEvent &event) {
 
 void WelcomeAssistant::show(Step step, bool isForward) {
     const bool isFirst = !step_;
+    const bool wasThis = step_ == step;
     step_ = step;
     choices_.reset();
     accents_.reset();
-    applications_.reset();
+    cells_.reset();
     note_.reset();
     shownWallpapers_.clear();
     scales_.clear();
@@ -456,7 +471,9 @@ void WelcomeAssistant::show(Step step, bool isForward) {
     const auto all = steps();
     back_->setHidden(step == all.front());
     later_->setHidden(step != all.front());
-    setButtonTitle(*next_, step == all.back() ? "Start Using Dewmorph" : "Continue");
+    setButtonTitle(*next_, tr(step == all.back() ? "Start Using Dewmorph" : "Continue"));
+    setButtonTitle(*later_, tr("Set Up Later"));
+    back_->setAccessibilityLabel(tr("Back"));
     update();
     view()->setNeedsLayout();
     view()->layoutIfNeeded();
@@ -471,7 +488,8 @@ void WelcomeAssistant::show(Step step, bool isForward) {
         });
         return;
     }
-    const double way = isForward ? travel : -travel;
+    // The same page in another language takes the place of the one before.
+    const double way = wasThis ? 0 : isForward ? travel : -travel;
     page_->setTransform(lightmorph::Transform3D::translation(way, 0, 0));
     page_->setAlpha(0);
     before->setUserInteractionEnabled(false);
@@ -497,11 +515,11 @@ std::shared_ptr<View> WelcomeAssistant::makePage(Step step) {
     symbol->setTintColor(accentColor());
     symbol_ = symbol;
     const auto title = makeLabel(titleSize, FontWeight::Bold, Color::label());
-    title->setText(look.title);
+    title->setText(tr(look.title));
     title->setTextAlignment(TextAlignment::Center);
     title->setAccessibilityTraits(AccessibilityTraits::Header);
     const auto text = makeLabel(textSize, FontWeight::Regular, Color::secondaryLabel());
-    text->setText(look.text);
+    text->setText(tr(look.text));
     text->setTextAlignment(TextAlignment::Center);
     const auto content = makeContent(step);
     note_ = makeLabel(textSize, FontWeight::Regular, Color::secondaryLabel());
@@ -540,11 +558,11 @@ std::shared_ptr<View> WelcomeAssistant::makeContent(Step step) {
             const bool isDark = isAutomatic ? isNight(std::localtime(&now)->tm_hour) : index == 1;
             actions_.changeAppearance([&](Appearance &wanted) { wanted.isDark = isDark; });
         });
-        const auto light = ChoiceView::create("Light", lookRadius, true);
+        const auto light = ChoiceView::create(tr("Light"), lookRadius, true);
         light->setWindow(UserInterfaceStyle::Light);
-        const auto dark = ChoiceView::create("Dark", lookRadius, true);
+        const auto dark = ChoiceView::create(tr("Dark"), lookRadius, true);
         dark->setWindow(UserInterfaceStyle::Dark);
-        const auto both = ChoiceView::create("Auto", lookRadius, true);
+        const auto both = ChoiceView::create(tr("Auto"), lookRadius, true);
         both->setBothWindows();
         choices_->setChoices({light, dark, both});
         accents_ = ChoiceGrid::create({.least = {accentSide, accentSide}, .gap = 10}, [this](size_t index) {
@@ -552,7 +570,7 @@ std::shared_ptr<View> WelcomeAssistant::makeContent(Step step) {
         });
         std::vector<std::shared_ptr<ChoiceView>> dots;
         for (const Accent &each : allAccents()) {
-            const auto dot = ChoiceView::create(each.title, accentSide / 2 - 5, false);
+            const auto dot = ChoiceView::create(tr(each.title), accentSide / 2 - 5, false);
             dot->setColor(each.color);
             dots.push_back(dot);
         }
@@ -592,32 +610,25 @@ std::shared_ptr<View> WelcomeAssistant::makeContent(Step step) {
         });
         content->addSubview(choices_);
         content->arrange = [choices = choices_, center](Size room) { center(*choices, room); };
-    } else if (step == Step::Applications) {
-        const auto scroll = std::make_shared<ScrollView>();
-        applications_ = std::make_shared<View>();
-        scroll->addSubview(applications_);
-        content->addSubview(scroll);
-        content->arrange = [scroll, cells = applications_](Size room) {
-            const auto count = cells->subviews().size();
-            const size_t rows = (count + applicationColumns - 1) / applicationColumns;
-            const double step = applicationHeight + applicationGap;
-            const double width =
-                (room.width - (applicationColumns - 1) * applicationGap) / applicationColumns;
-            for (size_t index = 0; index < count; ++index) {
-                // Down each column, for those of a kind to be together.
-                cells->subviews()[index]->setFrame(
-                    {static_cast<double>(index / rows) * (width + applicationGap),
-                     static_cast<double>(index % rows) * step,
-                     width,
-                     applicationHeight}
-                );
-            }
-            const double height = std::max(0.0, static_cast<double>(rows) * step - applicationGap);
-            scroll->setFrame({0, 0, room.width, room.height});
-            const double start = std::max(0.0, (room.height - height) / 2);
-            cells->setFrame({0, start, room.width, height});
-            scroll->setContentSize({room.width, std::max(height, room.height)});
-        };
+    } else if (step == Step::Language) {
+        content->addSubview(makeCells(1));
+    } else if (step == Step::Applications || step == Step::Keyboard) {
+        const auto cells = makeCells(applicationColumns);
+        content->addSubview(cells);
+        if (step == Step::Keyboard) {
+            const auto field = std::make_shared<TextField>();
+            field->setPlaceholder(tr("Type here to try it"));
+            field->setTextAlignment(TextAlignment::Center);
+            field->setFont(Font::systemFont(textSize));
+            field->setBorderStyle(TextFieldBorderStyle::RoundedRect);
+            content->addSubview(field);
+            content->arrange = [cells, field](Size room) {
+                constexpr double height = 36;
+                constexpr double width = 320;
+                cells->setFrame({0, 0, room.width, room.height - height - 16});
+                field->setFrame({(room.width - width) / 2, room.height - height, width, height});
+            };
+        }
     } else {
         constexpr double rowHeight = 52;
         constexpr double width = 520;
@@ -642,7 +653,7 @@ std::shared_ptr<View> WelcomeAssistant::makeContent(Step step) {
                 rows->addSubview(line);
             }
             const auto title = makeLabel(textSize, FontWeight::Medium, Color::label());
-            title->setText(name);
+            title->setText(tr(name));
             title->setFrame({16, height, width / 2, rowHeight});
             rows->addSubview(title);
             const auto caps = makeKeys(keys->second);
@@ -659,7 +670,108 @@ std::shared_ptr<View> WelcomeAssistant::makeContent(Step step) {
             rows->setFrame({(room.width - width) / 2, (room.height - height) / 2, width, height});
         };
     }
+    if (!content->arrange) {
+        content->arrange = [content = content.get()](Size room) {
+            content->subviews().front()->setFrame({0, 0, room.width, room.height});
+        };
+    }
     return content;
+}
+
+std::shared_ptr<View> WelcomeAssistant::makeCells(size_t columns) {
+    const auto view = std::make_shared<Arranged>();
+    const auto scroll = std::make_shared<ScrollView>();
+    cells_ = std::make_shared<View>();
+    scroll->addSubview(cells_);
+    view->addSubview(scroll);
+    view->arrange = [scroll, cells = cells_, columns](Size room) {
+        const auto count = cells->subviews().size();
+        const size_t rows = (count + columns - 1) / columns;
+        const double step = applicationHeight + applicationGap;
+        const double most = (room.width - (applicationColumns - 1) * applicationGap) / applicationColumns;
+        const double whole = static_cast<double>(columns) * (most + applicationGap) - applicationGap;
+        for (size_t index = 0; index < count; ++index) {
+            // Down each column, for those of a kind to be together.
+            cells->subviews()[index]->setFrame(
+                {static_cast<double>(index / rows) * (most + applicationGap),
+                 static_cast<double>(index % rows) * step,
+                 most,
+                 applicationHeight}
+            );
+        }
+        const double height = std::max(0.0, static_cast<double>(rows) * step - applicationGap);
+        scroll->setFrame({0, 0, room.width, room.height});
+        cells->setFrame({(room.width - whole) / 2, std::max(0.0, (room.height - height) / 2), whole, height});
+        scroll->setContentSize({room.width, std::max(height, room.height)});
+    };
+    return view;
+}
+
+void WelcomeAssistant::updateLanguages() {
+    if (cells_->subviews().empty()) {
+        for (const Language &each : languages()) {
+            const auto cell = Cell::create(
+                {.identifier = each.code,
+                 .name = each.name,
+                 .text = tr(each.english) == each.name ? "" : tr(each.english),
+                 .letters = g_ascii_toupper(each.code[0]) + each.code.substr(1)}
+            );
+            cell->addAction(
+                [this, code = each.code](const auto &) {
+                    if (code != state_.language) {
+                        actions_.setLanguage(code);
+                        state_.language = code;
+                        show(Step::Language, true);
+                    }
+                },
+                ControlEvent::TouchUpInside
+            );
+            cells_->addSubview(cell);
+        }
+    }
+    select([this](const std::string &code) { return code == state_.language; });
+}
+
+void WelcomeAssistant::updateKeyboards() {
+    const auto identifier = [](const KeyboardLayout &layout) { return layout.name + ":" + layout.variant; };
+    const KeyboardLayout now =
+        state_.keyboard->layouts.empty() ? KeyboardLayout{"us"} : state_.keyboard->layouts.front();
+    if (cells_->subviews().empty()) {
+        // The usual ones. All of the others are in the settings.
+        std::vector<KeyboardLayout> all{
+            {"us"}, {"us", "altgr-intl"}, {"latam"}, {"es"}, {"br"}, {"pt"}, {"gb"}, {"fr"}, {"de"}, {"it"}
+        };
+        if (std::ranges::find(all, now) == all.end()) {
+            all.insert(all.begin(), now);
+        }
+        for (const KeyboardLayout &each : all) {
+            // "Spanish (Latin American)"
+            const std::string title = tr(layoutTitle(state_.layoutNames, each));
+            const auto split = title.find(" (");
+            const bool isSplit = split != std::string::npos && title.ends_with(")");
+            g_autofree char *letters = g_ascii_strup(each.name.substr(0, 2).c_str(), -1);
+            const auto cell = Cell::create(
+                {.identifier = identifier(each),
+                 .name = title.substr(0, split),
+                 .text = isSplit ? title.substr(split + 2, title.size() - split - 3) : "",
+                 .letters = letters}
+            );
+            cell->addAction(
+                [this, each](const auto &) { actions_.setLayout(each); }, ControlEvent::TouchUpInside
+            );
+            cells_->addSubview(cell);
+        }
+        page_->setNeedsLayout();
+    }
+    select([chosen = identifier(now)](const std::string &each) { return each == chosen; });
+    note_->setText(state_.keyboardProblem);
+}
+
+void WelcomeAssistant::select(const std::function<bool(const std::string &identifier)> &isChosen) {
+    for (const auto &each : cells_->subviews()) {
+        const auto cell = std::static_pointer_cast<Cell>(each);
+        cell->setSelected(isChosen(cell->identifier()));
+    }
 }
 
 void WelcomeAssistant::toggle(const std::string &package) {
@@ -672,33 +784,38 @@ void WelcomeAssistant::toggle(const std::string &package) {
 }
 
 void WelcomeAssistant::updateApplications() {
-    const auto cells = applications_->subviews();
+    const auto cells = cells_->subviews();
     if (cells.size() != state_.suggested.size()) {
         for (const auto &old : cells) {
             old->removeFromSuperview();
         }
         for (const Package &each : state_.suggested) {
-            const auto cell = ApplicationCell::create(each);
+            const std::string &name = each.application.name;
+            const auto cell = Cell::create(
+                {.identifier = each.name,
+                 .name = name,
+                 .text = tr(each.isInstalled ? "Installed" : each.summary),
+                 .icon = each.application.icon,
+                 .letters = name.substr(0, 1),
+                 .isEnabled = !each.isInstalled}
+            );
             cell->addAction(
                 [this, package = each.name](const auto &) { toggle(package); }, ControlEvent::TouchUpInside
             );
-            applications_->addSubview(cell);
+            cells_->addSubview(cell);
         }
         page_->setNeedsLayout();
     }
-    for (const auto &each : applications_->subviews()) {
-        const auto cell = std::static_pointer_cast<ApplicationCell>(each);
-        cell->setSelected(chosen_.contains(cell->package()));
-    }
+    select([this](const std::string &package) { return chosen_.contains(package); });
     std::string note;
     if (!chosen_.empty()) {
         const size_t count = chosen_.size();
-        note = count == 1 ? "1 Application" : std::to_string(count) + " Applications";
+        note = count == 1 ? tr("1 Application") : tr("%1 Applications", {std::to_string(count)});
         if (state_.change && !state_.change->problem.empty()) {
-            note += ", of which something is not there now";
+            note += tr(", of which something is not there now");
         } else if (state_.change) {
             g_autofree char *size = g_format_size(state_.change->size);
-            note += std::string(" · ") + size + " to download";
+            note += " · " + tr("%1 to download", {size});
         }
     }
     note_->setText(note);
@@ -714,7 +831,11 @@ void WelcomeAssistant::update() {
         return;
     }
     symbol_->setTintColor(accentColor());
-    if (*step_ == Step::Appearance) {
+    if (*step_ == Step::Language) {
+        updateLanguages();
+    } else if (*step_ == Step::Keyboard && state_.keyboard) {
+        updateKeyboards();
+    } else if (*step_ == Step::Appearance) {
         const auto now = std::ranges::find(state_.wallpapers, state_.appearance.wallpaper, &Wallpaper::file);
         for (const auto &choice : choices_->choices()) {
             choice->setPicture(now == state_.wallpapers.end() ? state_.picture : now->small);

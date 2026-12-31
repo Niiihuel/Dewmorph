@@ -12,7 +12,8 @@
 namespace dewmorph {
 
 morphglass::CalendarLocale regionalDates() {
-    morphglass::CalendarLocale dates;
+    // The words are of the language of the shell, and the rest of the region.
+    auto dates = morphglass::CalendarLocale::current();
     const auto chosen = chosenClock();
     const locale_t region = newlocale(LC_TIME_MASK, "", nullptr);
     if (!region) {
