@@ -42,6 +42,8 @@ constexpr double backSide = 40;
 // From the bottom of the screen to the top of what is at its foot.
 constexpr double footHeight = 150;
 constexpr double lookRadius = 12;
+// Only the colors of the wallpaper are left behind the greeting.
+constexpr double greetingBlur = 80;
 constexpr double accentSide = 38;
 // How far a page comes from, and goes to.
 constexpr double travel = 120;
@@ -278,8 +280,7 @@ void WelcomeAssistant::viewDidLoad() {
     view()->setBackgroundColor(Color::black());
     background_ = WallpaperView::create(state_.picture, {});
     view()->addSubview(background_);
-    veil_ = std::make_shared<VisualEffectView>(BlurEffect::effectWithStyle(BlurEffectStyle::SystemMaterial));
-    veil_->setHidden(true);
+    veil_ = std::make_shared<VisualEffectView>(BlurEffect::effectWithBlurRadius(greetingBlur));
     view()->addSubview(veil_);
     front_ = std::make_shared<View>();
     front_->setHidden(true);
@@ -314,8 +315,8 @@ void WelcomeAssistant::viewDidLoad() {
             show(steps().front(), true);
         }
     );
-    // The same picture that is behind it, for it to fade into that.
-    greeting_->setBackgroundView(WallpaperView::create(state_.picture, {}));
+    // It is written over the same colors that the rest has behind it.
+    greeting_->view()->setBackgroundColor(Color::clear());
     addChild(greeting_);
     view()->addSubview(greeting_->view());
     greeting_->didMoveToParent(std::static_pointer_cast<ViewController>(shared_from_this()));
@@ -460,8 +461,6 @@ void WelcomeAssistant::show(Step step, bool isForward) {
     view()->setNeedsLayout();
     view()->layoutIfNeeded();
     if (isFirst) {
-        veil_->setHidden(false);
-        veil_->setEffect(nullptr);
         front_->setHidden(false);
         front_->setTransform(lightmorph::Transform3D::scale(0.96, 0.96));
         front_->setAlpha(0);
