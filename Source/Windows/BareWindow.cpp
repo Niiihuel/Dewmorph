@@ -4,6 +4,7 @@
 //
 
 #include "Windows/BareWindow.h"
+#include "MorphglassSDLHost.h"
 #include <cstdio>
 #include <cstring>
 #include <wayland-client.h>
@@ -40,7 +41,7 @@ BareWindow::create(const char *name, int height, bool isTransparent, bool isOrdi
     SDL_SetBooleanProperty(
         properties, SDL_PROP_WINDOW_CREATE_WAYLAND_SURFACE_ROLE_CUSTOM_BOOLEAN, !isOrdinary
     );
-    bare->window_ = SDL_CreateWindowWithProperties(properties);
+    bare->window_ = morphglass::SDLHost::createWindow(properties);
     SDL_DestroyProperties(properties);
     if (!bare->window_) {
         return fail(SDL_GetError());
