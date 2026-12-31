@@ -7,6 +7,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationIcon.h"
 #include "Applications/ApplicationService.h"
+#include "Applications/PackageService.h"
 #include "Audio/AudioService.h"
 #include "Authorization/Pinentry.h"
 #include "Bar/BarController.h"
@@ -22,6 +23,9 @@
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
 #include "Media/MediaSound.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
+#include "Morphglass/Events/Timer/Timer.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
 #include "Notifications/NotificationService.h"
@@ -45,6 +49,7 @@
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenList.h"
 #include "Windows/ScreenPicture.h"
+#include "Welcome/WelcomeWindow.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
@@ -53,9 +58,13 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <functional>
+#include <gio/gunixinputstream.h>
 #include <map>
 #include <optional>
+#include <poll.h>
+#include <sstream>
 #include <string>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -112,10 +121,30 @@ void ring(bool isOn) {
     }
 }
 
+// The first time that the user enters. Comes back once it covers the screen, for the desktop to be seen only
+// when it is over.
+void openWelcome() {
+    constexpr int longest = 3000;
+    g_autoptr(GError) error = nullptr;
+    g_autoptr(GSubprocess) program =
+        g_subprocess_new(G_SUBPROCESS_FLAGS_STDOUT_PIPE, &error, "/proc/self/exe", "welcome", nullptr);
+    if (!program) {
+        std::fprintf(stderr, "Dewmorph: the welcome cannot be opened: %s\n", error->message);
+        return;
+    }
+    pollfd told{
+        g_unix_input_stream_get_fd(G_UNIX_INPUT_STREAM(g_subprocess_get_stdout_pipe(program))), POLLIN, 0
+    };
+    poll(&told, 1, longest);
+}
+
 // On one screen. What there is once in the desktop is of the main one: the notifications, the icons of the
 // programs, the passwords, the lock and what is done when nobody is there.
 int runShell(const std::string &screen, bool isMain) {
     using dewmorph::BarController;
+    if (isMain && !dewmorph::keptShellSettings().isWelcomed) {
+        openWelcome();
+    }
     const auto panel = dewmorph::LayerWindow::create(
         "dewmorph-bar",
         dewmorph::LayerWindow::Place::Panel,
@@ -507,6 +536,70 @@ int runShell(const std::string &screen, bool isMain) {
     bar->banners()->setSilent(settings.silent);
     bar->status()->setUpdates(settings.updates);
     bar->setHidesHeader(settings.hidesHeader);
+    // Dark at night, for who wants that. Who changes it by hand has it so until the next time.
+    std::optional<bool> followedNight;
+    const auto followNight = [&] {
+        if (!isMain || !settings.isAutomatic) {
+            followedNight.reset();
+            return;
+        }
+        const std::time_t now = std::time(nullptr);
+        const bool isNight = dewmorph::isNight(std::localtime(&now)->tm_hour);
+        if (std::exchange(followedNight, isNight) != isNight) {
+            appearance.setDark(isNight);
+        }
+    };
+    // What was chosen in the welcome.
+    std::unique_ptr<dewmorph::PackageService> packages;
+    const auto installWanted = [&] {
+        if (!isMain || settings.wantedPackages.empty() || packages) {
+            return;
+        }
+        std::vector<std::string> names;
+        std::istringstream wanted(settings.wantedPackages);
+        for (std::string name; std::getline(wanted, name, ':');) {
+            names.push_back(name);
+        }
+        keep([](auto &now) { now.wantedPackages.clear(); });
+        const std::string title =
+            names.size() == 1 ? "1 Application" : std::to_string(names.size()) + " Applications";
+        packages = std::make_unique<dewmorph::PackageService>(
+            [&, title, isBegun = false](const dewmorph::PackagesState &now) mutable {
+                if (!now.changing.empty()) {
+                    isBegun = true;
+                    bar->island()->setInstalling(
+                        "Installing " + title, now.step.empty() ? "Waiting" : now.step, now.progress
+                    );
+                } else if (std::exchange(isBegun, false)) {
+                    bar->island()->setInstalling({});
+                    if (now.wasRefused) {
+                        // Who did not give the password knows it.
+                    } else if (now.problem.empty()) {
+                        notifications.post(
+                            {.application = "Applications",
+                             .entry = dewmorph::settingsIdentifier,
+                             .title = title + " Installed",
+                             .text = "They are with the rest of them.",
+                             .image = dewmorph::applicationIcon({"system-software-install"})},
+                            [&bar] { bar->hear("applications"); }
+                        );
+                    } else {
+                        notifications.post(
+                            {.application = "Applications",
+                             .entry = dewmorph::settingsIdentifier,
+                             .title = title + " Not Installed",
+                             .text = now.problem,
+                             .image = dewmorph::applicationIcon({"system-software-install"})},
+                            [openSettings] { openSettings(""); }
+                        );
+                    }
+                    // Not from inside of what it calls.
+                    dewmorph::performOnMainThread([&packages] { packages.reset(); });
+                }
+            }
+        );
+        packages->install(names);
+    };
     std::optional<dewmorph::IdleWatch> idle;
     std::function<void()> watchIdle;
     // What the window of the settings changes.
@@ -522,6 +615,8 @@ int runShell(const std::string &screen, bool isMain) {
                 bar->status()->setNightShift(settings.isNightShift);
             }
         }
+        followNight();
+        installWanted();
         if (settings.hidesHeader != before.hidesHeader) {
             bar->setHidesHeader(settings.hidesHeader);
         }
@@ -556,6 +651,10 @@ int runShell(const std::string &screen, bool isMain) {
     }
     auto system = std::make_unique<dewmorph::SystemBus>(std::move(ofSystem));
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(std::move(ofSession), G_BUS_TYPE_SESSION);
+    followNight();
+    installWanted();
+    const auto minute = morphglass::Timer::create(60, true, [&](morphglass::Timer &) { followNight(); });
+    bar->view()->window()->eventDispatcher()->addTimer(minute);
     bool isOff = false;
     const auto leave = [&](size_t passed) {
         brightness.setDimmed(passed > 0);
@@ -743,6 +842,9 @@ int main(int count, char **words) {
             return dewmorph::canAskForPins() ? EXIT_SUCCESS : EXIT_FAILURE;
         }
         return dewmorph::runPinentry();
+    }
+    if (count == 2 && std::string_view(words[1]) == "welcome") {
+        return dewmorph::showWelcome();
     }
     if (count == 2 && std::string_view(words[1]) == "activity") {
         return dewmorph::showActivity();

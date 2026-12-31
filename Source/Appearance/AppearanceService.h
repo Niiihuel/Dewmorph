@@ -36,6 +36,12 @@ inline morphglass::UserInterfaceStyle styleOf(const Appearance &appearance) {
     return !appearance.isDark ? Unspecified : *appearance.isDark ? Dark : Light;
 }
 
+// Whether it is dark outside by the clock, for who wants the desktop to go with it.
+// shortcut: from seven to seven all the year; go by the sun when the shell knows where it is.
+constexpr bool isNight(int hour) {
+    return hour < 7 || hour >= 19;
+}
+
 class AppearanceService final : public SystemService {
     public:
     // Called on the main thread, whoever makes the change.

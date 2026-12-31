@@ -103,6 +103,7 @@ struct SettingsActions {
     std::function<void(const std::function<void(ShellSettings &)> &edit)> changeShell{};
     // A word for the shell, as those of the keys.
     std::function<void(const std::string &word)> say{};
+    std::function<void()> openWelcome{};
     std::function<void(std::function<void(const std::filesystem::path &folder)> chosen)> chooseFolder{};
     // The next keys are for this word, or for none.
     std::function<void(const std::string &word)> typeShortcut{};

@@ -145,8 +145,11 @@ UpdatesState readUpdateLog(std::string_view text) {
         } else if (line.starts_with("error: ") && state.problem.empty()) {
             // The first one is what happened, and the others what came of it.
             state.problem = line.substr(7);
-        } else if (words[0] == "Packages" && words.size() > 1) {
-            // "Packages (29) one-1 two-2". Neither what is downloaded nor what is installed is numbered.
+        } else if (
+            (words[0] == "Packages" || words[0] == "Package") && words.size() > 1 && words[1].starts_with('(')
+        ) {
+            // "Packages (29) one-1 two-2", or "Package (29)  Old Version" with the table of VerbosePkgLists.
+            // Neither what is downloaded nor what is installed is numbered.
             all = std::max(numberOf(words[1].substr(1)), 1);
             downloaded = 0;
             installed = 0;

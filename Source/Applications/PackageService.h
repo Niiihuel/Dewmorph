@@ -7,7 +7,9 @@
 
 #include "Applications/ApplicationService.h"
 #include "Services/ServiceLoop.h"
+#include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
@@ -63,11 +65,18 @@ struct PackagesState {
     // Of the last one that it was asked for.
     std::string asked{};
     std::optional<PackageChange> change{};
+    // Those that suggest() was given, in that order, but for the ones that there are none of here.
+    std::vector<Package> suggested{};
     // The one that is being installed or removed, or none.
     std::string changing{};
+    // What is being done, and how much of all of it is.
+    std::string step{};
+    double progress = 0;
     // Of the last change, and of which one it was.
     std::string problem{};
     std::string refused{};
+    // The administrator did not allow the last one.
+    bool wasRefused = false;
 };
 
 // What `pacman -Qo` writes, "/a/b.desktop is owned by one 1.2-3": the package of each file.
@@ -105,6 +114,19 @@ class CatalogReader final {
 // As systemd writes a text in the name of a unit.
 std::string escapedForUnit(std::string_view text);
 
+// What installs all of these, or removes them.
+std::string packageUnit(bool isInstalling, const std::vector<std::string> &names);
+
+// One that many people have, to offer it.
+struct Suggestion {
+    std::string package;
+    std::string name;
+    // What it is, in a word or two.
+    std::string kind;
+    // As Flathub calls it, whose list may have its icon where that of the system does not.
+    std::string flathub{};
+};
+
 // The applications of the computer, to remove them and to install others: those of pacman, and those of
 // Flatpak only to remove them. All of it is on a thread of its own. pacman runs in
 // `dewmorph-package@.service`, for which systemd asks for the administrator, and it goes on without whoever
@@ -125,11 +147,20 @@ class PackageService final {
     // In the ones that can be installed.
     void find(const std::string &text);
 
+    // Which of them there are, with their icons.
+    void suggest(const std::vector<Suggestion> &all);
+
     // What it would do, which `change` of the state gets.
     void ask(const Package &package);
 
+    // The same, of installing all of these.
+    void ask(const std::vector<std::string> &names);
+
     // Installs one that is not, and removes one that is.
     void change(const Package &package);
+
+    // All of them at once, with a single password. `changing` has their names, with a space between them.
+    void install(const std::vector<std::string> &names);
 
     private:
     void read();
@@ -137,6 +168,13 @@ class PackageService final {
     void readCatalog();
 
     void loadIcon(const std::string &text, size_t index);
+
+    // Runs it, and calls `end` later with what went wrong, or nothing.
+    void
+    run(const std::vector<std::string> &words, bool isOfSystem, std::function<void(const std::string &)> end);
+
+    // Until it ends.
+    void follow();
 
     void end(const Package &package, const std::string &problem);
 
@@ -148,6 +186,10 @@ class PackageService final {
     std::vector<Package> catalog_;
     std::vector<Application> names_;
     bool hasReadCatalog_ = false;
+    // When what the installer writes was last written before this one.
+    std::filesystem::file_time_type logBefore_{};
+    // Of the last ask() of several, for those before it not to be answered.
+    std::atomic<unsigned> asked_ = 0;
     ServiceLoop loop_;
 };
 

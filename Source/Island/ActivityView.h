@@ -16,9 +16,10 @@ class ShapeView;
 
 namespace dewmorph {
 
-enum class ActivityKind : uint8_t { Timer, Recording, Drive };
+enum class ActivityKind : uint8_t { Timer, Recording, Drive, Install };
 
-// What it is, in a square: the ring of what is left of a timer, the red dot of a video, or a disk.
+// What it is, in a square: the ring of what is left of a timer, the red dot of a video, a disk, or the
+// ring of what is installed.
 class ActivityMark final : public morphglass::View {
     public:
     static std::shared_ptr<ActivityMark> create(ActivityKind kind, double side);
@@ -33,9 +34,9 @@ class ActivityMark final : public morphglass::View {
 // "4:59", or "1:04:59".
 std::string passingText(double seconds);
 
-// What lasts a while and is seen meanwhile, as in a phone's island: a timer, a video of the screen, or a disk
-// that is plugged in. Its mark and its time are at the ends of the pill, and its card has the buttons. It
-// fills the island.
+// What lasts a while and is seen meanwhile, as in a phone's island: a timer, a video of the screen, a disk
+// that is plugged in, or applications that are installed. Its mark and its time are at the ends of the pill,
+// and its card has the buttons. It fills the island.
 class ActivityView final : public morphglass::View {
     public:
     // Idle when there is none: the card of the timer has the ones that can begin then.
@@ -75,6 +76,9 @@ class ActivityView final : public morphglass::View {
         return drive_;
     }
 
+    // What is being done, and how much of it is, from 0 to 1.
+    void setStep(const std::string &title, const std::string &step, double progress);
+
     void setMode(Mode mode);
 
     Mode mode() const {
@@ -112,10 +116,13 @@ class ActivityView final : public morphglass::View {
     State state_ = State::Idle;
     Mode mode_ = Mode::Hidden;
     Drive drive_;
+    std::string title_;
     std::shared_ptr<ActivityMark> pillMark_;
     std::shared_ptr<morphglass::Label> pillTime_;
     std::shared_ptr<RevealView> pillHolder_;
     std::shared_ptr<morphglass::View> card_;
+    // Of what is installed.
+    std::shared_ptr<ActivityMark> cardMark_;
     std::shared_ptr<morphglass::Label> name_;
     std::shared_ptr<morphglass::Label> time_;
     std::shared_ptr<RevealView> cardHolder_;

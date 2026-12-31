@@ -91,6 +91,8 @@ add_library(DewmorphShell STATIC
     Source/Applications/ApplicationIcon.cpp
     Source/Applications/ApplicationService.cpp
     Source/Applications/PackageService.cpp
+    Source/Welcome/WelcomeAssistant.cpp
+    Source/Welcome/WelcomeWindow.cpp
     Source/Audio/AudioService.cpp
     Source/Audio/ReceiverService.cpp
     Source/Audio/SoundLevels.cpp

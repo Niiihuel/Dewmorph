@@ -4,6 +4,7 @@
 //
 
 #include "Applications/PackageService.h"
+#include "Welcome/WelcomeAssistant.h"
 #include "Bluetooth/BluetoothMemory.h"
 #include "Activity/ActivityController.h"
 #include "Activity/NetworkReader.h"
@@ -8190,13 +8191,18 @@ void settings() {
     now.idleMinutes = 10;
     now.silent = {"Mail", "Another, with a comma"};
     now.isBluetoothOff = true;
+    now.isAutomatic = true;
+    now.isWelcomed = true;
+    now.wantedPackages = "firefox:zed";
     keep("NightShift", 1, folder);
     keep(now, before, folder);
     const ShellSettings after = keptShellSettings(folder);
     fs::remove_all(folder);
     require(before.idleMinutes == ShellSettings::usualIdleMinutes, "The screen does not go off at first");
     require(
-        after.idleMinutes == 10 && after.silent == now.silent && after.isNightShift && after.isBluetoothOff &&
+        after.isAutomatic && after.isWelcomed && after.wantedPackages == now.wantedPackages &&
+            !before.isWelcomed && before.wantedPackages.empty() && after.idleMinutes == 10 &&
+            after.silent == now.silent && after.isNightShift && after.isBluetoothOff &&
             !before.isBluetoothOff,
         "The settings are not kept"
     );
@@ -8379,6 +8385,110 @@ Total Download Size:   13.12 MiB
  dewmorph-0.0.1-5-x86_64 downloading...
 )";
 
+// The first time that the user enters.
+void welcome() {
+    using morphglass::Key;
+    using Step = WelcomeAssistant::Step;
+    require(isNight(23) && isNight(6) && !isNight(7) && !isNight(18) && isNight(19), "The night is another");
+    require(
+        packageUnit(true, {"firefox", "zed"}) == "dewmorph-package@install:firefox:zed.service",
+        "They are not installed together"
+    );
+    std::vector<std::string> names;
+    for (const Suggestion &each : suggestedApplications()) {
+        names.push_back(each.package);
+    }
+    require(packageUnit(true, names).size() < 256, "All of them are too many for the name of a unit");
+
+    std::string asked;
+    const auto assistant = WelcomeAssistant::create(
+        {.changeAppearance =
+             [&](const auto &edit) {
+                 Appearance now;
+                 edit(now);
+                 asked += now.isDark ? *now.isDark ? "dark " : "light " : now.wallpaper.string() + " ";
+             },
+         .setAutomatic = [&](bool isAutomatic) { asked += isAutomatic ? "auto " : "fixed "; },
+         .setScale = [&](double) { asked += "scale "; },
+         .measure = [&](const auto &packages) { asked += "measure" + std::to_string(packages.size()) + " "; },
+         .finish =
+             [&](const auto &packages) {
+                 asked += "finish";
+                 for (const std::string &each : packages) {
+                     asked += ":" + each;
+                 }
+             }}
+    );
+    Hands hands({1440, 900});
+    hands.scene.window->setRootViewController(assistant);
+    hands.scene.advance(1);
+    require(!assistant->step() && assistant->steps() == std::vector{Step::Shortcuts}, "It does not greet");
+    const auto seen = [&](const std::string &text) -> std::shared_ptr<morphglass::Label> {
+        for (const auto &each : morphglass::testing::all<morphglass::Label>(assistant->view())) {
+            bool isSeen = each->text() == text;
+            for (morphglass::View *view = each.get(); view && isSeen; view = view->superview().get()) {
+                isSeen = !view->isHidden() && view->alpha() > 0;
+            }
+            if (isSeen) {
+                return each;
+            }
+        }
+        return nullptr;
+    };
+    assistant->change([](WelcomeState &state) {
+        state.appearance.isDark = true;
+        state.appearance.accent = "blue";
+        state.wallpapers = {{.file = "/a.png", .name = "a"}, {.file = "/b.png", .name = "b"}};
+        Package one{.name = "one", .summary = "Browser"};
+        one.application.name = "One";
+        Package two{.name = "two", .isInstalled = true};
+        two.application.name = "Two";
+        state.suggested = {one, two};
+        state.shortcuts = {{"search", "Super + Space"}};
+    });
+    require(
+        assistant->steps() ==
+            std::vector{Step::Appearance, Step::Wallpaper, Step::Applications, Step::Shortcuts},
+        "It asks what cannot be chosen"
+    );
+    // Once the greeting is written.
+    hands.scene.advance(8);
+    hands.key(Key::Return);
+    hands.scene.advance(3);
+    require(assistant->step() == Step::Appearance && seen("Set Up Later"), "It does not begin");
+    hands.tap(seen("Light"));
+    require(asked == "fixed light ", asked);
+    hands.key(Key::Return);
+    require(assistant->step() == Step::Wallpaper && !seen("Set Up Later"), "It does not go on");
+    hands.key(Key::Escape);
+    require(assistant->step() == Step::Appearance, "It does not go back");
+    hands.key(Key::Escape);
+    require(assistant->step() == Step::Appearance, "It goes back from the first one");
+    hands.key(Key::Return);
+    hands.key(Key::Return);
+    asked.clear();
+    require(assistant->step() == Step::Applications && assistant->chosen().empty(), "Something is chosen");
+    hands.tap(seen("Two"));
+    require(assistant->chosen().empty(), "It installs what there is");
+    hands.tap(seen("One"));
+    require(asked == "measure1 " && seen("1 Application"), asked);
+    assistant->change([](WelcomeState &state) { state.change = PackageChange{.size = 2000000}; });
+    require(seen("1 Application · 2.0\u00a0MB to download") != nullptr, "It does not tell how much it is");
+    // Back and forth, it stays.
+    hands.key(Key::Escape);
+    hands.key(Key::Return);
+    require(
+        assistant->chosen().contains("one") && seen("1 Application · 2.0\u00a0MB to download"), "It forgets"
+    );
+    hands.key(Key::Return);
+    require(assistant->step() == Step::Shortcuts && seen("Space"), "The keys are not there");
+    asked.clear();
+    hands.key(Key::Return);
+    hands.key(Key::Return);
+    hands.scene.advance(1);
+    require(asked == "finish:one", asked);
+}
+
 void updates() {
     require(
         readUpdates("amd-ucode 1:20261224-2 -> 1:20261224-3\nnot one\nglibc 2.44-1 -> 2.44-2\n") ==
@@ -8390,6 +8500,12 @@ void updates() {
     UpdatesState state = readUpdateLog(began);
     require(
         state.step == "Downloading 1 of 2" && state.progress == 0.25 && state.problem.empty(), state.step
+    );
+    // As pacman tells it with `VerbosePkgLists`.
+    require(
+        readUpdateLog("Package (2)  Old Version  New Version\n one-1-1-any downloading...\n").step ==
+            "Downloading 1 of 2",
+        "It does not count them in a table"
     );
     const std::string done = began + " dewmorph-files-0.0.1-5-x86_64 downloading...\nchecking keyring...\n"
                                      "upgrading dewmorph...\nupgrading dewmorph-files...\n";
@@ -9472,6 +9588,10 @@ int main(int count, char **words) {
             hidingHeader();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "welcome") {
+            welcome();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "packages") {
             packages();
             return 0;
@@ -9555,6 +9675,7 @@ int main(int count, char **words) {
         loginPrograms();
         tunnels();
         packages();
+        welcome();
         storage();
         storageWindow();
         texts();

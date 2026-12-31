@@ -155,9 +155,10 @@ std::shared_ptr<IslandView> IslandView::create(
              .pause = [self] { self->pauseTimer(); },
              .stop = [self] { self->stopTimer(); }}
         ),
-        ActivityView::create(ActivityKind::Recording, {.stop = [self] {
-                                 self->activityActions_.stopRecording();
-                             }})
+        ActivityView::create(
+            ActivityKind::Recording, {.stop = [self] { self->activityActions_.stopRecording(); }}
+        ),
+        ActivityView::create(ActivityKind::Install, {})
     };
     island->bubble_ = std::make_shared<View>();
     island->bubble_->setBackgroundColor(Color::black());
@@ -198,7 +199,7 @@ void IslandView::add(std::shared_ptr<ActivityView> activity) {
     mark->setAlpha(0);
     bubble_->addSubview(mark);
     // The last disk is the one that the user has at hand.
-    const auto place = std::min<std::ptrdiff_t>(2, std::ssize(activities_));
+    const auto place = std::min(firstDrive, std::ssize(activities_));
     bubbleMarks_.insert(bubbleMarks_.begin() + place, mark);
     activity->setFrame(bounds());
     // Under the rim.
@@ -418,7 +419,7 @@ void IslandView::setRecording(bool isRecording) {
 void IslandView::setDrives(const std::vector<Drive> &drives) {
     const bool isFirst = !std::exchange(knowsDrives_, true);
     bool isOpenGone = false;
-    for (size_t index = activities_.size(); index-- > 2;) {
+    for (size_t index = activities_.size(); index-- > size_t{firstDrive};) {
         const auto view = activities_[index];
         if (std::ranges::find(drives, view->drive().path, &Drive::path) != drives.end()) {
             continue;
@@ -467,6 +468,25 @@ void IslandView::setDrives(const std::vector<Drive> &drives) {
         return;
     }
     present(stage_);
+}
+
+void IslandView::setInstalling(const std::string &title, const std::string &step, double progress) {
+    const auto &view = installation();
+    if (title.empty()) {
+        const bool wasOpen = openActivity_ == view && stage_ == Stage::ActivityCard;
+        view->setState(ActivityView::State::Idle);
+        openActivity_ = openActivity_ == view ? timer() : openActivity_;
+        present(wasOpen ? Stage::Rest : stage_);
+        return;
+    }
+    const bool isNew = view->state() == ActivityView::State::Idle;
+    view->setStep(title, step, progress);
+    bubbleMarks_[2]->setPart(progress);
+    if (isNew && !isOpen(stage_)) {
+        open(view);
+    } else {
+        present(stage_);
+    }
 }
 
 void IslandView::showEjected(bool isSafe) {

@@ -25,6 +25,13 @@ struct ShellSettings {
     bool isBluetoothOff = false;
     // The header goes away while it is not used, and the windows have its place.
     bool hidesHeader = false;
+    // Dark at night and light by day.
+    bool isAutomatic = false;
+    // The welcome was already gone through.
+    bool isWelcomed = false;
+    // What was chosen there to be installed, until the shell does it: the packages, with a colon between
+    // them.
+    std::string wantedPackages{};
     ControlLayout layout{};
     CaptureOptions capture{};
     // Without the user, until the screen is locked and goes off.

@@ -5,6 +5,7 @@
 
 #include "Applications/PackageService.h"
 #include "Images/ImageFile.h"
+#include "Updates/UpdateService.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -22,6 +23,8 @@ using Source = Package::Source;
 
 constexpr const char *catalogFolder = "/usr/share/swcatalog";
 constexpr const char *logFile = "/run/dewmorph-package.log";
+// In milliseconds, between two looks at how it goes.
+constexpr unsigned stepTime = 500;
 // What fits in a page to be read. More words find fewer.
 constexpr size_t mostFound = 30;
 
@@ -119,6 +122,19 @@ std::shared_ptr<const morphglass::Image> pictureOf(const std::string &file) {
     );
 }
 
+// Of the list that Flatpak keeps of Flathub, for all or for the user.
+std::string flathubIcon(const std::string &id) {
+    std::error_code ignored;
+    g_autofree char *own = g_build_filename(g_get_user_data_dir(), "flatpak", nullptr);
+    for (const std::string folder : {std::string("/var/lib/flatpak"), std::string(own)}) {
+        const std::string icon = folder + "/appstream/flathub/x86_64/active/icons/64x64/" + id + ".png";
+        if (std::filesystem::exists(icon, ignored)) {
+            return icon;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 // MARK: What the programs write
@@ -214,6 +230,14 @@ std::string escapedForUnit(std::string_view text) {
         }
     }
     return escaped;
+}
+
+std::string packageUnit(bool isInstalling, const std::vector<std::string> &names) {
+    std::string words = isInstalling ? "install" : "remove";
+    for (const std::string &name : names) {
+        words += ":" + name;
+    }
+    return "dewmorph-package@" + escapedForUnit(words) + ".service";
 }
 
 // MARK: The catalog
@@ -402,7 +426,7 @@ void PackageService::read() {
         );
     }
     if (!all.empty()) {
-        const Output list = run({"flatpak", "list", "--app", "--columns=application,version,size"});
+        const Output list = dewmorph::run({"flatpak", "list", "--app", "--columns=application,version,size"});
         forEachLine(list.text, [&](std::string_view line) {
             g_auto(GStrv) parts = g_strsplit(std::string(line).c_str(), "\t", 3);
             for (Package &each : all) {
@@ -414,7 +438,8 @@ void PackageService::read() {
         });
     }
     // Those that nobody owns are told as errors, and the others are there all the same.
-    const auto owners = entries.empty() ? std::map<std::string, std::string>() : readOwners(run(ask).text);
+    const auto owners =
+        entries.empty() ? std::map<std::string, std::string>() : readOwners(dewmorph::run(ask).text);
     std::map<std::string, std::vector<Application>> applications;
     for (Entry &entry : entries) {
         if (const auto owner = owners.find(entry.file); owner != owners.end()) {
@@ -426,7 +451,7 @@ void PackageService::read() {
         names.push_back(name);
     }
     const auto packages =
-        applications.empty() ? std::map<std::string, Package>() : readPackages(run(names).text);
+        applications.empty() ? std::map<std::string, Package>() : readPackages(dewmorph::run(names).text);
     for (auto &[name, each] : applications) {
         const auto package = packages.find(name);
         if (package == packages.end()) {
@@ -543,7 +568,7 @@ void PackageService::ask(const Package &package) {
                 words.emplace_back(word);
             }
             words.push_back(package.name);
-            const Output output = run(words);
+            const Output output = dewmorph::run(words);
             // Who needs it goes with the rest, and only the error is apart.
             change = output.isDone ? readChange(package.name, output.text, "")
                                    : readChange(package.name, "", output.text + "\n" + output.problem);
@@ -556,6 +581,72 @@ void PackageService::ask(const Package &package) {
     });
 }
 
+void PackageService::ask(const std::vector<std::string> &names) {
+    loop_.perform([this, names, number = ++asked_] {
+        if (number != asked_) {
+            return;
+        }
+        PackageChange change{.isInstalling = true};
+        if (!names.empty()) {
+            Words words{"pacman", "-S", "--needed", "--print", "--print-format", "%n %s", "--"};
+            words.insert(words.end(), names.begin(), names.end());
+            const Output output = dewmorph::run(words);
+            change = readChange("", output.isDone ? output.text : "", output.problem);
+            change.isInstalling = true;
+        }
+        state_.change = std::move(change);
+        publish();
+    });
+}
+
+void PackageService::suggest(const std::vector<Suggestion> &all) {
+    loop_.perform([this, all] {
+        readCatalog();
+        Words words{"pacman", "-Si", "--"};
+        std::ranges::transform(all, std::back_inserter(words), &Suggestion::package);
+        const auto known = readPackages(dewmorph::run(words).text);
+        state_.suggested.clear();
+        for (const Suggestion &each : all) {
+            const auto installed = std::ranges::find(state_.installed, each.package, &Package::name);
+            const bool isInstalled = installed != state_.installed.end();
+            if (!isInstalled && !known.contains(each.package)) {
+                continue;
+            }
+            Package one{.name = each.package, .application = {.name = each.name}, .summary = each.kind};
+            one.isInstalled = isInstalled;
+            if (isInstalled) {
+                one.application.icon = installed->application.icon;
+            }
+            const auto listed = std::ranges::find(catalog_, each.package, &Package::name);
+            if (!one.application.icon && listed != catalog_.end()) {
+                one.application.icon = pictureOf(listed->icon);
+            }
+            if (!one.application.icon && !each.flathub.empty()) {
+                one.application.icon = pictureOf(flathubIcon(each.flathub));
+            }
+            state_.suggested.push_back(std::move(one));
+        }
+        publish();
+    });
+}
+
+void PackageService::install(const std::vector<std::string> &names) {
+    loop_.perform([this, names] {
+        if (!state_.changing.empty() || names.empty()) {
+            return;
+        }
+        for (const std::string &name : names) {
+            state_.changing += (state_.changing.empty() ? "" : " ") + name;
+        }
+        state_.problem.clear();
+        run({"systemctl", "start", packageUnit(true, names)}, true, [this](const std::string &problem) {
+            state_.changing.clear();
+            state_.problem = problem;
+            read();
+        });
+    });
+}
+
 void PackageService::change(const Package &package) {
     loop_.perform([this, package] {
         if (!state_.changing.empty()) {
@@ -563,67 +654,101 @@ void PackageService::change(const Package &package) {
         }
         state_.changing = package.name;
         state_.problem.clear();
-        publish();
         const bool isOfSystem = package.source == Source::System;
-        const std::string verb = package.isInstalled ? "remove:" : "install:";
         const Words words =
-            isOfSystem
-                ? Words{"systemctl", "start", "dewmorph-package@" + escapedForUnit(verb + package.name) + ".service"}
-                : Words{
-                      "flatpak",
-                      "uninstall",
-                      "--noninteractive",
-                      package.source == Source::UserFlatpak ? "--user" : "--system",
-                      package.name
-                  };
-
-        struct Work {
-            PackageService *service;
-            Package package;
-        };
-
-        // What it says on the way is not waited for, or closing the settings would end it in the middle.
-        g_autoptr(GSubprocess) program = launch(
-            words,
-            static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE)
-        );
-        if (!program) {
-            end(package, isOfSystem ? "It needs systemd." : "It needs Flatpak.");
-            return;
-        }
-        g_subprocess_communicate_utf8_async(
-            program,
-            nullptr,
-            nullptr,
-            [](GObject *source, GAsyncResult *result, gpointer data) {
-                const std::unique_ptr<Work> work(static_cast<Work *>(data));
-                GSubprocess *program = G_SUBPROCESS(source);
-                g_autofree char *text = nullptr;
-                g_autofree char *problem = nullptr;
-                g_subprocess_communicate_utf8_finish(program, result, &text, &problem, nullptr);
-                const Output output = outputOf(program, text, problem);
-                std::string told;
-                const auto has = [&](const char *words) {
-                    return output.problem.find(words) != std::string::npos;
-                };
-                // Who does not give the password knows it.
-                if (!output.isDone && !has("Access denied") && !has("authentication required") &&
-                    !has("Authentication required")) {
-                    g_autofree char *log = nullptr;
-                    if (work->package.source == Source::System && has("Job for")) {
-                        g_file_get_contents(logFile, &log, nullptr, nullptr);
-                    }
-                    told = problemIn(log ? log : output.problem);
-                    if (told.empty()) {
-                        told = has("not found") ? "It needs the package of Dewmorph to be installed."
-                                                : "Its installer ended without saying why.";
-                    }
-                }
-                work->service->end(work->package, told);
-            },
-            new Work{this, package}
-        );
+            isOfSystem ? Words{"systemctl", "start", packageUnit(!package.isInstalled, {package.name})}
+                       : Words{
+                             "flatpak",
+                             "uninstall",
+                             "--noninteractive",
+                             package.source == Source::UserFlatpak ? "--user" : "--system",
+                             package.name
+                         };
+        run(words, isOfSystem, [this, package](const std::string &problem) { end(package, problem); });
     });
+}
+
+void PackageService::run(
+    const std::vector<std::string> &words, bool isOfSystem, std::function<void(const std::string &)> end
+) {
+    state_.step.clear();
+    state_.progress = 0;
+    state_.wasRefused = false;
+    publish();
+
+    struct Work {
+        PackageService *service;
+        std::function<void(const std::string &)> end;
+        bool isOfSystem;
+    };
+
+    // What it says on the way is not waited for, or closing the settings would end it in the middle.
+    g_autoptr(GSubprocess) program = launch(
+        words,
+        static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_PIPE)
+    );
+    if (!program) {
+        end(isOfSystem ? "It needs systemd." : "It needs Flatpak.");
+        return;
+    }
+    if (isOfSystem) {
+        std::error_code ignored;
+        logBefore_ = std::filesystem::last_write_time(logFile, ignored);
+        loop_.perform([this] { follow(); }, stepTime);
+    }
+    g_subprocess_communicate_utf8_async(
+        program,
+        nullptr,
+        nullptr,
+        [](GObject *source, GAsyncResult *result, gpointer data) {
+            const std::unique_ptr<Work> work(static_cast<Work *>(data));
+            GSubprocess *program = G_SUBPROCESS(source);
+            g_autofree char *text = nullptr;
+            g_autofree char *problem = nullptr;
+            g_subprocess_communicate_utf8_finish(program, result, &text, &problem, nullptr);
+            const Output output = outputOf(program, text, problem);
+            std::string told;
+            const auto has = [&](const char *words) {
+                return output.problem.find(words) != std::string::npos;
+            };
+            bool &wasRefused = work->service->state_.wasRefused;
+            wasRefused = !output.isDone && (has("Access denied") || has("authentication required") ||
+                                            has("Authentication required"));
+            // Who does not give the password knows it.
+            if (!output.isDone && !wasRefused) {
+                g_autofree char *log = nullptr;
+                if (work->isOfSystem && has("Job for")) {
+                    g_file_get_contents(logFile, &log, nullptr, nullptr);
+                }
+                told = problemIn(log ? log : output.problem);
+                if (told.empty()) {
+                    told = has("not found") ? "It needs the package of Dewmorph to be installed."
+                                            : "Its installer ended without saying why.";
+                }
+            }
+            work->end(told);
+        },
+        new Work{this, std::move(end), isOfSystem}
+    );
+}
+
+void PackageService::follow() {
+    if (state_.changing.empty()) {
+        return;
+    }
+    std::error_code error;
+    // Until the password is given there is only that of the last time.
+    if (const auto time = std::filesystem::last_write_time(logFile, error); !error && time != logBefore_) {
+        g_autofree char *log = nullptr;
+        g_file_get_contents(logFile, &log, nullptr, nullptr);
+        const UpdatesState now = readUpdateLog(log ? log : "");
+        if (now.step != state_.step) {
+            state_.step = now.step;
+            state_.progress = now.progress;
+            publish();
+        }
+    }
+    loop_.perform([this] { follow(); }, stepTime);
 }
 
 void PackageService::end(const Package &package, const std::string &problem) {

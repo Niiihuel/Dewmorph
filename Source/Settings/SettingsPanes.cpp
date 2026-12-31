@@ -828,7 +828,7 @@ std::vector<MenuSection> packagePage(
         can.rows.push_back(
             {.id = "changing",
              .title = package->isInstalled ? "Uninstalling…" : "Installing…",
-             .detail = "This window can be closed",
+             .detail = state.step.empty() ? "This window can be closed" : state.step,
              .isPlain = true,
              .mark = MenuRow::Mark::Progress}
         );
@@ -1019,7 +1019,10 @@ std::string stateText(Pane pane, const SettingsState &state) {
                                                                                             : "";
         }
         case Pane::Appearance:
-            return !state.appearance.isDark ? "" : *state.appearance.isDark ? "Dark" : "Light";
+            return !state.appearance.isDark   ? ""
+                   : state.shell.isAutomatic  ? "Auto"
+                   : *state.appearance.isDark ? "Dark"
+                                              : "Light";
         case Pane::Sound: {
             if (!state.audio.output) {
                 return "";
@@ -1190,6 +1193,7 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
                 {.kind = Kind::Property, .id = "name", .title = "Name", .value = state.computer.name}
             };
             add(std::move(page));
+            add({{.title = " ", .rows = {buttonRow("Show the Welcome", actions.openWelcome)}}});
             break;
         }
     }

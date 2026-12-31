@@ -25,6 +25,8 @@ class LayerWindow final {
         Panel,
         // The same, over the panels and what is in the full screen too.
         Cover,
+        // The same over all of the screen, whatever its height, with the pointer and the keyboard.
+        Screen,
         // All of the screen, behind the windows, whatever its height. It never takes the pointer.
         Desktop
     };

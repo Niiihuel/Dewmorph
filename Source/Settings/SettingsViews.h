@@ -95,6 +95,9 @@ class ChoiceView final : public morphglass::Control {
     // Of a window over the picture, as light or dark as it says.
     void setWindow(morphglass::UserInterfaceStyle style);
 
+    // A light one, and the half of a dark one over it.
+    void setBothWindows();
+
     // Of a button this large, of 1.
     void setButton(double scale);
 
@@ -109,6 +112,9 @@ class ChoiceView final : public morphglass::Control {
     double radius_ = 0;
     std::shared_ptr<morphglass::ImageView> picture_;
     std::shared_ptr<morphglass::View> window_;
+    // The dark half of the picture, and its window.
+    std::shared_ptr<morphglass::View> night_;
+    std::shared_ptr<morphglass::View> nightWindow_;
     std::shared_ptr<morphglass::Label> button_;
     double buttonScale_ = 1;
     std::shared_ptr<morphglass::ShapeView> ring_;

@@ -112,6 +112,9 @@ class IslandView final : public morphglass::View {
 
     void showEjected(bool isSafe);
 
+    // Applications, until it is given no title.
+    void setInstalling(const std::string &title, const std::string &step = {}, double progress = 0);
+
     // Opened at the timer, or at another one, with a key, and with the keyboard until something is chosen in
     // it.
     void setSummoned(bool isSummoned, const std::shared_ptr<ActivityView> &activity = nullptr);
@@ -133,9 +136,13 @@ class IslandView final : public morphglass::View {
         return activities_[1];
     }
 
+    const std::shared_ptr<ActivityView> &installation() const {
+        return activities_[2];
+    }
+
     // From the last one that was plugged in.
     std::vector<std::shared_ptr<ActivityView>> drives() const {
-        return {activities_.begin() + 2, activities_.end()};
+        return {activities_.begin() + firstDrive, activities_.end()};
     }
 
     // The circle, which goes under the island in the same view.
@@ -170,6 +177,8 @@ class IslandView final : public morphglass::View {
     void layoutSubviews() override;
 
     private:
+    static constexpr std::ptrdiff_t firstDrive = 3;
+
     IslandView() = default;
 
     void hover(morphglass::HoverGestureRecognizer &recognizer);
@@ -238,7 +247,7 @@ class IslandView final : public morphglass::View {
     bool isAnnouncing_ = false;
     bool turned_ = false;
 
-    // The timer, the video and the disks.
+    // The timer, the video, what is installed and the disks.
     std::vector<std::shared_ptr<ActivityView>> activities_;
     bool knowsDrives_ = false;
     std::shared_ptr<ActivityView> openActivity_;

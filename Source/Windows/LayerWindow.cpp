@@ -146,9 +146,10 @@ bool LayerWindow::open(const char *name, Place place, const std::string &screen,
         return fail("The screen of the panel is gone");
     }
     const bool isDesktop = place == Place::Desktop;
+    const bool isWhole = isDesktop || place == Place::Screen;
     const auto layer = isDesktop               ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
-                       : place == Place::Cover ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
-                                               : ZWLR_LAYER_SHELL_V1_LAYER_TOP;
+                       : place == Place::Panel ? ZWLR_LAYER_SHELL_V1_LAYER_TOP
+                                               : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
     surface_ = zwlr_layer_shell_v1_get_layer_surface(
         shell, surface, screen.empty() ? nullptr : wanted->output, layer, name
     );
@@ -158,12 +159,14 @@ bool LayerWindow::open(const char *name, Place place, const std::string &screen,
     zwlr_layer_surface_v1_set_anchor(
         surface_,
         ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-            ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | (isDesktop ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : 0)
+            ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | (isWhole ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : 0)
     );
-    zwlr_layer_surface_v1_set_size(surface_, 0, isDesktop ? 0 : static_cast<uint32_t>(height));
+    zwlr_layer_surface_v1_set_size(surface_, 0, isWhole ? 0 : static_cast<uint32_t>(height));
     zwlr_layer_surface_v1_set_exclusive_zone(surface_, reserved);
     if (isDesktop) {
         updateInput();
+    } else if (isWhole) {
+        setCapturing(true);
     }
     // Nothing may be drawn before the compositor answers this with the size.
     wl_surface_commit(surface);

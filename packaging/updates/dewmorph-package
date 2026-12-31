@@ -1,5 +1,6 @@
 #!/bin/bash
-# What `dewmorph-package@.service` runs, as the administrator and with nobody to answer: "install:name" or "remove:name".
+# What `dewmorph-package@.service` runs, as the administrator and with nobody to answer: "install:name" or "remove:name", or
+# several names with a colon between them.
 # The window that asked for it reads what this writes when it fails.
 set -uo pipefail
 export LC_ALL=C.UTF-8
@@ -9,12 +10,13 @@ fail() {
     exit 1
 }
 
-[[ ${1:-} =~ ^(install|remove):([a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*)$ ]] || fail 'That is not a package.'
-name=${BASH_REMATCH[2]}
+name='[a-zA-Z0-9@_+][a-zA-Z0-9@._+-]*'
+[[ ${1:-} =~ ^(install|remove):($name(:$name)*)$ ]] || fail 'That is not a package.'
+IFS=: read -ra names <<< "${BASH_REMATCH[2]}"
 [ ! -e /var/lib/pacman/db.lck ] || fail 'Another program is installing something.'
 if [ "${BASH_REMATCH[1]}" = install ]; then
     # Never with a newer list than what is installed: Arch is not updated by parts.
-    exec pacman -S --needed --noconfirm -- "$name"
+    exec pacman -S --needed --noconfirm -- "${names[@]}"
 fi
 # With what nothing else needs. Its settings and what is of the user stay.
-exec pacman -Rs --noconfirm -- "$name"
+exec pacman -Rs --noconfirm -- "${names[@]}"

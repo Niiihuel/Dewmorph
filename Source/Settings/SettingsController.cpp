@@ -467,13 +467,20 @@ void SettingsController::makeViews(Pane pane) {
         progress_ = std::make_shared<ProgressBar>();
     } else if (pane == Pane::Appearance) {
         choices_ = ChoiceGrid::create({.least = {196, 144}, .gap = 24}, [this](size_t index) {
-            actions_.changeAppearance([index](Appearance &now) { now.isDark = index == 1; });
+            const bool isAutomatic = index == 2;
+            actions_.changeShell([&](ShellSettings &now) { now.isAutomatic = isAutomatic; });
+            // The shell sees to the other.
+            if (!isAutomatic) {
+                actions_.changeAppearance([index](Appearance &now) { now.isDark = index == 1; });
+            }
         });
         const auto light = ChoiceView::create("Light", lookRadius, true);
         light->setWindow(UserInterfaceStyle::Light);
         const auto dark = ChoiceView::create("Dark", lookRadius, true);
         dark->setWindow(UserInterfaceStyle::Dark);
-        choices_->setChoices({light, dark});
+        const auto both = ChoiceView::create("Auto", lookRadius, true);
+        both->setBothWindows();
+        choices_->setChoices({light, dark, both});
         accents_ = ChoiceGrid::create({.least = {accentSide, accentSide}, .gap = 10}, [this](size_t index) {
             actions_.changeAppearance([index](Appearance &now) { now.accent = allAccents()[index].name; });
         });
@@ -518,7 +525,9 @@ void SettingsController::updateViews() {
             choice->setPicture(wallpaper ? wallpaper->small : nullptr);
         }
         choices_->setChosen(
-            state_.appearance.isDark ? std::optional<size_t>(*state_.appearance.isDark) : std::nullopt
+            state_.shell.isAutomatic   ? std::optional<size_t>(2)
+            : state_.appearance.isDark ? std::optional<size_t>(*state_.appearance.isDark)
+                                       : std::nullopt
         );
         const auto chosen = std::ranges::find(allAccents(), state_.appearance.accent, &Accent::name);
         accents_->setChosen(static_cast<size_t>(chosen - allAccents().begin()));

@@ -131,13 +131,18 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         : kind == ActivityKind::Recording ? shortTimeSize
                                           : driveText,
         kind == ActivityKind::Timer ? FontWeight::Light : FontWeight::Medium,
-        kind == ActivityKind::Drive ? color.withAlphaComponent(0.6F) : color
+        kind == ActivityKind::Drive || kind == ActivityKind::Install ? color.withAlphaComponent(0.6F) : color
     );
     view->card_->addSubview(view->name_);
     view->card_->addSubview(view->time_);
     view->cardHolder_ = RevealView::create(view->card_);
     view->addSubview(view->cardHolder_);
 
+    if (kind == ActivityKind::Install) {
+        view->cardMark_ = ActivityMark::create(kind, driveSymbol);
+        view->cardMark_->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
+        view->card_->addSubview(view->cardMark_);
+    }
     const auto [start, pause, stop, open] = std::move(handlers);
     const lightmorph::Rect first{inset, inset, roundSide, roundSide};
     const lightmorph::Rect second{inset + roundSide + gap, inset, roundSide, roundSide};
@@ -168,7 +173,7 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         const auto symbol = ActivityMark::create(kind, driveSymbol);
         symbol->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
         view->card_->addSubview(symbol);
-    } else {
+    } else if (kind == ActivityKind::Recording) {
         const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
         view->addButton(nullptr, nullptr, "Stop Recording", true, last, {State::Running}, stop);
         const auto square = std::make_shared<View>();
@@ -229,6 +234,7 @@ void ActivityView::setState(State state) {
     }
     name_->setText(
         kind_ == ActivityKind::Drive       ? drive_.name
+        : kind_ == ActivityKind::Install   ? title_
         : kind_ == ActivityKind::Recording ? "Screen Recording"
         : state == State::Done             ? "Time’s Up"
                                            : "Timer"
@@ -252,6 +258,15 @@ void ActivityView::setDrive(Drive drive) {
     g_autofree char *size = g_format_size(drive_.size);
     time_->setText(drive_.isEjecting ? "Ejecting…" : size);
     setState(drive_.isEjecting ? State::Paused : State::Running);
+}
+
+void ActivityView::setStep(const std::string &title, const std::string &step, double progress) {
+    title_ = title;
+    pillTime_->setText(std::to_string(std::lround(progress * 100)) + "%");
+    time_->setText(step);
+    pillMark_->setPart(progress);
+    cardMark_->setPart(progress);
+    setState(State::Running);
 }
 
 void ActivityView::setMode(Mode mode) {
@@ -287,9 +302,10 @@ void ActivityView::layoutSubviews() {
 
     const auto name = name_->sizeThatFits({cardSize.width, 0});
     const auto time = time_->sizeThatFits({cardSize.width, 0});
-    if (kind_ == ActivityKind::Drive) {
+    if (kind_ == ActivityKind::Drive || kind_ == ActivityKind::Install) {
         const double left = textInset + driveSymbol + 10;
-        const double room = cardSize.width - left - inset - 2 * roundSide - 2 * gap;
+        const double buttons = kind_ == ActivityKind::Drive ? 2 * (roundSide + gap) : 0;
+        const double room = cardSize.width - left - inset - buttons;
         const double top = (cardSize.height - name.height - time.height) / 2;
         name_->setFrame({left, top, room, name.height});
         time_->setFrame({left, top + name.height, room, time.height});

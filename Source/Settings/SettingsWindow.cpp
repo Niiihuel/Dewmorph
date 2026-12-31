@@ -276,6 +276,7 @@ int showSettings(const std::string &part) {
             },
         .changeShell = changeShell,
         .say = [&](const std::string &word) { shell.say(word); },
+        .openWelcome = [] { openOwnWindow("welcome"); },
         .chooseFolder = [&](auto chosen) { screenshots.chooseFolder(std::move(chosen)); },
         .typeShortcut = typeShortcut,
         .checkUpdates = [&] { updates.check(); },

@@ -208,18 +208,38 @@ void ChoiceView::setColor(const Color &color) {
     picture_->setBackgroundColor(color);
 }
 
-void ChoiceView::setWindow(UserInterfaceStyle style) {
-    window_ = std::make_shared<View>();
-    window_->setUserInteractionEnabled(false);
-    window_->setOverrideUserInterfaceStyle(style);
-    window_->setBackgroundColor(Color::systemBackground().withAlphaComponent(0.85));
-    window_->layer()->setCornerRadius(radius_ / 2);
+namespace {
+
+std::shared_ptr<View> makeWindow(UserInterfaceStyle style, double radius) {
+    const auto window = std::make_shared<View>();
+    window->setUserInteractionEnabled(false);
+    window->setOverrideUserInterfaceStyle(style);
+    window->setBackgroundColor(Color::systemBackground().withAlphaComponent(0.85));
+    window->layer()->setCornerRadius(radius);
     const auto card = std::make_shared<View>();
     card->setBackgroundColor(Color::label().withAlphaComponent(0.18));
     card->layer()->setCornerRadius(2);
     card->setFrame({8, 8, 30, 5});
-    window_->addSubview(card);
+    window->addSubview(card);
+    return window;
+}
+
+} // namespace
+
+void ChoiceView::setWindow(UserInterfaceStyle style) {
+    window_ = makeWindow(style, radius_ / 2);
     picture_->addSubview(window_);
+}
+
+void ChoiceView::setBothWindows() {
+    setWindow(UserInterfaceStyle::Light);
+    night_ = std::make_shared<View>();
+    night_->setUserInteractionEnabled(false);
+    night_->setClipsToBounds(true);
+    night_->setBackgroundColor(Color::black().withAlphaComponent(0.35));
+    nightWindow_ = makeWindow(UserInterfaceStyle::Dark, radius_ / 2);
+    night_->addSubview(nightWindow_);
+    picture_->addSubview(night_);
 }
 
 void ChoiceView::setButton(double scale) {
@@ -259,12 +279,19 @@ void ChoiceView::layoutSubviews() {
     };
     picture_->setFrame(inside);
     if (window_) {
-        window_->setFrame(
-            {inside.size.width * 0.22,
-             inside.size.height * 0.3,
-             inside.size.width * 0.78,
-             inside.size.height * 0.8}
-        );
+        Rect frame{
+            inside.size.width * 0.22,
+            inside.size.height * 0.3,
+            inside.size.width * 0.78,
+            inside.size.height * 0.8
+        };
+        window_->setFrame(frame);
+        if (night_) {
+            const double half = inside.size.width * 0.61;
+            night_->setFrame({half, 0, inside.size.width - half, inside.size.height});
+            frame.origin.x -= half;
+            nightWindow_->setFrame(frame);
+        }
     }
     if (button_) {
         const Size own{buttonSize.width * buttonScale_, buttonSize.height * buttonScale_};
