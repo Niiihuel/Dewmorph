@@ -11,8 +11,8 @@ license=(custom)
 makedepends=(git cmake ninja python wayland-protocols vulkan-headers
     cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire librsvg libwebp libwireplumber
     libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
-_morphglass=173f48e53236058e19248722cedc5f1618cd0cc4
-_lightmorph=b5b0c35124cdb5057be8a978bc5d4e2cae1b69e3
+_morphglass=4d0374fc4e63529860277527122229c3b89ff710
+_lightmorph=7588f79b34ddb3a8c4daaa55726e172b8188bcd6
 source=("morphglass::git+https://github.com/Niiihuel/Morphglass.git#commit=$_morphglass"
     "lightmorph::git+https://github.com/Niiihuel/Lightmorph.git#commit=$_lightmorph")
 sha256sums=(SKIP SKIP)
