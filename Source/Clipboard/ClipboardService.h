@@ -46,6 +46,14 @@ struct Clipping {
 // The one of the types that is read, or nothing: a password that its manager marks is not for a history.
 std::optional<std::string> wantedType(const std::vector<std::string> &offered);
 
+// Those that are kept for when the program that has it closes: that one, and what a program that pastes may
+// take in place of it. Nothing of what is not for a history.
+std::vector<std::string> keptTypes(const std::vector<std::string> &offered);
+
+// What `type` asks for of what is kept, or null: a text goes by many names.
+std::shared_ptr<const std::string>
+dataOf(const std::map<std::string, std::shared_ptr<const std::string>> &kept, const std::string &type);
+
 // Nothing when there is nothing to see in it.
 std::optional<Clipping> clippingOf(std::string type, std::string data);
 
@@ -54,8 +62,9 @@ void remember(
     std::vector<Clipping> &all, std::optional<Clipping> one, std::chrono::system_clock::time_point now
 );
 
-// Tells what is copied in any program, through ext-data-control, and copies it again. Nothing of it goes to
-// the disk. In a compositor without it, there is nothing.
+// Tells what is copied in any program, through ext-data-control, and copies it again: when they ask for it,
+// and when the program that had it closes, for it to be there still. Nothing of it goes to the disk. In a
+// compositor without it, there is nothing.
 class ClipboardService final {
     public:
     // Called on the main thread, and not for what is copied from here.
@@ -73,6 +82,18 @@ class ClipboardService final {
 
     private:
     struct Listeners;
+    using Contents = std::map<std::string, std::shared_ptr<const std::string>>;
+
+    // One of the types that are being read.
+    struct Reading {
+        ClipboardService *service;
+        std::string type;
+        // The one for the history.
+        bool isMain = false;
+        int pipe = -1;
+        std::string data{};
+        _GSource *source = nullptr;
+    };
 
     bool open();
 
@@ -81,9 +102,16 @@ class ClipboardService final {
     void take(ext_data_control_offer_v1 *offer);
 
     // Whether there is more to come.
-    bool read();
+    bool read(Reading &reading);
+
+    void end(const Reading &reading);
 
     void endReading();
+
+    void offer(Contents contents);
+
+    // Nobody has what was copied any more.
+    void lose();
 
     const std::shared_ptr<Handler> handler_;
     // Of the thread.
@@ -93,14 +121,13 @@ class ClipboardService final {
     ext_data_control_device_v1 *device_ = nullptr;
     _GSource *events_ = nullptr;
     std::map<ext_data_control_offer_v1 *, std::vector<std::string>> offers_;
-    // What is being read, one at a time.
-    _GSource *reading_ = nullptr;
-    int pipe_ = -1;
-    std::string type_;
-    std::string data_;
+    std::vector<std::unique_ptr<Reading>> readings_;
+    // What another program has copied, for when it closes, and whether it has.
+    Contents kept_;
+    bool isLost_ = false;
     // What this has copied, or null.
     ext_data_control_source_v1 *source_ = nullptr;
-    std::shared_ptr<const std::string> copied_;
+    Contents copied_;
     ServiceLoop loop_;
 };
 

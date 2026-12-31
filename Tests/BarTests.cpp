@@ -5260,6 +5260,24 @@ void launcher() {
     say("search");
     requireSize(640, 54, "at first");
     require(desktop.captures && desktop.isTall && view().shown().empty(), "It is not the field alone");
+    // For when the program that has it closes.
+    require(
+        keptTypes({"text/html", "UTF8_STRING", "image/png", "text/plain", "application/x-own"}) ==
+                std::vector<std::string>{"UTF8_STRING", "text/html"} &&
+            keptTypes({"text/plain", "x-special/gnome-copied-files", "text/uri-list"}) ==
+                std::vector<std::string>{"text/uri-list", "text/plain", "x-special/gnome-copied-files"},
+        "It does not keep what is pasted"
+    );
+    require(keptTypes({"text/plain", "x-kde-passwordManagerHint"}).empty(), "A password outlives its program");
+    const auto kept = [](const char *data) { return std::make_shared<const std::string>(data); };
+    const std::map<std::string, std::shared_ptr<const std::string>> page{
+        {"UTF8_STRING", kept("words")}, {"text/html", kept("<b>words</b>")}
+    };
+    require(
+        *dataOf(page, "text/plain") == "words" && *dataOf(page, "text/html") == "<b>words</b>" &&
+            !dataOf(page, "image/png"),
+        "It gives something else than what is asked for"
+    );
     type("a");
     requireSize(640, 470, "with a long list");
     require(view().shown().size() == 20 && view().selected() == "A", "The first one is not selected");
