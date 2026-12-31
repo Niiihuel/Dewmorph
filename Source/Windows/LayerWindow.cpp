@@ -82,6 +82,29 @@ LayerWindow::create(const char *name, Place place, const std::string &screen, in
     return window->open(name, place, screen, height, reserved) ? std::move(window) : nullptr;
 }
 
+bool LayerWindow::isAvailable() {
+    wl_display *display = wl_display_connect(nullptr);
+    if (!display) {
+        return false;
+    }
+    static constexpr wl_registry_listener listener{
+        .global =
+            [](void *found, wl_registry *, uint32_t, const char *interface, uint32_t) {
+                if (std::strcmp(interface, zwlr_layer_shell_v1_interface.name) == 0) {
+                    *static_cast<bool *>(found) = true;
+                }
+            },
+        .global_remove = [](void *, wl_registry *, uint32_t) {},
+    };
+    bool isFound = false;
+    wl_registry *registry = wl_display_get_registry(display);
+    wl_registry_add_listener(registry, &listener, &isFound);
+    wl_display_roundtrip(display);
+    wl_registry_destroy(registry);
+    wl_display_disconnect(display);
+    return isFound;
+}
+
 LayerWindow::~LayerWindow() {
     // A surface outlives its role.
     if (surface_) {

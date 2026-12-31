@@ -4,7 +4,7 @@
 pkgbase=dewmorph
 pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-greeter dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
-pkgrel=6
+pkgrel=7
 arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
@@ -115,9 +115,11 @@ package_dewmorph-faceid() {
 package_dewmorph-desktop() {
     pkgdesc='Dewmorph with its compositor, a terminal and an editor, and nothing else'
     arch=(any)
-    depends=(dewmorph niri kitty neovim xwayland-satellite)
-    backup=(etc/xdg-desktop-portal/niri-portals.conf)
+    # An older one would take a word that it does not know for another shell.
+    depends=("dewmorph>=$pkgver-$pkgrel" niri kitty neovim xwayland-satellite)
+    backup=(etc/pinentry/preexec etc/xdg-desktop-portal/niri-portals.conf)
 
     install -Dm644 "$startdir/niri.kdl" "$pkgdir/usr/share/dewmorph/niri.kdl"
     install -Dm644 -t "$pkgdir/etc/xdg-desktop-portal" "$startdir/niri-portals.conf"
+    install -Dm644 "$startdir/pinentry" "$pkgdir/etc/pinentry/preexec"
 }

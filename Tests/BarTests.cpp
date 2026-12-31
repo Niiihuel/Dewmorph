@@ -6,6 +6,7 @@
 #include "Activity/ActivityController.h"
 #include "Activity/NetworkReader.h"
 #include "Appearance/AppearanceService.h"
+#include "Authorization/Pinentry.h"
 #include "Bar/BarController.h"
 #include "Media/MediaSound.h"
 #include "Notifications/NotificationHistory.h"
@@ -4980,6 +4981,107 @@ void authorization() {
     require(!desktop.bar->authorization() && !desktop.captures, "It stays after the check mark");
 }
 
+// What gpg asks, and what it is told.
+void pinentry() {
+    using Key = morphglass::Key;
+    PinDialogue dialogue;
+    const auto tell = [&](const char *line) { return dialogue.hear(line).value_or("asks"); };
+    require(
+        tell("OPTION default-ok=_Aceptar") == "OK\n" && tell("OPTION lc-ctype es_AR") == "OK\n", "No options"
+    );
+    require(
+        tell("OPTION constraints-enforce").starts_with("ERR 83886254"), "It says that it knows an option"
+    );
+    require(tell("SETNOTOK No").starts_with("ERR 83886355"), "It says that it has three buttons");
+    require(tell("GETINFO flavor") == "D dewmorph\nOK\n", "It has another name");
+    for (const char *line :
+         {"SETDESC For%0A100%25 of it",
+          "SETPROMPT Frase:",
+          "SETREPEAT Otra:",
+          "SETREPEATERROR No",
+          "SETQUALITYBAR",
+          "SETERROR Bad",
+          "SETTIMEOUT 30"}) {
+        require(tell(line) == "OK\n", std::string("It does not know ") + line);
+    }
+    require(tell("GETPIN") == "asks", "It does not ask");
+    const PinQuestion both = dialogue.takeQuestion();
+    require(
+        both.request.message == "For\n100% of it" && both.request.prompt == "Frase" &&
+            both.request.again == "Otra" && both.request.accept == "Aceptar" && both.isRated &&
+            both.error == "Bad" && both.seconds == 30,
+        "It asks for something else"
+    );
+    require(pinAnswer(both, "a%b\n") == "S PIN_REPEATED\nD a%25b%0A\nOK\n", "It is not told as it was typed");
+    require(pinAnswer(both, "") == "S PIN_REPEATED\nOK\n", "An empty one is not told");
+    require(pinAnswer(both, {}).starts_with("ERR 83886179"), "It is not told that it was left");
+    tell("GETPIN");
+    const PinQuestion one = dialogue.takeQuestion();
+    require(
+        one.request.again.empty() && one.error.empty() && !one.isRated, "What was for the one before is there"
+    );
+    std::string told = pinAnswer(one, std::string(2000, '%'));
+    size_t longest = 0;
+    for (size_t start = 0, end = 0; (end = told.find('\n', start)) != std::string::npos; start = end + 1) {
+        longest = std::max(longest, end - start);
+    }
+    require(longest < 1000 && std::ranges::count(told, '%') == 2000, "A long one does not fit");
+    tell("CONFIRM --one-button");
+    const PinQuestion message = dialogue.takeQuestion();
+    require(message.request.refuse.empty() && pinAnswer(message, {}) == "OK\n", "A message has two answers");
+    tell("CONFIRM");
+    const PinQuestion sure = dialogue.takeQuestion();
+    require(sure.request.refuse == "Cancel" && sure.request.prompt.empty(), "It asks for a password");
+    require(tell("BYE") == "OK\n" && dialogue.isOver(), "It goes on");
+
+    // What is seen.
+    std::optional<std::optional<std::string>> answer;
+    std::string rated;
+    const auto show = [&](const PinQuestion &question) {
+        answer.reset();
+        return std::make_shared<PinController>(
+            question,
+            nullptr,
+            PinController::Handlers{
+                .answer = [&](const auto &password) { answer = password; },
+                .rate =
+                    [&](const std::string &password) {
+                        rated = password;
+                        return -20;
+                    }
+            }
+        );
+    };
+    {
+        const auto controller = show(both);
+        Hands hands({1512, 900});
+        hands.scene.window->setRootViewController(controller);
+        hands.scene.advance(0.8);
+        const auto &view = *controller->asking();
+        const auto key = [&](Key key) { hands.key(key); };
+        require(view.field()->isFirstResponder(), "The keyboard is not for the password");
+        view.field()->insertText("one");
+        require(rated == "one", "It is not rated");
+        key(Key::Return);
+        require(!answer && view.secondField()->isFirstResponder(), "Return does not go to the second one");
+        view.secondField()->insertText("two");
+        key(Key::Return);
+        require(!answer && view.secondField()->text().empty(), "Two that are not the same are taken");
+        view.secondField()->insertText("one");
+        key(Key::Return);
+        require(answer == std::optional<std::string>("one"), "It is not told");
+    }
+    {
+        const auto controller = show(sure);
+        Hands hands({1512, 900});
+        hands.scene.window->setRootViewController(controller);
+        hands.scene.advance(0.8);
+        require(!controller->asking()->field(), "A question has a field");
+        hands.key(Key::Escape);
+        require(answer && !*answer, "Escape does not leave it");
+    }
+}
+
 // What is read of what is copied, and for how long.
 void clippings() {
     const std::string text = "text/plain;charset=utf-8";
@@ -8619,6 +8721,11 @@ int main(int count, char **words) {
             tunnels();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "pinentry") {
+            authorization();
+            pinentry();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "editor") {
             texts();
             editorWindow();
@@ -8690,6 +8797,7 @@ int main(int count, char **words) {
         captureOptions();
         finding();
         authorization();
+        pinentry();
         clippings();
         clipboard();
         keybinds();

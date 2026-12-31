@@ -11,6 +11,7 @@
 #include "Morphglass/Views/FaceScanView/FaceScanView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/ProgressView/ProgressView.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Notifications/NotificationCard.h"
 #include <algorithm>
@@ -36,6 +37,8 @@ constexpr double textGap = 6;
 constexpr double fieldHeight = 28;
 constexpr double fieldInset = 12;
 constexpr double fieldGap = 14;
+constexpr double ratingGap = 6;
+constexpr double ratingHeight = 4;
 constexpr double tallestText = 160;
 // Of its size at first, and in how long it has all of it.
 constexpr double smallScale = 0.9;
@@ -91,7 +94,7 @@ std::shared_ptr<AuthorizationView> AuthorizationView::create(
         view->scan_->setState(FaceScanState::Scanning);
         view->icon_ = view->scan_;
     }
-    view->title_ = makeText("Administrator Password", FontWeight::Bold, Color::label());
+    view->title_ = makeText(request.title, FontWeight::Bold, Color::label());
     view->message_ = makeText(request.message, FontWeight::Regular, Color::label());
     view->user_ = makeText(request.user, FontWeight::Medium, Color::secondaryLabel());
     for (const std::shared_ptr<View> &each :
@@ -102,29 +105,59 @@ std::shared_ptr<AuthorizationView> AuthorizationView::create(
         content->addSubview(each);
     }
 
-    const auto field = std::make_shared<Field>();
-    field->setContentInsets(fieldInset, fieldHeight);
-    view->field_ = field;
-    view->field_->setSecureTextEntry(true);
-    view->field_->setBorderStyle(TextFieldBorderStyle::None);
-    view->field_->setFont(Font::systemFont(textSize));
-    view->field_->setPlaceholder("Password");
-    view->field_->setBackgroundColor(Color::tertiarySystemFill());
-    view->field_->layer()->setCornerRadius(fieldHeight / 2);
-    view->field_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    view->field_->addAction([self](const auto &) { self->answer(); }, ControlEvent::EditingDidEndOnExit);
-    view->field_->addAction([self](const auto &) { self->setChecking(false); }, ControlEvent::EditingChanged);
-    content->addSubview(view->field_);
+    view->different_ = request.different;
+    view->takesEmpty_ = request.takesEmpty;
+    const auto addField = [&](const std::string &prompt) {
+        const auto field = std::make_shared<Field>();
+        field->setContentInsets(fieldInset, fieldHeight);
+        field->setSecureTextEntry(true);
+        field->setBorderStyle(TextFieldBorderStyle::None);
+        field->setFont(Font::systemFont(textSize));
+        field->setPlaceholder(prompt);
+        field->setBackgroundColor(Color::tertiarySystemFill());
+        field->layer()->setCornerRadius(fieldHeight / 2);
+        field->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        field->addAction([self](const auto &) { self->setChecking(false); }, ControlEvent::EditingChanged);
+        content->addSubview(field);
+        return field;
+    };
+    if (!request.prompt.empty()) {
+        view->field_ = addField(request.prompt);
+        if (!request.again.empty()) {
+            view->again_ = addField(request.again);
+            view->again_->addAction(
+                [self](const auto &) { self->answer(); }, ControlEvent::EditingDidEndOnExit
+            );
+        }
+        view->field_->addAction(
+            [self](const auto &) {
+                if (self->again_) {
+                    self->again_->becomeFirstResponder();
+                } else {
+                    self->answer();
+                }
+            },
+            ControlEvent::EditingDidEndOnExit
+        );
+        if (view->handlers_.rate) {
+            view->rating_ = std::make_shared<ProgressView>();
+            content->addSubview(view->rating_);
+            view->field_->addAction(
+                [self](const auto &) { self->showRating(); }, ControlEvent::EditingChanged
+            );
+        }
+    }
     view->activity_ = std::make_shared<ActivityIndicatorView>();
     content->addSubview(view->activity_);
 
-    view->cancel_ = makeCapsule("Cancel", buttonHeight / 2, Color::tertiarySystemFill());
+    view->cancel_ = makeCapsule(request.refuse, buttonHeight / 2, Color::tertiarySystemFill());
     view->cancel_->addAction([self](const auto &) { self->cancel(); }, ControlEvent::TouchUpInside);
-    view->allow_ = makeCapsule("OK", buttonHeight / 2, accentColor());
+    view->allow_ = makeCapsule(request.accept, buttonHeight / 2, accentColor());
     auto look = *view->allow_->configuration();
     look.foregroundColor = Color::white();
     view->allow_->setConfiguration(look);
-    view->allow_->setEnabled(false);
+    view->allow_->setEnabled(!view->field_ || view->takesEmpty_);
+    view->cancel_->setHidden(request.refuse.empty());
     view->allow_->addAction([self](const auto &) { self->answer(); }, ControlEvent::TouchUpInside);
     content->addSubview(view->cancel_);
     content->addSubview(view->allow_);
@@ -152,19 +185,47 @@ void AuthorizationView::place() {
     icon_->setFrame({(width - iconSide) / 2, y, iconSide, iconSide});
     y += iconSide + iconGap;
     for (const auto &label : {title_, message_, user_}) {
+        if (label->text().empty()) {
+            label->setFrame({});
+            continue;
+        }
         const double own = width - 2 * textInset;
         const double height =
             std::min(std::ceil(label->sizeThatFits({own, tallestText}).height), tallestText);
         label->setFrame({textInset, y, own, height});
         y += height + (label == message_ ? fieldGap : textGap);
     }
-    field_->setFrame({margin, y, width - 2 * margin, fieldHeight});
-    const double side = fieldHeight - fieldInset;
-    activity_->setFrame({width - margin - fieldInset - side, y + (fieldHeight - side) / 2, side, side});
-    y += fieldHeight + fieldGap;
-    const double half = (width - 2 * margin - buttonGap) / 2;
-    cancel_->setFrame({margin, y, half, buttonHeight});
-    allow_->setFrame({margin + half + buttonGap, y, half, buttonHeight});
+    if (field_) {
+        field_->setFrame({margin, y, width - 2 * margin, fieldHeight});
+        const double side = fieldHeight - fieldInset;
+        activity_->setFrame({width - margin - fieldInset - side, y + (fieldHeight - side) / 2, side, side});
+        y += fieldHeight;
+        if (rating_) {
+            const double inset = margin + fieldInset;
+            rating_->setFrame({inset, y + ratingGap, width - 2 * inset, ratingHeight});
+            y += ratingGap + ratingHeight;
+        }
+        if (again_) {
+            again_->setFrame({margin, y + buttonGap, width - 2 * margin, fieldHeight});
+            y += buttonGap + fieldHeight;
+        }
+        y += fieldGap;
+    }
+    // One over the other where they do not fit, as in a Mac.
+    const double whole = width - 2 * margin;
+    const double half = (whole - buttonGap) / 2;
+    const bool isRow = !cancel_->isHidden() && cancel_->sizeThatFits({}).width <= half &&
+                       allow_->sizeThatFits({}).width <= half;
+    if (isRow) {
+        cancel_->setFrame({margin, y, half, buttonHeight});
+        allow_->setFrame({margin + half + buttonGap, y, half, buttonHeight});
+    } else {
+        allow_->setFrame({margin, y, whole, buttonHeight});
+        if (!cancel_->isHidden()) {
+            y += buttonHeight + buttonGap;
+            cancel_->setFrame({margin, y, whole, buttonHeight});
+        }
+    }
     y += buttonHeight + margin;
     // A third of what is left over it, as a Mac.
     const auto room = bounds().size;
@@ -173,16 +234,32 @@ void AuthorizationView::place() {
 }
 
 void AuthorizationView::answer() {
-    if (const std::string password = field_->text(); !password.empty() && field_->isEnabled()) {
-        setChecking(true);
-        handlers_.answer(password);
+    if (!field_) {
+        handlers_.answer({});
+        return;
     }
+    const std::string password = field_->text();
+    if ((password.empty() && !takesEmpty_) || !field_->isEnabled()) {
+        return;
+    }
+    if (again_ && again_->text() != password) {
+        retry(again_, different_);
+        return;
+    }
+    setChecking(true);
+    handlers_.answer(password);
 }
 
 void AuthorizationView::setChecking(bool isChecking) {
     field_->setEnabled(!isChecking);
-    allow_->setEnabled(!isChecking && !field_->text().empty());
+    allow_->setEnabled(!isChecking && (takesEmpty_ || !field_->text().empty()));
     isChecking ? activity_->startAnimating() : activity_->stopAnimating();
+}
+
+void AuthorizationView::showRating() {
+    const int rating = handlers_.rate(field_->text());
+    rating_->setProgressTintColor(rating < 0 ? Color::systemRed() : accentColor());
+    rating_->setProgress(static_cast<float>(std::abs(rating)) / 100, true);
 }
 
 void AuthorizationView::showFace(bool isKnown) {
@@ -217,9 +294,15 @@ void AuthorizationView::whenShown(std::function<void()> then) {
 }
 
 void AuthorizationView::refuse(const std::string &message) {
-    field_->setText("");
-    setChecking(false);
-    field_->becomeFirstResponder();
+    retry(field_, message);
+}
+
+void AuthorizationView::retry(const std::shared_ptr<TextField> &field, const std::string &message) {
+    if (field) {
+        field->setText("");
+        setChecking(false);
+        field->becomeFirstResponder();
+    }
     const bool isStill = traitCollection().accessibilityReduceMotion;
     if (!message.empty() || isStill) {
         user_->setText(message.empty() ? "Wrong Password" : message);
@@ -237,7 +320,9 @@ void AuthorizationView::enter(lightmorph::Size room) {
         return;
     }
     isIn_ = true;
-    field_->becomeFirstResponder();
+    if (field_) {
+        field_->becomeFirstResponder();
+    }
     View::animate(fade, [this] { setAlpha(1); });
     if (!traitCollection().accessibilityReduceMotion) {
         panel_->setTransform(lightmorph::Transform3D::scale(smallScale, smallScale, 1));
@@ -248,7 +333,11 @@ void AuthorizationView::enter(lightmorph::Size room) {
 void AuthorizationView::leave(std::function<void()> completion) {
     isIn_ = false;
     setUserInteractionEnabled(false);
-    field_->resignFirstResponder();
+    for (const auto &field : {field_, again_}) {
+        if (field) {
+            field->resignFirstResponder();
+        }
+    }
     View::animate(
         fade, [this] { setAlpha(0); }, [completion = std::move(completion)](bool) { completion(); }
     );

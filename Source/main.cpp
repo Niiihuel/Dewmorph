@@ -8,6 +8,7 @@
 #include "Applications/ApplicationIcon.h"
 #include "Applications/ApplicationService.h"
 #include "Audio/AudioService.h"
+#include "Authorization/Pinentry.h"
 #include "Bar/BarController.h"
 #include "Battery/BatteryService.h"
 #include "Audio/ReceiverService.h"
@@ -707,6 +708,13 @@ int main(int count, char **words) {
     }
     if ((count == 2 || count == 3) && std::string_view(words[1]) == "settings") {
         return dewmorph::showSettings(count == 3 ? words[2] : "");
+    }
+    // Whatever it is told after that, it finds out by itself.
+    if (count >= 2 && std::string_view(words[1]) == "pinentry") {
+        if (count == 3 && std::string_view(words[2]) == "--check") {
+            return dewmorph::canAskForPins() ? EXIT_SUCCESS : EXIT_FAILURE;
+        }
+        return dewmorph::runPinentry();
     }
     if (count == 2 && std::string_view(words[1]) == "activity") {
         return dewmorph::showActivity();

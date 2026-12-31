@@ -1,0 +1,4 @@
+# What /usr/bin/pinentry reads before it chooses: the passwords of gpg are asked in the window of Dewmorph, where there is one.
+if [[ -n "$WAYLAND_DISPLAY" ]] && dewmorph pinentry --check 2> /dev/null; then
+	exec dewmorph pinentry "$@"
+fi

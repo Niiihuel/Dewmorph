@@ -15,7 +15,7 @@
 
 namespace dewmorph {
 
-// A program that wants to do what only an administrator can.
+// A program that wants to do what only an administrator can, or another one that needs a password.
 struct AuthorizationRequest {
     // Its own while Dewmorph runs.
     uint32_t number = 0;
@@ -25,6 +25,17 @@ struct AuthorizationRequest {
     std::string user;
     // The camera looks for their face meanwhile.
     bool looksForFace = false;
+    // Of what is not from polkit.
+    std::string title = "Administrator Password";
+    // What the field says, or nothing for a question of yes or no.
+    std::string prompt = "Password";
+    // What a second one says, for a new password.
+    std::string again{};
+    std::string different = "They are not the same";
+    std::string accept = "OK";
+    // Nothing for there to be only the other button.
+    std::string refuse = "Cancel";
+    bool takesEmpty = false;
 };
 
 // The agent of polkit for this session, on a thread of its own: the system asks it for the password, and it

@@ -96,6 +96,7 @@ add_library(DewmorphShell STATIC
     Source/Audio/SoundLevels.cpp
     Source/Authorization/AuthorizationService.cpp
     Source/Authorization/AuthorizationView.cpp
+    Source/Authorization/Pinentry.cpp
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp

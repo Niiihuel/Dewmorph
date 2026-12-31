@@ -16,6 +16,7 @@ class Button;
 class FaceScanView;
 class KeyframeAnimator;
 class Label;
+class ProgressView;
 class TextField;
 } // namespace morphglass
 
@@ -29,6 +30,8 @@ class AuthorizationView final : public Overlay {
     struct Handlers {
         std::function<void(const std::string &password)> answer;
         std::function<void()> cancel;
+        // How good a new password is, from -100 to 100, for a bar under it.
+        std::function<int(const std::string &password)> rate{};
     };
 
     // `picture` is what the screen shows, for the glass, or null. It goes behind all that `root` has.
@@ -60,8 +63,14 @@ class AuthorizationView final : public Overlay {
         return panel_;
     }
 
+    // Null in a question.
     const std::shared_ptr<morphglass::TextField> &field() const {
         return field_;
+    }
+
+    // Where it is typed again, or null.
+    const std::shared_ptr<morphglass::TextField> &secondField() const {
+        return again_;
     }
 
     const std::shared_ptr<morphglass::FaceScanView> &faceScan() const {
@@ -84,6 +93,11 @@ class AuthorizationView final : public Overlay {
 
     void setChecking(bool isChecking);
 
+    // Shakes, with what is wrong if it is known, for `field` to be typed again.
+    void retry(const std::shared_ptr<morphglass::TextField> &field, const std::string &message);
+
+    void showRating();
+
     void place();
 
     Handlers handlers_;
@@ -100,6 +114,10 @@ class AuthorizationView final : public Overlay {
     std::shared_ptr<morphglass::Label> message_;
     std::shared_ptr<morphglass::Label> user_;
     std::shared_ptr<morphglass::TextField> field_;
+    std::shared_ptr<morphglass::TextField> again_;
+    std::string different_;
+    bool takesEmpty_ = false;
+    std::shared_ptr<morphglass::ProgressView> rating_;
     std::shared_ptr<morphglass::ActivityIndicatorView> activity_;
     std::shared_ptr<morphglass::Button> cancel_;
     std::shared_ptr<morphglass::Button> allow_;

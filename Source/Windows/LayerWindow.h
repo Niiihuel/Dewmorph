@@ -35,6 +35,9 @@ class LayerWindow final {
     static std::unique_ptr<LayerWindow>
     create(const char *name, Place place, const std::string &screen, int height, int reserved = -1);
 
+    // Whether there is a compositor with one, without a window for it.
+    static bool isAvailable();
+
     ~LayerWindow();
 
     LayerWindow(const LayerWindow &) = delete;
