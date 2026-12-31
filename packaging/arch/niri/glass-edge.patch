@@ -1,0 +1,490 @@
+diff --git a/src/layout/glass_edge.rs b/src/layout/glass_edge.rs
+new file mode 100644
+index 0000000..8a41e91
+--- /dev/null
++++ b/src/layout/glass_edge.rs
+@@ -0,0 +1,136 @@
++use std::iter::zip;
++
++use niri_config::CornerRadius;
++use smithay::utils::{Logical, Point, Rectangle, Size};
++
++use crate::animation::{Animation, Clock, Curve};
++use crate::render_helpers::background_effect::RenderParams;
++use crate::render_helpers::framebuffer_effect::{
++    FramebufferEffect, FramebufferEffectElement, GlassEdgeLevel,
++};
++
++/// Room outside of the window, whose light goes into the edge.
++const OUTSIDE: f64 = 14.;
++/// How far inside of it the light still shows.
++const INSIDE: f64 = 6.;
++/// Of the light, in a window without the focus.
++const INACTIVE: f64 = 0.4;
++const FADE_MS: u64 = 200;
++
++/// The light on the edge of a window, as if it was a pane of glass.
++///
++/// It is drawn over the window, and not around it as the border and the focus ring, and takes the
++/// light from what is behind.
++#[derive(Debug, Default)]
++pub struct GlassEdge {
++    window: Rectangle<f64, Logical>,
++    radius: CornerRadius,
++    scale: f64,
++    level: GlassEdgeLevel,
++    is_active: Option<bool>,
++    fade: Option<Animation>,
++    rects: Vec<Rectangle<f64, Logical>>,
++    parts: Vec<FramebufferEffect>,
++}
++
++impl GlassEdge {
++    pub fn update_shaders(&mut self) {
++        for part in &mut self.parts {
++            part.damage();
++        }
++    }
++
++    pub fn is_fading(&self) -> bool {
++        self.fade.as_ref().is_some_and(|fade| !fade.is_done())
++    }
++
++    pub fn update_render_elements(
++        &mut self,
++        win_size: Size<f64, Logical>,
++        is_active: bool,
++        radius: CornerRadius,
++        scale: f64,
++        alpha: f32,
++        clock: &Clock,
++    ) {
++        let target = if is_active { 1. } else { INACTIVE };
++        let light = self.fade.as_ref().map_or(target, |fade| fade.value());
++        if self.is_active.replace(is_active) == Some(!is_active) {
++            let from = if self.fade.is_some() {
++                light
++            } else if is_active {
++                INACTIVE
++            } else {
++                1.
++            };
++            let curve = Curve::EaseOutQuad;
++            self.fade = Some(Animation::ease(clock.clone(), from, target, 0., FADE_MS, curve));
++        } else if !self.is_fading() {
++            self.fade = None;
++        }
++        let light = self.fade.as_ref().map_or(target, |fade| fade.value());
++
++        let window = Rectangle::from_size(win_size);
++        let radius = radius.fit_to(win_size.w as f32, win_size.h as f32);
++        let level = GlassEdgeLevel {
++            light: light as f32,
++            alpha,
++        };
++        if (self.window, self.radius, self.scale, self.level) == (window, radius, scale, level) {
++            return;
++        }
++        self.window = window;
++        self.radius = radius;
++        self.scale = scale;
++        self.level = level;
++
++        let ceil = |logical: f64| (logical * scale).ceil() / scale;
++        let corner = radius
++            .top_left
++            .max(radius.top_right)
++            .max(radius.bottom_right)
++            .max(radius.bottom_left);
++        let outside = ceil(OUTSIDE);
++        let inside = ceil(f64::max(INSIDE, f64::from(corner)));
++        let full = Rectangle::new(
++            Point::from((-outside, -outside)),
++            win_size + Size::from((outside, outside)).upscale(2.),
++        );
++
++        // Nothing is drawn in the middle, or the whole window would be copied and blended again.
++        self.rects.clear();
++        if win_size.w > inside * 2. && win_size.h > inside * 2. {
++            let middle = Rectangle::new(
++                Point::from((inside, inside)),
++                win_size - Size::from((inside, inside)).upscale(2.),
++            );
++            self.rects.extend(full.subtract_rect(middle));
++        } else {
++            self.rects.push(full);
++        }
++
++        self.parts
++            .resize_with(self.rects.len(), FramebufferEffect::new);
++        self.update_shaders();
++    }
++
++    pub fn render(
++        &self,
++        location: Point<f64, Logical>,
++        push: &mut dyn FnMut(FramebufferEffectElement),
++    ) {
++        let mut window = self.window;
++        window.loc += location;
++        for (part, rect) in zip(&self.parts, &self.rects) {
++            let mut geometry = *rect;
++            geometry.loc += location;
++            let params = RenderParams {
++                geometry,
++                subregion: None,
++                clip: Some((window, self.radius)),
++                scale: self.scale,
++            };
++            push(part.render_glass_edge(params, self.level));
++        }
++    }
++}
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 52b9089..d2d45bb 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -78,6 +78,7 @@ use crate::window::ResolvedWindowRules;
+ pub mod closing_window;
+ pub mod floating;
+ pub mod focus_ring;
++pub mod glass_edge;
+ pub mod insert_hint_element;
+ pub mod monitor;
+ pub mod opening_window;
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 2ff84fa..0b510ac 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -9,6 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
+ 
+ use super::focus_ring::{FocusRing, FocusRingRenderElement};
++use super::glass_edge::GlassEdge;
+ use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
+ use super::shadow::Shadow;
+ use super::{
+@@ -47,6 +48,9 @@ pub struct Tile<W: LayoutElement> {
+     /// The focus ring around the window.
+     focus_ring: FocusRing,
+ 
++    /// The light on the edge of the window, when it has no border and no focus ring.
++    glass_edge: GlassEdge,
++
+     /// The shadow around the window.
+     shadow: Shadow,
+ 
+@@ -197,6 +201,7 @@ impl<W: LayoutElement> Tile<W> {
+             window,
+             border: FocusRing::new(border_config.into()),
+             focus_ring: FocusRing::new(focus_ring_config),
++            glass_edge: GlassEdge::default(),
+             shadow: Shadow::new(shadow_config),
+             sizing_mode,
+             fullscreen_backdrop: SolidColorBuffer::new((0., 0.), fullscreen_backdrop_color),
+@@ -266,6 +271,7 @@ impl<W: LayoutElement> Tile<W> {
+     pub fn update_shaders(&mut self) {
+         self.border.update_shaders();
+         self.focus_ring.update_shaders();
++        self.glass_edge.update_shaders();
+         self.shadow.update_shaders();
+     }
+ 
+@@ -450,7 +456,9 @@ impl<W: LayoutElement> Tile<W> {
+     }
+ 
+     pub fn are_animations_ongoing(&self) -> bool {
+-        self.are_transitions_ongoing() || self.window.rules().baba_is_float == Some(true)
++        self.are_transitions_ongoing()
++            || self.glass_edge.is_fading()
++            || self.window.rules().baba_is_float == Some(true)
+     }
+ 
+     pub fn are_transitions_ongoing(&self) -> bool {
+@@ -529,6 +537,14 @@ impl<W: LayoutElement> Tile<W> {
+                 .geometry_corner_radius()
+                 .scaled_by(1. - expanded_progress as f32)
+         };
++        self.glass_edge.update_render_elements(
++            animated_tile_size,
++            is_active,
++            radius,
++            self.scale,
++            1. - expanded_progress as f32,
++            &self.clock,
++        );
+         self.shadow.update_render_elements(
+             animated_tile_size,
+             is_active,
+@@ -1128,6 +1144,17 @@ impl<W: LayoutElement> Tile<W> {
+             &mut |elem| push(elem.into()),
+         );
+ 
++        // Only when the window is clipped is its outline known.
++        if clip_to_geometry
++            && expanded_progress < 1.
++            && self.border.is_off()
++            && self.focus_ring.is_off()
++        {
++            self.glass_edge.render(location, &mut |elem| {
++                push(BackgroundEffectElement::from(elem).into())
++            });
++        }
++
+         // If we're resizing, try to render a shader, or a fallback.
+         let mut pushed_resize = false;
+         if let Some(resize) = &self.resize_animation {
+diff --git a/src/render_helpers/framebuffer_effect.rs b/src/render_helpers/framebuffer_effect.rs
+index 775e400..fe1d833 100644
+--- a/src/render_helpers/framebuffer_effect.rs
++++ b/src/render_helpers/framebuffer_effect.rs
+@@ -27,6 +27,13 @@ pub struct FramebufferEffect {
+     commit: CommitCounter,
+ }
+ 
++/// How much there is of the edge of glass of a window.
++#[derive(Debug, Clone, Copy, PartialEq, Default)]
++pub struct GlassEdgeLevel {
++    pub light: f32,
++    pub alpha: f32,
++}
++
+ #[derive(Debug)]
+ pub struct FramebufferEffectElement {
+     id: Id,
+@@ -39,6 +46,8 @@ pub struct FramebufferEffectElement {
+     blur_options: Option<BlurOptions>,
+     noise: f32,
+     saturation: f32,
++    /// Draws the edge of glass of the clip geometry, in place of what was behind.
++    glass_edge: Option<GlassEdgeLevel>,
+ }
+ 
+ #[derive(Debug)]
+@@ -90,6 +99,18 @@ impl FramebufferEffect {
+             blur_options,
+             noise,
+             saturation,
++            glass_edge: None,
++        }
++    }
++
++    pub fn render_glass_edge(
++        &self,
++        params: RenderParams,
++        level: GlassEdgeLevel,
++    ) -> FramebufferEffectElement {
++        FramebufferEffectElement {
++            glass_edge: Some(level),
++            ..self.render(None, params, None, 0., 1.)
+         }
+     }
+ }
+@@ -99,7 +120,7 @@ impl FramebufferEffectElement {
+         &self,
+         crop: Rectangle<f64, Logical>,
+         transform: Transform,
+-    ) -> [Uniform<'static>; 7] {
++    ) -> Vec<Uniform<'static>> {
+         let offset = crop.loc - (self.clip_geo.loc - self.geometry.loc);
+         let offset = Vec2::new(offset.x as f32, offset.y as f32);
+         let crop_size = Vec2::new(crop.size.w as f32, crop.size.h as f32);
+@@ -117,15 +138,21 @@ impl FramebufferEffectElement {
+ 
+         let clip_geo_size = (self.clip_geo.size.w as f32, self.clip_geo.size.h as f32);
+ 
+-        [
++        let mut uniforms = vec![
+             Uniform::new("niri_scale", self.scale),
+             Uniform::new("geo_size", clip_geo_size),
+             Uniform::new("corner_radius", <[f32; 4]>::from(self.corner_radius)),
+             mat3_uniform("input_to_geo", input_to_clip_geo),
+-            Uniform::new("noise", self.noise),
+-            Uniform::new("saturation", self.saturation),
+-            Uniform::new("bg_color", [0f32, 0., 0., 0.]),
+-        ]
++        ];
++        if let Some(level) = self.glass_edge {
++            uniforms.push(mat3_uniform("geo_to_input", input_to_clip_geo.inverse()));
++            uniforms.push(Uniform::new("level", [level.light, level.alpha]));
++        } else {
++            uniforms.push(Uniform::new("noise", self.noise));
++            uniforms.push(Uniform::new("saturation", self.saturation));
++            uniforms.push(Uniform::new("bg_color", [0f32, 0., 0., 0.]));
++        }
++        uniforms
+     }
+ }
+ 
+@@ -398,7 +425,16 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
+             clamped_dst.size.to_f64().upscale(dst_to_src).to_logical(1.),
+         );
+ 
+-        let program = Shaders::get_from_frame(frame).postprocess_and_clip.clone();
++        let shaders = Shaders::get_from_frame(frame);
++        let program = if self.glass_edge.is_some() {
++            // Without it what was copied would be drawn as it is.
++            let Some(program) = shaders.glass_edge.clone() else {
++                return Ok(());
++            };
++            Some(program)
++        } else {
++            shaders.postprocess_and_clip.clone()
++        };
+         let uniforms = program
+             .is_some()
+             .then(|| self.compute_uniforms(crop, frame.transformation()));
+diff --git a/src/render_helpers/shaders/glass_edge.frag b/src/render_helpers/shaders/glass_edge.frag
+new file mode 100644
+index 0000000..0904f42
+--- /dev/null
++++ b/src/render_helpers/shaders/glass_edge.frag
+@@ -0,0 +1,104 @@
++#version 100
++
++//_DEFINES_
++
++#if defined(EXTERNAL)
++#extension GL_OES_EGL_image_external : require
++#endif
++
++precision highp float;
++#if defined(EXTERNAL)
++uniform samplerExternalOES tex;
++#else
++uniform sampler2D tex;
++#endif
++
++uniform float alpha;
++varying vec2 v_coords;
++
++#if defined(DEBUG_FLAGS)
++uniform float tint;
++#endif
++
++uniform float niri_scale;
++
++uniform vec2 geo_size;
++uniform vec4 corner_radius;
++uniform mat3 input_to_geo;
++uniform mat3 geo_to_input;
++// Of the light, and of all of the edge.
++uniform vec2 level;
++
++// How much of the light from around the window gets into its edge.
++const float REACH = 0.55;
++const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
++
++// Distance to the edge of the geometry, below zero inside of it, and the way out.
++vec3 glass_field(vec2 p, vec2 half_size, vec4 radii) {
++    vec2 side = 2.0 * step(vec2(0.0), p) - 1.0;
++    float radius = p.x < 0.0 ? (p.y < 0.0 ? radii.x : radii.w) : (p.y < 0.0 ? radii.y : radii.z);
++    vec2 q = abs(p) - half_size + radius;
++    if (q.x > 0.0 && q.y > 0.0) {
++        float l = length(q);
++        return vec3(l - radius, side * q / l);
++    }
++    q -= radius;
++    return q.x > q.y ? vec3(q.x, side.x, 0.0) : vec3(q.y, 0.0, side.y);
++}
++
++vec4 beneath(vec2 coords) {
++    vec2 uv = (geo_to_input * vec3(coords / geo_size, 1.0)).xy;
++    return texture2D(tex, clamp(uv, 0.0, 1.0));
++}
++
++// The edge of the glass of Morphglass: what is there made lighter, with the light that comes from
++// around the window, the most at the top and at the bottom, and a thin line of shade out of it.
++// The numbers are measured on the panels of the kit.
++void main() {
++    vec2 coords = (input_to_geo * vec3(v_coords, 1.0)).xy * geo_size;
++    vec3 field = glass_field(coords - geo_size * 0.5, geo_size * 0.5, corner_radius);
++    float depth = -field.x;
++    if (depth < -1.5 || depth > 6.0) {
++        gl_FragColor = vec4(0.0);
++        return;
++    }
++
++    vec2 out_of = field.yz;
++    float facing = abs(out_of.y);
++    vec4 here = texture2D(tex, v_coords);
++    float inside = clamp(0.5 + depth * niri_scale, 0.0, 1.0);
++
++    // What is dark is left darker.
++    float left = mix(0.25 + 0.5 * dot(here.rgb, LUMA), 0.87, facing * facing);
++    vec4 shade = vec4(vec3(0.0), (1.0 - left) * clamp(1.5 + 2.0 * depth, 0.0, 1.0));
++
++    vec4 light = vec4(0.0);
++    if (inside > 0.0 && here.a > 0.0) {
++        vec2 along = vec2(-out_of.y, out_of.x);
++        vec2 edge = coords + out_of * depth;
++        vec4 around = vec4(0.0);
++        for (int i = -2; i <= 2; i++) {
++            around += beneath(edge + out_of * 6.0 + along * float(i) * 9.0);
++            around += beneath(edge + out_of * 12.0 + along * (float(i) * 9.0 + 4.5));
++        }
++        vec3 color = here.rgb / here.a;
++        if (around.a > 0.0) {
++            color += REACH * max(around.rgb / around.a - color, 0.0);
++        }
++        float far = max(1.0 - depth / 6.0, 0.0);
++        float strength = 0.74 * clamp(1.25 - depth, 0.0, 1.0) + 0.28 * far * sqrt(far);
++        strength *= mix(0.1, 1.0, facing) * level.x * here.a;
++        float luma = dot(color, LUMA);
++        color = 0.855 * luma + 0.216 + 1.3 * (color - luma);
++        light = vec4(clamp(color, 0.0, 1.0) * strength, strength);
++    }
++
++    vec4 color = mix(shade, light, inside) * level.y * alpha;
++
++#if defined(DEBUG_FLAGS)
++    if (tint == 1.0)
++        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
++#endif
++
++    gl_FragColor = color;
++}
+diff --git a/src/render_helpers/shaders/mod.rs b/src/render_helpers/shaders/mod.rs
+index 7be9b15..d60154e 100644
+--- a/src/render_helpers/shaders/mod.rs
++++ b/src/render_helpers/shaders/mod.rs
+@@ -15,6 +15,7 @@ pub struct Shaders {
+     pub shadow: Option<ShaderProgram>,
+     pub clipped_surface: Option<GlesTexProgram>,
+     pub postprocess_and_clip: Option<GlesTexProgram>,
++    pub glass_edge: Option<GlesTexProgram>,
+     pub resize: Option<ShaderProgram>,
+     pub gradient_fade: Option<GlesTexProgram>,
+     pub blur: Option<BlurProgram>,
+@@ -126,6 +127,23 @@ impl Shaders {
+             })
+             .ok();
+ 
++        let glass_edge = renderer
++            .compile_custom_texture_shader(
++                include_str!("glass_edge.frag"),
++                &[
++                    UniformName::new("niri_scale", UniformType::_1f),
++                    UniformName::new("geo_size", UniformType::_2f),
++                    UniformName::new("corner_radius", UniformType::_4f),
++                    UniformName::new("input_to_geo", UniformType::Matrix3x3),
++                    UniformName::new("geo_to_input", UniformType::Matrix3x3),
++                    UniformName::new("level", UniformType::_2f),
++                ],
++            )
++            .map_err(|err| {
++                warn!("error compiling glass edge shader: {err:?}");
++            })
++            .ok();
++
+         let resize = compile_resize_program(renderer, include_str!("resize.frag"))
+             .map_err(|err| {
+                 warn!("error compiling resize shader: {err:?}");
+@@ -153,6 +171,7 @@ impl Shaders {
+             shadow,
+             clipped_surface,
+             postprocess_and_clip,
++            glass_edge,
+             resize,
+             gradient_fade,
+             blur,

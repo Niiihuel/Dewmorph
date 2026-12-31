@@ -1,0 +1,49 @@
+# niri with the edge of glass of Morphglass on its windows, in place of the niri of the repositories: makepkg -si
+# The patch is under the license of niri, GPL-3.0-or-later. It draws when the border and the focus ring are off, and adds no option,
+# so the same configuration goes for both.
+pkgname=dewmorph-niri
+pkgver=26.12
+pkgrel=2
+pkgdesc='niri with the light of glass on the edge of its windows'
+arch=(x86_64)
+url=https://github.com/niri-wm/niri
+license=(GPL-3.0-or-later)
+depends=(cairo glib2 glibc hicolor-icon-theme libdisplay-info libgcc libinput libpipewire libxkbcommon mesa pango pixman seatd
+    systemd-libs xdg-desktop-portal-impl)
+makedepends=(clang git rust)
+optdepends=('xwayland-satellite: for running X11 apps' 'xdg-desktop-portal-gnome: for sharing the screen'
+    'org.freedesktop.secrets: for apps that keep secrets')
+provides=("niri=$pkgver" wayland-compositor)
+conflicts=(niri)
+source=("niri::git+$url.git#tag=v$pkgver" glass-edge.patch)
+sha256sums=(SKIP f08c27fbdbcf30dbbd031ae3b7ec90e5720f351d9f4449b82bcbad0d9c89df0f)
+
+prepare() {
+    cd niri
+    git apply "$srcdir/glass-edge.patch"
+    cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+    cd niri
+    CFLAGS+=' -ffat-lto-objects'
+    cargo build --frozen --release --features default
+    for shell in bash fish zsh; do
+        target/release/niri completions $shell > $shell-completions
+    done
+}
+
+package() {
+    cd niri
+    install -Dm755 -t "$pkgdir/usr/bin" target/release/niri resources/niri-session
+    install -Dm644 -t "$pkgdir/usr/lib/systemd/user" resources/niri.service resources/niri-shutdown.target
+    install -Dm644 -t "$pkgdir/usr/share/wayland-sessions" resources/niri.desktop
+    install -Dm644 -t "$pkgdir/usr/share/xdg-desktop-portal" resources/niri-portals.conf
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/256x256/apps" resources/niri.png
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" resources/niri.svg
+    install -Dm644 -t "$pkgdir/usr/share/applications" resources/rs.bxt.niri.desktop
+    install -Dm644 -t "$pkgdir/usr/share/doc/niri" resources/default-config.kdl README.md
+    install -Dm644 bash-completions "$pkgdir/usr/share/bash-completion/completions/niri"
+    install -Dm644 fish-completions "$pkgdir/usr/share/fish/vendor_completions.d/niri.fish"
+    install -Dm644 zsh-completions "$pkgdir/usr/share/zsh/site-functions/_niri"
+}

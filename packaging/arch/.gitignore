@@ -4,3 +4,8 @@
 !niri.kdl
 !niri-portals.conf
 !pinentry
+!boot
+!boot/*
+!niri
+!niri/PKGBUILD
+!niri/glass-edge.patch

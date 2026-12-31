@@ -1,0 +1,12 @@
+[Unit]
+Description=End the splash once the login screen is over it
+After=greetd.service
+ConditionPathExists=/run/plymouth/pid
+
+[Service]
+Type=oneshot
+# shortcut: niri takes less than a second to draw; have the login screen tell when it is there if a slower
+# computer shows black before it.
+ExecStart=/usr/bin/sleep 6
+ExecStart=-/usr/bin/plymouth quit --retain-splash
+TimeoutStartSec=20
