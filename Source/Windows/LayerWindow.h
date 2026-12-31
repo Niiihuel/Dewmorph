@@ -55,6 +55,10 @@ class LayerWindow final {
     // Whether it takes the pointer wherever it is, and the keyboard, as an open menu does.
     void setCapturing(bool capturing);
 
+    // The windows keep out of the first `reserved` points, and it takes the pointer in the first `taken`,
+    // from its next frame on.
+    void setEdge(int reserved, int taken);
+
     // Whether it is as tall as the screen, from the compositor's answer on. What it reserves stays.
     void setTall(bool tall);
 
@@ -72,7 +76,8 @@ class LayerWindow final {
 
     std::unique_ptr<BareWindow> bare_;
     int height_ = 0;
-    int reserved_ = 0;
+    // Where it always takes the pointer.
+    int taken_ = 0;
     std::vector<SDL_FRect> inputRects_;
     bool capturing_ = false;
     wl_compositor *compositor_ = nullptr;

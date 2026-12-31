@@ -422,6 +422,7 @@ int runShell(const std::string &screen, bool isMain) {
         dewmorph::StatusBar::Room{
             .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
             .grow = [&panel](bool tall) { panel->setTall(tall); },
+            .edge = [&panel](int reserved, int taken) { panel->setEdge(reserved, taken); },
             .picture = [&panel](
                            lightmorph::Rect part
                        ) { return dewmorph::pictureOf(panel->window(), {.part = pixels(part)}); }
@@ -504,6 +505,7 @@ int runShell(const std::string &screen, bool isMain) {
     bar->setCaptureOptions(settings.capture);
     bar->banners()->setSilent(settings.silent);
     bar->status()->setUpdates(settings.updates);
+    bar->setHidesHeader(settings.hidesHeader);
     std::optional<dewmorph::IdleWatch> idle;
     std::function<void()> watchIdle;
     // What the window of the settings changes.
@@ -518,6 +520,9 @@ int runShell(const std::string &screen, bool isMain) {
             } else {
                 bar->status()->setNightShift(settings.isNightShift);
             }
+        }
+        if (settings.hidesHeader != before.hidesHeader) {
+            bar->setHidesHeader(settings.hidesHeader);
         }
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);

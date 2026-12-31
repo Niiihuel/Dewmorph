@@ -184,6 +184,7 @@ struct Desktop : Hands {
     double loadedSide = 0;
     bool captures = false;
     bool isTall = false;
+    std::pair<int, int> edge{BarController::height, BarController::height};
     std::shared_ptr<const morphglass::Image> picture;
     std::vector<lightmorph::Rect> pictured;
     std::vector<DesktopWindow> windows{
@@ -369,6 +370,7 @@ struct Desktop : Hands {
             StatusBar::Room{
                 .capture = [this](bool on) { captures = on; },
                 .grow = [this](bool on) { isTall = on; },
+                .edge = [this](int reserved, int taken) { edge = {reserved, taken}; },
                 .picture =
                     [this](lightmorph::Rect part) {
                         pictured.push_back(part);
@@ -844,6 +846,65 @@ void timer() {
     desktop.scene.advance(62);
     require(island.timer()->state() == State::Idle && desktop.rings.ends_with("+-"), "It rings forever");
     desktop.requireIsland(Stage::Rest, 124, 30, "after it rang for a minute");
+}
+
+// The header that hides itself comes with the pointer, with a menu and with what the island has to tell.
+void hidingHeader() {
+    constexpr int whole = BarController::height;
+    Desktop desktop(1512, 900);
+    desktop.picture = plain(1512, 38, 0xff204060);
+    const auto top = [&](const morphglass::View &view) {
+        return view.convertPointToView({}, desktop.bar->view())->y;
+    };
+    const auto expect = [&](bool isShown, const std::string &when) {
+        const bool isThere = top(desktop.status()) == 0 && top(desktop.island()) > 0;
+        const bool isAway = top(desktop.status()) == -whole && top(desktop.island()) < 0;
+        require(
+            desktop.bar->isHeaderShown() == isShown && (isShown ? isThere : isAway) &&
+                desktop.edge == std::pair(0, isShown ? whole : 1),
+            "The header is not " + std::string(isShown ? "there " : "away ") + when
+        );
+    };
+    desktop.bar->setHidesHeader(true);
+    desktop.scene.advance(1);
+    expect(false, "when it hides itself");
+    desktop.hover({400, 0});
+    expect(true, "with the pointer at the edge");
+    desktop.hover({400, 30});
+    expect(true, "with the pointer in it");
+    desktop.scene.scene->dispatchHover({{400, 200}, false, 0, desktop.scene.time});
+    desktop.scene.advance(0.2);
+    desktop.hover({400, 20});
+    expect(true, "when the pointer comes back");
+    desktop.hover({400, 200});
+    desktop.scene.advance(0.5);
+    expect(false, "without the pointer");
+    require(
+        morphglass::testing::all<morphglass::VisualEffectView>(desktop.bar->view()).empty(),
+        "What is behind the header stays"
+    );
+
+    desktop.bar->hear("controls");
+    desktop.scene.advance(1);
+    expect(true, "with a menu");
+    desktop.bar->hear("controls");
+    desktop.scene.advance(1);
+    expect(false, "after a menu");
+
+    desktop.show();
+    desktop.audio.output->volume = 0.6;
+    desktop.show(0.5);
+    require(
+        top(desktop.island()) > 0 && !desktop.bar->isHeaderShown(), "The volume is not seen without the header"
+    );
+    desktop.scene.advance(5);
+    expect(false, "after the volume");
+
+    desktop.bar->setHidesHeader(false);
+    desktop.scene.advance(1);
+    require(
+        top(desktop.status()) == 0 && desktop.edge == std::pair(whole, whole), "It does not come back for good"
+    );
 }
 
 // The pill that has nothing opens into the search, which goes back to it.
@@ -8084,7 +8145,7 @@ void settings() {
     const auto toggles = morphglass::testing::all<morphglass::Switch>(controller->page()->view());
     require(!toggles.empty(), "The bar has no switches");
     const bool was = controller->state().appearance.uses24HourClock;
-    hands.tap(toggles.front());
+    hands.tap(toggles[1]);
     require(controller->state().appearance.uses24HourClock != was, "A switch changes nothing");
     hands.key(Key::Escape);
 
@@ -9207,6 +9268,10 @@ int main(int count, char **words) {
         if (count > 1 && std::string(words[1]) == "files") {
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "header") {
+            hidingHeader();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "storage") {
             storage();
             storageWindow();
@@ -9249,6 +9314,7 @@ int main(int count, char **words) {
         notices();
         timer();
         searchInIsland();
+        hidingHeader();
         timerWithKeys();
         drives();
         activities();

@@ -76,6 +76,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         std::function<void(bool)> capture;
         // Be as tall as the screen.
         std::function<void(bool)> grow;
+        // Keep the windows out of the first points of the screen, and take the pointer in some of them.
+        std::function<void(int reserved, int taken)> edge;
         // Say what the screen shows in a part of it, or null when it cannot be known.
         std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
         // Say whether there are notifications on the screen.

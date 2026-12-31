@@ -50,6 +50,15 @@ class BarController final : public morphglass::ViewController {
 
     void setAppearance(const Appearance &appearance);
 
+    // Whether it goes away while it is not used, and comes when the pointer gets to the edge of the screen or
+    // a key opens something of it, over the windows. What the island tells is seen all the same. Once its
+    // view is loaded.
+    void setHidesHeader(bool hides);
+
+    bool isHeaderShown() const {
+        return isHeaderShown_;
+    }
+
     // As the user left them.
     void setCaptureOptions(CaptureOptions options) {
         captureOptions_ = std::move(options);
@@ -137,6 +146,14 @@ class BarController final : public morphglass::ViewController {
     // As the menus and what is about a screenshot need it.
     void updateHeight();
 
+    void hover(morphglass::HoverGestureRecognizer &recognizer);
+
+    // There or away, as it is needed.
+    void updateHeader();
+
+    // Of the windows that it is over.
+    void showStrip();
+
     // Once the screen is without what is gone from here.
     void performLater(std::function<void()> work);
 
@@ -193,6 +210,17 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<IslandView> island_;
     std::shared_ptr<StatusBar> status_;
     std::shared_ptr<BannersView> banners_;
+    bool hidesHeader_ = false;
+    bool isHeaderShown_ = true;
+    // The pointer is in it.
+    bool isHeaderInUse_ = false;
+    // The search is out of the island.
+    bool isIslandInUse_ = false;
+    std::shared_ptr<morphglass::Timer> headerTimer_;
+    // What the header has behind it when it is over the windows, and what its blur is made of, which can be
+    // null.
+    std::shared_ptr<morphglass::View> strip_;
+    std::shared_ptr<morphglass::View> stripDesktop_;
     bool hasMenu_ = false;
     // Once there is no menu.
     std::function<void()> afterMenu_;

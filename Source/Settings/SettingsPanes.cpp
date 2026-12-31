@@ -153,7 +153,16 @@ std::vector<MenuSection> barSections(const SettingsState &state, const SettingsA
         ));
         clock.title = "Clock and Battery";
     }
+    MenuRow hides = switchRow(
+        "Automatically Hide the Menu Bar",
+        state.shell.hidesHeader,
+        [change = actions.changeShell](bool isOn) {
+            change([isOn](ShellSettings &shell) { shell.hidesHeader = isOn; });
+        }
+    );
+    hides.detail = "It comes when the pointer gets to the top of the screen";
     return {
+        {.title = "", .rows = {std::move(hides)}},
         std::move(clock),
         std::move(shown),
         {.title = "Control Center",

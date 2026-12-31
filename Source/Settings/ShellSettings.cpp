@@ -15,6 +15,7 @@ namespace {
 constexpr const char *quietName = "DoNotDisturbUntil";
 constexpr const char *nightShiftName = "NightShift";
 constexpr const char *bluetoothName = "BluetoothOff";
+constexpr const char *headerName = "HidesHeader";
 constexpr const char *idleName = "IdleMinutes";
 constexpr const char *silentName = "SilentPrograms";
 constexpr const char *noUpdatesName = "UpdatesByHand";
@@ -25,6 +26,7 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
     ShellSettings settings{
         .isNightShift = kept(nightShiftName, folder) != 0,
         .isBluetoothOff = kept(bluetoothName, folder) != 0,
+        .hidesHeader = kept(headerName, folder) != 0,
         .layout = keptControlLayout(folder),
         .capture = keptCaptureOptions(folder),
         .checksUpdates = kept(noUpdatesName, folder) == 0,
@@ -54,6 +56,9 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     }
     if (now.isBluetoothOff != before.isBluetoothOff) {
         keep(bluetoothName, now.isBluetoothOff, folder);
+    }
+    if (now.hidesHeader != before.hidesHeader) {
+        keep(headerName, now.hidesHeader, folder);
     }
     if (now.layout != before.layout) {
         keep(now.layout, folder);
