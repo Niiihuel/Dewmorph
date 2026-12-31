@@ -67,7 +67,11 @@ Look lookOf(Step step) {
         case Step::Appearance:
             return {"circle.righthalf.filled", "Choose Your Look", "Light, dark, or with the time of day."};
         case Step::Wallpaper:
-            return {"photo.fill", "Choose Your Wallpaper", "Those of the folder Wallpapers, in Pictures."};
+            return {
+                "photo.fill",
+                "Choose Your Wallpaper",
+                "Your own ones can go in the folder Wallpapers, in Pictures."
+            };
         case Step::Size:
             return {"textformat", "How Large Should Everything Be?", "Larger text, or more space."};
         case Step::Applications:

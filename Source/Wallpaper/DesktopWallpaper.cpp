@@ -195,7 +195,7 @@ WallpaperService::~WallpaperService() {
 
 void WallpaperService::find(WallpaperActions::Found found) {
     loop_.perform([this, found = std::move(found)] {
-        auto all = findWallpapers(wallpaperFolder());
+        auto all = allWallpapers();
         loadSmall(all, std::filesystem::path(g_get_user_cache_dir()) / "dewmorph" / "wallpapers");
         performOnMainThread([found, all = std::move(all), chosen = chosen_] { found(all, chosen); });
     });

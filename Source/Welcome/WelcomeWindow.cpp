@@ -110,7 +110,12 @@ int showWelcome() {
         assistant = WelcomeAssistant::create(std::move(actions));
         assistant->change([&](WelcomeState &state) {
             // It is behind the first thing that is seen.
-            shown = wallpaper();
+            shown = chosenWallpaper();
+            if (std::error_code error; !std::filesystem::is_regular_file(shown, error)) {
+                // The desktop has it too by the time that it is seen.
+                shown = usualWallpaper();
+                chooseWallpaper(shown);
+            }
             state.picture = loadImage(shown);
             state.isAutomatic = keptShellSettings().isAutomatic;
         });
@@ -136,8 +141,12 @@ int showWelcome() {
                 state.shortcuts = shortcuts;
             });
         });
-        auto all = findWallpapers(wallpaperFolder());
+        auto all = allWallpapers();
         loadSmall(all, std::filesystem::path(g_get_user_cache_dir()) / "dewmorph" / "wallpapers");
+        // Who enters for the first time has none, and who comes back has more of them in the settings.
+        std::erase_if(all, [folder = ownWallpaperFolder()](const Wallpaper &each) {
+            return each.file.parent_path() != folder;
+        });
         performOnMainThread([&, all] { change([&](WelcomeState &state) { state.wallpapers = all; }); });
     });
     // Who opened it waits for this, for the desktop not to be seen before.

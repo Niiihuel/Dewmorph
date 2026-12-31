@@ -56,6 +56,21 @@ std::filesystem::path wallpaperFolder() {
     return std::filesystem::path(pictures ? pictures : g_get_home_dir()) / "Wallpapers";
 }
 
+std::filesystem::path ownWallpaperFolder() {
+    std::error_code error;
+    return std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "wallpapers";
+}
+
+std::filesystem::path usualWallpaper() {
+    return ownWallpaperFolder() / "Lake.jpg";
+}
+
+std::vector<Wallpaper> allWallpapers() {
+    auto all = findWallpapers(wallpaperFolder());
+    std::ranges::move(findWallpapers(ownWallpaperFolder()), std::back_inserter(all));
+    return all;
+}
+
 std::filesystem::path videoOf(const std::filesystem::path &picture) {
     auto video = picture;
     video.replace_extension(videoKind);

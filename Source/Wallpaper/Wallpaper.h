@@ -43,6 +43,15 @@ struct WallpaperActions {
 // `Wallpapers`, among the pictures of the user.
 std::filesystem::path wallpaperFolder();
 
+// Those that come with the shell, beside it.
+std::filesystem::path ownWallpaperFolder();
+
+// The one of who has not chosen any.
+std::filesystem::path usualWallpaper();
+
+// Those of the user, and then those that come with the shell.
+std::vector<Wallpaper> allWallpapers();
+
 // The pictures of a folder, by their name, those that move first. Without the small ones.
 std::vector<Wallpaper> findWallpapers(const std::filesystem::path &folder);
 

@@ -308,3 +308,6 @@ install(FILES "$<TARGET_FILE_DIR:Dewmorph>/Morphglass.resources" DESTINATION lib
 install(PROGRAMS packaging/updates/dewmorph-update packaging/updates/dewmorph-package DESTINATION lib/dewmorph)
 install(FILES packaging/updates/dewmorph-update.service packaging/updates/dewmorph-package@.service
     DESTINATION lib/systemd/system)
+# The wallpapers, beside the program too, wherever it is built.
+install(DIRECTORY Wallpapers/ DESTINATION lib/dewmorph/wallpapers)
+file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/Wallpapers" "${CMAKE_CURRENT_BINARY_DIR}/wallpapers" SYMBOLIC)
