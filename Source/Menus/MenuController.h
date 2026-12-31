@@ -40,6 +40,9 @@ struct MenuRow {
         Button,
         // `title` is what it asks for, and Return enters it.
         Password,
+        // `title`, and at its end `value`, to be written in. `change` is told of what there is each time, and
+        // Return enters it.
+        Field,
         // Something that is on or off, with a switch at its end.
         Switch,
         // `value` is one of `options`, which a menu at its end has.
@@ -81,6 +84,10 @@ struct MenuRow {
     // Of a button of its own at the end, that opens what there is to know.
     std::function<void()> details{};
     std::function<void(const std::string &)> enter{};
+    std::function<void(const std::string &)> change{};
+    // Of a field: what it has while nothing is written, and whether what is written cannot be.
+    std::string placeholder{};
+    bool isWrong = false;
     std::vector<std::string> options{};
     std::function<void(size_t option)> choose{};
     // The first one of its row stays while the menu is open.
@@ -144,6 +151,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     class Cell;
     class FormCell;
     class PasswordField;
+    class FieldView;
     // A section is known by its title, or by its place when it has none.
     using DataSource = morphglass::CollectionViewDiffableDataSource<std::string, std::string>;
 
@@ -154,6 +162,8 @@ class MenuController final : public morphglass::ViewController, public morphglas
     std::shared_ptr<morphglass::Button> makePopUp(const MenuRow &row);
 
     std::shared_ptr<morphglass::View> makeField(const MenuRow &row);
+
+    std::shared_ptr<morphglass::View> makeWritable(const MenuRow &row);
 
     // With what is written, if anything is.
     void enterPassword();
@@ -198,6 +208,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     // They outlive the cells that show them: what is written, and the movement of the switches and the menus.
     std::map<std::string, std::shared_ptr<morphglass::Switch>> switches_;
     std::map<std::string, std::shared_ptr<morphglass::Button>> popUps_;
+    std::map<std::string, std::shared_ptr<FieldView>> writables_;
     std::shared_ptr<PasswordField> field_;
 };
 

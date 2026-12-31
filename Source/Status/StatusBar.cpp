@@ -743,7 +743,25 @@ StatusBar::networkSections(const std::string &name, bool isForgetting) {
         *network,
         actions_,
         [this] { closePage(0); },
-        [this, name] { openPage([this, name] { return networkSections(name, true); }); }
+        [this, name] { openPage([this, name] { return networkSections(name, true); }); },
+        [this](const std::string &settings) { openAddresses(settings); }
+    );
+}
+
+void StatusBar::openAddresses(const std::string &settings) {
+    openPage(
+        [this, settings, index = pages_.size(), wanted = std::make_shared<std::optional<IPSettings>>()]()
+            -> std::optional<std::vector<MenuSection>> {
+            const IPSettings *now = network_.addresses(settings);
+            if (!network_.isOn) {
+                return std::vector<MenuSection>{};
+            }
+            // One that is out of reach for a moment keeps its page, and what is written there.
+            return now ? std::optional(addressesPage(
+                             *now, wanted, actions_, [this] { update(); }, [this, index] { closePage(index); }
+                         ))
+                       : std::nullopt;
+        }
     );
 }
 

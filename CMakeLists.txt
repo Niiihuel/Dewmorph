@@ -178,6 +178,7 @@ add_library(DewmorphShell STATIC
     Source/Media/MediaSound.cpp
     Source/Menus/EdgeFade.cpp
     Source/Menus/MenuController.cpp
+    Source/Network/Addresses.cpp
     Source/Network/NetworkService.cpp
     Source/Notifications/BannersView.cpp
     Source/Notifications/NotificationCard.cpp

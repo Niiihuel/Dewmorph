@@ -264,6 +264,7 @@ int showSettings(const std::string &part) {
              .join = [&](const auto &name, const auto &password) { network.join(name, password); },
              .leave = [&] { network.leave(); },
              .forget = [&](const auto &name) { network.forget(name); },
+             .setAddresses = [&](const auto &wanted) { network.setAddresses(wanted); },
              .setBluetooth = [&](bool on) { bluetooth.setOn(on); },
              .setConnected = [&](const auto &device,
                                  bool connected) { bluetooth.setConnected(device, connected); },

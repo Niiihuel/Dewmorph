@@ -46,6 +46,7 @@ constexpr double textAfterIcon = 8;
 // It is drawn larger than the others.
 constexpr double checkSymbol = 11;
 constexpr double lineMargin = 5;
+constexpr double fieldGap = 12;
 constexpr double cardRowMargin = 7;
 // Of a form: as wide as the settings of a Mac get, with what is small in it.
 constexpr double formWidth = 702;
@@ -72,7 +73,10 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.kind,
             row.title,
             row.detail,
-            row.value,
+            // It is written there already.
+            row.kind == Kind::Field ? std::string() : row.value,
+            row.placeholder,
+            row.isWrong,
             row.symbol,
             row.strength,
             row.icon,
@@ -101,7 +105,7 @@ bool hasTitle(const std::optional<std::string> &section) {
 
 bool canBePressed(const MenuRow *row) {
     return row && row->isEnabled && row->kind != Kind::Title && row->kind != Kind::Password &&
-           row->kind != Kind::Switch && (row->action || row->enter);
+           row->kind != Kind::Field && row->kind != Kind::Switch && (row->action || row->enter);
 }
 
 // Between the groups of commands.
@@ -249,6 +253,43 @@ class MenuController::PasswordField final : public TextField {
     }
 };
 
+// What is asked for, and at its end where it is written.
+class MenuController::FieldView final : public View {
+    public:
+    FieldView() {
+        title->setFont(Font::systemFont(commandText));
+        field->setFont(Font::systemFont(commandText));
+        field->setTextAlignment(TextAlignment::Right);
+    }
+
+    void build() {
+        addSubview(title);
+        addSubview(field);
+    }
+
+    lightmorph::Size sizeThatFits(lightmorph::Size available) const override {
+        return {available.width, std::ceil(field->sizeThatFits(available).height)};
+    }
+
+    // While it is being written it is not right yet, which is no reason to say so.
+    void color() {
+        field->setTextColor(isWrong && !field->isEditing() ? Color::systemRed() : Color::label());
+    }
+
+    const std::shared_ptr<Label> title = std::make_shared<Label>();
+    const std::shared_ptr<TextField> field = std::make_shared<TextField>();
+    bool isWrong = false;
+
+    protected:
+    void layoutSubviews() override {
+        View::layoutSubviews();
+        const auto size = bounds().size;
+        const double name = std::ceil(title->sizeThatFits(size).width);
+        title->setFrame({0, 0, name, size.height});
+        field->setFrame({name + fieldGap, 0, std::max(0.0, size.width - name - fieldGap), size.height});
+    }
+};
+
 Color MenuController::formCardColor(bool isHovered) {
     return Color::dynamic([isHovered](const TraitCollection &traits) {
         return traits.userInterfaceStyle == UserInterfaceStyle::Dark
@@ -384,10 +425,10 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         cell.setContentConfiguration(std::make_shared<HostingConfiguration>(whole));
         return;
     }
-    if (row.kind == Kind::Password) {
+    if (row.kind == Kind::Password || row.kind == Kind::Field) {
         cell.setAccessories({});
-        HostingConfiguration field(makeField(row));
-        field.verticalMargin = cardRowMargin;
+        HostingConfiguration field(row.kind == Kind::Field ? makeWritable(row) : makeField(row));
+        field.verticalMargin = isForm() && row.kind == Kind::Field ? formRowMargin : cardRowMargin;
         field.minimumHeight = 0;
         cell.setContentConfiguration(std::make_shared<HostingConfiguration>(field));
         return;
@@ -420,7 +461,9 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
             content.secondaryTextProperties.color = Color::secondaryLabel();
         }
     } else if (isCommand) {
-        content.directionalLayoutMargins = {commandMargin, 0, commandMargin, 0};
+        // One that tells something is among others that do.
+        const double margin = isInCard && !row.value.empty() ? cardRowMargin : commandMargin;
+        content.directionalLayoutMargins = {margin, 0, margin, 0};
         content.textProperties.font = Font::systemFont(commandText);
     }
     if (!row.icon.empty()) {
@@ -442,6 +485,8 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     if (row.kind == Kind::Title || row.kind == Kind::Back) {
         content.textProperties.font = isForm() ? Font::systemFont(commandText, FontWeight::Semibold)
                                                : Font::preferredFont(FontTextStyle::Headline);
+    } else if (row.kind == Kind::PopUp) {
+        content.textProperties.font = Font::systemFont(commandText);
     } else if (row.kind == Kind::Button) {
         content.textProperties.font = Font::systemFont(commandText);
         content.textProperties.color = accentColor();
@@ -597,6 +642,45 @@ std::shared_ptr<View> MenuController::makeField(const MenuRow &row) {
     return field_;
 }
 
+std::shared_ptr<View> MenuController::makeWritable(const MenuRow &row) {
+    auto &view = writables_[row.id];
+    if (!view) {
+        view = std::make_shared<FieldView>();
+        view->build();
+        view->field->setText(row.value);
+        const auto on = [&](ControlEvent event, auto action) {
+            view->field->addAction(
+                [weak = weak_from_this(), id = row.id, action](const auto &) {
+                    if (const auto menu = std::static_pointer_cast<MenuController>(weak.lock())) {
+                        action(*menu, id);
+                    }
+                },
+                event
+            );
+        };
+        const auto color = [](MenuController &menu, const std::string &id) {
+            menu.writables_.at(id)->color();
+        };
+        on(ControlEvent::EditingDidBegin, color);
+        on(ControlEvent::EditingDidEnd, color);
+        on(ControlEvent::EditingChanged, [](MenuController &menu, const std::string &id) {
+            const auto change = menu.rows_.at(id).change;
+            change(std::string(menu.writables_.at(id)->field->text()));
+        });
+        on(ControlEvent::PrimaryActionTriggered, [](MenuController &menu, const std::string &id) {
+            if (const auto enter = menu.rows_.at(id).enter) {
+                enter(std::string(menu.writables_.at(id)->field->text()));
+            }
+        });
+    }
+    view->title->setText(row.title);
+    view->field->setAccessibilityLabel(row.title);
+    view->field->setPlaceholder(row.placeholder);
+    view->isWrong = row.isWrong;
+    view->color();
+    return view;
+}
+
 void MenuController::enterPassword() {
     if (!field_ || field_->text().empty()) {
         return;
@@ -668,6 +752,10 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
                 toggle != switches_.end() && toggle->second->isOn() != row.isOn) {
                 toggle->second->setOn(row.isOn, true);
             }
+            if (const auto written = writables_.find(row.id);
+                written != writables_.end() && written->second->field->text() != row.value) {
+                written->second->field->setText(row.value);
+            }
             rows_.insert_or_assign(row.id, row);
         }
     }
@@ -698,6 +786,9 @@ void MenuController::setSections(const std::vector<MenuSection> &sections) {
     std::erase_if(rows_, isGone);
     std::erase_if(switches_, isGone);
     std::erase_if(popUps_, isGone);
+    std::erase_if(writables_, [&](const auto &each) {
+        return isGone(each) || rows_.at(each.first).kind != Kind::Field;
+    });
     if (field_ && !rows_.contains(field_->row)) {
         field_.reset();
     }

@@ -382,6 +382,7 @@ int runShell(const std::string &screen, bool isMain) {
             .join = [&network](const auto &name, const auto &password) { network.join(name, password); },
             .leave = [&network] { network.leave(); },
             .forget = [&network](const auto &name) { network.forget(name); },
+            .setAddresses = [&network](const auto &wanted) { network.setAddresses(wanted); },
             .setBluetooth =
                 [&](bool on) {
                     bluetoothMemory.choose(on);

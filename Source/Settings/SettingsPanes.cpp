@@ -562,6 +562,9 @@ std::vector<MenuSection> connectionSections(const SettingsState &state, const Se
                 );
             }
         }
+        if (!link.ip.path.empty()) {
+            wired.rows.push_back(addressesRow(link.ip, actions.openAddresses));
+        }
         sections.push_back(std::move(wired));
     }
     MenuSection tunnels{.title = "VPN"};

@@ -234,6 +234,12 @@ struct Desktop : Hands {
                         ) { asked = "join " + network + " " + password; },
                 .leave = [this] { asked = "leave"; },
                 .forget = [this](const auto &network) { asked = "forget " + network; },
+                .setAddresses =
+                    [this](const auto &wanted) {
+                        asked = wanted.path + (wanted.isManual ? " manual " : " automatic ") +
+                                wanted.address + " " + wanted.mask + " " + wanted.router + " " +
+                                wanted.servers;
+                    },
                 .setBluetooth = [this](bool on) { asked = on ? "bluetooth on" : "bluetooth off"; },
                 .setConnected = [this](
                                     const auto &device, bool connected
@@ -4717,6 +4723,24 @@ void center() {
             cards()[1]->goal().origin.y > cards()[0]->goal().origin.y + cards()[0]->goal().size.height + 8,
         "Those of a program are not in a pile, the newest first"
     );
+    // The title gives room to what clears them.
+    const auto rowOfTitle = [&] {
+        const auto card = cards()[0];
+        const auto title = morphglass::testing::all<morphglass::Label>(card)[0];
+        std::shared_ptr<morphglass::View> clearing;
+        for (const auto &button : morphglass::testing::all<morphglass::Button>(card)) {
+            clearing = button->accessibilityLabel() == "Clear All" ? button : clearing;
+        }
+        require(clearing != nullptr, "Nothing clears a pile");
+        const auto name = desktop.scene.centerOf(title);
+        const auto button = desktop.scene.centerOf(clearing);
+        return button.x - clearing->bounds().size.width / 2 - name.x - title->bounds().size.width / 2;
+    };
+    desktop.hover(desktop.scene.centerOf(cards()[0]));
+    desktop.scene.advance(0.4);
+    require(rowOfTitle() > 0, "The button is over the title");
+    desktop.hover({10, 300});
+    desktop.scene.advance(0.4);
     const auto edge = cards()[0]->convertPointToView({}, desktop.bar->view());
     require(
         near(edge->x + cards()[0]->bounds().size.width, 1512 - 8) && edge->y >= BarController::height,
@@ -8864,6 +8888,149 @@ void loginPrograms() {
     std::filesystem::remove_all(folder);
 }
 
+// What NetworkManager keeps of how a network gives its address, and what is changed of it.
+void addresses() {
+    using Value = std::unique_ptr<GVariant, decltype(&g_variant_unref)>;
+    const auto parsed = [](const char *text) {
+        return Value(g_variant_ref_sink(g_variant_new_parsed(text)), g_variant_unref);
+    };
+    const auto written = [](const Value &before, const IPSettings &wanted) {
+        return Value(g_variant_ref_sink(writeAddresses(before.get(), wanted)), g_variant_unref);
+    };
+    const auto isThere = [](const Value &settings, const char *name) {
+        return Value(g_variant_lookup_value(settings.get(), name, nullptr), g_variant_unref) != nullptr;
+    };
+    const IPSettings wanted{
+        .isManual = true,
+        .address = "192.168.2.50",
+        .mask = "255.255.255.0",
+        .router = "192.168.2.1",
+        .servers = "1.1.1.1, 8.8.8.8"
+    };
+    require(!wrongIn(wanted).any() && maskOf(20) == "255.255.240.0", "What is right is wrong");
+    const auto wrong = [&](std::string IPSettings::*value, const char *text) {
+        IPSettings edited = wanted;
+        edited.*value = text;
+        return wrongIn(edited);
+    };
+    require(
+        wrong(&IPSettings::address, "192.168.2").address && wrong(&IPSettings::address, "").address &&
+            wrong(&IPSettings::mask, "255.0.255.0").mask && wrong(&IPSettings::mask, "").mask &&
+            wrong(&IPSettings::router, "192.168.1.1").router && !wrong(&IPSettings::router, "").any() &&
+            wrong(&IPSettings::servers, "1.1.1.1, one").servers && !wrong(&IPSettings::servers, "").any(),
+        "What is wrong is right"
+    );
+
+    const auto automatic =
+        parsed("{'method': <'auto'>, 'addresses': <@aau []>, 'dns': <@au []>, 'route-metric': <int64 -1>}");
+    require(!readAddresses(automatic.get()).isManual, "It is not automatic");
+    const auto manual = written(automatic, wanted);
+    require(readAddresses(manual.get()) == wanted, "What is written is not what is read");
+    // With both forms NetworkManager could take the old one.
+    require(
+        !isThere(manual, "addresses") && !isThere(manual, "dns") && isThere(manual, "route-metric"),
+        "It has what it should not, or lost what it had"
+    );
+    IPSettings back = wanted;
+    back.isManual = false;
+    const auto again = written(manual, back);
+    const IPSettings read = readAddresses(again.get());
+    require(
+        !read.isManual && !isThere(again, "gateway") && !isThere(again, "address-data") &&
+            read.servers == wanted.servers,
+        "It keeps what was written by hand"
+    );
+    const auto several = parsed(
+        "{'method': <'manual'>, 'address-data': <[{'address': <'10.0.0.5'>, 'prefix': <uint32 8>}, "
+        "{'address': <'10.0.0.6'>, 'prefix': <uint32 8>}]>}"
+    );
+    const auto changed = written(several, wanted);
+    const Value list(g_variant_lookup_value(changed.get(), "address-data", nullptr), g_variant_unref);
+    require(g_variant_n_children(list.get()) == 2, "The address that is not seen is lost");
+}
+
+// The page where they are changed.
+void addressesPages() {
+    Desktop desktop(1512, 900);
+    using Menu = StatusBar::Menu;
+    StatusBar &status = desktop.status();
+    const auto cell = [&](const std::string &id) { return status.menu()->cell(id); };
+    const auto press = [&](const std::string &id) {
+        desktop.tap(cell(id));
+        desktop.scene.advance(0.5);
+    };
+    const auto row = [&](const std::string &id) { return status.menu()->rows().at(id); };
+    NetworkState state = wifi();
+    state.networks[0].ip = {
+        .path = "/1",
+        .address = "192.168.1.34",
+        .mask = "255.255.255.0",
+        .router = "192.168.1.1",
+        .given = "192.168.1.1"
+    };
+    status.setNetwork(state);
+    desktop.scene.advance();
+    desktop.tap(status.icon(Menu::WiFi));
+    press("network home");
+    require(row("addresses /1").value == "Automatic", "It does not tell how it gets its address");
+    press("addresses /1");
+    require(
+        row("IP Address").kind == MenuRow::Kind::Property && row("DNS").placeholder == "192.168.1.1" &&
+            !row("save").isEnabled,
+        "What the network gives can be written"
+    );
+    const auto choose = [&](size_t option) {
+        const auto choose = row("way").choose;
+        choose(option);
+        desktop.scene.advance(0.5);
+    };
+    choose(1);
+    const auto field = [&](const std::string &id) {
+        return morphglass::testing::all<morphglass::TextField>(cell(id)).front();
+    };
+    const auto write = [&](const std::string &id, const char *text) {
+        field(id)->setText(text);
+        field(id)->sendActionsForControlEvents(morphglass::ControlEvent::EditingChanged);
+        desktop.scene.advance(0.3);
+    };
+    // It starts from what it has, with the servers that the network would not give any more.
+    require(
+        field("IP Address")->text() == "192.168.1.34" && field("DNS")->text() == "192.168.1.1" &&
+            row("save").isEnabled,
+        "It starts from nothing"
+    );
+    write("Router", "10.0.0.1");
+    require(row("Router").isWrong && !row("save").isEnabled, "It takes a router that cannot be reached");
+    desktop.asked.clear();
+    field("Router")->sendActionsForControlEvents(morphglass::ControlEvent::PrimaryActionTriggered);
+    require(desktop.asked.empty(), "Return saves what is wrong: " + desktop.asked);
+    write("Router", "192.168.1.1");
+    write("IP Address", "192.168.1.50");
+    // What is written stays while the networks change.
+    state.networks[1].strength = 1;
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    require(field("IP Address")->text() == "192.168.1.50", "What is written is lost");
+    press("save");
+    require(
+        desktop.asked == "/1 manual 192.168.1.50 255.255.255.0 192.168.1.1 192.168.1.1" && cell("leave"),
+        "It does not save them: " + desktop.asked
+    );
+    state.networks[0].ip.isManual = true;
+    state.networks[0].ip.servers = "192.168.1.1";
+    status.setNetwork(state);
+    desktop.scene.advance(0.5);
+    require(row("addresses /1").value == "Manual", "It does not tell that it is by hand");
+    press("addresses /1");
+    choose(0);
+    require(!status.menu()->rows().contains("IP Address"), "It tells an address that it will not have");
+    press("save");
+    require(
+        desktop.asked.starts_with("/1 automatic ") && desktop.asked.ends_with(" "),
+        "It keeps the servers: " + desktop.asked
+    );
+}
+
 void tunnels() {
     std::string asked;
     const SettingsActions actions{
@@ -9822,6 +9989,8 @@ int main(int count, char **words) {
             keyboards();
             loginPrograms();
             tunnels();
+            addresses();
+            addressesPages();
             return 0;
         }
         if (count > 1 && std::string(words[1]) == "pinentry") {
@@ -9885,6 +10054,8 @@ int main(int count, char **words) {
         keyboards();
         loginPrograms();
         tunnels();
+        addresses();
+        addressesPages();
         packages();
         language();
         welcome();

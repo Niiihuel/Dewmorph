@@ -367,6 +367,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Of the network's page, or of the one that asks before it is forgotten.
     std::optional<std::vector<MenuSection>> networkSections(const std::string &name, bool isForgetting);
 
+    void openAddresses(const std::string &settings);
+
     std::vector<MenuSection> deviceSections(const std::string &path);
 
     // After a change of who uses a camera or a microphone.

@@ -381,7 +381,8 @@ std::vector<MenuSection> networkPage(
     const WiFiNetwork &network,
     const StatusActions &actions,
     std::function<void()> back,
-    std::function<void()> forget
+    std::function<void()> forget,
+    const std::function<void(const std::string &settings)> &openAddresses
 ) {
     std::vector<MenuSection> sections{{.title = "", .rows = {backRow(shown(network.name), std::move(back))}}};
     // What it says over them, if anything, is how it is.
@@ -427,6 +428,9 @@ std::vector<MenuSection> networkPage(
         addProperty(properties.rows, tr("Band"), network.band);
         addProperty(properties.rows, tr("IP Address"), network.address);
         addProperty(properties.rows, tr("Router"), network.router);
+        if (!network.ip.path.empty() && !network.isJoining) {
+            properties.rows.push_back(addressesRow(network.ip, openAddresses));
+        }
         sections.push_back(std::move(properties));
     }
     if (network.isKnown && !network.isJoining) {
@@ -441,6 +445,108 @@ std::vector<MenuSection> networkPage(
         );
     }
     return sections;
+}
+
+MenuRow addressesRow(
+    const IPSettings &settings, const std::function<void(const std::string &settings)> &openAddresses
+) {
+    return {
+        .id = "addresses " + settings.path,
+        .title = tr("Configure IP"),
+        .detail = settings.hasFailed ? tr("It could not be changed") : "",
+        .value = settings.isManual ? tr("Manual") : tr("Automatic"),
+        .isPlain = true,
+        .isPage = true,
+        .action = [openAddresses, path = settings.path] { openAddresses(path); }
+    };
+}
+
+std::vector<MenuSection> addressesPage(
+    const IPSettings &settings,
+    const WantedAddresses &wanted,
+    const StatusActions &actions,
+    std::function<void()> refresh,
+    std::function<void()> back
+) {
+    const IPSettings now = wanted->value_or(settings);
+    const WrongAddresses wrong = wrongIn(now);
+    const auto save = [wanted, set = actions.setAddresses, back] {
+        if (*wanted && !wrongIn(**wanted).any()) {
+            const IPSettings asked = **wanted;
+            wanted->reset();
+            back();
+            set(asked);
+        }
+    };
+    const auto edit = [wanted, settings, refresh](const auto &change) {
+        IPSettings edited = wanted->value_or(settings);
+        change(edited);
+        *wanted = edited == settings ? std::nullopt : std::optional(edited);
+        refresh();
+    };
+    const auto field = [&](const char *title, std::string IPSettings::*value, bool isWrong) {
+        return MenuRow{
+            .kind = Kind::Field,
+            .id = title,
+            .title = title,
+            .value = now.*value,
+            .enter = [save](const std::string &) { save(); },
+            .change = [edit, value](
+                          const std::string &text
+                      ) { edit([&](IPSettings &edited) { edited.*value = text; }); },
+            // An empty one is seen to be missing.
+            .isWrong = isWrong && !(now.*value).empty()
+        };
+    };
+    const std::vector<std::string> ways{tr("Automatic"), tr("Manual")};
+    MenuSection addresses{
+        .title = "",
+        .rows = {
+            {.kind = Kind::PopUp,
+             .id = "way",
+             .title = "IPv4",
+             .value = ways[now.isManual ? 1 : 0],
+             .options = ways,
+             .choose = [edit, settings](size_t option) {
+                 edit([&](IPSettings &edited) {
+                     edited.isManual = option == 1;
+                     // It starts from what it has. The network no longer gives its servers then, and
+                     // no name would be found without them.
+                     if (edited.isManual && edited.servers.empty()) {
+                         edited.servers = edited.given;
+                     } else if (!edited.isManual && edited.servers == edited.given) {
+                         edited.servers = settings.isManual ? "" : settings.servers;
+                     }
+                 });
+             }}
+        }
+    };
+    if (now.isManual) {
+        addresses.rows.push_back(field(tr("IP Address"), &IPSettings::address, wrong.address));
+        addresses.rows.push_back(field(tr("Subnet Mask"), &IPSettings::mask, wrong.mask));
+        addresses.rows.push_back(field(tr("Router"), &IPSettings::router, wrong.router));
+        addresses.rows[2].placeholder = "255.255.255.0";
+    } else if (!settings.isManual) {
+        // Otherwise it is not known yet which ones it will be given.
+        addProperty(addresses.rows, tr("IP Address"), settings.address);
+        addProperty(addresses.rows, tr("Subnet Mask"), settings.mask);
+        addProperty(addresses.rows, tr("Router"), settings.router);
+    }
+    MenuSection servers{.title = "", .rows = {field("DNS", &IPSettings::servers, wrong.servers)}};
+    servers.rows[0].placeholder = now.isManual ? tr("None") : settings.isManual ? tr("Automatic") : now.given;
+    return {
+        {.title = "", .rows = {backRow(tr("Configure IP"), std::move(back))}},
+        std::move(addresses),
+        std::move(servers),
+        {.title = "",
+         .rows = {
+             {.kind = Kind::Button,
+              .id = "save",
+              .title = tr("Save"),
+              .isEnabled = *wanted && !wrong.any(),
+              .action = save}
+         }}
+    };
 }
 
 std::vector<MenuSection>

@@ -60,13 +60,15 @@ std::string bytes(GVariant *value) {
     return {data, length};
 }
 
-// Of what may have several.
-std::string firstAddress(GVariant *list) {
-    if (!list || !g_variant_is_of_type(list, G_VARIANT_TYPE("aa{sv}")) || g_variant_n_children(list) == 0) {
-        return {};
+// Those of one of the lists of a network in use.
+std::vector<dbus::Value> itemsOf(const dbus::Value &list) {
+    std::vector<dbus::Value> items;
+    if (list && g_variant_is_of_type(list.get(), G_VARIANT_TYPE("aa{sv}"))) {
+        for (gsize index = 0; index < g_variant_n_children(list.get()); ++index) {
+            items.emplace_back(g_variant_get_child_value(list.get(), index));
+        }
     }
-    const dbus::Value first(g_variant_get_child_value(list, 0));
-    return dbus::text(dbus::Value(g_variant_lookup_value(first.get(), "address", nullptr)).get());
+    return items;
 }
 
 std::string textIn(GVariant *settings, const char *name) {
@@ -141,10 +143,24 @@ struct NetworkService::Connection {
         bool isSettled = false;
     };
 
+    // Of each settings, but for the tunnels.
+    std::map<std::string, IPSettings> addresses;
+    std::string failedAddresses;
+
     std::map<std::string, Tunnel> tunnels;
     std::optional<Raising> raising;
     std::string failedTunnel;
 };
+
+const IPSettings *NetworkState::addresses(const std::string &path) const {
+    const auto isIt = [&](const auto &each) { return !path.empty() && each.ip.path == path; };
+    const auto network = std::ranges::find_if(networks, isIt);
+    if (network != networks.end()) {
+        return &network->ip;
+    }
+    const auto link = std::ranges::find_if(wired, isIt);
+    return link != wired.end() ? &link->ip : nullptr;
+}
 
 NetworkService::NetworkService(Handler changed) : handler_(std::make_shared<Handler>(std::move(changed))) {}
 
@@ -202,9 +218,9 @@ void NetworkService::learn() {
         known[path] = before != connection_->known.end() ? before->second : "";
     });
     connection_->known = std::move(known);
-    std::erase_if(connection_->tunnels, [&](const auto &each) {
-        return !connection_->known.contains(each.first);
-    });
+    const auto isGone = [&](const auto &each) { return !connection_->known.contains(each.first); };
+    std::erase_if(connection_->tunnels, isGone);
+    std::erase_if(connection_->addresses, isGone);
 }
 
 void NetworkService::learn(const std::string &path) {
@@ -219,12 +235,17 @@ void NetworkService::learn(const std::string &path) {
             read();
             return;
         }
+        const dbus::Value addresses(g_variant_lookup_value(settings.get(), "ipv4", G_VARIANT_TYPE_VARDICT));
+        IPSettings ip = dewmorph::readAddresses(addresses.get());
+        ip.path = path;
         const dbus::Value wireless(
             g_variant_lookup_value(settings.get(), "802-11-wireless", G_VARIANT_TYPE_VARDICT)
         );
         const dbus::Value name(wireless ? g_variant_lookup_value(wireless.get(), "ssid", nullptr) : nullptr);
-        if (std::string network = bytes(name.get()); network != entry->second) {
+        std::string network = bytes(name.get());
+        if (IPSettings &before = connection_->addresses[path]; network != entry->second || ip != before) {
             entry->second = std::move(network);
+            before = std::move(ip);
             read();
         }
     });
@@ -336,14 +357,16 @@ void NetworkService::read() {
             network.hasFailed = !network.isJoined && !network.isJoining && connection_->failed == name;
             network.security = point.security;
             network.band = isActive ? activeBand : point.band;
-            if (const auto addresses =
-                    network.isJoined
-                        ? objects.find(
-                              dbus::text(dbus::property(device.get(), "Ip4Config").get()), addressInterface
-                          )
-                        : nullptr) {
-                network.address = firstAddress(dbus::property(addresses.get(), "AddressData").get());
-                network.router = dbus::text(dbus::property(addresses.get(), "Gateway").get());
+            if (network.isJoined) {
+                readAddresses(device.get(), network.address, network.router, network.ip);
+            } else if (!isNew) {
+                const auto settings = std::ranges::find_if(connection_->addresses, [&](const auto &each) {
+                    const auto known = connection_->known.find(each.first);
+                    return known != connection_->known.end() && known->second == name;
+                });
+                network.ip = settings != connection_->addresses.end() ? settings->second : IPSettings{};
+                network.ip.hasFailed =
+                    !network.ip.path.empty() && network.ip.path == connection_->failedAddresses;
             }
             state.networks.push_back(std::move(network));
         }
@@ -385,18 +408,118 @@ void NetworkService::readWired(NetworkState &state) {
                 speed < 1000 ? g_strdup_printf("%d Mb/s", speed) : g_strdup_printf("%g Gb/s", speed / 1000.0);
             link.speed = text;
         }
-        if (const auto addresses =
-                link.isConnected
-                    ? objects.find(
-                          dbus::text(dbus::property(device.get(), "Ip4Config").get()), addressInterface
-                      )
-                    : nullptr) {
-            link.address = firstAddress(dbus::property(addresses.get(), "AddressData").get());
-            link.router = dbus::text(dbus::property(addresses.get(), "Gateway").get());
+        if (link.isConnected) {
+            readAddresses(device.get(), link.address, link.router, link.ip);
         }
         state.wired.push_back(std::move(link));
     });
     std::ranges::sort(state.wired, {}, &WiredLink::name);
+}
+
+std::string NetworkService::settingsOf(GDBusProxy *device) const {
+    const auto active = connection_->objects->find(
+        dbus::text(dbus::property(device, "ActiveConnection").get()), activeInterface
+    );
+    return active ? dbus::text(dbus::property(active.get(), "Connection").get()) : "";
+}
+
+void NetworkService::readAddresses(
+    GDBusProxy *device, std::string &address, std::string &router, IPSettings &ip
+) {
+    const std::string path = settingsOf(device);
+    if (const auto found = connection_->addresses.find(path); found != connection_->addresses.end()) {
+        ip = found->second;
+        ip.hasFailed = path == connection_->failedAddresses;
+    }
+    const auto used =
+        connection_->objects->find(dbus::text(dbus::property(device, "Ip4Config").get()), addressInterface);
+    if (!used) {
+        return;
+    }
+    router = dbus::text(dbus::property(used.get(), "Gateway").get());
+    for (const auto &server : itemsOf(dbus::property(used.get(), "NameserverData"))) {
+        ip.given += (ip.given.empty() ? "" : ", ") + textIn(server.get(), "address");
+    }
+    const auto all = itemsOf(dbus::property(used.get(), "AddressData"));
+    if (all.empty()) {
+        return;
+    }
+    address = textIn(all.front().get(), "address");
+    if (!ip.isManual) {
+        const dbus::Value prefix(g_variant_lookup_value(all.front().get(), "prefix", nullptr));
+        ip.address = address;
+        ip.mask = maskOf(static_cast<unsigned>(dbus::number(prefix.get())));
+        ip.router = router;
+    }
+}
+
+void NetworkService::setAddresses(IPSettings wanted) {
+    perform([this, wanted = std::move(wanted)] {
+        if (!connection_ || !connection_->addresses.contains(wanted.path) || wrongIn(wanted).any()) {
+            return;
+        }
+        connection_->failedAddresses.clear();
+        const auto fail = [this, path = wanted.path] {
+            connection_->failedAddresses = path;
+            read();
+        };
+        call(wanted.path, settingsInterface, "GetSettings", nullptr, [=, this](GVariant *reply) {
+            if (!reply) {
+                fail();
+                return;
+            }
+            // Its password does not come with them, and NetworkManager keeps the one that it has.
+            const dbus::Value all(g_variant_get_child_value(reply, 0));
+            const dbus::Value before(g_variant_lookup_value(all.get(), "ipv4", G_VARIANT_TYPE_VARDICT));
+            GVariantBuilder settings;
+            g_variant_builder_init(&settings, G_VARIANT_TYPE("a{sa{sv}}"));
+            for (gsize index = 0; index < g_variant_n_children(all.get()); ++index) {
+                const dbus::Value entry(g_variant_get_child_value(all.get(), index));
+                const dbus::Value name(g_variant_get_child_value(entry.get(), 0));
+                if (dbus::text(name.get()) != "ipv4") {
+                    g_variant_builder_add_value(&settings, entry.get());
+                }
+            }
+            g_variant_builder_add(&settings, "{s@a{sv}}", "ipv4", writeAddresses(before.get(), wanted));
+            call(
+                wanted.path,
+                settingsInterface,
+                "Update",
+                g_variant_new("(a{sa{sv}})", &settings),
+                [=, this](GVariant *reply) { reply ? applyAddresses(wanted.path) : fail(); }
+            );
+        });
+    });
+}
+
+void NetworkService::applyAddresses(const std::string &path) {
+    std::string device;
+    connection_->objects->forEach(deviceInterface, [&](GDBusProxy *proxy) {
+        if (settingsOf(proxy) == path) {
+            device = g_dbus_proxy_get_object_path(proxy);
+        }
+    });
+    if (device.empty()) {
+        return;
+    }
+    // Those that it has now, of any version.
+    call(
+        device,
+        deviceInterface,
+        "Reapply",
+        g_variant_new("(a{sa{sv}}tu)", nullptr, guint64{0}, 0U),
+        [this, path, device](GVariant *reply) {
+            if (!reply) {
+                // It has to be joined again for some.
+                call(
+                    managerPath,
+                    manager,
+                    "ActivateConnection",
+                    g_variant_new("(ooo)", path.c_str(), device.c_str(), "/")
+                );
+            }
+        }
+    );
 }
 
 void NetworkService::readTunnels(NetworkState &state) {

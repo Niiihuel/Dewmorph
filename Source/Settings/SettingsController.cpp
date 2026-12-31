@@ -137,6 +137,23 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
         }
         openPage([this, name = package.name] { return packageSections(name, false); });
     };
+    actions_.openAddresses = [this](const std::string &settings) {
+        openPage(
+            [this, settings, index = pages_.size(), wanted = std::make_shared<std::optional<IPSettings>>()]()
+                -> std::optional<std::vector<MenuSection>> {
+                const IPSettings *now = state_.network.addresses(settings);
+                // One that is out of reach for a moment keeps its page, and what is written there.
+                return now ? std::optional(addressesPage(
+                                 *now,
+                                 wanted,
+                                 actions_.status,
+                                 [this] { update(); },
+                                 [this, index] { closePage(index); }
+                             ))
+                           : std::nullopt;
+            }
+        );
+    };
     actions_.openTunnel = [this](const std::string &path) {
         openPage([this, path] { return tunnelSections(path, false); });
     };
@@ -395,7 +412,8 @@ SettingsController::networkSections(const std::string &name, bool isForgetting) 
         *network,
         actions_.status,
         [this] { closePage(1); },
-        [this, name] { openPage([this, name] { return networkSections(name, true); }); }
+        [this, name] { openPage([this, name] { return networkSections(name, true); }); },
+        actions_.openAddresses
     );
 }
 

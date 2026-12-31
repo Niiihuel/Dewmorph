@@ -140,6 +140,8 @@ struct SettingsActions {
     std::function<void(const std::string &path)> removeTunnel{};
     std::function<void()> addTunnel{};
     std::function<void(const std::string &path)> openTunnel{};
+    // How the network with those settings gets its address.
+    std::function<void(const std::string &settings)> openAddresses{};
 };
 
 // What a pane has besides its rows, while it is open.

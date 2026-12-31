@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Network/Addresses.h"
 #include "Services/SystemBus.h"
 #include <map>
 #include <string>
@@ -33,6 +34,7 @@ struct WiFiNetwork {
     // Of the one in use, once it has them.
     std::string address{};
     std::string router{};
+    IPSettings ip{};
 
     bool operator==(const WiFiNetwork &) const = default;
 };
@@ -48,6 +50,7 @@ struct WiredLink {
     std::string speed{};
     std::string address{};
     std::string router{};
+    IPSettings ip{};
 
     bool operator==(const WiredLink &) const = default;
 };
@@ -84,6 +87,9 @@ struct NetworkState {
     // The one in use, then the ones with more signal, and by name.
     std::vector<WiFiNetwork> networks{};
 
+    // Of those settings, or null when no network that there is now has them.
+    const IPSettings *addresses(const std::string &path) const;
+
     bool operator==(const NetworkState &) const = default;
 };
 
@@ -110,6 +116,9 @@ class NetworkService final : public SystemService {
 
     // Its password goes too, and it is left if it is the one in use.
     void forget(std::string network);
+
+    // Kept, and at once in the network that is in use, which is not left for it.
+    void setAddresses(IPSettings wanted);
 
     void setWired(std::string name, bool isOn);
 
@@ -141,6 +150,14 @@ class NetworkService final : public SystemService {
     void readWired(NetworkState &state);
 
     void readTunnels(NetworkState &state);
+
+    // The ones in use, and how they are given.
+    void readAddresses(GDBusProxy *device, std::string &address, std::string &router, IPSettings &ip);
+
+    // Of the network that a device is in.
+    std::string settingsOf(GDBusProxy *device) const;
+
+    void applyAddresses(const std::string &path);
 
     void raise(const std::string &path);
 

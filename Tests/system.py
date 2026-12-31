@@ -38,7 +38,8 @@ METHODS = {
 <method name="AddAndActivateConnection2"><arg type="a{sa{sv}}" direction="in"/><arg type="o" direction="in"/>
 <arg type="o" direction="in"/><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/>
 <arg type="o" direction="out"/><arg type="a{sv}" direction="out"/></method>""",
-    f"{NM}.Device": '<method name="Disconnect"/>',
+    f"{NM}.Device": """<method name="Disconnect"/><method name="Reapply"><arg type="a{sa{sv}}" direction="in"/>
+<arg type="t" direction="in"/><arg type="u" direction="in"/></method>""",
     f"{NM}.Device.Wireless": '<method name="RequestScan"><arg type="a{sv}" direction="in"/></method>',
     f"{NM}.Settings.Connection": """<method name="GetSecrets"><arg type="s" direction="in"/>
 <arg type="a{sa{sv}}" direction="out"/></method><method name="GetSettings"><arg type="a{sa{sv}}" direction="out"/></method>
@@ -128,7 +129,7 @@ def know(network, password, count=[0]):
     count[0] += 1
     path = f"{NM_PATH}/Settings/{count[0]}"
     wireless = {"ssid": V("ay", network.encode())}
-    settings[path] = {"802-11-wireless": wireless}
+    settings[path] = {"802-11-wireless": wireless, "ipv4": {"method": V("s", "auto")}}
     if password is not None:
         settings[path]["802-11-wireless-security"] = {"key-mgmt": V("s", "wpa-psk"), "psk": V("s", password)}
     add(path, **{f"{NM}.Settings.Connection": {"Unsaved": V("b", False)}})
@@ -141,7 +142,7 @@ def activate(setting, point, count=[0]):
     add(path, **{f"{NM}.Connection.Active": {"State": V("u", 1), "Connection": V("o", setting)}})
     security = settings[setting].get("802-11-wireless-security")
     joins = not security or security["psk"].get_string() == "password"
-    change(WIFI, f"{NM}.Device", State=V("u", 50))
+    change(WIFI, f"{NM}.Device", State=V("u", 50), ActiveConnection=V("o", path))
     change(WIFI, f"{NM}.Device.Wireless", ActiveAccessPoint=V("o", point))
 
     def finish():
@@ -251,9 +252,22 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
                                  for key, value in arguments[0]["vpn"].items()}
         bus.emit_signal(None, path, interface, "Updated", None)
     elif method == "Update":
-        security = arguments[0]["802-11-wireless-security"]
-        settings[path]["802-11-wireless-security"]["psk"] = V("s", security["psk"])
+        wanted = parameters.get_child_value(0)
+        for index in range(wanted.n_children()):
+            name = wanted.get_child_value(index).get_child_value(0).get_string()
+            values = wanted.get_child_value(index).get_child_value(1)
+            # As NetworkManager does it, the password that is not told stays.
+            kept = {"psk": settings[path][name]["psk"]} if "psk" in settings[path].get(name, {}) else {}
+            settings[path][name] = kept | {
+                values.get_child_value(each).get_child_value(0).get_string():
+                values.get_child_value(each).get_child_value(1).get_variant() for each in range(values.n_children())}
         bus.emit_signal(None, path, interface, "Updated", None)
+    elif method == "Reapply":
+        ip = settings[objects[objects[path][interface]["ActiveConnection"].get_string()][
+            f"{NM}.Connection.Active"]["Connection"].get_string()]["ipv4"]
+        is_manual = ip["method"].get_string() == "manual"
+        change(ADDRESSES, f"{NM}.IP4Config", AddressData=ip["address-data"] if is_manual else GIVEN,
+               Gateway=ip.get("gateway", V("s", "")) if is_manual else V("s", "192.168.1.1"))
     elif method == "Update2":
         reply = V("(a{sv})", ({},))
     elif method == "Delete":
@@ -371,16 +385,25 @@ for index, (network, strength, flags) in enumerate([
     add(points[-1], **{f"{NM}.AccessPoint": {
         "Ssid": V("ay", network.encode()), "Strength": V("y", strength), "Flags": V("u", 1 if flags else 0),
         "WpaFlags": V("u", 0), "RsnFlags": V("u", flags), "Frequency": V("u", 2437 if strength < 50 else 5180)}})
-know("Casa", "password")
+home = know("Casa", "password")
 know("Oficina", "old password")
 add(NM_PATH, **{NM: {"WirelessEnabled": V("b", True)}})
+GIVEN = V("aa{sv}", [{"address": V("s", "192.168.1.34"), "prefix": V("u", 24)}])
 add(ADDRESSES, **{f"{NM}.IP4Config": {
-    "AddressData": V("aa{sv}", [{"address": V("s", "192.168.1.34"), "prefix": V("u", 24)}]),
-    "Gateway": V("s", "192.168.1.1")}})
-add(WIFI, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES)},
+    "AddressData": GIVEN, "Gateway": V("s", "192.168.1.1"),
+    "NameserverData": V("aa{sv}", [{"address": V("s", "192.168.1.1")}])}})
+add(f"{NM_PATH}/ActiveConnection/home", **{f"{NM}.Connection.Active": {"State": V("u", 2), "Connection": V("o", home)}})
+add(WIFI, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES),
+                              "ActiveConnection": V("o", f"{NM_PATH}/ActiveConnection/home")},
              f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0])}})
 
+WIRED = f"{NM_PATH}/Settings/wired"
+settings[WIRED] = {"connection": {"type": V("s", "802-3-ethernet")}, "ipv4": {"method": V("s", "auto")}}
+add(WIRED, **{f"{NM}.Settings.Connection": {"Unsaved": V("b", False)}})
+add(f"{NM_PATH}/ActiveConnection/wired", **{f"{NM}.Connection.Active": {
+    "State": V("u", 2), "Connection": V("o", WIRED)}})
 add(CABLE, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES), "DeviceType": V("u", 1),
+                               "ActiveConnection": V("o", f"{NM_PATH}/ActiveConnection/wired"),
                                "Interface": V("s", "enp3s0")},
               f"{NM}.Device.Wired": {"Speed": V("u", 1000)}})
 for name, setting in (("Casa", {"connection": {"id": V("s", "Casa"), "type": V("s", "wireguard")}}),

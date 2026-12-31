@@ -52,6 +52,7 @@ struct StatusActions {
     std::function<void(const std::string &network, const std::string &password)> join;
     std::function<void()> leave;
     std::function<void(const std::string &network)> forget;
+    std::function<void(const IPSettings &wanted)> setAddresses{};
     std::function<void(bool on)> setBluetooth;
     std::function<void(const std::string &device, bool connected)> setConnected;
     // Looks for the devices that are near, or no longer.
@@ -158,7 +159,25 @@ std::vector<MenuSection> networkPage(
     const WiFiNetwork &network,
     const StatusActions &actions,
     std::function<void()> back,
-    std::function<void()> forget
+    std::function<void()> forget,
+    const std::function<void(const std::string &settings)> &openAddresses
+);
+
+// How it gets its address, which opens where it is changed.
+MenuRow addressesRow(
+    const IPSettings &settings, const std::function<void(const std::string &settings)> &openAddresses
+);
+
+// What is being written, until it is saved.
+using WantedAddresses = std::shared_ptr<std::optional<IPSettings>>;
+
+// Where they are changed. `refresh` makes the page again, with what is written now.
+std::vector<MenuSection> addressesPage(
+    const IPSettings &settings,
+    const WantedAddresses &wanted,
+    const StatusActions &actions,
+    std::function<void()> refresh,
+    std::function<void()> back
 );
 
 // Asks before the network is forgotten.
