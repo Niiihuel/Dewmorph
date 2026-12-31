@@ -8801,6 +8801,7 @@ void editorWindow() {
     };
     std::string name;
     std::string chosen;
+    std::string opened;
     int closed = 0;
     const auto make = [&](const std::string &path) {
         return std::make_shared<EditorController>(
@@ -8809,7 +8810,8 @@ void editorWindow() {
                 .rename = [&](const std::string &now) { name = now; },
                 .choose = [] {},
                 .chooseNew = [&](const std::string &, const auto &done) { done(chosen); },
-                .openWindow = [](const std::string &) {},
+                .openWindow = [&](const std::string &path) { opened = path; },
+                .showInFolder = [](const std::string &) {},
                 .close = [&] { ++closed; }
             },
             folder.path
@@ -8841,12 +8843,12 @@ void editorWindow() {
     // It is written by itself, a moment after the last letter.
     open(file);
     require(
-        name == "one.txt" && editor->text()->isFirstResponder() && editor->note().empty(),
+        name == "one.txt" && editor->text()->isFirstResponder() && !editor->isEdited(),
         "It is not ready to write"
     );
     editor->text()->insertText("new ");
     hands.key(Key::Tab);
-    require(editor->note() == "Edited" && bytes(file) == "first\nsecond\n", "It does not wait");
+    require(editor->isEdited() && bytes(file) == "first\nsecond\n", "It does not wait");
     hands.scene.advance(3);
     require(bytes(file) == "new \tfirst\nsecond\n" && !editor->isEdited(), "It is not saved: " + bytes(file));
     editor->revert();
@@ -8900,6 +8902,58 @@ void editorWindow() {
     require(
         closed == 3 && bytes(chosen) == "idea" && std::filesystem::is_empty(folder.path / "drafts"),
         "It is not saved"
+    );
+
+    // Its place.
+    open(file);
+    editor->text()->insertText("my ");
+    editor->duplicate();
+    require(
+        bytes(file) == "my theirs" && opened != file && bytes(opened) == "my theirs",
+        "It is not duplicated as it is: " + opened
+    );
+    editor->rename("two.txt");
+    const std::string second = folder.path / "two.txt";
+    require(
+        name == "two.txt" && editor->file() == second && !std::filesystem::exists(file),
+        "It is not renamed"
+    );
+    editor->rename("idea.txt");
+    require(editor->file() == second && bytes(chosen) == "idea", "It goes over another one");
+    hands.scene.advance(1);
+    answer("OK");
+    chosen = folder.path / "moved.txt";
+    editor->move();
+    editor->text()->insertText("all ");
+    hands.scene.advance(3);
+    require(
+        editor->file() == chosen && bytes(chosen) == "my all theirs" && !std::filesystem::exists(second),
+        "It is not written where it went: " + editor->file() + " has " + bytes(chosen)
+    );
+
+    // Its letters.
+    editor->text()->setText("don't stop\nstraße");
+    editor->text()->setSelectedTextRange({2, 0});
+    editor->changeCase(LetterCase::Capitalized);
+    editor->goToLine(2);
+    require(editor->text()->selectedText() == "straße", "It does not go to a line");
+    editor->changeCase(LetterCase::Upper);
+    require(
+        editor->text()->text() == "Don't stop\nSTRASSE" && editor->text()->selectedText() == "STRASSE",
+        "The letters are not changed: " + editor->text()->text()
+    );
+    require(
+        withCase("don't STOP el ñandú", LetterCase::Capitalized) == "Don't Stop El Ñandú" &&
+            wordAt("one two", 3) == morphglass::TextRange{0, 3} &&
+            wordAt("a , b", 2) == morphglass::TextRange{2, 0} &&
+            lineOf("a\n\n😀b", 3) == morphglass::TextRange{3, 3} &&
+            lineOf("a\nb\n", 9) == morphglass::TextRange{4, 0} && lineOf("ab\ncd\n", 1).length == 2,
+        "A word or a line is another one"
+    );
+    require(
+        curvedQuote('"', "") == "“" && curvedQuote('"', "a") == "”" && curvedQuote('\'', "n") == "’" &&
+            curvedQuote('\'', "(") == "‘",
+        "A quote goes to the other side"
     );
 
     // Its folder is no longer there, and the window can be closed all the same.

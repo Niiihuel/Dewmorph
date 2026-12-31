@@ -42,26 +42,6 @@ std::string cleanPackages() {
     return end == 0 || end == dismissed ? "" : "It needs paccache, of pacman-contrib, and the password.";
 }
 
-// In the file manager that is beside this program, or in the one of the user, which only opens the folder.
-void showInFolder(const std::string &path) {
-    std::error_code error;
-    const auto own = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "dewmorph-files";
-    if (std::filesystem::exists(own, error)) {
-        Error failure;
-        g_autoptr(GSubprocess) program =
-            g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &failure.error, own.c_str(), path.c_str(), nullptr);
-        if (!program) {
-            std::fprintf(stderr, "Dewmorph: the files cannot be opened: %s\n", failure.text().c_str());
-        }
-        return;
-    }
-    const std::string folder = std::filesystem::path(path).parent_path().string();
-    g_autofree char *uri = g_filename_to_uri(folder.c_str(), nullptr, nullptr);
-    if (uri) {
-        SDL_OpenURL(uri);
-    }
-}
-
 } // namespace
 
 int showStorage() {

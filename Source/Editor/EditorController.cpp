@@ -4,7 +4,9 @@
 //
 
 #include "Editor/EditorController.h"
+#include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
+#include "Files/FileChanges.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
@@ -14,8 +16,11 @@
 #include "Morphglass/Interactions/FindInteraction/FindInteraction.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
+#include "Morphglass/Views/TextField/TextField.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
+#include <charconv>
+#include <gio/gio.h>
 #include <utility>
 
 namespace dewmorph {
@@ -23,27 +28,35 @@ namespace {
 using namespace morphglass;
 using Elements = std::vector<std::shared_ptr<MenuElement>>;
 
-constexpr EdgeInsets textInset{6, 16, 16, 16};
+constexpr EdgeInsets textInset{4, 20, 20, 20};
 constexpr int64_t usualFontSize = 14;
 constexpr int64_t leastFontSize = 8;
 constexpr int64_t mostFontSize = 72;
 // Without anything written, before it goes to its file.
 constexpr double saveDelay = 2;
 
-std::shared_ptr<const Image> symbol(const char *name, double size = 14) {
-    return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Medium));
-}
-
-std::shared_ptr<Action>
-action(const char *title, const char *image, std::function<void()> act, bool isEnabled = true) {
-    const auto made =
-        Action::create(title, image ? symbol(image) : nullptr, "", [act = std::move(act)](Action &) {
-            act();
-        });
+std::shared_ptr<Action> action(const char *title, std::function<void()> act, bool isEnabled = true) {
+    const auto made = Action::create(title, nullptr, "", [act = std::move(act)](Action &) { act(); });
     if (!isEnabled) {
         made->setAttributes(MenuElementAttributes::Disabled);
     }
     return made;
+}
+
+std::shared_ptr<Action> option(const char *title, bool isOn, std::function<void()> act) {
+    const auto made = action(title, std::move(act));
+    made->setState(isOn ? MenuElementState::On : MenuElementState::Off);
+    return made;
+}
+
+// The accent with some gray, for what is selected to be read as well as the rest.
+Color selectionColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        const auto color = accentColor().components(traits);
+        const auto quiet = [](float part) { return part * 0.6F + 0.22F; };
+        const bool isDark = traits.userInterfaceStyle == UserInterfaceStyle::Dark;
+        return Color(quiet(color.red), quiet(color.green), quiet(color.blue), isDark ? 0.42F : 0.3F);
+    });
 }
 
 Font monospaced(double size) {
@@ -65,6 +78,24 @@ std::shared_ptr<Menu> part(Elements elements) {
     return Menu::create("", nullptr, "", MenuOptions::DisplayInline, std::move(elements));
 }
 
+std::shared_ptr<Menu> group(const char *title, Elements elements) {
+    return Menu::create(title, nullptr, "", MenuOptions::None, std::move(elements));
+}
+
+std::string uriOf(const std::string &path) {
+    g_autofree char *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr);
+    return uri ? uri : "";
+}
+
+// Where it went, which is empty if it did not.
+std::string placeOf(const FileOutcome &outcome) {
+    if (outcome.change.places.empty()) {
+        return "";
+    }
+    g_autofree char *path = g_filename_from_uri(outcome.change.places.front().to.c_str(), nullptr, nullptr);
+    return path ? path : "";
+}
+
 } // namespace
 
 class EditorController::Text final : public TextView {
@@ -78,7 +109,27 @@ class EditorController::Text final : public TextView {
         }
         return TextView::handleKeyEvent(event);
     }
+
+    void insertText(std::string_view text) override {
+        const auto range = selectedTextRange();
+        const std::string before =
+            range.location > 0 && !hasMarkedText() ? textInRange({range.location - 1, 1}) : "";
+        if (hasSmartQuotes && !hasMarkedText() && (text == "\"" || text == "'")) {
+            TextView::insertText(curvedQuote(text.front(), before));
+        } else if (hasSmartDashes && text == "-" && before == "-") {
+            replaceRange({range.location - 1, range.length + 1}, "—");
+        } else {
+            TextView::insertText(text);
+        }
+    }
+
+    bool hasSmartQuotes = false;
+    bool hasSmartDashes = false;
 };
+
+std::shared_ptr<TextView> EditorController::text() const {
+    return text_;
+}
 
 std::shared_ptr<NavigationController>
 EditorController::create(const std::shared_ptr<EditorController> &editor) {
@@ -92,7 +143,9 @@ EditorController::create(const std::shared_ptr<EditorController> &editor) {
 EditorController::EditorController(std::string file, EditorActions actions, std::filesystem::path folder)
     : actions_(std::move(actions)), folder_(std::move(folder)), file_(std::move(file)),
       draft_(folder_ / "drafts"), fontSize_(kept("EditorFontSize", folder_)),
-      isMonospaced_(!kept("EditorIsProportional", folder_)) {
+      isProportional_(kept("EditorIsProportional", folder_)),
+      hasSmartQuotes_(kept("EditorHasSmartQuotes", folder_)),
+      hasSmartDashes_(kept("EditorHasSmartDashes", folder_)) {
     fontSize_ = fontSize_ ? std::clamp(fontSize_, leastFontSize, mostFontSize) : usualFontSize;
 }
 
@@ -117,22 +170,23 @@ void EditorController::viewDidLoad() {
     // Words that are not of any language, as those of code, stay as they are written.
     text_->setTextInputTraits({.autocapitalization = AutocapitalizationType::None});
     text_->setFindInteractionEnabled(true);
+    text_->setSelectionHugsText(true);
+    text_->setSelectionColor(selectionColor());
     text_->setDelegate(std::static_pointer_cast<EditorController>(shared_from_this()));
     showFont();
     view()->addSubview(text_);
     setContentScrollView(text_, ScreenEdge::Top);
 
-    bar_.emplace(*this, nullptr, [this] { close(); });
-    const auto find = std::make_shared<BarButtonItem>("Find", [this] {
-        text_->becomeFirstResponder();
-        text_->findInteraction()->presentFindNavigator(false);
-    });
-    find->setImage(symbol("magnifyingglass", barSymbolSize));
+    navigationItem()->setLeadingItemGroups({std::make_shared<BarButtonItemGroup>(
+        std::vector{BarButtonItem::systemItem(BarButtonSystemItem::Close, [this] { close(); })}
+    )});
     menuButton_ = std::make_shared<BarButtonItem>("Actions", std::function<void()>());
-    menuButton_->setImage(symbol("ellipsis", barSymbolSize));
-    navigationItem()->setTrailingItemGroups(
-        {std::make_shared<BarButtonItemGroup>(std::vector{find, menuButton_})}
+    menuButton_->setImage(
+        Image::systemNamed(
+            "ellipsis", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
+        )
     );
+    navigationItem()->setTrailingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{menuButton_})});
 
     if (!file_.empty()) {
         show(openText(file_));
@@ -140,8 +194,7 @@ void EditorController::viewDidLoad() {
         text_->setText(*left);
         isEdited_ = true;
     }
-    updateTitle();
-    updateMenu();
+    updateOptions();
 }
 
 void EditorController::viewDidAppear(bool animated) {
@@ -154,7 +207,6 @@ void EditorController::viewDidAppear(bool animated) {
 
 void EditorController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
-    bar_->update();
     text_->setFrame(view()->bounds());
 }
 
@@ -172,7 +224,6 @@ void EditorController::show(OpenedText opened) {
     first_ = std::move(opened.text);
     text_->setText(first_);
     text_->setSelectedTextRange({});
-    text_->setEditable(!isLocked_);
     isEdited_ = false;
 }
 
@@ -185,60 +236,109 @@ bool EditorController::isCovered() const {
 
 void EditorController::updateTitle() {
     const std::string name = file_.empty() ? "Untitled" : std::filesystem::path(file_).filename().string();
-    note_ = isLocked_ ? "Locked" : isEdited_ ? "Edited" : "";
-    bar_->setTitle(name, note_);
+    navigationItem()->setTitle(name);
+    // That there is something to save is not told: it is saved by itself.
+    navigationItem()->setSubtitle(text_->isEditable() ? "" : "Locked");
     actions_.rename(name);
 }
 
 void EditorController::updateMenu() {
-    const auto size = [this](const char *title, int64_t to) {
-        return action(title, nullptr, [this, to] { setFontSize(to); });
-    };
-    const auto fixed = action("Monospaced", nullptr, [this] { setMonospaced(!isMonospaced_); });
-    fixed->setState(isMonospaced_ ? MenuElementState::On : MenuElementState::Off);
     const bool hasFile = !file_.empty();
-    menuButton_->setMenu(
-        Menu::create(
-            {part(
-                 {action("New", "square.and.pencil", [this] { actions_.openWindow(""); }),
-                  action("Open", "folder", actions_.choose)}
-             ),
-             part(
-                 {action(
-                      "Save", "internaldrive", [this] { save(); }, !isLocked_
-                  ),
-                  action("Save As", "doc.on.doc", [this] { saveAs(); }),
-                  action(
-                      "Revert to Opened", "arrow.uturn.backward", [this] { revert(); }, hasFile && !isLocked_
-                  )}
-             ),
-             part({action(
-                 "Find and Replace",
-                 "magnifyingglass",
-                 [this] {
-                     text_->becomeFirstResponder();
-                     text_->findInteraction()->presentFindNavigator(true);
-                 }
-             )}),
-             Menu::create(
-                 "Font",
-                 symbol("textformat"),
-                 "",
-                 MenuOptions::None,
-                 {fixed,
-                  part(
-                      {size("Bigger", fontSize_ + 1),
-                       size("Smaller", fontSize_ - 1),
-                       size("Actual Size", usualFontSize)}
-                  )}
-             )}
-        )
-    );
+    const auto size = [this](const char *title, int64_t to) {
+        return action(title, [this, to] { setFontSize(to); });
+    };
+    const auto letters = [this](const char *title, LetterCase to) {
+        return action(title, [this, to] { changeCase(to); }, text_->isEditable());
+    };
+    const auto kept = [this](const char *title, bool &isOn, const char *name) {
+        return option(title, isOn, [this, &isOn, name] { change(isOn, name); });
+    };
+    const std::string name = hasFile ? std::filesystem::path(file_).filename().string() : "";
+    menuButton_->setMenu(Menu::create(
+        {part(
+             {action("New", [this] { actions_.openWindow(""); }),
+              action("Open", actions_.choose),
+              action("Save", [this] { save(); }, !isLocked_)}
+         ),
+         part(
+             {group(
+                  "File",
+                  {part(
+                       {action("Save As", [this] { saveAs(); }),
+                        action("Duplicate", [this] { duplicate(); }, hasFile),
+                        action(
+                            "Rename",
+                            [this, name] {
+                                ask("Rename “" + name + "”", name, "Rename", [this](const auto &to) {
+                                    rename(to);
+                                });
+                            },
+                            hasFile
+                        ),
+                        action("Move To", [this] { move(); }, hasFile)}
+                   ),
+                   part(
+                       {action("Show in Files", [this] { actions_.showInFolder(file_); }, hasFile),
+                        action("Revert to Opened", [this] { revert(); }, hasFile && text_->isEditable())}
+                   )}
+              ),
+              group(
+                  "Find",
+                  {action("Find", [this] { find(false); }),
+                   action("Find and Replace", [this] { find(true); }, text_->isEditable()),
+                   action("Go to Line", [this] { askForLine(); })}
+              ),
+              group(
+                  "Text",
+                  {part(
+                       {letters("Make Upper Case", LetterCase::Upper),
+                        letters("Make Lower Case", LetterCase::Lower),
+                        letters("Capitalize", LetterCase::Capitalized)}
+                   ),
+                   part(
+                       {kept("Smart Quotes", hasSmartQuotes_, "EditorHasSmartQuotes"),
+                        kept("Smart Dashes", hasSmartDashes_, "EditorHasSmartDashes")}
+                   ),
+                   part({option("Prevent Editing", !text_->isEditable(), [this] {
+                       isPrevented_ = !isPrevented_;
+                       updateOptions();
+                   })})}
+              ),
+              group(
+                  "Font",
+                  {option(
+                       "Monospaced",
+                       !isProportional_,
+                       [this] { change(isProportional_, "EditorIsProportional"); }
+                   ),
+                   part(
+                       {size("Bigger", fontSize_ + 1),
+                        size("Smaller", fontSize_ - 1),
+                        size("Actual Size", usualFontSize)}
+                   )}
+              )}
+         )}
+    ));
+}
+
+void EditorController::updateOptions() {
+    text_->setEditable(!isLocked_ && !isPrevented_);
+    text_->hasSmartQuotes = hasSmartQuotes_;
+    text_->hasSmartDashes = hasSmartDashes_;
+    showFont();
+    updateTitle();
+    updateMenu();
+}
+
+void EditorController::change(bool &option, const char *name) {
+    option = !option;
+    updateOptions();
+    keep(name, option, folder_);
 }
 
 void EditorController::showFont() {
     const auto size = static_cast<double>(fontSize_);
-    text_->setFont(isMonospaced_ ? monospaced(size) : Font::systemFont(size));
+    text_->setFont(isProportional_ ? Font::systemFont(size) : monospaced(size));
 }
 
 void EditorController::setFontSize(int64_t size) {
@@ -248,11 +348,62 @@ void EditorController::setFontSize(int64_t size) {
     keep("EditorFontSize", fontSize_, folder_);
 }
 
-void EditorController::setMonospaced(bool isMonospaced) {
-    isMonospaced_ = isMonospaced;
-    showFont();
-    updateMenu();
-    keep("EditorIsProportional", !isMonospaced_, folder_);
+void EditorController::find(bool replaces) {
+    text_->becomeFirstResponder();
+    text_->findInteraction()->presentFindNavigator(replaces);
+}
+
+void EditorController::ask(
+    const std::string &title,
+    const std::string &proposed,
+    const char *accept,
+    std::function<void(const std::string &answer)> done
+) {
+    const auto alert = AlertController::create(title, "");
+    const auto field = alert->addTextField([&](const std::shared_ptr<TextField> &field) {
+        field->setText(proposed);
+        field->setAccessibilityLabel(title);
+    });
+    alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
+    const auto go = AlertAction::create(
+        accept, AlertAction::Style::Default, [field, done = std::move(done)](AlertAction &) {
+            done(field->text());
+        }
+    );
+    alert->addAction(go);
+    alert->setPreferredAction(go);
+    present(alert);
+}
+
+void EditorController::askForLine() {
+    ask("Go to Line", "", "Go", [this](const std::string &answer) {
+        size_t line = 0;
+        const auto end = answer.data() + answer.size();
+        if (std::from_chars(answer.data(), end, line).ptr == end && line > 0) {
+            goToLine(line);
+        }
+    });
+}
+
+void EditorController::goToLine(size_t line) {
+    const auto range = lineOf(text_->text(), line);
+    text_->becomeFirstResponder();
+    text_->setSelectedTextRange(range);
+    text_->scrollRangeToVisible(range);
+}
+
+void EditorController::changeCase(LetterCase letters) {
+    auto range = text_->selectedTextRange();
+    if (!range.length) {
+        range = wordAt(text_->text(), range.location);
+    }
+    if (!range.length || !text_->isEditable()) {
+        return;
+    }
+    const size_t before = text_->textLength();
+    text_->replaceRange(range, withCase(text_->textInRange(range), letters));
+    // Some letters are two in capitals.
+    text_->setSelectedTextRange({range.location, range.length + text_->textLength() - before});
 }
 
 void EditorController::tell(const std::string &title, const std::string &problem) {
@@ -264,10 +415,7 @@ void EditorController::tell(const std::string &title, const std::string &problem
 // MARK: Files
 
 void EditorController::textViewDidChange(TextView &) {
-    if (!isEdited_) {
-        isEdited_ = true;
-        updateTitle();
-    }
+    isEdited_ = true;
     if (saving_) {
         saving_->invalidate();
     }
@@ -333,7 +481,6 @@ void EditorController::save(std::function<void()> done) {
         version_ = saved.version;
         isEdited_ = false;
         draft_.remove();
-        updateTitle();
     }
     if (done) {
         done();
@@ -354,10 +501,8 @@ void EditorController::saveAs(std::function<void()> done) {
         first_ = text_->text();
         isEdited_ = false;
         isLocked_ = false;
-        text_->setEditable(true);
         draft_.remove();
-        updateTitle();
-        updateMenu();
+        updateOptions();
         if (done) {
             done();
         }
@@ -384,7 +529,6 @@ void EditorController::askWhich(std::function<void()> done) {
             version_ = opened.version;
             replace(opened.text);
             isEdited_ = false;
-            updateTitle();
             if (done) {
                 done();
             }
@@ -411,6 +555,58 @@ void EditorController::revert() {
         replace(first_);
         textViewDidChange(*text_);
     }
+}
+
+void EditorController::duplicate() {
+    save([this] {
+        FileTask task;
+        const FileOutcome made =
+            copyFiles({uriOf(file_)}, uriOf(std::filesystem::path(file_).parent_path()), false, task);
+        if (made.problem.empty()) {
+            actions_.openWindow(placeOf(made));
+        } else {
+            tell("It cannot be duplicated", made.problem);
+        }
+    });
+}
+
+void EditorController::rename(const std::string &name) {
+    if (name.empty() || name == std::filesystem::path(file_).filename()) {
+        return;
+    }
+    save([this, name] {
+        const FileOutcome renamed = renameFile(uriOf(file_), name);
+        if (renamed.problem.empty()) {
+            follow(placeOf(renamed));
+        } else {
+            tell("It keeps its name", renamed.problem);
+        }
+    });
+}
+
+void EditorController::move() {
+    save([this] {
+        actions_.chooseNew(file_, [this](const std::string &chosen) {
+            if (chosen == file_) {
+                return;
+            }
+            g_autoptr(GFile) from = g_file_new_for_path(file_.c_str());
+            g_autoptr(GFile) to = g_file_new_for_path(chosen.c_str());
+            g_autoptr(GError) error = nullptr;
+            // The one that chooses has asked already whether it takes the place of another.
+            if (g_file_move(from, to, G_FILE_COPY_OVERWRITE, nullptr, nullptr, nullptr, &error)) {
+                follow(chosen);
+            } else {
+                tell("It cannot be moved there", error->message);
+            }
+        });
+    });
+}
+
+void EditorController::follow(const std::string &file) {
+    file_ = file;
+    version_ = openText(file_).version;
+    updateOptions();
 }
 
 void EditorController::close() {
@@ -483,6 +679,7 @@ void EditorController::addKeys(ViewController &window) {
                 [this] { setFontSize(fontSize_ + 1); });
         }
     }
+    add({.input = "l"}, [this] { askForLine(); });
     add({.input = "-"}, [this] { setFontSize(fontSize_ - 1); });
     add({.input = "0"}, [this] { setFontSize(usualFontSize); });
 }

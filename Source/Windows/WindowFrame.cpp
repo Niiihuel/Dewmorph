@@ -37,6 +37,25 @@ void openOwnWindow(const char *word, const char *part) {
     }
 }
 
+void showInFolder(const std::string &path) {
+    std::error_code error;
+    const auto own = std::filesystem::read_symlink("/proc/self/exe", error).parent_path() / "dewmorph-files";
+    if (std::filesystem::exists(own, error)) {
+        g_autoptr(GError) failure = nullptr;
+        g_autoptr(GSubprocess) program =
+            g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &failure, own.c_str(), path.c_str(), nullptr);
+        if (!program) {
+            std::fprintf(stderr, "Dewmorph: the files cannot be opened: %s\n", failure->message);
+        }
+        return;
+    }
+    const std::string folder = std::filesystem::path(path).parent_path().string();
+    g_autofree char *uri = g_filename_to_uri(folder.c_str(), nullptr, nullptr);
+    if (uri) {
+        SDL_OpenURL(uri);
+    }
+}
+
 bool isOnlyWindow(const char *word) {
     const auto lock =
         std::filesystem::path(g_get_user_runtime_dir()) / ("dewmorph-" + std::string(word) + ".lock");
@@ -127,8 +146,8 @@ void WindowFrame::loosen() {
     isLoose_ = true;
     SDL_SetWindowResizable(window_, true);
     SDL_SetWindowMinimumSize(window_, static_cast<int>(least_.width), static_cast<int>(least_.height));
-    // The compositor is told with the next thing that is drawn, which is now. To commit from here would cut in on
-    // the thread that draws, and what it was halfway through is an error that closes the program.
+    // The compositor is told with the next thing that is drawn, which is now. To commit from here would cut
+    // in on the thread that draws, and what it was halfway through is an error that closes the program.
     SDL_Event drawing{.window = {.type = SDL_EVENT_WINDOW_EXPOSED, .windowID = SDL_GetWindowID(window_)}};
     SDL_PushEvent(&drawing);
     awaitFrame();

@@ -10,11 +10,15 @@
 #include <functional>
 
 struct wl_callback;
+#include <string>
 
 namespace dewmorph {
 
 // Starts this program again with a word, for one of its windows.
 void openOwnWindow(const char *word, const char *part = nullptr);
+
+// In the file manager that is beside this program, or in the one of the user, which only opens the folder.
+void showInFolder(const std::string &path);
 
 // Whether no other program has the window of this word, which is then of this one until it ends.
 bool isOnlyWindow(const char *word);

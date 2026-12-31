@@ -66,6 +66,7 @@ int showEditor(const std::string &file) {
             .chooseNew = [&](const std::string &proposed,
                              auto done) { chooseNewFile(window->window(), proposed, std::move(done)); },
             .openWindow = [](const std::string &chosen) { openOwnWindow(chosen.c_str()); },
+            .showInFolder = showInFolder,
             .close = [&] { host->close(); }
         }
     );

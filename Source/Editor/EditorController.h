@@ -5,11 +5,12 @@
 
 #pragma once
 
+#include "Editor/TextChanges.h"
 #include "Editor/TextFile.h"
-#include "Files/FilesParts.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Views/TextView/TextView.h"
 #include "Services/Kept.h"
+#include <functional>
 
 namespace morphglass {
 class Menu;
@@ -27,6 +28,7 @@ struct EditorActions {
     std::function<void(const std::string &file, std::function<void(std::string chosen)> done)> chooseNew;
     // Of a file, or an empty one.
     std::function<void(const std::string &file)> openWindow;
+    std::function<void(const std::string &file)> showInFolder;
     std::function<void()> close;
 };
 
@@ -44,9 +46,7 @@ class EditorController final : public morphglass::ViewController, public morphgl
 
     ~EditorController() override;
 
-    const std::shared_ptr<morphglass::TextView> &text() const {
-        return text_;
-    }
+    std::shared_ptr<morphglass::TextView> text() const;
 
     const std::string &file() const {
         return file_;
@@ -59,11 +59,6 @@ class EditorController final : public morphglass::ViewController, public morphgl
     // Whether it is asking something.
     bool isCovered() const;
 
-    // Of the bar.
-    const std::string &note() const {
-        return note_;
-    }
-
     // Then `done`, once it is in its file.
     void save(std::function<void()> done = {});
 
@@ -71,6 +66,20 @@ class EditorController final : public morphglass::ViewController, public morphgl
 
     // With what was opened.
     void revert();
+
+    // Beside it, in a window of its own.
+    void duplicate();
+
+    void rename(const std::string &name);
+
+    // To a file that is chosen.
+    void move();
+
+    // Of what is selected, or of the word where the caret is.
+    void changeCase(LetterCase letters);
+
+    // Selects it, from 1.
+    void goToLine(size_t line);
 
     // Asks what to do with a new one that has something.
     void close();
@@ -98,11 +107,29 @@ class EditorController final : public morphglass::ViewController, public morphgl
 
     void updateMenu();
 
+    // All that goes with them.
+    void updateOptions();
+
     void setFontSize(int64_t size);
 
-    void setMonospaced(bool isMonospaced);
-
     void showFont();
+
+    void find(bool replaces);
+
+    void askForLine();
+
+    // Something to write in an alert, and what to do with it.
+    void
+    ask(const std::string &title,
+        const std::string &proposed,
+        const char *accept,
+        std::function<void(const std::string &answer)> done);
+
+    // The file has another place.
+    void follow(const std::string &file);
+
+    // An option that stays from one time to the next.
+    void change(bool &option, const char *name);
 
     void tell(const std::string &title, const std::string &problem);
 
@@ -125,12 +152,14 @@ class EditorController final : public morphglass::ViewController, public morphgl
     bool isEdited_ = false;
     // It is being asked about, and nothing is written by itself meanwhile.
     bool isAsking_ = false;
-    std::string note_;
+    // By the user, who only wants to read it.
+    bool isPrevented_ = false;
     int64_t fontSize_;
-    bool isMonospaced_;
+    bool isProportional_;
+    bool hasSmartQuotes_;
+    bool hasSmartDashes_;
     std::shared_ptr<morphglass::Timer> saving_;
-    std::shared_ptr<morphglass::TextView> text_;
-    std::optional<ContentBar> bar_;
+    std::shared_ptr<Text> text_;
     std::shared_ptr<morphglass::BarButtonItem> menuButton_;
 };
 

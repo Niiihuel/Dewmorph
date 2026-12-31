@@ -118,6 +118,7 @@ add_library(DewmorphShell STATIC
     Source/Drives/DriveService.cpp
     Source/Editor/EditorController.cpp
     Source/Editor/EditorWindow.cpp
+    Source/Editor/TextChanges.cpp
     Source/Editor/TextFile.cpp
     Source/Files/Archives.cpp
     Source/Files/DragSource.cpp
