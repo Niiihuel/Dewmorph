@@ -40,10 +40,12 @@ std::shared_ptr<ThumbnailView> ThumbnailView::create(
     const std::shared_ptr<const Image> &picture,
     std::function<void()> open,
     const std::vector<Tool> &tools,
-    std::function<void()> end
+    std::function<void()> end,
+    std::function<void()> dragOut
 ) {
     const auto view = makeGlass<ThumbnailView>(group);
     view->end_ = std::move(end);
+    view->dragOut_ = std::move(dragOut);
     const auto whole = picture->pixelSize();
     const double scale = longestSide / std::max(whole.width, whole.height);
     const lightmorph::Size size{
@@ -155,8 +157,14 @@ void ThumbnailView::endLater() {
 
 void ThumbnailView::drag(PanGestureRecognizer &gesture) {
     // Its place does not move with it.
-    const double moved =
-        std::max(gesture.translationInView(superview()).value_or(lightmorph::Point{}).x, 0.0);
+    const auto way = gesture.translationInView(superview()).value_or(lightmorph::Point{});
+    if (gesture.state() == GestureState::Began && dragOut_ && way.x <= std::abs(way.y)) {
+        // It may take this away.
+        const auto dragOut = dragOut_;
+        dragOut();
+        return;
+    }
+    const double moved = std::max(way.x, 0.0);
     auto frame = corner_;
     if (gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed) {
         frame.origin.x += moved;

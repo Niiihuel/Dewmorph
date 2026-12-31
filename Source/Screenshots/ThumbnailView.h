@@ -18,7 +18,7 @@ class Timer;
 namespace dewmorph {
 
 // The screenshot that was just taken, small, in the corner of the screen for a moment, as on a Mac. A press
-// opens it, a drag to the edge sends it away, and it stays while the pointer is on it. What else can be done
+// opens it, a drag to the edge sends it away, one to anywhere else takes it to a window, and it stays while the pointer is on it. What else can be done
 // with it is at its foot. It is on glass, where a Mac has a white edge.
 class ThumbnailView final : public morphglass::VisualEffectView {
     public:
@@ -39,7 +39,8 @@ class ThumbnailView final : public morphglass::VisualEffectView {
         const std::shared_ptr<const morphglass::Image> &picture,
         std::function<void()> open,
         const std::vector<Tool> &tools,
-        std::function<void()> end
+        std::function<void()> end,
+        std::function<void()> dragOut = {}
     );
 
     // Comes to the corner of a view of this size from beyond its edge. After the first time it only stays
@@ -64,6 +65,7 @@ class ThumbnailView final : public morphglass::VisualEffectView {
     void endLater();
 
     std::function<void()> end_;
+    std::function<void()> dragOut_;
     std::shared_ptr<morphglass::Timer> timer_;
     lightmorph::Rect corner_{};
 };

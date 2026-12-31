@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Island/ShelfItem.h"
 #include "Windows/KeyBindings.h"
 #include "Authorization/AuthorizationService.h"
 #include "Audio/AudioService.h"
@@ -102,6 +103,12 @@ struct StatusActions {
     // The files of a disk, and to be able to unplug it.
     std::function<void(const std::string &drive)> openDrive{};
     std::function<void(const std::string &drive)> ejectDrive{};
+    // To another program, with the press that goes on. False when there is none, and `ended` is not called;
+    // otherwise it tells whether someone took it.
+    std::function<bool(const ShelfItem &item, std::function<void(bool isTaken)> ended)> drag{};
+    // With its picture, if it is one.
+    std::function<void(ShelfItem item, std::function<void(ShelfItem item)> loaded)> load{};
+    std::function<void(const std::string &uri)> openUri{};
 };
 
 // Of the names that BlueZ gives to the kinds of devices.

@@ -3,12 +3,17 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
-#include "Files/DragSource.h"
+#include "Windows/DragSource.h"
+#include "Services/ServiceLoop.h"
 #include "Windows/BareWindow.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <csignal>
 #include <cstring>
+#include <fcntl.h>
+#include <poll.h>
+#include <glib.h>
 #include <sys/mman.h>
 #include <thread>
 #include <unistd.h>
@@ -31,9 +36,39 @@ template <typename Object> void release(Object *&object, void (*destroy)(Object 
     }
 }
 
+// What a pipe gives, but for what never ends. Nothing when it takes too long.
+std::string readAll(int pipe) {
+    constexpr size_t most = size_t{1} << 20;
+    constexpr int patience = 3000;
+    std::string all;
+    std::array<char, 4096> part{};
+    pollfd ready{.fd = pipe, .events = POLLIN, .revents = 0};
+    while (all.size() < most && poll(&ready, 1, patience) > 0) {
+        const ssize_t count = read(pipe, part.data(), part.size());
+        if (count <= 0) {
+            return count == 0 ? all : "";
+        }
+        all.append(part.data(), static_cast<size_t>(count));
+    }
+    return "";
+}
+
+DragSource::Content contentOf(const std::string &type, const std::string &data) {
+    if (type != listType) {
+        return {.uris = {}, .text = data};
+    }
+    DragSource::Content content;
+    g_auto(GStrv) uris = g_uri_list_extract_uris(data.c_str());
+    for (char **uri = uris; *uri; ++uri) {
+        content.uris.emplace_back(*uri);
+    }
+    return content;
+}
+
 } // namespace
 
-DragSource::DragSource(SDL_Window *window) : window_(surfaceOf(window)) {
+DragSource::DragSource(SDL_Window *window, Watch watch)
+    : window_(surfaceOf(window)), watch_(std::move(watch)) {
     static constexpr wl_registry_listener globals{
         .global =
             [](void *self, wl_registry *registry, uint32_t name, const char *interface, uint32_t version) {
@@ -52,7 +87,10 @@ DragSource::DragSource(SDL_Window *window) : window_(surfaceOf(window)) {
 }
 
 DragSource::~DragSource() {
+    ended_ = nullptr;
     end();
+    watch_ = {};
+    leave();
     release(device_, wl_data_device_release);
     release(manager_, wl_data_device_manager_destroy);
     release(pointer_, wl_pointer_release);
@@ -103,36 +141,155 @@ void DragSource::listen() {
         .name = [](void *, wl_seat *, const char *) {},
     };
     wl_seat_add_listener(seat_, &abilities, this);
-    // What is dropped here is for that of SDL. An offer that nothing takes would stay for ever.
+    static constexpr wl_data_offer_listener kinds{
+        .offer = [](void *self,
+                    wl_data_offer *,
+                    const char *type) { static_cast<DragSource *>(self)->types_.emplace_back(type); },
+        .source_actions = [](void *, wl_data_offer *, uint32_t) {},
+        .action = [](void *, wl_data_offer *, uint32_t) {},
+    };
+    // What is dropped here is taken by that of SDL. An offer that nothing takes would stay for ever, as those
+    // of what is copied would.
     static constexpr wl_data_device_listener offers{
-        .data_offer = [](void *, wl_data_device *, wl_data_offer *offer) { wl_data_offer_destroy(offer); },
-        .enter = [](void *, wl_data_device *, uint32_t, wl_surface *, wl_fixed_t, wl_fixed_t, wl_data_offer *) {},
-        .leave = [](void *, wl_data_device *) {},
-        .motion = [](void *, wl_data_device *, uint32_t, wl_fixed_t, wl_fixed_t) {},
-        .drop = [](void *, wl_data_device *) {},
-        .selection = [](void *, wl_data_device *, wl_data_offer *) {},
+        .data_offer =
+            [](void *self, wl_data_device *, wl_data_offer *offer) {
+                static_cast<DragSource *>(self)->types_.clear();
+                wl_data_offer_add_listener(offer, &kinds, self);
+            },
+        .enter =
+            [](void *data,
+               wl_data_device *,
+               uint32_t,
+               wl_surface *surface,
+               wl_fixed_t x,
+               wl_fixed_t y,
+               wl_data_offer *offer) {
+                auto &self = *static_cast<DragSource *>(data);
+                self.isDropped_ = false;
+                self.leave();
+                if (offer && (surface != self.window_ || !self.watch_.moved)) {
+                    wl_data_offer_destroy(offer);
+                } else if (offer) {
+                    self.enter(offer, {wl_fixed_to_double(x), wl_fixed_to_double(y)});
+                }
+            },
+        .leave = [](void *self, wl_data_device *) { static_cast<DragSource *>(self)->leave(); },
+        .motion =
+            [](void *data, wl_data_device *, uint32_t, wl_fixed_t x, wl_fixed_t y) {
+                auto &self = *static_cast<DragSource *>(data);
+                if (self.offer_) {
+                    self.place_ = {wl_fixed_to_double(x), wl_fixed_to_double(y)};
+                    self.watch_.moved(self.place_, self.found_.value_or(Content{}));
+                }
+            },
+        .drop =
+            [](void *data, wl_data_device *) {
+                auto &self = *static_cast<DragSource *>(data);
+                self.isDropped_ = self.offer_ != nullptr;
+                // The place is left next, once SDL has answered: without its offer before that, the
+                // compositor would tell who gives it that nobody took it.
+                if (self.isDropped_ && self.found_) {
+                    self.watch_.dropped(*self.found_);
+                }
+            },
+        .selection =
+            [](void *, wl_data_device *, wl_data_offer *offer) {
+                if (offer) {
+                    wl_data_offer_destroy(offer);
+                }
+            },
     };
     device_ = wl_data_device_manager_get_data_device(manager_, seat_);
     wl_data_device_add_listener(device_, &offers, this);
 }
 
+void DragSource::enter(wl_data_offer *offer, lightmorph::Point place) {
+    offer_ = offer;
+    place_ = place;
+    // shortcut: a picture that is offered without a file or a link of its own is not known here. Keep it in
+    // a file if a program that does so is ever missed.
+    const std::array wanted{listType, textType, "text/plain", "UTF8_STRING"};
+    const auto type = std::ranges::find_if(wanted, [&](const char *each) {
+        return std::ranges::find(types_, each) != types_.end();
+    });
+    std::array<int, 2> ends{};
+    if (type == wanted.end() || pipe2(ends.data(), O_CLOEXEC) != 0) {
+        place_.reset();
+        leave();
+        return;
+    }
+    watch_.moved(place_, {});
+    wl_data_offer_receive(offer, *type, ends[1]);
+    close(ends[1]);
+    // Who has it may be this same thread, or slow.
+    std::thread(
+        [this, pipe = ends[0], type = std::string(*type), number = number_, life = std::weak_ptr(life_)] {
+            const std::string data = readAll(pipe);
+            close(pipe);
+            performOnMainThread([this, number, life, content = contentOf(type, data)] {
+                if (!life.expired()) {
+                    look(number, content);
+                }
+            });
+        }
+    ).detach();
+}
+
+void DragSource::look(uint64_t number, Content content) {
+    if (number != number_ || !offer_) {
+        return;
+    }
+    found_ = std::move(content);
+    if (!isDropped_) {
+        watch_.moved(place_, *found_);
+        return;
+    }
+    const Content dropped = *found_;
+    if (!dropped.uris.empty() || !dropped.text.empty()) {
+        watch_.dropped(dropped);
+    }
+    leave();
+}
+
+void DragSource::leave() {
+    // It is still to be known what was dropped.
+    if (isDropped_ && !found_ && watch_.dropped) {
+        return;
+    }
+    ++number_;
+    found_.reset();
+    isDropped_ = false;
+    release(offer_, wl_data_offer_destroy);
+    if (std::exchange(place_, std::nullopt) && watch_.moved) {
+        watch_.moved({}, {});
+    }
+}
+
 bool DragSource::begin(
-    const std::vector<std::string> &uris, const std::shared_ptr<const morphglass::Image> &picture
+    const Content &content, const std::shared_ptr<const morphglass::Image> &picture, Handler ended
 ) {
-    if (!device_ || !press_ || uris.empty() || source_ ||
+    if (!device_ || !press_ || (content.uris.empty() && content.text.empty()) || source_ ||
         wl_data_device_manager_get_version(manager_) < WL_DATA_SOURCE_SET_ACTIONS_SINCE_VERSION) {
         return false;
     }
     list_.clear();
-    for (const std::string &uri : uris) {
+    text_ = content.text;
+    for (const std::string &uri : content.uris) {
         list_ += uri + "\r\n";
+        // Without a line at the end, which a terminal would take for Return.
+        g_autofree char *path = g_filename_from_uri(uri.c_str(), nullptr, nullptr);
+        text_ += (text_.empty() ? "" : "\n") + (path ? std::string(path) : uri);
     }
+    ended_ = std::move(ended);
+    isLetGo_ = isAsked_ = false;
     static constexpr wl_data_source_listener listener{
         .target = [](void *, wl_data_source *, const char *) {},
         .send =
-            [](void *self, wl_data_source *, const char *, int32_t pipe) {
+            [](void *self, wl_data_source *, const char *type, int32_t pipe) {
+                auto &own = *static_cast<DragSource *>(self);
+                own.isAsked_ = own.isLetGo_;
                 // Who asks may read it slowly, or be this same thread.
-                std::thread([pipe, text = static_cast<DragSource *>(self)->list_] {
+                std::thread([pipe, text = std::strcmp(type, listType) == 0 ? own.list_ : own.text_] {
                     // One that goes away before the end is no reason to end.
                     sigset_t broken;
                     sigemptyset(&broken);
@@ -148,15 +305,23 @@ bool DragSource::begin(
                     close(pipe);
                 }).detach();
             },
-        .cancelled = [](void *self, wl_data_source *) { static_cast<DragSource *>(self)->end(); },
-        .dnd_drop_performed = [](void *, wl_data_source *) {},
+        // Some, as kitty, read it and do not say that they are done.
+        .cancelled =
+            [](void *data, wl_data_source *) {
+                auto &self = *static_cast<DragSource *>(data);
+                self.end(self.isAsked_);
+            },
+        .dnd_drop_performed = [](void *self,
+                                 wl_data_source *) { static_cast<DragSource *>(self)->isLetGo_ = true; },
         // Who takes them moves them, if that is what was asked for.
-        .dnd_finished = [](void *self, wl_data_source *) { static_cast<DragSource *>(self)->end(); },
+        .dnd_finished = [](void *self, wl_data_source *) { static_cast<DragSource *>(self)->end(true); },
         .action = [](void *, wl_data_source *, uint32_t) {},
     };
     source_ = wl_data_device_manager_create_data_source(manager_);
     wl_data_source_add_listener(source_, &listener, this);
-    wl_data_source_offer(source_, listType);
+    if (!content.uris.empty()) {
+        wl_data_source_offer(source_, listType);
+    }
     wl_data_source_offer(source_, textType);
     wl_data_source_set_actions(
         source_, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY | WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE
@@ -210,10 +375,13 @@ void DragSource::draw(const morphglass::Image &picture) {
     close(file);
 }
 
-void DragSource::end() {
+void DragSource::end(bool isTaken) {
     release(source_, wl_data_source_destroy);
     release(icon_, wl_surface_destroy);
     release(pixels_, wl_buffer_destroy);
+    if (const auto ended = std::exchange(ended_, nullptr)) {
+        ended(isTaken);
+    }
 }
 
 } // namespace dewmorph

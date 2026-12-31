@@ -90,11 +90,18 @@ class BarController final : public morphglass::ViewController {
     // `applications` for all of them, which close it too, `screenshot` for the bar, `wallpapers` for
     // what chooses one, `screenshot-screen` for all of the screen at once, `screenshot-part` for the cross,
     // `controls` for the Control Center and `edit-controls` to change it, `menu` for the first one of the
-    // header, from which the arrows go to the others, `timer` for that of the island, `settings` for their
-    // window, and `lock` to lock the screen. Those of the keys with a symbol are `volume-up`, `volume-down`,
-    // `mute`, `mute-microphone`, `brightness-up`, `brightness-down`, `play`, which pauses too, `next` and
-    // `previous`.
+    // header, from which the arrows go to the others, `timer` for that of the island, `shelf` for what was
+    // dropped on it, `settings` for their window, and `lock` to lock the screen. Those of the keys with a
+    // symbol are `volume-up`, `volume-down`, `mute`, `mute-microphone`, `brightness-up`, `brightness-down`,
+    // `play`, which pauses too, `next` and `previous`.
     void hear(const std::string &word);
+
+    // What another program, or this one, drags over the bar, in its view, or nothing once it is not there.
+    // It may not be known yet what it is. Once its view is loaded.
+    void setDragged(std::optional<lightmorph::Point> place, const std::vector<ShelfItem> &items);
+
+    // It was let go of, at the last place.
+    void drop(const std::vector<ShelfItem> &items);
 
     const std::shared_ptr<IslandView> &island() const {
         return island_;
@@ -199,6 +206,8 @@ class BarController final : public morphglass::ViewController {
         const std::filesystem::path &file, const std::shared_ptr<const morphglass::Image> &thumbnail
     );
 
+    void drag(const ShelfItem &item);
+
     // `isSlow` when it leaves as it came.
     void removeThumbnail(bool isSlow);
 
@@ -253,6 +262,11 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<morphglass::View> thumbnailDesktop_;
     bool isThumbnailLeaving_ = false;
     lightmorph::Rect islandFrame_{};
+    // From here, while it is dragged.
+    std::optional<ShelfItem> dragged_;
+    // It ended where it began, or in the island.
+    bool isKept_ = false;
+    bool isOverIsland_ = false;
 };
 
 } // namespace dewmorph

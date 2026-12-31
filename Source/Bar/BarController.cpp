@@ -31,6 +31,23 @@ constexpr double headerDuration = 0.3;
 // After the pointer leaves it, which may be coming back.
 constexpr double headerDelay = 0.4;
 
+// What the island says of what is dragged.
+const char *offerFor(const std::vector<ShelfItem> &items) {
+    if (items.empty()) {
+        return tr("Add to the Island");
+    }
+    const bool isOne = items.size() == 1;
+    if (std::ranges::all_of(items, &ShelfItem::isPicture)) {
+        return isOne ? tr("Add Photo") : tr("Add Photos");
+    }
+    const ShelfItem &first = items.front();
+    return !isOne                                            ? tr("Add Files")
+           : first.uri.empty()                               ? tr("Add Text")
+           : first.file().empty()                            ? tr("Add Link")
+           : std::string_view(first.symbol) == "folder.fill" ? tr("Add Folder")
+                                                             : tr("Add File");
+}
+
 } // namespace
 
 void BarController::viewDidLoad() {
@@ -55,7 +72,17 @@ void BarController::viewDidLoad() {
              },
          .search = [this] { hear("island"); },
          .openDrive = statusActions_.openDrive,
-         .ejectDrive = statusActions_.ejectDrive}
+         .ejectDrive = statusActions_.ejectDrive,
+         .drag = [this](const ShelfItem &item) { drag(item); },
+         .look =
+             [this](const ShelfItem &item) {
+                 if (!item.uri.empty()) {
+                     statusActions_.openUri(item.uri);
+                 } else if (const auto copied = clippingOf("text/plain;charset=utf-8", item.text)) {
+                     statusActions_.copy(*copied);
+                     island_->showNotice("doc.on.clipboard.fill", tr("Copied"));
+                 }
+             }}
     );
     view()->addSubview(island_->bubble());
     view()->addSubview(island_);
@@ -321,7 +348,7 @@ void BarController::hear(const std::string &word) {
     if (request_) {
         return;
     }
-    if (word != "timer" && word != "disk") {
+    if (word != "timer" && word != "disk" && word != "shelf") {
         island_->setSummoned(false);
     }
     if (word == "restart" || word == "log-out") {
@@ -360,16 +387,25 @@ void BarController::hear(const std::string &word) {
         return;
     }
     if (word == "menu" || word == "notifications" || word == "controls" || word == "edit-controls" ||
-        word == "timer" || word == "disk") {
+        word == "timer" || word == "disk" || word == "shelf") {
         const auto toggle = [this, word] {
-            if (word == "timer" || word == "disk") {
+            if (word == "timer" || word == "disk" || word == "shelf") {
                 const auto summon = [this, word] {
                     const auto drives = island_->drives();
                     if (word == "disk" && drives.empty()) {
                         island_->showNotice("internaldrive", tr("No Disks"));
                         return;
                     }
-                    island_->setSummoned(!island_->isSummoned(), word == "disk" ? drives.front() : nullptr);
+                    if (word == "shelf" && island_->shelved().empty()) {
+                        island_->showNotice("tray", tr("The Shelf Is Empty"));
+                        return;
+                    }
+                    island_->setSummoned(
+                        !island_->isSummoned(),
+                        word == "disk"    ? drives.front()
+                        : word == "shelf" ? island_->shelf()
+                                          : nullptr
+                    );
                 };
                 if (hasMenu_) {
                     afterMenu_ = summon;
@@ -874,11 +910,67 @@ void BarController::showThumbnail(
             }
         },
         tools,
-        [this] { removeThumbnail(true); }
+        [this] { removeThumbnail(true); },
+        file.empty() ? nullptr : std::function<void()>([this, file, thumbnail] {
+            auto item = ShelfItem::ofFile(file);
+            item.picture = thumbnail;
+            drag(item);
+        })
     );
     view()->addSubview(thumbnail_);
     updateHeight();
     view()->setNeedsLayout();
+}
+
+void BarController::drag(const ShelfItem &item) {
+    dragged_ = item;
+    isKept_ = false;
+    const bool isFromShelf =
+        std::ranges::any_of(island_->shelved(), [&](const ShelfItem &each) { return each.isSame(item); });
+    const auto ended = [this, item, isFromShelf](bool isTaken) {
+        dragged_.reset();
+        island_->setOffer("");
+        if (!isTaken) {
+            return;
+        }
+        if (!isFromShelf) {
+            removeThumbnail(true);
+        } else if (!isKept_) {
+            island_->unshelve(item);
+        }
+    };
+    if (!statusActions_.drag(item, ended)) {
+        dragged_.reset();
+    } else if (isFromShelf) {
+        island_->setSummoned(false);
+    } else {
+        island_->setOffer(offerFor({item}));
+    }
+}
+
+void BarController::setDragged(std::optional<lightmorph::Point> place, const std::vector<ShelfItem> &items) {
+    const auto &[origin, size] = islandFrame_;
+    const bool isInIsland = place && place->x >= origin.x && place->y >= origin.y &&
+                            place->x < origin.x + size.width && place->y < origin.y + size.height;
+    isOverIsland_ = place && (place->y < height || isInIsland) && !hasMenu_ && !overlay_ && !capture_;
+    // One that is dragged from here is offered all the time, but for one that is already in the shelf.
+    if (!dragged_) {
+        island_->setOffer(isOverIsland_ ? offerFor(items) : "");
+    }
+}
+
+void BarController::drop(const std::vector<ShelfItem> &items) {
+    if (!std::exchange(isOverIsland_, false)) {
+        // From the thumbnail to itself, or from the shelf to nowhere.
+        isKept_ = true;
+        setDragged({}, {});
+        return;
+    }
+    isKept_ = true;
+    for (const ShelfItem &item : items) {
+        statusActions_.load(item, [this](ShelfItem loaded) { island_->shelve(std::move(loaded)); });
+    }
+    setDragged({}, {});
 }
 
 void BarController::removeThumbnail(bool isSlow) {

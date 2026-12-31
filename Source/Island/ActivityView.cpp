@@ -6,6 +6,10 @@
 #include "Island/ActivityView.h"
 #include "Island/MediaView.h"
 #include "Language/Language.h"
+#include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
+#include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -34,6 +38,13 @@ constexpr double gap = 8;
 // Of a disk: its symbol, and how much it holds.
 constexpr double driveSymbol = 26;
 constexpr double driveText = 13;
+// Of the shelf.
+constexpr double tileSide = 56;
+constexpr double tileInset = (ActivityView::cardSize.height - tileSide) / 2;
+constexpr double tileRadius = 12;
+constexpr size_t tileColumns = 3;
+constexpr double checkSide = 16;
+constexpr double checkDuration = 1.2;
 
 lightmorph::Rect rect(lightmorph::Point origin, lightmorph::Size size) {
     return {origin.x, origin.y, size.width, size.height};
@@ -67,6 +78,15 @@ std::shared_ptr<ActivityMark> ActivityMark::create(ActivityKind kind, double sid
         mark->addSubview(symbol);
         return mark;
     }
+    if (kind == ActivityKind::Shelf) {
+        mark->picture_ = std::make_shared<ImageView>();
+        mark->picture_->setTintColor(color);
+        mark->picture_->setClipsToBounds(true);
+        mark->picture_->layer()->setCornerRadius(side / 4);
+        mark->picture_->setFrame(mark->bounds());
+        mark->addSubview(mark->picture_);
+        return mark;
+    }
     const auto addLine = [&](const Color &paint) {
         const auto line = ShapeView::create(Shape::circle(), std::nullopt);
         line->setStroke(paint);
@@ -84,6 +104,13 @@ std::shared_ptr<ActivityMark> ActivityMark::create(ActivityKind kind, double sid
     // From its top.
     mark->arc_->setTransform(lightmorph::Transform3D::rotation(-std::numbers::pi / 2, 0, 0, 1));
     return mark;
+}
+
+void ActivityMark::setItem(const ShelfItem &item) {
+    picture_->setImage(item.picture ? item.picture : Image::systemNamed(item.symbol));
+    picture_->setContentGravity(
+        item.picture ? lightmorph::ContentGravity::ResizeAspectFill : lightmorph::ContentGravity::ResizeAspect
+    );
 }
 
 void ActivityMark::setPart(double part) {
@@ -132,7 +159,9 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         : kind == ActivityKind::Recording ? shortTimeSize
                                           : driveText,
         kind == ActivityKind::Timer ? FontWeight::Light : FontWeight::Medium,
-        kind == ActivityKind::Drive || kind == ActivityKind::Install ? color.withAlphaComponent(0.6F) : color
+        kind == ActivityKind::Drive || kind == ActivityKind::Install || kind == ActivityKind::Shelf
+            ? color.withAlphaComponent(0.6F)
+            : color
     );
     view->card_->addSubview(view->name_);
     view->card_->addSubview(view->time_);
@@ -144,7 +173,8 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         view->cardMark_->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
         view->card_->addSubview(view->cardMark_);
     }
-    const auto [start, pause, stop, open] = std::move(handlers);
+    view->shelf_ = handlers;
+    const auto [start, pause, stop, open, drag, look] = std::move(handlers);
     const lightmorph::Rect first{inset, inset, roundSide, roundSide};
     const lightmorph::Rect second{inset + roundSide + gap, inset, roundSide, roundSide};
     if (kind == ActivityKind::Timer) {
@@ -174,6 +204,25 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         const auto symbol = ActivityMark::create(kind, driveSymbol);
         symbol->setFrame({textInset, (cardSize.height - driveSymbol) / 2, driveSymbol, driveSymbol});
         view->card_->addSubview(symbol);
+    } else if (kind == ActivityKind::Shelf) {
+        const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
+        view->addButton(nullptr, "xmark", tr("Empty the Shelf"), true, last, {State::Running}, stop);
+        view->name_->setLineBreakMode(LineBreakMode::TruncatingMiddle);
+        view->time_->setText(tr("Drag to insert"));
+        view->check_ = std::make_shared<ImageView>(Image::systemNamed("checkmark.circle.fill"));
+        view->check_->setTintColor(Color::systemGreen());
+        view->check_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
+        view->check_->setFrame(
+            {MediaView::pillSize.width - pillInset - checkSide,
+             (MediaView::pillSize.height - checkSide) / 2,
+             checkSide,
+             checkSide}
+        );
+        view->check_->setAlpha(0);
+        pill->addSubview(view->check_);
+        const auto pan = std::make_shared<PanGestureRecognizer>();
+        pan->addTarget(view, &ActivityView::drag);
+        view->card_->addGestureRecognizer(pan);
     } else if (kind == ActivityKind::Recording) {
         const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
         view->addButton(nullptr, nullptr, tr("Stop Recording"), true, last, {State::Running}, stop);
@@ -184,7 +233,9 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         square->setFrame({(roundSide - 18) / 2, (roundSide - 18) / 2, 18, 18});
         view->items_.back().button->addSubview(square);
     }
-    view->show(0);
+    if (kind != ActivityKind::Shelf) {
+        view->show(0);
+    }
     view->setState(State::Idle);
     view->setMode(Mode::Hidden);
     view->setUserInteractionEnabled(false);
@@ -236,6 +287,7 @@ void ActivityView::setState(State state) {
     name_->setText(
         kind_ == ActivityKind::Drive       ? drive_.name
         : kind_ == ActivityKind::Install   ? title_
+        : kind_ == ActivityKind::Shelf     ? title_
         : kind_ == ActivityKind::Recording ? tr("Screen Recording")
         : state == State::Done             ? tr("Time’s Up")
                                            : tr("Timer")
@@ -270,6 +322,94 @@ void ActivityView::setStep(const std::string &title, const std::string &step, do
     setState(State::Running);
 }
 
+void ActivityView::setItems(const std::vector<ShelfItem> &items) {
+    const bool isNew = items.size() > tiles_.size();
+    for (const auto &old : tiles_) {
+        old->removeFromSuperview();
+    }
+    tiles_.clear();
+    for (size_t index = 0; index < items.size(); ++index) {
+        const ShelfItem &item = items[index];
+        const auto tile = std::make_shared<Button>();
+        tile->setBackgroundColor(Color::white().withAlphaComponent(0.14F));
+        tile->setClipsToBounds(true);
+        tile->layer()->setCornerRadius(tileRadius);
+        tile->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        tile->setFrame(
+            {tileInset + static_cast<double>(index % tileColumns) * (tileSide + gap),
+             tileInset + static_cast<double>(index / tileColumns) * (tileSide + gap),
+             tileSide,
+             tileSide}
+        );
+        const auto picture =
+            std::make_shared<ImageView>(item.picture ? item.picture : Image::systemNamed(item.symbol));
+        picture->setTintColor(Color::white());
+        picture->setContentGravity(
+            item.picture ? lightmorph::ContentGravity::ResizeAspectFill
+                         : lightmorph::ContentGravity::ResizeAspect
+        );
+        const double margin = item.picture ? 0 : 16;
+        picture->setFrame({margin, margin, tileSide - 2 * margin, tileSide - 2 * margin});
+        picture->setUserInteractionEnabled(false);
+        tile->addSubview(picture);
+        tile->setAccessibilityLabel(item.name);
+        tile->addAction(
+            [look = shelf_.look, index](const auto &) { look(index); }, ControlEvent::TouchUpInside
+        );
+        card_->addSubview(tile);
+        tiles_.push_back(tile);
+    }
+    // One that is seen needs no name.
+    title_ = items.size() != 1 ? "" : items.front().picture ? tr("1 Photo") : items.front().name;
+    time_->setText(items.size() == 1 ? tr("Drag to insert") : "");
+    pillTime_->setText(std::to_string(items.size()));
+    if (!items.empty()) {
+        pillMark_->setItem(items.back());
+    }
+    setState(items.empty() ? State::Idle : State::Running);
+    const auto window = this->window();
+    if (!isNew || !window) {
+        return;
+    }
+    check_->setAlpha(1);
+    pillTime_->setAlpha(0);
+    if (checking_) {
+        checking_->invalidate();
+    }
+    checking_ = Timer::create(checkDuration, false, [weak = weak_from_this()](Timer &) {
+        if (const auto self = std::static_pointer_cast<ActivityView>(weak.lock())) {
+            View::animate(0.25, [&] {
+                self->check_->setAlpha(0);
+                self->pillTime_->setAlpha(1);
+            });
+        }
+    });
+    window->eventDispatcher()->addTimer(checking_);
+}
+
+void ActivityView::drag(PanGestureRecognizer &gesture) {
+    const auto place = gesture.locationInView(card_);
+    if (gesture.state() != GestureState::Began || !place) {
+        return;
+    }
+    // Where it was pressed.
+    const auto moved = gesture.translationInView(card_).value_or(lightmorph::Point{});
+    const lightmorph::Point start{place->x - moved.x, place->y - moved.y};
+    const auto tile = std::ranges::find_if(tiles_, [&](const auto &each) {
+        const auto &[origin, size] = each->frame();
+        return start.x >= origin.x && start.y >= origin.y && start.x < origin.x + size.width &&
+               start.y < origin.y + size.height;
+    });
+    if (tile != tiles_.end()) {
+        shelf_.drag(static_cast<size_t>(tile - tiles_.begin()));
+    }
+}
+
+lightmorph::Size ActivityView::size() const {
+    const size_t rows = std::max<size_t>((tiles_.size() + tileColumns - 1) / tileColumns, 1);
+    return {cardSize.width, cardSize.height + static_cast<double>(rows - 1) * (tileSide + gap)};
+}
+
 void ActivityView::setMode(Mode mode) {
     mode_ = mode;
     pillHolder_->setRevealed(mode == Mode::Pill);
@@ -282,7 +422,8 @@ const std::string &ActivityView::time() const {
 }
 
 std::vector<std::shared_ptr<Button>> ActivityView::buttons() const {
-    std::vector<std::shared_ptr<Button>> shown;
+    // What is dragged is what the keyboard finds first too.
+    std::vector<std::shared_ptr<Button>> shown = tiles_;
     for (const Item &item : items_) {
         if (!item.button->isHidden()) {
             shown.push_back(item.button);
@@ -299,13 +440,17 @@ void ActivityView::layoutSubviews() {
     // The card grows and shrinks with the island, from its top edge.
     const double scale = size.width / cardSize.width;
     card_->setTransform(lightmorph::Transform3D::scale(scale, scale));
-    card_->setCenter({size.width / 2, cardSize.height * scale / 2});
+    card_->setBounds(rect({}, this->size()));
+    card_->setCenter({size.width / 2, this->size().height * scale / 2});
 
     const auto name = name_->sizeThatFits({cardSize.width, 0});
     const auto time = time_->sizeThatFits({cardSize.width, 0});
-    if (kind_ == ActivityKind::Drive || kind_ == ActivityKind::Install) {
-        const double left = textInset + driveSymbol + 10;
-        const double buttons = kind_ == ActivityKind::Drive ? 2 * (roundSide + gap) : 0;
+    if (kind_ == ActivityKind::Drive || kind_ == ActivityKind::Install || kind_ == ActivityKind::Shelf) {
+        const bool isShelf = kind_ == ActivityKind::Shelf;
+        const double left = isShelf ? tileInset + tileSide + 12 : textInset + driveSymbol + 10;
+        const double buttons = kind_ == ActivityKind::Drive ? 2 * (roundSide + gap)
+                               : isShelf                    ? roundSide + gap
+                                                            : 0;
         const double room = cardSize.width - left - inset - buttons;
         const double top = (cardSize.height - name.height - time.height) / 2;
         name_->setFrame({left, top, room, name.height});

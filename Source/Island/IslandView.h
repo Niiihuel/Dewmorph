@@ -30,7 +30,8 @@ namespace dewmorph {
 // for a moment too, and so it does with the light of the screen and with what a key turns on or off.
 // A timer and a video of the screen are in the pill while they last, or beside it in a circle of their own
 // when something is there before them. A disk that is plugged in opens it for a moment, and is in the circle
-// from then on.
+// from then on. What is dropped on it stays there, seen in the pill or in the circle, until it is dragged to
+// another place.
 class IslandView final : public morphglass::View {
     public:
     enum class Stage : uint8_t {
@@ -67,6 +68,9 @@ class IslandView final : public morphglass::View {
         std::function<void()> search;
         std::function<void(const std::string &drive)> openDrive{};
         std::function<void(const std::string &drive)> ejectDrive{};
+        // One of the shelf, from here to where the user lets go of it.
+        std::function<void(const ShelfItem &item)> drag{};
+        std::function<void(const ShelfItem &item)> look{};
     };
 
     // `resize` gives it the frame for its new size(), and runs inside the animation.
@@ -115,6 +119,22 @@ class IslandView final : public morphglass::View {
     // Applications, until it is given no title.
     void setInstalling(const std::string &title, const std::string &step = {}, double progress = 0);
 
+    // It says that what is being dragged can be left in it, or nothing once it is not dragged.
+    void setOffer(const std::string &text);
+
+    bool isOffering() const {
+        return isOffering_;
+    }
+
+    // Once, however many times it is dropped.
+    void shelve(ShelfItem item);
+
+    void unshelve(const ShelfItem &item);
+
+    const std::vector<ShelfItem> &shelved() const {
+        return shelved_;
+    }
+
     // Opened at the timer, or at another one, with a key, and with the keyboard until something is chosen in
     // it.
     void setSummoned(bool isSummoned, const std::shared_ptr<ActivityView> &activity = nullptr);
@@ -138,6 +158,10 @@ class IslandView final : public morphglass::View {
 
     const std::shared_ptr<ActivityView> &installation() const {
         return activities_[2];
+    }
+
+    const std::shared_ptr<ActivityView> &shelf() const {
+        return activities_[3];
     }
 
     // From the last one that was plugged in.
@@ -177,7 +201,7 @@ class IslandView final : public morphglass::View {
     void layoutSubviews() override;
 
     private:
-    static constexpr std::ptrdiff_t firstDrive = 3;
+    static constexpr std::ptrdiff_t firstDrive = 4;
 
     IslandView() = default;
 
@@ -193,6 +217,8 @@ class IslandView final : public morphglass::View {
     std::vector<std::shared_ptr<ActivityView>> lasting() const;
 
     void open(const std::shared_ptr<ActivityView> &activity);
+
+    void updateShelf();
 
     void pauseTimer();
 
@@ -247,9 +273,12 @@ class IslandView final : public morphglass::View {
     bool isAnnouncing_ = false;
     bool turned_ = false;
 
-    // The timer, the video, what is installed and the disks.
+    // The timer, the video, what is installed, the shelf and the disks.
     std::vector<std::shared_ptr<ActivityView>> activities_;
     bool knowsDrives_ = false;
+    // shortcut: of this screen, and lost when the shell starts again. Keep it in a file if that is missed.
+    std::vector<ShelfItem> shelved_;
+    bool isOffering_ = false;
     std::shared_ptr<ActivityView> openActivity_;
     ActivityActions activityActions_;
     std::shared_ptr<morphglass::View> bubble_;

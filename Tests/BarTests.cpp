@@ -178,6 +178,7 @@ struct Desktop : Hands {
     lightmorph::Rect input;
     lightmorph::Rect bannerInput;
     lightmorph::Rect thumbnailInput;
+    std::function<void(bool isTaken)> dragEnded;
     ScreenshotService::Handler saved;
     ControlPlaces placed;
     ControlLayout layout;
@@ -353,16 +354,29 @@ struct Desktop : Hands {
                 .wallpapers =
                     {.find = [this](auto found) { foundWallpapers = std::move(found); },
                      .prepare = [this](const auto &file) { asked = "prepare " + file.string(); },
-                     .load = [this](const auto &file, double side, auto loaded) {
-                         loads += file.string() + " ";
-                         loadedSide = side;
-                         loaded(plain(32, 18, 0xff0000ff));
-                     },
+                     .load =
+                         [this](const auto &file, double side, auto loaded) {
+                             loads += file.string() + " ";
+                             loadedSide = side;
+                             loaded(plain(32, 18, 0xff0000ff));
+                         },
                      .show = [this](const auto &file) { asked = "show " + file.string(); },
                      .end = [this] { asked = "end"; }},
                 .ring = [this](bool isOn) { rings += isOn ? '+' : '-'; },
                 .openDrive = [this](const auto &drive) { asked = "open " + drive; },
-                .ejectDrive = [this](const auto &drive) { asked = "eject " + drive; }
+                .ejectDrive = [this](const auto &drive) { asked = "eject " + drive; },
+                .drag =
+                    [this](const ShelfItem &item, auto ended) {
+                        asked = "drag " + item.name;
+                        dragEnded = std::move(ended);
+                        return true;
+                    },
+                .load =
+                    [](ShelfItem item, auto loaded) {
+                        item.picture = item.isPicture() ? plain(32, 18, 0xff0000ff) : nullptr;
+                        loaded(std::move(item));
+                    },
+                .openUri = [this](const auto &uri) { asked = "open " + uri; }
             },
             [this](const std::vector<lightmorph::Rect> &parts) {
                 input = parts[0];
@@ -1107,6 +1121,94 @@ void drives() {
     desktop.hover({756, 19});
     set({stick});
     require(island.stage() == Stage::Card, "The disk takes the place of what the user opened");
+}
+
+// What is dropped on the island stays in it until it is dragged to another place.
+void shelf() {
+    const auto photo = ShelfItem::ofFile("/tmp/A photo.png");
+    const auto link = ShelfItem::ofText("https://example.com/a\n");
+    const auto text = ShelfItem::ofText("  two\nhttps://lines.com");
+    require(
+        photo.isPicture() && photo.uri == "file:///tmp/A%20photo.png" && photo.file() == "/tmp/A photo.png",
+        "A photo is not one"
+    );
+    require(link.uri == "https://example.com/a" && link.name == "example.com/a", "A link is not one");
+    require(text.uri.empty() && text.name == "two" && link.file().empty(), "A text is taken for a link");
+
+    Desktop desktop(1512, 900);
+    IslandView &island = desktop.island();
+    BarController &bar = *desktop.bar;
+    const auto wait = [&](double seconds = 0.8) { desktop.scene.advance(seconds); };
+    bar.setDragged(lightmorph::Point{300, 20}, {});
+    wait(5);
+    desktop.requireIsland(Stage::Notice, 228, 44, "while something is dragged over the bar");
+    require(island.notice() == "Add to the Island", "It does not say what it does");
+    bar.setDragged(lightmorph::Point{300, 20}, {photo});
+    require(island.notice() == "Add Photo", "It does not say that it is a photo: " + island.notice());
+    bar.setDragged(lightmorph::Point{300, 400}, {photo});
+    wait();
+    desktop.requireIsland(Stage::Rest, 124, 30, "once it is far from the bar");
+    bar.drop({photo});
+    require(island.shelved().empty(), "It takes what was dropped elsewhere");
+
+    const auto drop = [&](const ShelfItem &item) {
+        bar.setDragged(lightmorph::Point{756, 20}, {item});
+        bar.drop({item});
+        wait(2);
+    };
+    drop(photo);
+    drop(photo);
+    require(island.shelved().size() == 1 && island.stage() == Stage::Activity, "It is not there once");
+    desktop.scene.tap({756, 19});
+    wait();
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it is pressed");
+
+    // A drag takes one away once someone has it, and not before.
+    const auto &view = island.shelf();
+    const auto drag = [&](size_t index) {
+        const auto place = desktop.scene.centerOf(view->buttons()[index]);
+        desktop.scene.drag(place, {place.x, place.y + 60});
+        wait(0.1);
+    };
+    drag(0);
+    require(desktop.asked == "drag A photo.png", "It cannot be dragged: " + desktop.asked);
+    desktop.dragEnded(false);
+    require(island.shelved().size() == 1, "It is lost when nobody takes it");
+    bar.hear("shelf");
+    wait();
+    require(island.isSummoned() && view->mode() == ActivityView::Mode::Card, "The word does not open it");
+    drag(0);
+    bar.setDragged(lightmorph::Point{756, 20}, {photo});
+    bar.drop({photo});
+    desktop.dragEnded(true);
+    require(island.shelved().size() == 1, "It is lost when it comes back");
+    drop(link);
+    drop(text);
+    drop(ShelfItem::ofFile("/tmp/notes.pdf"));
+    bar.hear("shelf");
+    wait();
+    desktop.requireIsland(Stage::ActivityCard, 326, 148, "with a second row");
+    desktop.tap(view->buttons()[1]);
+    require(desktop.asked == "open https://example.com/a", "The link does not open: " + desktop.asked);
+    bar.hear("shelf");
+    wait();
+    drag(0);
+    desktop.dragEnded(true);
+    require(island.shelved().size() == 3, "It stays after it is taken");
+    bar.hear("shelf");
+    wait();
+    desktop.tap(view->buttons().back());
+    wait();
+    require(island.shelved().empty() && !desktop.captures, "It is not emptied");
+    desktop.requireIsland(Stage::Rest, 124, 30, "when it is empty");
+    for (size_t index = 0; index <= ActivityView::mostItems; ++index) {
+        island.shelve(ShelfItem::ofText(std::to_string(index)));
+    }
+    require(
+        island.shelved().size() == ActivityView::mostItems && island.notice() == "The Shelf Is Full",
+        "It has no end"
+    );
+    require(view->size().height <= IslandView::largestSize.height, "Full, it does not fit");
 }
 
 // The video of the screen, and the circle that has what is not in the pill.
@@ -3346,6 +3448,24 @@ void screenshots() {
     desktop.scene.drag(middle, {middle.x + 80, middle.y});
     desktop.scene.advance(1);
     require(!desktop.bar->thumbnail() && desktop.asked.empty(), "It cannot be dragged away");
+    // One to anywhere else takes it to a window, or to the island, which says so from the start.
+    show();
+    desktop.scene.drag(middle, {middle.x - 60, middle.y - 60});
+    desktop.scene.advance(0.8);
+    require(
+        desktop.asked == "drag one.png" && desktop.island().notice() == "Add Photo" &&
+            desktop.island().stage() == Stage::Notice,
+        "It cannot be taken to a window: " + desktop.asked
+    );
+    desktop.dragEnded(false);
+    desktop.scene.advance(0.8);
+    require(
+        desktop.bar->thumbnail() && desktop.island().stage() == Stage::Rest, "It is gone when nobody takes it"
+    );
+    desktop.scene.drag(middle, {middle.x - 60, middle.y - 60});
+    desktop.dragEnded(true);
+    desktop.scene.advance(1);
+    require(!desktop.bar->thumbnail(), "It stays after a window has it");
     // One that cannot be kept is not there.
     show();
     desktop.saved("one.png", nullptr);
@@ -9648,6 +9768,10 @@ int main(int count, char **words) {
             packages();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "shelf") {
+            shelf();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "storage") {
             storage();
             storageWindow();
@@ -9693,6 +9817,7 @@ int main(int count, char **words) {
         hidingHeader();
         timerWithKeys();
         drives();
+        shelf();
         activities();
         applications();
         movement();

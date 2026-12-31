@@ -20,6 +20,9 @@
 #include "Display/NightLight.h"
 #include "Drives/DriveService.h"
 #include "Language/Language.h"
+#include "Files/Folder.h"
+#include "Images/ImageFile.h"
+#include "Island/ShelfItem.h"
 #include "Lock/FaceCheck.h"
 #include "Lock/LockScreen.h"
 #include "Media/MediaService.h"
@@ -38,6 +41,7 @@
 #include "Services/ActionService.h"
 #include "Services/CapsLock.h"
 #include "Services/Kept.h"
+#include "Services/ServiceLoop.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
 #include "Settings/SettingsWindow.h"
@@ -46,6 +50,7 @@
 #include "Updates/UpdateService.h"
 #include "Wallpaper/DesktopWallpaper.h"
 #include "Windows/CompositorService.h"
+#include "Windows/DragSource.h"
 #include "Windows/LayerWindow.h"
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenList.h"
@@ -139,6 +144,21 @@ void openWelcome() {
     poll(&told, 1, longest);
 }
 
+// Of what is on the shelf of the island, for a screen of twice the points.
+constexpr double shelfPictureSide = 64;
+
+std::vector<dewmorph::ShelfItem> itemsOf(const dewmorph::DragSource::Content &content) {
+    std::vector<dewmorph::ShelfItem> items;
+    for (const std::string &uri : content.uris) {
+        const auto file = dewmorph::ShelfItem{.uri = uri}.file();
+        items.push_back(file.empty() ? dewmorph::ShelfItem::ofText(uri) : dewmorph::ShelfItem::ofFile(file));
+    }
+    if (!content.text.empty()) {
+        items.push_back(dewmorph::ShelfItem::ofText(content.text));
+    }
+    return items;
+}
+
 // What a shell ends with to begin again at once, as to speak another language.
 constexpr int againCode = 75;
 
@@ -161,6 +181,8 @@ int runShell(const std::string &screen, bool isMain) {
     if (!panel) {
         return 1;
     }
+    decltype(morphglass::SDLHost::create({}, {})) host;
+    std::unique_ptr<dewmorph::DragSource> dragging;
     std::unique_ptr<dewmorph::AudioService> audio;
     std::unique_ptr<dewmorph::MediaService> media;
     std::unique_ptr<dewmorph::CompositorService> compositor;
@@ -185,6 +207,8 @@ int runShell(const std::string &screen, bool isMain) {
         isMain
     );
     std::shared_ptr<BarController> bar;
+    dewmorph::ServiceLoop pictures;
+    pictures.start([] { return true; }, [] {});
     // What was last read of it, or written to it.
     dewmorph::ShellSettings settings = dewmorph::keptShellSettings();
     const auto keep = [&settings](const auto &change) {
@@ -443,7 +467,31 @@ int runShell(const std::string &screen, bool isMain) {
                  .end = [&wallpapers] { wallpapers.end(); }},
             .ring = ring,
             .openDrive = [&drives](const auto &drive) { drives.show(drive); },
-            .ejectDrive = [&drives](const auto &drive) { drives.eject(drive); }
+            .ejectDrive = [&drives](const auto &drive) { drives.eject(drive); },
+            .drag =
+                [&](const dewmorph::ShelfItem &item, auto ended) {
+                    dewmorph::DragSource::Content content{.uris = {}, .text = item.text};
+                    if (!item.uri.empty()) {
+                        content.uris.push_back(item.uri);
+                    }
+                    const bool begins = dragging->begin(content, item.picture, std::move(ended));
+                    if (begins) {
+                        // The compositor has the pointer from now on, and SDL is not told when it is let go.
+                        dewmorph::performOnMainThread([&] { host->windowScene()->cancelAllPointers(); });
+                    }
+                    return begins;
+                },
+            .load =
+                [&pictures](dewmorph::ShelfItem item, auto loaded) {
+                    pictures.perform([item = std::move(item), loaded = std::move(loaded)]() mutable {
+                        if (item.isPicture() && !item.file().empty()) {
+                            item.picture =
+                                dewmorph::shrunk(dewmorph::loadImage(item.file()), shelfPictureSide);
+                        }
+                        dewmorph::performOnMainThread([item, loaded] { loaded(item); });
+                    });
+                },
+            .openUri = [](const std::string &uri) { dewmorph::openFile(uri); }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;
@@ -468,10 +516,18 @@ int runShell(const std::string &screen, bool isMain) {
     );
     morphglass::SDLHost::Options options;
     options.window = panel->window();
-    const auto host = morphglass::SDLHost::create(options, [&] { return bar; });
+    host = morphglass::SDLHost::create(options, [&] { return bar; });
     if (!host) {
         return 1;
     }
+    dragging = std::make_unique<dewmorph::DragSource>(
+        panel->window(),
+        dewmorph::DragSource::Watch{
+            .moved =
+                [&bar](const auto &place, const auto &content) { bar->setDragged(place, itemsOf(content)); },
+            .dropped = [&bar](const auto &content) { bar->drop(itemsOf(content)); }
+        }
+    );
     audio = std::make_unique<dewmorph::AudioService>([&](const dewmorph::AudioState &state) {
         playbacks = state.playbacks;
         listen();

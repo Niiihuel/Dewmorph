@@ -126,7 +126,8 @@ add_library(DewmorphShell STATIC
     Source/Editor/TextChanges.cpp
     Source/Editor/TextFile.cpp
     Source/Files/Archives.cpp
-    Source/Files/DragSource.cpp
+    Source/Island/ShelfItem.cpp
+    Source/Windows/DragSource.cpp
     Source/Files/FileChanges.cpp
     Source/Files/FileInfo.cpp
     Source/Files/FilePreview.cpp

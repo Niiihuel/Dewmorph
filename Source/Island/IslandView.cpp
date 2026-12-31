@@ -159,7 +159,28 @@ std::shared_ptr<IslandView> IslandView::create(
         ActivityView::create(
             ActivityKind::Recording, {.stop = [self] { self->activityActions_.stopRecording(); }}
         ),
-        ActivityView::create(ActivityKind::Install, {})
+        ActivityView::create(ActivityKind::Install, {}),
+        ActivityView::create(
+            ActivityKind::Shelf,
+            {.stop =
+                 [self] {
+                     self->shelved_.clear();
+                     self->updateShelf();
+                 },
+             .drag =
+                 [self](size_t index) {
+                     // It may be changed meanwhile.
+                     const ShelfItem item = self->shelved_[index];
+                     self->activityActions_.drag(item);
+                 },
+             .look =
+                 [self](size_t index) {
+                     const ShelfItem item = self->shelved_[index];
+                     self->setSummoned(false);
+                     self->present(Stage::Rest);
+                     self->activityActions_.look(item);
+                 }}
+        )
     };
     island->bubble_ = std::make_shared<View>();
     island->bubble_->setBackgroundColor(Color::black());
@@ -216,7 +237,7 @@ lightmorph::Size IslandView::size() const {
         return MediaView::pillSize;
     }
     if (stage_ == Stage::ActivityCard) {
-        return ActivityView::cardSize;
+        return openActivity_->size();
     }
     if (stage_ == Stage::Song) {
         return MediaView::songSize;
@@ -336,6 +357,9 @@ void IslandView::showLight(double level) {
 }
 
 void IslandView::showNotice(const char *symbol, std::string text, std::optional<Color> color) {
+    if (isOffering_) {
+        return;
+    }
     noticeIcon_->setImage(Image::systemNamed(symbol));
     noticeIcon_->setTintColor(color.value_or(Color::white().withAlphaComponent(0.65)));
     noticeText_->setText(std::move(text));
@@ -490,6 +514,56 @@ void IslandView::setInstalling(const std::string &title, const std::string &step
     }
 }
 
+void IslandView::setOffer(const std::string &text) {
+    const bool wasOffering = std::exchange(isOffering_, !text.empty());
+    if (isOffering_) {
+        noticeIcon_->setImage(Image::systemNamed("plus.circle.fill"));
+        noticeIcon_->setTintColor(Color::white());
+        noticeText_->setText(text);
+        noticeText_->setTextColor(Color::white());
+        present(Stage::Notice);
+    } else if (wasOffering) {
+        settle();
+    }
+}
+
+void IslandView::shelve(ShelfItem item) {
+    const bool isThere =
+        std::ranges::any_of(shelved_, [&](const ShelfItem &each) { return each.isSame(item); });
+    if (isThere) {
+        return;
+    }
+    if (shelved_.size() == ActivityView::mostItems) {
+        showNotice("tray", tr("The Shelf Is Full"));
+        return;
+    }
+    shelved_.push_back(std::move(item));
+    updateShelf();
+}
+
+void IslandView::unshelve(const ShelfItem &item) {
+    std::erase_if(shelved_, [&](const ShelfItem &each) { return each.isSame(item); });
+    updateShelf();
+}
+
+void IslandView::updateShelf() {
+    const auto &view = shelf();
+    view->setItems(shelved_);
+    if (!shelved_.empty()) {
+        bubbleMarks_[3]->setItem(shelved_.back());
+        present(stage_);
+        return;
+    }
+    if (openActivity_ == view) {
+        const bool wasOpen = stage_ == Stage::ActivityCard;
+        openActivity_ = timer();
+        setSummoned(false);
+        present(wasOpen ? Stage::Rest : stage_);
+    } else {
+        present(stage_);
+    }
+}
+
 void IslandView::showEjected(bool isSafe) {
     // Whatever is open: the user waits for it with the disk in the hand.
     if (stage_ == Stage::Card) {
@@ -624,7 +698,8 @@ void IslandView::updateRows() {
 }
 
 void IslandView::present(Stage stage) {
-    stage = available(stage);
+    // What is dragged has to know where it can go.
+    stage = available(isOffering_ ? Stage::Notice : stage);
     stage_ = stage;
     if (actions_->listen) {
         actions_->listen(current_ && current_->item().playing ? current_->item().player : "");
@@ -757,6 +832,9 @@ void IslandView::turn(bool forward) {
         if (recording()->state() != ActivityView::State::Idle) {
             pages.push_back(recording());
         }
+        if (!shelved_.empty()) {
+            pages.push_back(shelf());
+        }
         std::ranges::copy(drives(), std::back_inserter(pages));
     }
     if (pages.size() < 2) {
@@ -810,7 +888,7 @@ void IslandView::closeLater(double delay) {
             if (!self) {
                 return;
             }
-            if (isHeld(self)) {
+            if (isHeld(self) || self->isOffering_) {
                 self->closeLater();
             } else if (!self->pointerInside_) {
                 self->settle();

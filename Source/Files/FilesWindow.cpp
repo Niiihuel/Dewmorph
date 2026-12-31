@@ -7,7 +7,6 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "Files/Archives.h"
-#include "Files/DragSource.h"
 #include "Files/FilesController.h"
 #include "Files/FilesParts.h"
 #include "Language/Language.h"
@@ -18,6 +17,7 @@
 #include "Services/ServiceLoop.h"
 #include "Services/SystemBus.h"
 #include "Windows/BareWindow.h"
+#include "Windows/DragSource.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
@@ -222,7 +222,7 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
     std::array<ServiceLoop, filesQueueCount> loops;
     ServiceLoop &reading = loops[static_cast<size_t>(FilesQueue::Read)];
     FolderWatch watch{.loop = reading, .changed = [&] { files->refresh(); }};
-    DragSource dragging(window->window());
+    DragSource dragging(window->window(), {});
     FilesActions actions{
         .perform =
             [&](FilesQueue queue, std::function<void()> work, std::function<void()> done) {
@@ -257,7 +257,7 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
             },
         .dragOut =
             [&](const std::vector<std::string> &uris, std::shared_ptr<const morphglass::Image> picture) {
-                if (dragging.begin(uris, picture)) {
+                if (dragging.begin({.uris = uris}, picture)) {
                     // The compositor has the pointer from now on, and no one tells SDL that it was let go of.
                     performOnMainThread([&host] { host->windowScene()->cancelAllPointers(); });
                 }
