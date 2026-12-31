@@ -39,6 +39,7 @@ constexpr size_t mostButtons = 9;
 constexpr double closeSide = 20;
 constexpr double closeSymbol = 9;
 constexpr double closeInset = 5;
+constexpr double clearInset = 9;
 // How much narrower each one of a pile is than the one before it, at each side.
 constexpr double pileInset = 10;
 
@@ -52,6 +53,14 @@ std::shared_ptr<Label> makeLabel(double size, FontWeight weight, Color color) {
 double rowsHeight(size_t buttons) {
     const auto rows = static_cast<double>((buttons + buttonsInRow - 1) / buttonsInRow);
     return buttons ? rows * buttonHeight + (rows - 1) * NotificationCard::gap + margin : 0;
+}
+
+auto filled(Color color) {
+    return [color](const std::shared_ptr<Button> &button) {
+        auto configuration = *button->configuration();
+        configuration.backgroundColor = button->isHighlighted() ? Color::tertiarySystemFill() : color;
+        button->setConfiguration(configuration);
+    };
 }
 
 // Its ring is inside of it, since what it is on cuts what goes out of its edges.
@@ -88,11 +97,7 @@ std::shared_ptr<Button> makeCapsule(std::optional<std::string> title, double rad
     configuration.foregroundColor = Color::label();
     configuration.contentInsets = {0, 8, 0, 8};
     button->setConfiguration(configuration);
-    button->setConfigurationUpdateHandler([color](const std::shared_ptr<Button> &button) {
-        auto configuration = *button->configuration();
-        configuration.backgroundColor = button->isHighlighted() ? Color::tertiarySystemFill() : color;
-        button->setConfiguration(configuration);
-    });
+    button->setConfigurationUpdateHandler(filled(color));
     return button;
 }
 
@@ -142,6 +147,10 @@ void NotificationCard::show(const Notification &notification, Look look) {
                   "xmark", ImageSymbolConfiguration::withPointSize(closeSymbol, ImageSymbolWeight::Bold)
               );
     close_->setConfiguration(closing);
+    // The cross is on the picture, which must not be seen through it.
+    close_->setConfigurationUpdateHandler(
+        filled(look_.others ? Color::secondarySystemFill() : Color::systemGray3())
+    );
     close_->setAccessibilityLabel(look_.others ? tr("Clear All") : tr("Close"));
     press_->setAccessibilityLabel(
         notification.application + ", " + notification.title + ", " + notification.text +
@@ -198,7 +207,7 @@ void NotificationCard::build() {
     text_ = makeLabel(textSize, FontWeight::Regular, Color::label());
     time_ = makeLabel(timeSize, FontWeight::Regular, Color::secondaryLabel());
     // Only under the pointer.
-    close_ = makeCapsule({}, ButtonConfiguration::capsule, Color::systemGray3());
+    close_ = makeCapsule({}, ButtonConfiguration::capsule, Color::clear());
     auto closing = *close_->configuration();
     closing.contentInsets = {};
     closing.titleFont = Font::systemFont(timeSize, FontWeight::Medium);
@@ -327,6 +336,8 @@ void NotificationCard::hover(HoverGestureRecognizer &gesture) {
             // That of a pile takes its place.
             time_->setAlpha(isOver && look_.others ? 0 : 1);
         });
+        // The title leaves room for it.
+        layoutContent();
         endLater();
     }
 }
@@ -342,14 +353,17 @@ void NotificationCard::layoutContent() {
     const double top = (content - line - textHeight_) / 2;
     const double time = look_.time.empty() ? 0 : std::ceil(time_->sizeThatFits({textWidth, line}).width);
     time_->setFrame({width - margin - time, top, time, line});
-    title_->setFrame({textStart, top, textWidth - (time > 0 ? time + margin : 0), line});
     text_->setFrame({textStart, top + line, textWidth, textHeight_});
+    double beside = time;
     if (look_.others) {
-        const double fitting = std::ceil(close_->sizeThatFits({textWidth, closeSide}).width) + 2 * margin;
-        close_->setFrame({width - closeInset - fitting, closeInset, fitting, closeSide});
+        // On the line of the title, in the place of the time.
+        const double fitting = std::ceil(close_->sizeThatFits({textWidth, closeSide}).width) + 2 * clearInset;
+        close_->setFrame({width - margin - fitting, top + (line - closeSide) / 2, fitting, closeSide});
+        beside = isHovered_ ? fitting : time;
     } else {
         close_->setFrame({closeInset, closeInset, closeSide, closeSide});
     }
+    title_->setFrame({textStart, top, textWidth - (beside > 0 ? beside + margin : 0), line});
     for (size_t index = 0; index < buttons_.size(); ++index) {
         const size_t row = index / buttonsInRow;
         const auto count = static_cast<double>(std::min(buttonsInRow, buttons_.size() - row * buttonsInRow));
