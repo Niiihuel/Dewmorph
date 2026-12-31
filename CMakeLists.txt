@@ -4,7 +4,7 @@ project(Dewmorph VERSION 0.0.1 LANGUAGES C CXX)
 # Morphglass from a checkout beside this one.
 # shortcut: only a local checkout, whose branch `dewmorph` has the window this needs; fetch it from GitHub by commit
 # once that is published.
-set(DEWMORPH_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../UIKit-dewmorph" CACHE PATH "Checkout of Morphglass")
+set(DEWMORPH_MORPHGLASS "${CMAKE_CURRENT_SOURCE_DIR}/../Morphglass" CACHE PATH "Checkout of Morphglass")
 set(MORPHGLASS_BUILD_SDL ON)
 # Over what a build from before has kept.
 set(MORPHGLASS_BUILD_FFMPEG ON CACHE BOOL "" FORCE)
