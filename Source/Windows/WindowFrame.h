@@ -10,14 +10,25 @@
 #include <functional>
 
 struct wl_callback;
+#include <string>
 
 namespace dewmorph {
 
 // Starts this program again with a word, for one of its windows.
 void openOwnWindow(const char *word, const char *part = nullptr);
 
+// In the file manager that is beside this program, or in the one of the user, which only opens the folder.
+void showInFolder(const std::string &path);
+
 // Whether no other program has the window of this word, which is then of this one until it ends.
 bool isOnlyWindow(const char *word);
+
+// Of the buttons in the bar of a window, those of macOS 26: the kit's own are for fingers.
+constexpr double barItemHeight = 36;
+constexpr double barSymbolSize = 13;
+
+// Makes it as high as in macOS.
+void setUpBar(morphglass::NavigationController &navigation);
 
 // Whether a drag there moves the window: its bar, where it has nothing else.
 bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point);

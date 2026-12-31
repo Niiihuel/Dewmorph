@@ -62,6 +62,9 @@ void keepRecent(const std::vector<std::string> &ids, const std::filesystem::path
 
 std::vector<std::string> keptRecent(const std::filesystem::path &folder = keptFolder());
 
+// Those that are installed and the menus show, in the order of their names. It reads the disk.
+std::vector<Application> installedApplications();
+
 // The applications that are installed, on a thread of its own.
 // shortcut: their icons follow another theme once something is installed or the header starts again; read
 // them on "changed::icon-theme" if themes are ever changed often.

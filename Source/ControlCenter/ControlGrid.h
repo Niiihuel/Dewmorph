@@ -13,7 +13,26 @@
 namespace dewmorph {
 
 // What the Control Center can have, in the order in which those without a place get one.
-enum class Control { WiFi, Media, Bluetooth, Focus, Dark, NightShift, Display, Sound, Screenshot };
+enum class Control {
+    WiFi,
+    Media,
+    Bluetooth,
+    Focus,
+    Dark,
+    NightShift,
+    Display,
+    Sound,
+    Screenshot,
+    // Out of the grid until the user adds them.
+    LowPower,
+    MuteMicrophone,
+    Lock,
+    Timer,
+    Clipboard,
+    Wallpapers,
+    Activity,
+    Settings
+};
 
 inline constexpr std::array allControls{
     Control::WiFi,
@@ -24,7 +43,15 @@ inline constexpr std::array allControls{
     Control::NightShift,
     Control::Display,
     Control::Sound,
-    Control::Screenshot
+    Control::Screenshot,
+    Control::LowPower,
+    Control::MuteMicrophone,
+    Control::Lock,
+    Control::Timer,
+    Control::Clipboard,
+    Control::Wallpapers,
+    Control::Activity,
+    Control::Settings
 };
 
 // Where a control is in the grid, and how much of it it takes.
@@ -53,7 +80,7 @@ ControlPlaces arrangeControls(const ControlPlaces &places);
 // leaves, or as near as there is room, and the others stay.
 ControlPlaces moveControl(ControlPlaces places, Control control, const ControlPlace &to);
 
-// How a place is kept: never 0, which is what was never kept. The height is not in it.
+// How a place is kept: never 0, which is what was never kept.
 int64_t numberOf(const ControlPlace &place);
 
 // Nothing for a number that is not of a place.

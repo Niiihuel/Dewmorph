@@ -76,6 +76,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         std::function<void(bool)> capture;
         // Be as tall as the screen.
         std::function<void(bool)> grow;
+        // Keep the windows out of the first points of the screen, and take the pointer in some of them.
+        std::function<void(int reserved, int taken)> edge;
         // Say what the screen shows in a part of it, or null when it cannot be known.
         std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
         // Say whether there are notifications on the screen.
@@ -138,9 +140,6 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // How many there are to install.
     void setUpdates(size_t updates);
-
-    // Opens the first menu where it asks before it does it.
-    void confirm(SessionAction action);
 
     // Those that have a camera of the computer open. The sound tells of the others.
     void setCameraPrograms(std::vector<std::string> programs);
@@ -248,7 +247,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     static Menu menuOfPanel(size_t panel);
 
-    static Menu menuOf(Control control);
+    static std::optional<Menu> menuOf(Control control);
 
     // Of an icon that the user can take away.
     static std::optional<Control> controlOf(Menu menu);
@@ -278,6 +277,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void setSource(const std::shared_ptr<morphglass::View> &source);
 
     double widthOf(const Item &item) const;
+
+    // With what is between it and the next one.
+    double takenBy(const Item &item) const;
 
     // Whether a press opens a menu, which the pointer goes to from another one.
     bool hasMenu(Menu menu) const;
@@ -396,7 +398,6 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::vector<Notification> notifications_;
     Quiet quiet_;
     size_t updates_ = 0;
-    std::optional<SessionAction> asked_;
     std::optional<bool> isDark_;
     std::optional<bool> isNightShift_;
     std::vector<std::string> cameraPrograms_;

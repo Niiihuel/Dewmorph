@@ -91,6 +91,7 @@ add_library(DewmorphShell STATIC
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
     Source/Applications/ApplicationService.cpp
+    Source/Applications/PackageService.cpp
     Source/Audio/AudioService.cpp
     Source/Audio/ReceiverService.cpp
     Source/Audio/SoundLevels.cpp
@@ -118,6 +119,7 @@ add_library(DewmorphShell STATIC
     Source/Drives/DriveService.cpp
     Source/Editor/EditorController.cpp
     Source/Editor/EditorWindow.cpp
+    Source/Editor/TextChanges.cpp
     Source/Editor/TextFile.cpp
     Source/Files/Archives.cpp
     Source/Files/DragSource.cpp
@@ -178,6 +180,7 @@ add_library(DewmorphShell STATIC
     Source/Services/SystemBus.cpp
     Source/Session/SessionService.cpp
     Source/Settings/Keyboard.cpp
+    Source/Settings/ScreenSize.cpp
     Source/Settings/Programs.cpp
     Source/Settings/SettingsController.cpp
     Source/Settings/SettingsPanes.cpp
@@ -191,11 +194,15 @@ add_library(DewmorphShell STATIC
     Source/Status/StatusIcons.cpp
     Source/Status/StatusMenus.cpp
     Source/Status/WorkspacesView.cpp
+    Source/Storage/StorageController.cpp
+    Source/Storage/StorageScan.cpp
+    Source/Storage/StorageViews.cpp
+    Source/Storage/StorageWindow.cpp
     Source/Tray/TrayService.cpp
     Source/Updates/UpdateService.cpp
     Source/Wallpaper/DesktopWallpaper.cpp
     Source/Wallpaper/Wallpaper.cpp
-    Source/Wallpaper/WallpaperStrip.cpp
+    Source/Wallpaper/WallpaperPicker.cpp
     Source/Wallpaper/WallpaperView.cpp
     Source/Windows/BackgroundBlur.cpp
     Source/Windows/BareWindow.cpp
@@ -251,6 +258,12 @@ target_link_libraries(DewmorphCalculator PRIVATE DewmorphShell)
 set_target_properties(DewmorphCalculator PROPERTIES OUTPUT_NAME dewmorph-calculator CXX_EXTENSIONS OFF)
 add_dependencies(DewmorphCalculator Dewmorph)
 
+# What takes room in the disk.
+add_executable(DewmorphStorage Source/Storage/main.cpp)
+target_link_libraries(DewmorphStorage PRIVATE DewmorphShell)
+set_target_properties(DewmorphStorage PROPERTIES OUTPUT_NAME dewmorph-storage CXX_EXTENSIONS OFF)
+add_dependencies(DewmorphStorage Dewmorph)
+
 # A text in a window.
 add_executable(DewmorphEditor Source/Editor/main.cpp)
 target_link_libraries(DewmorphEditor PRIVATE DewmorphShell)
@@ -290,6 +303,7 @@ add_test(NAME DewmorphTests COMMAND DewmorphTests)
 # For a package: the program and what it draws with stay together, as it looks for it beside itself.
 install(TARGETS Dewmorph RUNTIME DESTINATION lib/dewmorph)
 install(FILES "$<TARGET_FILE_DIR:Dewmorph>/Morphglass.resources" DESTINATION lib/dewmorph)
-# What installs the updates, as the administrator.
-install(PROGRAMS packaging/updates/dewmorph-update DESTINATION lib/dewmorph)
-install(FILES packaging/updates/dewmorph-update.service DESTINATION lib/systemd/system)
+# What installs the updates and the applications, as the administrator.
+install(PROGRAMS packaging/updates/dewmorph-update packaging/updates/dewmorph-package DESTINATION lib/dewmorph)
+install(FILES packaging/updates/dewmorph-update.service packaging/updates/dewmorph-package@.service
+    DESTINATION lib/systemd/system)

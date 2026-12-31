@@ -17,6 +17,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -53,7 +54,7 @@ constexpr std::array ways{
 // Those of the way back that its menu has.
 constexpr size_t mostSteps = 12;
 
-std::shared_ptr<const Image> symbol(const std::string &name, double size = 15) {
+std::shared_ptr<const Image> symbol(const std::string &name, double size = barSymbolSize) {
     return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Medium));
 }
 

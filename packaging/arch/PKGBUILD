@@ -2,7 +2,7 @@
 # `makepkg -si` here builds the shell of this checkout, with the Morphglass and the Lightmorph named below.
 # shortcut: from the checkout, and with its version; take a tag of the repository as the source once it has them.
 pkgbase=dewmorph
-pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-greeter dewmorph-faceid dewmorph-desktop)
+pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-storage dewmorph-greeter dewmorph-boot dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
 pkgrel=7
 arch=(x86_64)
@@ -20,7 +20,7 @@ sha256sums=(SKIP SKIP)
 build() {
     cmake -G Ninja -S "$startdir/../.." -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
         -DDEWMORPH_MORPHGLASS="$srcdir/morphglass" -DMORPHGLASS_LIGHTMORPH_SOURCE_DIR="$srcdir/lightmorph"
-    cmake --build build --target Dewmorph DewmorphFiles DewmorphPlayer DewmorphViewer DewmorphCalculator DewmorphEditor
+    cmake --build build --target Dewmorph DewmorphFiles DewmorphPlayer DewmorphViewer DewmorphCalculator DewmorphEditor DewmorphStorage
 }
 
 package_dewmorph() {
@@ -29,7 +29,8 @@ package_dewmorph() {
         libxkbcommon pacman-contrib pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
     optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
         'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
-        'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application')
+        'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application'
+        'archlinux-appstream-data: finding applications to install' 'flatpak: removing its applications')
 
     cmake --install build --prefix "$pkgdir/usr"
     install -d "$pkgdir/usr/bin"
@@ -90,6 +91,14 @@ package_dewmorph-editor() {
     _program dewmorph-editor Editor
 }
 
+package_dewmorph-storage() {
+    pkgdesc='What takes room in the disk, in the way of Dewmorph'
+    depends=("dewmorph=$pkgver-$pkgrel")
+    optdepends=('dewmorph-files: showing a file in its folder' 'pacman-contrib: cleaning up the old packages')
+
+    _program dewmorph-storage Storage
+}
+
 package_dewmorph-greeter() {
     pkgdesc='Dewmorph as the login screen: sudo dewmorph-greeter niri'
     arch=(any)
@@ -100,6 +109,18 @@ package_dewmorph-greeter() {
     install -Dm644 -t "$dir" "$startdir/../../Greeter/greeter.kdl"
     install -d "$pkgdir/usr/bin"
     ln -s ../lib/dewmorph/greeter/install.sh "$pkgdir/usr/bin/dewmorph-greeter"
+}
+
+package_dewmorph-boot() {
+    pkgdesc='From the splash to the login screen of Dewmorph without the text console in between'
+    arch=(any)
+    depends=(dewmorph-greeter greetd plymouth)
+
+    local units="$pkgdir/usr/lib/systemd/system" boot="$startdir/boot"
+    install -Dm644 -t "$units" "$boot/dewmorph-splash-end.service"
+    for unit in plymouth-quit plymouth-quit-wait greetd; do
+        install -Dm644 "$boot/$unit.conf" "$units/$unit.service.d/dewmorph-boot.conf"
+    done
 }
 
 package_dewmorph-faceid() {

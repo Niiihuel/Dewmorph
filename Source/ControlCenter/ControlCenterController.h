@@ -10,11 +10,11 @@
 #include "ControlCenter/MediaTile.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Menus/ContextMenuInteraction/ContextMenuInteraction.h"
+#include "Morphglass/Views/ControlTile/ControlTile.h"
 #include "Status/StatusMenus.h"
 
 namespace morphglass {
 class Button;
-class ControlTile;
 class Label;
 class PanGestureRecognizer;
 class VisualEffectView;
@@ -66,6 +66,12 @@ class ControlCenterController final : public morphglass::ViewController,
     // The volume of the computer.
     void setOutput(const std::optional<AudioStream> &output);
 
+    // The microphone of the computer.
+    void setInput(const std::optional<AudioStream> &input);
+
+    // How much power it uses.
+    void setBattery(const BatteryState &state);
+
     // What plays, or played last.
     void setMedia(const std::optional<MediaItem> &item);
 
@@ -103,19 +109,32 @@ class ControlCenterController final : public morphglass::ViewController,
     private:
     class SliderTile;
 
+    // In places of the grid.
+    struct Size {
+        int width;
+        int height;
+    };
+
     struct Tile {
         const char *name;
         std::shared_ptr<morphglass::View> view;
-        // Those that it can have, in places of the grid, the smallest first.
-        std::vector<int> widths;
+        // Those that it can have, the smallest first.
+        std::vector<Size> sizes;
         // Whether the computer has it.
         bool isPresent = true;
         // Takes it away, or puts it back.
         std::shared_ptr<morphglass::Button> badge{};
         // Around it while it is edited.
         std::shared_ptr<morphglass::View> ring{};
-        // At its corner, to make it wider or narrower.
+        // What it is to look like, which a small one waits for.
+        morphglass::ControlTileSize look{};
+        // Where it was laid out last, for what comes over it to come with it.
+        lightmorph::Rect last{};
+        // At its corner, to make it larger or smaller.
         std::shared_ptr<morphglass::View> grip{};
+        // Over it while it is not in the grid, which it adds it to, and its name under it.
+        std::shared_ptr<morphglass::Button> adder{};
+        std::shared_ptr<morphglass::Label> caption{};
     };
 
     void setPresent(Control control, bool isPresent);
@@ -125,8 +144,12 @@ class ControlCenterController final : public morphglass::ViewController,
 
     void layoutTiles();
 
+    void dress(Control control, lightmorph::Size size, bool isHeld);
+
     // What the editing puts over a tile, whose frame may be that of the pointer.
-    void layoutMarks(Control control, lightmorph::Rect frame, bool isOther, bool isShown = true);
+    void layoutMarks(
+        Control control, lightmorph::Rect frame, bool isOther, bool isShown = true, bool waits = false
+    );
 
     void layoutSlots(double top);
 
@@ -142,7 +165,7 @@ class ControlCenterController final : public morphglass::ViewController,
 
     void add(Control control);
 
-    void resize(Control control, int width);
+    void resize(Control control, Size size);
 
     std::optional<Control> controlAt(lightmorph::Point point) const;
 
@@ -150,7 +173,7 @@ class ControlCenterController final : public morphglass::ViewController,
 
     void follow(lightmorph::Point point);
 
-    void stretch(double by);
+    void stretch(lightmorph::Point by);
 
     const Editing editing_;
     std::map<Control, Tile> tiles_;
@@ -195,12 +218,17 @@ class ControlCenterController final : public morphglass::ViewController,
     // After a first press of "Reset", which a second one confirms.
     bool isResetting_ = false;
     std::vector<uint32_t> outputNodes_;
+    std::vector<uint32_t> inputNodes_;
+    // Where it goes back to from the low power.
+    std::string usualMode_ = "balanced";
     std::shared_ptr<morphglass::ControlTile> wifi_;
     std::shared_ptr<morphglass::ControlTile> bluetooth_;
     std::shared_ptr<morphglass::ControlTile> focus_;
     std::shared_ptr<morphglass::ControlTile> dark_;
     std::shared_ptr<morphglass::ControlTile> night_;
     std::shared_ptr<morphglass::ControlTile> screenshot_;
+    std::shared_ptr<morphglass::ControlTile> lowPower_;
+    std::shared_ptr<morphglass::ControlTile> muteMicrophone_;
     // One beside the other.
     std::shared_ptr<morphglass::View> captures_;
     std::shared_ptr<morphglass::View> media_;

@@ -13,6 +13,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/TableView/TableView.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
 
@@ -127,7 +128,7 @@ void ActivityController::viewDidLoad() {
     bar_.emplace(*this, window_.lock(), actions_.close);
     info_ = std::make_shared<BarButtonItem>("Info", [this] { showInfo(); });
     info_->setImage(
-        Image::systemNamed("info.circle", ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Medium))
+        Image::systemNamed("info.circle", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium))
     );
     quit_ = std::make_shared<BarButtonItem>("Quit", [this] { quit(false); });
     navigationItem()->setTrailingItemGroups(

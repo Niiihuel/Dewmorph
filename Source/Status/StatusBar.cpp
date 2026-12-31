@@ -40,6 +40,8 @@ constexpr double logoHeight = 17;
 constexpr double applicationHeight = 19;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
+// Between those that can be dragged, whose capsules are seen then.
+constexpr double editingGap = 6;
 constexpr double controlSize = 13;
 constexpr double titleSize = 13;
 // A longer name of an application ends in an ellipsis.
@@ -375,6 +377,9 @@ void StatusBar::setWorkspaces(const std::vector<Workspace> &workspaces) {
 void StatusBar::setBattery(BatteryState state) {
     battery_ = std::move(state);
     batteryIcon_->setLevel(battery_.level, battery_.isPluggedIn, battery_.mode == "power-saver");
+    if (controls_) {
+        controls_->setBattery(battery_);
+    }
     setItem(Menu::Battery, battery_.isPresent, std::to_string(std::lround(battery_.level * 100)) + "%");
 }
 
@@ -449,6 +454,7 @@ void StatusBar::setAudio(const AudioState &audio) {
     }
     if (controls_) {
         controls_->setOutput(audio_.output);
+        controls_->setInput(audio_.input);
     }
     const double volume = heardVolume(audio_.output);
     if (slider_ && listed_ == Menu::Sound) {
@@ -557,15 +563,6 @@ void StatusBar::setUpdates(size_t updates) {
     }
 }
 
-void StatusBar::confirm(SessionAction action) {
-    asked_ = action;
-    if (wanted_ == Menu::System) {
-        update();
-    } else {
-        open(Menu::System);
-    }
-}
-
 void StatusBar::setNightShift(std::optional<bool> isOn) {
     isNightShift_ = isOn;
     item(Menu::NightShift).icon->setAlpha(isOn.value_or(false) ? 1 : offAlpha);
@@ -662,20 +659,9 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
     const auto back = [this] { closePage(0); };
     switch (menu) {
         case Menu::System:
-            if (asked_) {
-                return confirmationPage(*asked_, actions_, [this] {
-                    asked_.reset();
-                    update();
-                });
-            }
-            return systemMenu(
-                actions_,
-                updates_,
-                [this, back] { openPage([back] { return computerPage(thisComputer(), back); }); },
-                [this, back](SessionAction action) {
-                    openPage([this, back, action] { return confirmationPage(action, actions_, back); });
-                }
-            );
+            return systemMenu(actions_, updates_, [this, back] {
+                openPage([back] { return computerPage(thisComputer(), back); });
+            });
         case Menu::Application: {
             auto sections = applicationMenu(application_, actions_);
             if (const TrayItem *known = programInUse()) {
@@ -863,9 +849,6 @@ void StatusBar::refresh() {
 void StatusBar::open(std::optional<Menu> menu, bool atOnce) {
     if (wanted_ == menu) {
         return;
-    }
-    if (menu != Menu::System) {
-        asked_.reset();
     }
     if (wanted_.has_value() != menu.has_value()) {
         room_.capture(menu.has_value());
@@ -1113,6 +1096,8 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls(size_t panel) {
     controls->setBluetooth(bluetooth_);
     controls->setBrightness(brightness_);
     controls->setOutput(audio_.output);
+    controls->setInput(audio_.input);
+    controls->setBattery(battery_);
     controls->setMedia(media_);
     controls->setDoNotDisturb(quiet_);
     controls->setDark(isDark_);
@@ -1158,6 +1143,10 @@ double StatusBar::widthOf(const Item &item) const {
     return std::min(std::ceil(fitting.width), widestTitle) + 2 * itemPadding;
 }
 
+double StatusBar::takenBy(const Item &item) const {
+    return widthOf(item) + (isEditing_ && !isLeading(item.menu) ? editingGap : 0);
+}
+
 void StatusBar::layoutSubviews() {
     View::layoutSubviews();
     double left = edge;
@@ -1184,7 +1173,7 @@ void StatusBar::layoutSubviews() {
             }
         }
         if (!isDragged || !drag_->isOut) {
-            (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -width;
+            (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -takenBy(item);
         }
         const auto set = [&] {
             const double height = item.icon->sizeThatFits({widestTitle, itemHeight}).height;

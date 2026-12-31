@@ -24,7 +24,7 @@ class Timer;
 namespace dewmorph {
 
 // The island of the header. At rest it is a black pill, with the picture of the song while something plays.
-// Pressed, it opens into the card of the song, or into that of the timer when nothing plays; the wheel goes
+// Pressed, it opens into the card of the song, or asks for the search when it has nothing; the wheel goes
 // through both, the other players and the volume of each application. When the volume changes it shows that,
 // and it closes a moment after the pointer leaves. When a song follows another it says which one it is,
 // for a moment too, and so it does with the light of the screen and with what a key turns on or off.
@@ -49,6 +49,12 @@ class IslandView final : public morphglass::View {
     // It does not grow past this, of which some is left for its spring.
     static constexpr lightmorph::Size largestSize{360, 310};
 
+    // Of what it opens with one row.
+    static constexpr lightmorph::Size rowSize{VolumeRow::size.width, VolumeRow::size.height + 10};
+
+    // Around it while it is open.
+    static std::shared_ptr<morphglass::ShapeView> makeRim(double cornerRadius);
+
     using VolumeHandler = std::function<void(const std::vector<uint32_t> &nodes, double volume)>;
 
     struct ActivityActions {
@@ -57,6 +63,8 @@ class IslandView final : public morphglass::View {
         std::function<void()> stopRecording;
         // Whether it needs the keyboard.
         std::function<void(bool isSummoned)> summoned;
+        // It was pressed with nothing in it.
+        std::function<void()> search;
         std::function<void(const std::string &drive)> openDrive{};
         std::function<void(const std::string &drive)> ejectDrive{};
     };

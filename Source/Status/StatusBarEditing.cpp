@@ -35,7 +35,7 @@ StatusBar::Menu StatusBar::menuOfPanel(size_t panel) {
     return panelMenus.at(panel);
 }
 
-StatusBar::Menu StatusBar::menuOf(Control control) {
+std::optional<StatusBar::Menu> StatusBar::menuOf(Control control) {
     switch (control) {
         case Control::WiFi:
             return Menu::WiFi;
@@ -54,9 +54,10 @@ StatusBar::Menu StatusBar::menuOf(Control control) {
         case Control::Sound:
             return Menu::Sound;
         case Control::Screenshot:
-            break;
+            return Menu::Screenshot;
+        default:
+            return std::nullopt;
     }
-    return Menu::Screenshot;
 }
 
 std::optional<Control> StatusBar::controlOf(Menu menu) {
@@ -79,6 +80,7 @@ void StatusBar::setEditing(bool isEditing) {
     for (const Item &each : icons_) {
         each.button->setNeedsUpdateConfiguration();
     }
+    moveIcons();
     // One that is on its way out stays as it is.
     if (!controls_ || wanted_ != shown_) {
         return;
@@ -220,12 +222,16 @@ void StatusBar::drag(PanGestureRecognizer &gesture) {
 bool StatusBar::dragControl(Control control, lightmorph::Point point) {
     const double start = bounds().size.width / 2 + islandRoom;
     const bool isOver = point.y >= 0 && point.y < bounds().size.height && point.x >= start;
+    const auto menu = menuOf(control);
+    if (!menu) {
+        return false;
+    }
     if (!drag_) {
-        const Item &own = item(menuOf(control));
+        const Item &own = item(*menu);
         // The icons of the programs leave their room to the others.
-        double used = own.isShown() ? 0 : widthOf(own);
+        double used = own.isShown() ? 0 : takenBy(own);
         for (const Item &each : icons_) {
-            used += each.isShown() && !isLeading(each.menu) && each.menu < Menu::Program ? widthOf(each) : 0;
+            used += each.isShown() && !isLeading(each.menu) && each.menu < Menu::Program ? takenBy(each) : 0;
         }
         if (!isOver || !own.isPresent || used > bounds().size.width - edge - start) {
             return false;
@@ -261,7 +267,7 @@ void StatusBar::moveDrag(lightmorph::Point point) {
             place = std::next(std::ranges::find(icons_, each.menu, &Item::menu));
             break;
         }
-        right -= width;
+        right -= takenBy(each);
     }
     const auto from = std::ranges::find(icons_, drag_->menu, &Item::menu);
     const bool isMoved = isOut != drag_->isOut || (place != from && place != std::next(from));

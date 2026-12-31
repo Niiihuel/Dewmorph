@@ -12,6 +12,7 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
 #include <ctime>
@@ -27,7 +28,6 @@ using lightmorph::Size;
 using Mode = CalculatorController::Mode;
 using Elements = std::vector<std::shared_ptr<MenuElement>>;
 
-constexpr double barMargin = 6;
 constexpr double pastWidth = 185;
 constexpr double margin = 11;
 constexpr double gap = 6;
@@ -87,7 +87,7 @@ const ModeLook &lookOf(Mode mode) {
     return modes[static_cast<size_t>(mode)];
 }
 
-std::shared_ptr<const Image> symbol(const char *name, double size = 15) {
+std::shared_ptr<const Image> symbol(const char *name, double size = barSymbolSize) {
     return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Medium));
 }
 
@@ -131,7 +131,7 @@ std::shared_ptr<NavigationController>
 CalculatorController::create(const std::shared_ptr<CalculatorController> &calculator) {
     const auto window = std::make_shared<Window>(*calculator);
     window->setViewControllers({calculator});
-    window->setAdditionalSafeAreaInsets({barMargin, 0, 0, 0});
+    setUpBar(*window);
     calculator->addKeys(*window);
     return window;
 }

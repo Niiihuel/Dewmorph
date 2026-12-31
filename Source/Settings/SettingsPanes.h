@@ -7,7 +7,9 @@
 
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationService.h"
+#include "Applications/PackageService.h"
 #include "Settings/Keyboard.h"
+#include "Settings/ScreenSize.h"
 #include "Settings/Programs.h"
 #include "Settings/ShellSettings.h"
 #include "Status/StatusMenus.h"
@@ -35,6 +37,7 @@ enum class Pane : uint8_t {
     Screenshots,
     Keyboard,
     Shortcuts,
+    Applications,
     DefaultPrograms,
     LoginItems,
     Updates,
@@ -79,11 +82,15 @@ struct SettingsState {
     std::optional<Keyboard> keyboard{};
     std::vector<LayoutName> layoutNames{};
     std::string keyboardProblem{};
+    // None where its size cannot be changed from here.
+    std::optional<Screen> screen{};
+    std::string screenProblem{};
     std::vector<DefaultProgram> defaultPrograms{};
     std::vector<LoginItem> loginItems{};
     // Those that may be one, once they are asked for.
     std::vector<Application> applications{};
     std::string tunnelProblem{};
+    PackagesState packages{};
 
     // The one on the desktop, or null.
     const Wallpaper *wallpaper() const;
@@ -108,6 +115,8 @@ struct SettingsActions {
     std::function<void()> openUpdates{};
     std::function<void(const std::function<void(Keyboard &)> &edit)> changeKeyboard{};
     std::function<void(const KeyboardLayout &layout)> openLayout{};
+    // Of all that is on the screen.
+    std::function<void(double scale)> setScale{};
     // Those that can be added, or the ones of a language.
     std::function<void(const std::string &language)> openLayouts{};
     std::function<void(const std::string &title, const std::string &id)> setDefaultProgram{};
@@ -115,6 +124,13 @@ struct SettingsActions {
     std::function<void(const std::string &application)> addLoginItem{};
     std::function<void()> findApplications{};
     std::function<void()> openApplications{};
+    // Those that can be removed and installed, once they are asked for.
+    std::function<void()> readPackages{};
+    std::function<void(const std::string &text)> findPackages{};
+    std::function<void(const Package &package)> askPackage{};
+    std::function<void(const Package &package)> changePackage{};
+    std::function<void(const std::string &application)> openApplication{};
+    std::function<void(const Package &package)> openPackage{};
     std::function<void(const std::string &name, bool isOn)> setWired{};
     std::function<void(const std::string &path, bool isOn)> setTunnel{};
     std::function<void(const std::string &path, const std::string &user)> setTunnelUser{};
@@ -130,7 +146,9 @@ struct PaneViews {
     std::shared_ptr<morphglass::View> slider{};
     std::shared_ptr<morphglass::View> choices{};
     std::shared_ptr<morphglass::View> accents{};
+    std::shared_ptr<morphglass::View> sizes{};
     std::shared_ptr<morphglass::View> progress{};
+    std::shared_ptr<morphglass::View> search{};
 };
 
 // Whether the computer has what it is about.
@@ -161,6 +179,22 @@ std::vector<MenuSection> layoutsPage(
 
 std::vector<MenuSection> applicationsPage(
     const std::vector<Application> &all, const SettingsActions &actions, std::function<void()> back
+);
+
+// Of an application, or none once it is not there.
+std::vector<MenuSection> packagePage(
+    const PackagesState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    std::function<void()> back,
+    std::function<void()> remove
+);
+
+std::vector<MenuSection> removingPage(
+    const PackagesState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    std::function<void()> back
 );
 
 std::vector<MenuSection> tunnelPage(

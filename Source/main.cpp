@@ -12,6 +12,7 @@
 #include "Bar/BarController.h"
 #include "Battery/BatteryService.h"
 #include "Audio/ReceiverService.h"
+#include "Bluetooth/BluetoothMemory.h"
 #include "Bluetooth/BluetoothService.h"
 #include "Display/BrightnessService.h"
 #include "Display/IdleWatch.h"
@@ -149,9 +150,29 @@ int runShell(const std::string &screen, bool isMain) {
         isMain
     );
     std::shared_ptr<BarController> bar;
+    // What was last read of it, or written to it.
+    dewmorph::ShellSettings settings = dewmorph::keptShellSettings();
+    const auto keep = [&settings](const auto &change) {
+        const auto before = settings;
+        change(settings);
+        dewmorph::keep(settings, before);
+    };
+    dewmorph::BluetoothMemory bluetoothMemory(settings.isBluetoothOff);
+    const auto keepBluetooth = [&] {
+        if (isMain) {
+            keep([&](auto &now) { now.isBluetoothOff = bluetoothMemory.isOff(); });
+        }
+    };
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->setBattery(state); });
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
-    dewmorph::BluetoothService bluetooth([&bar](const auto &state) { bar->setBluetooth(state); });
+    dewmorph::BluetoothService bluetooth([&](const auto &state) {
+        bar->setBluetooth(state);
+        if (isMain &&
+            bluetoothMemory.mustTurnOff(state.isPresent, state.isOn, std::chrono::steady_clock::now())) {
+            bluetooth.setOn(false);
+        }
+        keepBluetooth();
+    });
     dewmorph::ReceiverService receivers([&bar](const auto &all) { bar->status()->setReceivers(all); });
     dewmorph::BrightnessService brightness([&bar](const auto &level) {
         bar->status()->setBrightness(level);
@@ -176,8 +197,6 @@ int runShell(const std::string &screen, bool isMain) {
         bar->setAppearance(now);
         wallpapers.follow(now.wallpaper);
     });
-    // What was last read of it, or written to it.
-    dewmorph::ShellSettings settings = dewmorph::keptShellSettings();
     dewmorph::UpdateService updates(
         [&notifications, openSettings, isChecking = false](const dewmorph::UpdatesState &now) mutable {
             if (std::exchange(isChecking, now.isChecking) && !now.isChecking && !now.found.empty() &&
@@ -196,11 +215,6 @@ int runShell(const std::string &screen, bool isMain) {
         },
         settings.checksUpdates
     );
-    const auto keep = [&settings](const auto &change) {
-        const auto before = settings;
-        change(settings);
-        dewmorph::keep(settings, before);
-    };
     // The main one hears them all, for the screen in use.
     dewmorph::ActionService actions(
         [&](const std::string &word) {
@@ -307,7 +321,12 @@ int runShell(const std::string &screen, bool isMain) {
             .join = [&network](const auto &name, const auto &password) { network.join(name, password); },
             .leave = [&network] { network.leave(); },
             .forget = [&network](const auto &name) { network.forget(name); },
-            .setBluetooth = [&bluetooth](bool on) { bluetooth.setOn(on); },
+            .setBluetooth =
+                [&](bool on) {
+                    bluetoothMemory.choose(on);
+                    keepBluetooth();
+                    bluetooth.setOn(on);
+                },
             .setConnected = [&bluetooth](
                                 const auto &device, bool connected
                             ) { bluetooth.setConnected(device, connected); },
@@ -380,7 +399,10 @@ int runShell(const std::string &screen, bool isMain) {
             .wallpapers =
                 {.find = [&wallpapers](auto found) { wallpapers.find(std::move(found)); },
                  .prepare = [&wallpapers](const auto &file) { wallpapers.prepare(file); },
-                 .show = [&wallpapers](const auto &file, const auto &from) { wallpapers.show(file, from); },
+                 .load = [&wallpapers](
+                             const auto &file, double side, auto loaded
+                         ) { wallpapers.load(file, side, std::move(loaded)); },
+                 .show = [&wallpapers](const auto &file) { wallpapers.show(file); },
                  .end = [&wallpapers] { wallpapers.end(); }},
             .ring = ring,
             .openDrive = [&drives](const auto &drive) { drives.show(drive); },
@@ -401,6 +423,7 @@ int runShell(const std::string &screen, bool isMain) {
         dewmorph::StatusBar::Room{
             .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
             .grow = [&panel](bool tall) { panel->setTall(tall); },
+            .edge = [&panel](int reserved, int taken) { panel->setEdge(reserved, taken); },
             .picture = [&panel](
                            lightmorph::Rect part
                        ) { return dewmorph::pictureOf(panel->window(), {.part = pixels(part)}); }
@@ -483,6 +506,7 @@ int runShell(const std::string &screen, bool isMain) {
     bar->setCaptureOptions(settings.capture);
     bar->banners()->setSilent(settings.silent);
     bar->status()->setUpdates(settings.updates);
+    bar->setHidesHeader(settings.hidesHeader);
     std::optional<dewmorph::IdleWatch> idle;
     std::function<void()> watchIdle;
     // What the window of the settings changes.
@@ -497,6 +521,9 @@ int runShell(const std::string &screen, bool isMain) {
             } else {
                 bar->status()->setNightShift(settings.isNightShift);
             }
+        }
+        if (settings.hidesHeader != before.hidesHeader) {
+            bar->setHidesHeader(settings.hidesHeader);
         }
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);

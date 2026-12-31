@@ -153,11 +153,20 @@ std::vector<MenuSection> barSections(const SettingsState &state, const SettingsA
         ));
         clock.title = "Clock and Battery";
     }
+    MenuRow hides = switchRow(
+        "Automatically Hide the Menu Bar",
+        state.shell.hidesHeader,
+        [change = actions.changeShell](bool isOn) {
+            change([isOn](ShellSettings &shell) { shell.hidesHeader = isOn; });
+        }
+    );
+    hides.detail = "It comes when the pointer gets to the top of the screen";
     return {
+        {.title = "", .rows = {std::move(hides)}},
         std::move(clock),
         std::move(shown),
         {.title = "Control Center",
-         .rows = {buttonRow("Edit Controls…", [say = actions.say] { say("edit-controls"); })}}
+         .rows = {buttonRow("Edit Controls", [say = actions.say] { say("edit-controls"); })}}
     };
 }
 
@@ -294,8 +303,7 @@ updateSections(const SettingsState &state, const SettingsActions &actions, const
             updates.needsRestart ? "The computer has to restart" : "Log out to use the new version"
         );
         now.rows.push_back(
-            updates.needsRestart ? buttonRow("Restart…", say("restart"))
-                                 : buttonRow("Log Out…", say("log-out"))
+            updates.needsRestart ? buttonRow("Restart", say("restart")) : buttonRow("Log Out", say("log-out"))
         );
     } else if (updates.isChecking) {
         tell("checking", "Looking for Updates…", "");
@@ -412,7 +420,7 @@ std::vector<MenuSection> keyboardSections(const SettingsState &state, const Sett
         }
     }
     if (keyboard.layouts.size() < Keyboard::mostLayouts) {
-        layouts.rows.push_back(buttonRow("Add a Layout…", [open = actions.openLayouts] { open(""); }));
+        layouts.rows.push_back(buttonRow("Add a Layout", [open = actions.openLayouts] { open(""); }));
     }
     const auto optionRow = [&](const char *title,
                                const std::vector<std::string> &kinds,
@@ -511,7 +519,7 @@ std::vector<MenuSection> loginSections(const SettingsState &state, const Setting
         all.rows.back().id = "login " + each.id;
         all.rows.back().image = each.icon;
     }
-    all.rows.push_back(buttonRow("Add an Application…", actions.openApplications));
+    all.rows.push_back(buttonRow("Add an Application", actions.openApplications));
     return {std::move(all)};
 }
 
@@ -567,7 +575,7 @@ std::vector<MenuSection> connectionSections(const SettingsState &state, const Se
         row.detail = stateOf(tunnel);
         tunnels.rows.push_back(std::move(row));
     }
-    tunnels.rows.push_back(buttonRow("Add From a File…", actions.addTunnel));
+    tunnels.rows.push_back(buttonRow("Add From a File", actions.addTunnel));
     if (!state.tunnelProblem.empty()) {
         tunnels.rows.push_back(problemRow(state.tunnelProblem));
     }
@@ -684,6 +692,206 @@ std::vector<MenuSection> applicationsPage(
     return {backSection("Add an Application", back), std::move(list)};
 }
 
+namespace {
+
+std::string sizeText(uint64_t bytes) {
+    g_autofree char *text = g_format_size(bytes);
+    return text;
+}
+
+// As in the launcher.
+constexpr const char *withoutIcon = "square.grid.2x2.fill";
+
+const Package *packageOf(const PackagesState &state, const std::string &name) {
+    for (const auto *all : {&state.installed, &state.found}) {
+        if (const auto found = std::ranges::find(*all, name, &Package::name); found != all->end()) {
+            return &*found;
+        }
+    }
+    return nullptr;
+}
+
+// As "a, b and 3 more".
+std::string someOf(const std::vector<std::string> &names) {
+    constexpr size_t most = 4;
+    std::string text;
+    for (size_t index = 0; index < std::min(names.size(), most); ++index) {
+        text += (index ? ", " : "") + names[index];
+    }
+    return names.size() > most ? text + " and " + std::to_string(names.size() - most) + " more" : text;
+}
+
+MenuRow packageRow(const PackagesState &state, const Package &package, const SettingsActions &actions) {
+    const bool isChanging = state.changing == package.name;
+    return {
+        .id = "package " + package.name,
+        .title = package.application.name,
+        .detail = package.isInstalled ? "" : package.summary,
+        .value = isChanging         ? package.isInstalled ? "Uninstalling…" : "Installing…"
+                 : package.size > 0 ? sizeText(package.size)
+                                    : "",
+        .icon = package.application.icon ? "" : withoutIcon,
+        .image = package.application.icon,
+        .isPlain = true,
+        .isPage = true,
+        .action = [open = actions.openPackage, package] { open(package); }
+    };
+}
+
+std::vector<MenuSection>
+packageSections(const PackagesState &state, const SettingsActions &actions, const PaneViews &views) {
+    std::vector<MenuSection> sections;
+    if (views.search) {
+        sections.push_back({.title = "", .rows = {viewRow("Search", views.search)}});
+    }
+    if (!state.isRead) {
+        sections.push_back(
+            {.title = " ",
+             .rows = {
+                 {.id = "none",
+                  .title = "Looking for Them…",
+                  .isPlain = true,
+                  .mark = MenuRow::Mark::Progress}
+             }}
+        );
+        return sections;
+    }
+    std::vector<Application> names;
+    std::ranges::transform(state.installed, std::back_inserter(names), &Package::application);
+    MenuSection installed{.title = "Installed"};
+    for (const size_t index : findApplications(names, state.wanted, std::nullopt)) {
+        installed.rows.push_back(packageRow(state, state.installed[index], actions));
+    }
+    MenuSection found{.title = "Can Be Installed"};
+    for (const Package &each : state.found) {
+        found.rows.push_back(packageRow(state, each, actions));
+    }
+    if (!state.wanted.empty() && !state.hasCatalog) {
+        found.rows.push_back(
+            {.id = "catalog",
+             .title = "There Is No List of Them",
+             .detail = "It comes with the package archlinux-appstream-data",
+             .isPlain = true}
+        );
+    } else if (installed.rows.empty() && found.rows.empty()) {
+        installed = {
+            .title = " ",
+            .rows = {{.id = "nothing", .title = "No Results", .isPlain = true, .isEnabled = false}}
+        };
+    }
+    for (MenuSection *each : {&installed, &found}) {
+        if (!each->rows.empty()) {
+            sections.push_back(std::move(*each));
+        }
+    }
+    return sections;
+}
+
+} // namespace
+
+std::vector<MenuSection> packagePage(
+    const PackagesState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    std::function<void()> back,
+    std::function<void()> remove
+) {
+    const Package *package = packageOf(state, name);
+    if (!package) {
+        return {};
+    }
+    MenuSection what{.title = ""};
+    const auto tell = [&](const char *title, const std::string &value) {
+        if (!value.empty()) {
+            what.rows.push_back({.kind = Kind::Property, .id = title, .title = title, .value = value});
+        }
+    };
+    what.rows.push_back(
+        {.id = "summary",
+         .title = package->application.name,
+         .detail = package->summary,
+         .icon = package->application.icon ? "" : withoutIcon,
+         .image = package->application.icon,
+         .isPlain = true}
+    );
+    const PackageChange *change = state.asked == name && state.change ? &*state.change : nullptr;
+    tell("Version", package->version);
+    if (package->isInstalled) {
+        tell("Size", package->size > 0 ? sizeText(package->size) : "");
+    } else if (change && change->problem.empty()) {
+        tell("Download", change->size > 0 ? sizeText(change->size) : "None");
+        tell("With It", someOf(change->others));
+    }
+    tell("From", package->source == Package::Source::System ? "Packages of the System" : "Flatpak");
+    MenuSection can{.title = " "};
+    if (state.changing == name) {
+        can.rows.push_back(
+            {.id = "changing",
+             .title = package->isInstalled ? "Uninstalling…" : "Installing…",
+             .detail = "This window can be closed",
+             .isPlain = true,
+             .mark = MenuRow::Mark::Progress}
+        );
+        return {backSection(package->application.name, std::move(back)), std::move(what), std::move(can)};
+    }
+    if (state.refused == name) {
+        can.rows.push_back(problemRow(state.problem));
+    }
+    if (package->isInstalled) {
+        can.rows.push_back(buttonRow("Open", [open = actions.openApplication, id = package->application.id] {
+            open(id);
+        }));
+    }
+    if (change && !change->neededBy.empty()) {
+        can.rows.push_back(
+            {.id = "needed",
+             .title = "It Cannot Be Uninstalled",
+             .detail = "Needed by " + someOf(change->neededBy),
+             .isPlain = true}
+        );
+    } else if (change && !change->problem.empty()) {
+        can.rows.push_back(problemRow(change->problem));
+    } else {
+        can.rows.push_back(
+            package->isInstalled
+                ? buttonRow("Uninstall", std::move(remove))
+                : buttonRow("Install", [install = actions.changePackage, one = *package] { install(one); })
+        );
+        // Not before what it does is known, and one at a time.
+        can.rows.back().isEnabled = change && state.changing.empty();
+    }
+    return {backSection(package->application.name, std::move(back)), std::move(what), std::move(can)};
+}
+
+std::vector<MenuSection> removingPage(
+    const PackagesState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    std::function<void()> back
+) {
+    const Package *package = packageOf(state, name);
+    if (!package || !package->isInstalled || !state.change || state.asked != name) {
+        return {};
+    }
+    std::string warning = sizeText(state.change->size) + " will be free, and your files stay.";
+    if (!package->others.empty()) {
+        warning += " These applications go with it: " + someOf(package->others) + ".";
+    }
+    if (!state.change->others.empty()) {
+        warning += " So does what nothing else uses: " + someOf(state.change->others) + ".";
+    }
+    return confirmationPage(
+        "Uninstall “" + package->application.name + "”?",
+        std::move(warning),
+        "Uninstall",
+        [remove = actions.changePackage, one = *package, back] {
+            back();
+            remove(one);
+        },
+        back
+    );
+}
+
 std::vector<MenuSection> tunnelPage(
     const Tunnel &tunnel,
     const SettingsActions &actions,
@@ -717,7 +925,7 @@ std::vector<MenuSection> tunnelPage(
         {.title = "",
          .rows = {
              {.kind = Kind::Property, .id = "kind", .title = "Type", .value = tunnel.kind},
-             buttonRow("Remove This VPN…", std::move(remove))
+             buttonRow("Remove This VPN", std::move(remove))
          }}
     };
 }
@@ -766,6 +974,7 @@ const std::vector<PaneLook> &allPanes() {
         {Pane::Screenshots, "Screenshots", "camera.fill", Color::systemTeal()},
         {Pane::Keyboard, "Keyboard", "keyboard.fill", Color::systemGray()},
         {Pane::Shortcuts, "Keyboard Shortcuts", "button.horizontal", Color::systemGray()},
+        {Pane::Applications, "Applications", "archivebox.fill", Color::systemBlue()},
         {Pane::DefaultPrograms, "Default Apps", "square.grid.2x2.fill", Color::systemBlue()},
         {Pane::LoginItems, "Login Items", "list.bullet", Color::systemGray()},
         {Pane::Updates, "Software Update", "gear", Color::systemGray()},
@@ -838,6 +1047,10 @@ std::string stateText(Pane pane, const SettingsState &state) {
                        : "";
         case Pane::About:
             return state.computer.name;
+        case Pane::Applications:
+            return !state.packages.changing.empty() ? "Working…"
+                   : state.packages.isRead ? std::to_string(state.packages.installed.size()) + " Installed"
+                                           : "";
         case Pane::Bar:
         case Pane::LockScreen:
         case Pane::Screenshots:
@@ -903,6 +1116,14 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
                 auto &rows = sections.back().rows;
                 rows.insert(rows.begin(), sliderRow("Brightness", views.slider));
             }
+            if (state.screen) {
+                constexpr const char *title = "Larger Text or More Space";
+                MenuSection sizes{.title = title, .rows = {viewRow(title, views.sizes)}};
+                if (!state.screenProblem.empty()) {
+                    sizes.rows.push_back(problemRow(state.screenProblem));
+                }
+                add({std::move(sizes)});
+            }
             break;
         case Pane::Notifications:
             add(notificationSections(state, actions));
@@ -950,6 +1171,9 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             break;
         case Pane::Keyboard:
             add(keyboardSections(state, actions));
+            break;
+        case Pane::Applications:
+            add(packageSections(state.packages, actions, views));
             break;
         case Pane::DefaultPrograms:
             add(defaultSections(state, actions));

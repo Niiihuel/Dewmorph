@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Windows/KeyBindings.h"
+#include "Authorization/AuthorizationService.h"
 #include "Audio/AudioService.h"
 #include "Battery/BatteryService.h"
 #include "Audio/ReceiverService.h"
@@ -55,6 +56,9 @@ struct StatusActions {
     // Looks for the devices that are near, or no longer.
     std::function<void(bool on)> search;
     std::function<void(SessionAction action)> session;
+    // Of what closes the applications: it asks first, in the middle of the screen. The header does this one
+    // itself.
+    std::function<void(SessionAction action)> askToLeave{};
     std::function<void(WindowAction action)> window;
     std::function<void(const std::string &id)> goToWorkspace{};
     std::function<void(double level)> setBrightness;
@@ -88,9 +92,11 @@ struct StatusActions {
     // At one of its parts, or at all of them.
     std::function<void(const std::string &part)> openSettings{};
     std::function<void()> openActivity{};
-    // Opens the strip with the wallpapers. The header does this one too.
+    // Opens what chooses the wallpaper. The header does this one too.
     std::function<void()> showWallpapers{};
     WallpaperActions wallpapers{};
+    // Does what the header does at one of the words that it is told. The header does this one too.
+    std::function<void(const std::string &word)> hear{};
     // The bell of the timer, once each time, or no longer.
     std::function<void(bool isOn)> ring{};
     // The files of a disk, and to be able to unplug it.
@@ -104,14 +110,12 @@ const char *deviceSymbol(const std::string &icon);
 // Whether it is something to hear with.
 bool isHeard(const BluetoothDevice &device);
 
-// What the menu of a Mac's apple has, with how many updates there are. What cannot be undone calls `confirm`,
-// for its page.
-std::vector<MenuSection> systemMenu(
-    const StatusActions &actions,
-    size_t updates,
-    const std::function<void()> &openComputer,
-    const std::function<void(SessionAction action)> &confirm
-);
+// What the menu of a Mac's apple has, with how many updates there are.
+std::vector<MenuSection>
+systemMenu(const StatusActions &actions, size_t updates, const std::function<void()> &openComputer);
+
+// The question before what closes the applications.
+AuthorizationRequest leaveRequest(SessionAction action);
 
 std::vector<MenuSection> computerPage(const Computer &computer, std::function<void()> back);
 
@@ -123,9 +127,6 @@ std::vector<MenuSection> confirmationPage(
     std::function<void()> action,
     std::function<void()> back
 );
-
-std::vector<MenuSection>
-confirmationPage(SessionAction action, const StatusActions &actions, std::function<void()> back);
 
 std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions);
 

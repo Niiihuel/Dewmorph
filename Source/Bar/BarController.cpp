@@ -9,6 +9,7 @@
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include <algorithm>
 #include <cmath>
@@ -24,6 +25,10 @@ constexpr const char *thumbnailGroup = "Thumbnail";
 constexpr double steps = 16;
 // The compositor has a frame without what is gone from the panel by then.
 constexpr double laterDelay = 0.1;
+constexpr const char *stripGroup = "Header";
+constexpr double headerDuration = 0.3;
+// After the pointer leaves it, which may be coming back.
+constexpr double headerDelay = 0.4;
 
 } // namespace
 
@@ -47,6 +52,7 @@ void BarController::viewDidLoad() {
                  }
                  updateHeight();
              },
+         .search = [this] { hear("island"); },
          .openDrive = statusActions_.openDrive,
          .ejectDrive = statusActions_.ejectDrive}
     );
@@ -63,6 +69,9 @@ void BarController::viewDidLoad() {
         std::static_pointer_cast<BarController>(shared_from_this()), &BarController::pressOutside
     );
     view()->addGestureRecognizer(outside);
+    const auto hovering = std::make_shared<morphglass::HoverGestureRecognizer>();
+    hovering->addTarget(std::static_pointer_cast<BarController>(shared_from_this()), &BarController::hover);
+    view()->addGestureRecognizer(hovering);
     // A menu asks for the picture before it opens, and the panel is tall until it is gone.
     StatusBar::Room room = room_;
     room.picture = [this](lightmorph::Rect part) {
@@ -89,6 +98,8 @@ void BarController::viewDidLoad() {
     statusActions_.takeScreenshot = [this] { hear("screenshot"); };
     statusActions_.showApplications = [this] { hear("applications"); };
     statusActions_.showWallpapers = [this] { hear("wallpapers"); };
+    statusActions_.askToLeave = [this](SessionAction action) { askToLeave(action); };
+    statusActions_.hear = [this](const std::string &word) { hear(word); };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
     );
@@ -111,6 +122,8 @@ void BarController::viewDidLoad() {
     addKey(morphglass::Key::Return, [this] {
         if (capture_) {
             capture_->take();
+        } else if (authorization_ && leaving_) {
+            leave();
         }
     });
     addKey(morphglass::Key::Space, [this] {
@@ -134,7 +147,11 @@ void BarController::viewDidLayoutSubviews() {
     layoutIsland();
     // It does not grow with the panel.
     banners_->setFrame({0, 0, view()->bounds().size.width, panelHeight});
-    status_->setFrame({0, 0, view()->bounds().size.width, height});
+    const lightmorph::Rect header{0, isHeaderShown_ ? 0.0 : -height, view()->bounds().size.width, height};
+    status_->setFrame(header);
+    if (strip_) {
+        strip_->setFrame(header);
+    }
     if (const auto &center = status_->notificationCenter()) {
         center->setFrame(view()->bounds());
     }
@@ -156,7 +173,94 @@ void BarController::pressOutside() {
 }
 
 void BarController::updateHeight() {
+    updateHeader();
     room_.grow(hasMenu_ || thumbnail_ || capture_ || overlay_ || island_->isSummoned());
+}
+
+void BarController::setHidesHeader(bool hides) {
+    if (std::exchange(hidesHeader_, hides) != hides) {
+        updateHeader();
+        room_.edge(hides ? 0 : height, isHeaderShown_ ? height : 1);
+    }
+}
+
+void BarController::hover(morphglass::HoverGestureRecognizer &recognizer) {
+    using morphglass::GestureState;
+    const auto state = recognizer.state();
+    const auto place = recognizer.locationInView(view());
+    const bool isIn =
+        state != GestureState::Ended && state != GestureState::Cancelled && place && place->y < height;
+    if (isIn == isHeaderInUse_) {
+        if (isIn && headerTimer_) {
+            headerTimer_->invalidate();
+            headerTimer_.reset();
+        }
+        return;
+    }
+    if (isIn || !hidesHeader_) {
+        isHeaderInUse_ = isIn;
+        updateHeader();
+    } else if (!headerTimer_) {
+        headerTimer_ = morphglass::Timer::create(headerDelay, false, [this](auto &) {
+            headerTimer_.reset();
+            isHeaderInUse_ = false;
+            updateHeader();
+        });
+        view()->window()->eventDispatcher()->addTimer(headerTimer_);
+    }
+}
+
+void BarController::updateHeader() {
+    const bool isShown = !hidesHeader_ || isHeaderInUse_ || hasMenu_ || wallpapers_;
+    // The desktop is behind it, and no window, while there is one to choose.
+    const bool hasStrip = isShown && hidesHeader_ && !wallpapers_;
+    if (hasStrip && !strip_) {
+        showStrip();
+    }
+    if (isShown == isHeaderShown_ && hasStrip == (strip_ != nullptr)) {
+        return;
+    }
+    isHeaderShown_ = isShown;
+    room_.edge(hidesHeader_ ? 0 : height, isShown ? height : 1);
+    animateCards(
+        *view(),
+        [this, hasStrip] {
+            view()->setNeedsLayout();
+            view()->layoutIfNeeded();
+            if (strip_ && !hasStrip) {
+                strip_->setAlpha(0);
+            }
+        },
+        [this] {
+            if (strip_ && (!isHeaderShown_ || !hidesHeader_ || wallpapers_)) {
+                strip_->removeFromSuperview();
+                strip_.reset();
+                if (stripDesktop_) {
+                    stripDesktop_->removeFromSuperview();
+                    stripDesktop_.reset();
+                }
+            }
+        },
+        headerDuration
+    );
+}
+
+// shortcut: a picture of what there was as it came, which does not move with the windows; ask the compositor
+// for its blur when niri has one for the panels.
+void BarController::showStrip() {
+    using namespace morphglass;
+    // Its icons are white.
+    const auto effect = BlurEffect::effectWithStyle(BlurEffectStyle::SystemThinMaterialDark);
+    if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, height})) {
+        stripDesktop_ = makeBackdrop(stripGroup, picture);
+        view()->insertSubview(stripDesktop_, 0);
+        strip_ = std::make_shared<VisualEffectView>(effect, stripGroup);
+    } else {
+        strip_ = std::make_shared<VisualEffectView>(effect);
+    }
+    strip_->setUserInteractionEnabled(false);
+    strip_->setFrame({0, -height, view()->bounds().size.width, height});
+    view()->insertSubview(strip_, stripDesktop_ ? 1 : 0);
 }
 
 void BarController::performLater(std::function<void()> work) {
@@ -220,11 +324,7 @@ void BarController::hear(const std::string &word) {
         island_->setSummoned(false);
     }
     if (word == "restart" || word == "log-out") {
-        // It is asked here, over all that is open.
-        closeOverlay(true);
-        performLater([this, word] {
-            status_->confirm(word == "restart" ? SessionAction::Restart : SessionAction::LogOut);
-        });
+        askToLeave(word == "restart" ? SessionAction::Restart : SessionAction::LogOut);
         return;
     }
     if (word == "settings" || word == "activity") {
@@ -232,12 +332,13 @@ void BarController::hear(const std::string &word) {
         word == "settings" ? statusActions_.openSettings("") : statusActions_.openActivity();
         return;
     }
-    if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" || word == "search") {
+    if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" ||
+        word == "search" || word == "island") {
         const auto open = [this, word] {
             word == "wallpapers"  ? openWallpapers()
             : word == "clipboard" ? openClipboard()
             : word == "keys"      ? openKeys()
-                                  : openLauncher(word == "applications");
+                                  : openLauncher(word == "applications", word == "island");
         };
         const bool isThere = word == "wallpapers"
                                  ? wallpapers_ != nullptr
@@ -331,23 +432,47 @@ std::shared_ptr<const morphglass::Image> BarController::pictureForOverlay() {
 
 void BarController::openWallpapers() {
     const auto &actions = statusActions_.wallpapers;
-    WallpaperStrip::Handlers handlers;
+    WallpaperPicker::Handlers handlers;
     handlers.prepare = actions.prepare;
+    handlers.load = actions.load;
     handlers.show = actions.show;
     handlers.close = [this] { closeOverlay(true); };
-    const bool hasWindow = !status_->application().name.empty();
-    wallpapers_ = WallpaperStrip::create(pictureForOverlay(), view(), hasWindow, std::move(handlers));
-    actions.find([strip = std::weak_ptr(wallpapers_)](auto all, const auto &current) {
-        if (const auto shown = strip.lock()) {
+    handlers.showHeader = [this](bool isShown) {
+        for (const auto &each : header()) {
+            each->setAlpha(isShown ? 1 : 0);
+        }
+    };
+    wallpapers_ = WallpaperPicker::create(pictureForOverlay(), std::move(handlers));
+    actions.find([picker = std::weak_ptr(wallpapers_)](auto all, const auto &current) {
+        if (const auto shown = picker.lock()) {
             shown->setWallpapers(std::move(all), current);
         }
     });
     openOverlay(wallpapers_);
+    // It has the header over it, as the desktop, which is not for use meanwhile.
+    const auto all = view()->subviews();
+    view()->insertSubview(
+        wallpapers_, static_cast<size_t>(std::ranges::find(all, banners_) - all.begin()) + 1
+    );
+    for (const auto &each : header()) {
+        each->setUserInteractionEnabled(false);
+    }
 }
 
-void BarController::openLauncher(bool browses) {
+std::array<std::shared_ptr<morphglass::View>, 2> BarController::header() const {
+    return {status_, island_};
+}
+
+void BarController::openLauncher(bool browses, bool isOfIsland) {
+    std::function<lightmorph::Rect()> pill;
+    if (isOfIsland) {
+        isIslandInUse_ = true;
+        pill = [this] { return islandFrame_; };
+        // They are under it, as with a picture.
+        banners_->setHeld(true);
+    }
     launcher_ = LauncherView::create(
-        pictureForOverlay(),
+        isOfIsland ? nullptr : pictureForOverlay(),
         view(),
         {.open =
              [this](const std::string &id) {
@@ -368,7 +493,13 @@ void BarController::openLauncher(bool browses) {
                      island_->showNotice("doc.on.clipboard.fill", "Copied");
                      remember(clippings_, std::move(copied), std::chrono::system_clock::now());
                  }
-             }}
+             },
+         .startTimer =
+             [this](double seconds) {
+                 island_->startTimer(seconds);
+                 closeOverlay(true);
+             },
+         .pill = pill}
     );
     launcher_->setApplications(applications_, recent_);
     if (browses) {
@@ -496,7 +627,22 @@ void BarController::listClippings() {
     launcher_->setApplications(std::move(rows), {});
 }
 
+void BarController::askToLeave(SessionAction action) {
+    // What the system asks is first.
+    if (!request_) {
+        setAuthorization(leaveRequest(action));
+        leaving_ = action;
+    }
+}
+
+void BarController::leave() {
+    const SessionAction action = *leaving_;
+    setAuthorization({});
+    statusActions_.session(action);
+}
+
 void BarController::setAuthorization(std::optional<AuthorizationRequest> request) {
+    leaving_.reset();
     request_ = std::move(request);
     if (!request_) {
         if (authorization_) {
@@ -525,15 +671,17 @@ void BarController::openAuthorization() {
     if (!request_) {
         return;
     }
-    authorization_ = AuthorizationView::create(
-        pictureForOverlay(),
-        view(),
-        *request_,
-        {.answer = [this, number = request_->number](
-                       const std::string &password
-                   ) { statusActions_.authorize(number, password); },
-         .cancel = [this, number = request_->number] { statusActions_.refuseToAuthorize(number); }}
-    );
+    AuthorizationView::Handlers handlers{
+        .answer = [this, number = request_->number](
+                      const std::string &password
+                  ) { statusActions_.authorize(number, password); },
+        .cancel = [this, number = request_->number] { statusActions_.refuseToAuthorize(number); }
+    };
+    if (leaving_) {
+        handlers.answer = [this](const std::string &) { leave(); };
+        handlers.cancel = [this] { setAuthorization({}); };
+    }
+    authorization_ = AuthorizationView::create(pictureForOverlay(), view(), *request_, std::move(handlers));
     openOverlay(authorization_);
 }
 
@@ -558,7 +706,15 @@ void BarController::closeOverlay(bool isSlow) {
             overlay_->removeFromSuperview();
             overlay_.reset();
             launcher_.reset();
-            wallpapers_.reset();
+            if (std::exchange(isIslandInUse_, false)) {
+                animateCards(*view(), [this] { layoutIsland(); }, {}, headerDuration);
+            }
+            if (std::exchange(wallpapers_, nullptr)) {
+                for (const auto &each : header()) {
+                    each->setUserInteractionEnabled(true);
+                    each->setAlpha(1);
+                }
+            }
             authorization_.reset();
             banners_->setHeld(false);
             updateHeight();
@@ -771,7 +927,12 @@ void BarController::layoutIsland() {
     static_assert(top + IslandView::largestSize.height <= panelHeight);
     const lightmorph::Size size = island_->size();
     const lightmorph::Rect frame{
-        (view()->bounds().size.width - size.width) / 2, top, size.width, size.height
+        (view()->bounds().size.width - size.width) / 2,
+        // With the header, but for what it has to tell.
+        isHeaderShown_ || isIslandInUse_ || island_->stage() != IslandView::Stage::Rest ? top
+                                                                                        : -size.height - top,
+        size.width,
+        size.height
     };
     island_->setFrame(frame);
     island_->bubble()->setFrame(island_->bubbleFrame(frame));

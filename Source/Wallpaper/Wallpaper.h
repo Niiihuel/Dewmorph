@@ -31,8 +31,11 @@ struct WallpaperActions {
     std::function<void(Found found)> find;
     // It may be the next one.
     std::function<void(const std::filesystem::path &file)> prepare;
-    // It grows from this place of the screen.
-    std::function<void(const std::filesystem::path &file, const lightmorph::Rect &from)> show;
+    using Loaded = std::function<void(const std::shared_ptr<const morphglass::Image> &picture)>;
+    // With this many pixels at its longest side, if it has them, or null.
+    std::function<void(const std::filesystem::path &file, double side, Loaded loaded)> load;
+    // At once, for who covers the desktop meanwhile.
+    std::function<void(const std::filesystem::path &file)> show;
     // Nobody is choosing any more.
     std::function<void()> end;
 };
@@ -50,12 +53,7 @@ std::filesystem::path videoOf(const std::filesystem::path &picture);
 // is left out.
 void loadSmall(std::vector<Wallpaper> &wallpapers, const std::filesystem::path &folder);
 
-// What the screen shows once the desktop goes from a wallpaper to another: the new one where the other was
-// seen, or everywhere when that one is not known. With a pixel for each point, for the glass over it.
-std::shared_ptr<const morphglass::Image> repainted(
-    const morphglass::Image &screen,
-    const std::shared_ptr<const morphglass::Image> &before,
-    const morphglass::Image &after
-);
+// Its colors without its shapes and darker, for what is over it to be seen.
+std::shared_ptr<const morphglass::Image> blurred(const morphglass::Image &picture);
 
 } // namespace dewmorph

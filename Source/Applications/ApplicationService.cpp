@@ -201,6 +201,30 @@ std::vector<std::string> keptRecent(const std::filesystem::path &folder) {
     return split(keptText(recentName, folder));
 }
 
+std::vector<Application> installedApplications() {
+    std::vector<Application> all;
+    forEachEntry([&](GDesktopAppInfo *entry) {
+        auto *info = G_APP_INFO(entry);
+        std::string id = g_app_info_get_id(info);
+        // By its name in English too, and by that of its program, which many entries have for theirs.
+        std::string words = value(entry, "Name") + " " + text(g_desktop_app_info_get_generic_name(entry)) +
+                            " " + id.substr(0, id.rfind(".desktop"));
+        const char *const *keywords = g_desktop_app_info_get_keywords(entry);
+        for (; keywords && *keywords; ++keywords) {
+            words += std::string(" ") + *keywords;
+        }
+        all.push_back(
+            {.id = std::move(id),
+             .name = g_app_info_get_name(info),
+             .words = std::move(words),
+             .kind = kindOf(text(g_desktop_app_info_get_categories(entry))),
+             .icon = iconOf(entry)}
+        );
+    });
+    std::ranges::sort(all, {}, [](const Application &each) { return std::pair(plain(each.name), each.id); });
+    return all;
+}
+
 ApplicationService::ApplicationService(Handler changed)
     : handler_(std::make_shared<Handler>(std::move(changed))) {
     loop_.start(
@@ -225,27 +249,7 @@ ApplicationService::~ApplicationService() {
 }
 
 void ApplicationService::read() const {
-    std::vector<Application> all;
-    forEachEntry([&](GDesktopAppInfo *entry) {
-        auto *info = G_APP_INFO(entry);
-        std::string id = g_app_info_get_id(info);
-        // By its name in English too, and by that of its program, which many entries have for theirs.
-        std::string words = value(entry, "Name") + " " + text(g_desktop_app_info_get_generic_name(entry)) +
-                            " " + id.substr(0, id.rfind(".desktop"));
-        const char *const *keywords = g_desktop_app_info_get_keywords(entry);
-        for (; keywords && *keywords; ++keywords) {
-            words += std::string(" ") + *keywords;
-        }
-        all.push_back(
-            {.id = std::move(id),
-             .name = g_app_info_get_name(info),
-             .words = std::move(words),
-             .kind = kindOf(text(g_desktop_app_info_get_categories(entry))),
-             .icon = iconOf(entry)}
-        );
-    });
-    std::ranges::sort(all, {}, [](const Application &each) { return std::pair(plain(each.name), each.id); });
-    performOnMainThread([handler = std::weak_ptr(handler_), all = std::move(all)] {
+    performOnMainThread([handler = std::weak_ptr(handler_), all = installedApplications()] {
         if (const auto changed = handler.lock()) {
             (*changed)(all);
         }

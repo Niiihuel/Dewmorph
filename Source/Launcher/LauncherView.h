@@ -10,6 +10,8 @@
 #include "Menus/EdgeFade.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include <functional>
+#include <optional>
+#include <string_view>
 
 namespace morphglass {
 class Button;
@@ -17,10 +19,15 @@ class ContentUnavailableView;
 class HoverGestureRecognizer;
 class ImageView;
 class Label;
+class ShapeView;
 class TapGestureRecognizer;
 } // namespace morphglass
 
 namespace dewmorph {
+
+// Of a text that says how long, in English or in Spanish: "15 min", "1h 30m" or "45 segundos". Up to a day,
+// and nothing for a number alone, or for anything else.
+std::optional<double> typedSeconds(std::string_view text);
 
 // Finds the applications, as Spotlight in macOS 26 and 27: a field of glass that grows down into a list of
 // what is found while something is typed, or into all of the applications, with their kinds and the ones that
@@ -35,6 +42,11 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
         std::function<void()> close;
         // What comes of a calculation that is typed. Without it there are none.
         std::function<void(const std::string &result)> copy{};
+        // With a time that is typed. It is there with the calculations.
+        std::function<void(double seconds)> startTimer{};
+        // Where the pill of the island is, for the field to come out of it and to go back there: it is black
+        // and smaller then, at the top of the screen. Without it, it is of glass and in the middle.
+        std::function<lightmorph::Rect()> pill{};
     };
 
     // `picture` is what the screen shows, for the glass, or null. It goes behind all that `root` has.
@@ -79,7 +91,11 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     // The one that Return opens, or nothing.
     std::optional<std::string> selected() const;
 
-    // Of glass, or of a thick material without a picture.
+    bool isOfIsland() const {
+        return handlers_.pill != nullptr;
+    }
+
+    // Of glass, or of a thick material without a picture, or black as the island.
     const std::shared_ptr<morphglass::VisualEffectView> &panel() const {
         return panel_;
     }
@@ -133,6 +149,8 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     // The glass, as large as what is in it.
     void place(lightmorph::Size size);
 
+    void setPanel(const lightmorph::Rect &frame);
+
     void select(std::optional<size_t> place);
 
     void complete();
@@ -158,6 +176,10 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     // What is behind the glass, or null without it.
     std::shared_ptr<morphglass::View> source_;
     std::shared_ptr<morphglass::VisualEffectView> panel_;
+    // Of the panel when it is the island, or null.
+    std::shared_ptr<morphglass::ShapeView> rim_;
+    // Of what is typed, when it is a time.
+    std::optional<double> seconds_;
     // Beside the field, once the pointer moves: it goes to all of the applications.
     std::shared_ptr<morphglass::VisualEffectView> browse_;
     // All that the panel has, which is cut where the glass ends.

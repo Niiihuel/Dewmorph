@@ -2,6 +2,38 @@
 spawn-at-startup "dewmorph"
 prefer-no-csd
 
+layout {
+    // Neither the blue ring nor a border: niri of dewmorph-niri draws the light of Morphglass on the edge of the
+    // windows when both are off, and the one of the repositories only the shadow.
+    focus-ring {
+        off
+    }
+    border {
+        off
+    }
+    shadow {
+        on
+        softness 26
+        spread 0
+        offset x=0 y=6
+        color "#000000a0"
+        inactive-color "#00000048"
+    }
+}
+
+// The window in use stands out: the others let more of what is behind through.
+window-rule {
+    match is-focused=false
+    // Not what is watched from another window.
+    exclude app-id="^(zen|chromium|com\\.obsproject\\.Studio|mpv|io\\.github\\.niiihuel\\.Dewmorph\\.(Player|Viewer|Markup))"
+    opacity 0.7
+}
+
+window-rule {
+    geometry-corner-radius 20
+    clip-to-geometry true
+}
+
 input {
     touchpad                    {
         tap

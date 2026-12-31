@@ -117,7 +117,7 @@ LayerWindow::~LayerWindow() {
 
 bool LayerWindow::open(const char *name, Place place, const std::string &screen, int height, int reserved) {
     height_ = height;
-    reserved_ = reserved;
+    taken_ = std::max(reserved, 0);
     bare_ = BareWindow::create(name, height, true);
     if (!bare_) {
         return false;
@@ -190,6 +190,12 @@ void LayerWindow::setCapturing(bool capturing) {
     updateInput();
 }
 
+void LayerWindow::setEdge(int reserved, int taken) {
+    taken_ = taken;
+    zwlr_layer_surface_v1_set_exclusive_zone(surface_, reserved);
+    updateInput();
+}
+
 void LayerWindow::setTall(bool tall) {
     SDL_Rect screen{};
     // Anchoring it to the bottom edge too would make it reserve nothing.
@@ -207,7 +213,7 @@ void LayerWindow::updateInput() {
     }
     wl_region *region = wl_compositor_create_region(compositor_);
     // Wider than any screen.
-    wl_region_add(region, 0, 0, 1 << 16, std::max(reserved_, 0));
+    wl_region_add(region, 0, 0, 1 << 16, taken_);
     for (const SDL_FRect &rect : inputRects_) {
         const int left = static_cast<int>(std::floor(rect.x));
         const int top = static_cast<int>(std::floor(rect.y));

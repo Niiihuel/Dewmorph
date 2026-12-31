@@ -22,36 +22,35 @@
 namespace dewmorph {
 namespace {
 using namespace morphglass;
-using lightmorph::Rect;
 
 // In seconds.
-constexpr double growingTime = 0.65;
-// Of the cards that it grows from.
-constexpr double cardRadius = 20;
+constexpr double comingTime = 0.8;
+// How much larger one comes, of its size.
+constexpr double comingScale = 1.05;
 // One that falls as it starts would take all of the processor.
 constexpr unsigned restartDelay = 5000;
 
+// The first one comes little by little.
 constexpr const char *showWord = "show";
+constexpr const char *putWord = "put";
 constexpr const char *prepareWord = "prepare";
 constexpr const char *playWord = "play";
 constexpr const char *pauseWord = "pause";
 
-// The wallpaper that there is, and the next one as it grows over it.
+// The wallpaper that there is, and the next one as it comes over it.
 class DesktopView final : public View {
     public:
-    void show(const std::shared_ptr<const Image> &picture, const std::filesystem::path &video, Rect from) {
-        // The one that was still growing is under this one.
+    void
+    show(const std::shared_ptr<const Image> &picture, const std::filesystem::path &video, bool isAtOnce) {
+        // The one that was still coming is under this one.
         finish();
         next_ = WallpaperView::create(picture, playerOf(video));
-        next_->setClipsToBounds(true);
-        next_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
         addSubview(next_);
-        from_ = from;
         start_.reset();
-        if (!now_) {
+        if (!now_ || isAtOnce) {
             finish();
         } else {
-            grow(0);
+            come(0);
             setNeedsAnimationUpdate();
         }
     }
@@ -77,32 +76,28 @@ class DesktopView final : public View {
             return pending;
         }
         start_ = start_.value_or(timestamp);
-        const double passed = (timestamp - *start_) / growingTime;
+        const double passed = (timestamp - *start_) / comingTime;
         if (passed >= 1) {
             finish();
             return pending;
         }
-        grow(passed);
+        come(passed);
         return true;
     }
 
     private:
-    void grow(double passed) {
+    void come(double passed) {
         static const auto curve = AnimationOptions().withTimingCurve({0.3, 0.9, 0.25, 1});
         const double part = curve.progress(passed);
         const auto size = bounds().size;
-        // One that comes from nowhere takes the place of the other little by little.
-        const bool isStill = from_.size.width <= 0 || traitCollection().accessibilityReduceMotion;
-        next_->setAlpha(isStill ? part : 1);
-        next_->layer()->setCornerRadius(isStill ? 0 : cardRadius * (1 - part));
+        const double scale =
+            traitCollection().accessibilityReduceMotion ? 1 : std::lerp(comingScale, 1, part);
+        next_->setAlpha(part);
         next_->setFrame(
-            isStill ? bounds()
-                    : Rect{
-                          from_.origin.x * (1 - part),
-                          from_.origin.y * (1 - part),
-                          std::lerp(from_.size.width, size.width, part),
-                          std::lerp(from_.size.height, size.height, part)
-                      }
+            {size.width * (1 - scale) / 2,
+             size.height * (1 - scale) / 2,
+             size.width * scale,
+             size.height * scale}
         );
     }
 
@@ -115,7 +110,6 @@ class DesktopView final : public View {
         }
         now_ = std::exchange(next_, nullptr);
         now_->setAlpha(1);
-        now_->layer()->setCornerRadius(0);
         now_->setFrame(bounds());
         setPlaying(isPlaying_);
     }
@@ -123,7 +117,6 @@ class DesktopView final : public View {
     std::shared_ptr<WallpaperView> now_;
     std::shared_ptr<WallpaperView> next_;
     bool isPlaying_ = true;
-    Rect from_{};
     std::optional<double> start_;
 };
 
@@ -139,19 +132,15 @@ void listen(const std::shared_ptr<DesktopView> &view) {
             performOnMainThread([view, plays = word == playWord] { view->setPlaying(plays); });
             continue;
         }
-        Rect from;
-        if (word == showWord) {
-            words >> from.origin.x >> from.origin.y >> from.size.width >> from.size.height;
-        }
         std::string file;
         std::getline(words >> std::ws, file);
         if (file != ready) {
             ready = file;
             picture = loadImage(ready);
         }
-        if (word == showWord && picture) {
-            performOnMainThread([view, picture, video = videoOf(ready), from] {
-                view->show(picture, video, from);
+        if (word != prepareWord && picture) {
+            performOnMainThread([view, picture, video = videoOf(ready), isAtOnce = word == putWord] {
+                view->show(picture, video, isAtOnce);
             });
             // It is not kept twice.
             ready.clear();
@@ -216,17 +205,16 @@ void WallpaperService::prepare(const std::filesystem::path &file) {
     loop_.perform([this, file] { say(std::format("{} {}", prepareWord, file.string())); });
 }
 
-void WallpaperService::show(const std::filesystem::path &file, const lightmorph::Rect &from) {
-    loop_.perform([this, file, from] {
-        say(std::format(
-            "{} {} {} {} {} {}",
-            showWord,
-            from.origin.x,
-            from.origin.y,
-            from.size.width,
-            from.size.height,
-            file.string()
-        ));
+void WallpaperService::load(const std::filesystem::path &file, double side, WallpaperActions::Loaded loaded) {
+    loop_.perform([file, side, loaded = std::move(loaded)] {
+        const auto whole = loadImage(file);
+        performOnMainThread([loaded, picture = whole ? shrunk(whole, side) : nullptr] { loaded(picture); });
+    });
+}
+
+void WallpaperService::show(const std::filesystem::path &file) {
+    loop_.perform([this, file] {
+        say(std::format("{} {}", putWord, file.string()));
         chosen_ = file;
         chooseWallpaper(file);
     });
@@ -239,7 +227,7 @@ void WallpaperService::follow(const std::filesystem::path &file) {
         }
         chosen_ = file;
         if (program_) {
-            say(std::format("{} 0 0 0 0 {}", showWord, file.string()));
+            say(std::format("{} {}", showWord, file.string()));
         } else {
             start();
         }
@@ -310,7 +298,7 @@ void WallpaperService::start() {
     );
     say(isPlaying_ ? playWord : pauseWord);
     if (!chosen_.empty()) {
-        say(std::format("{} 0 0 0 0 {}", showWord, chosen_.string()));
+        say(std::format("{} {}", showWord, chosen_.string()));
     }
 }
 

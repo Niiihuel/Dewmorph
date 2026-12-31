@@ -209,6 +209,24 @@ int showSettings(const std::string &part) {
             });
         });
     };
+    const auto setScale = [&](double scale) {
+        if (!settings->state().screen || settings->state().screen->scale == scale) {
+            return;
+        }
+        const Screen screen = *settings->state().screen;
+        change([&](SettingsState &state) { state.screen->scale = scale; });
+        files.perform([&settings, screen, scale] {
+            const std::string problem = setUserScale(screen, scale);
+            performOnMainThread([&settings, screen, problem] {
+                settings->change([&](SettingsState &state) {
+                    state.screenProblem = problem;
+                    if (!problem.empty()) {
+                        state.screen = screen;
+                    }
+                });
+            });
+        });
+    };
     const auto readLoginItems = [&settings] {
         performOnMainThread([&settings, all = loginItems()] {
             settings->change([&](SettingsState &state) { state.loginItems = all; });
@@ -220,6 +238,14 @@ int showSettings(const std::string &part) {
         });
     };
     std::unique_ptr<ApplicationService> applications;
+    std::unique_ptr<PackageService> packages;
+    const auto findApplications = [&] {
+        if (!applications) {
+            applications = std::make_unique<ApplicationService>([&](const auto &all) {
+                change([&](SettingsState &state) { state.applications = all; });
+            });
+        }
+    };
     SettingsActions actions{
         .status =
             {.setPowerMode = [&](const auto &mode) { battery.setMode(mode); },
@@ -255,6 +281,7 @@ int showSettings(const std::string &part) {
         .checkUpdates = [&] { updates.check(); },
         .installUpdates = [&] { updates.install(); },
         .changeKeyboard = changeKeyboard,
+        .setScale = setScale,
         .setDefaultProgram =
             [&](const auto &title, const auto &id) {
                 files.perform([=] {
@@ -276,13 +303,22 @@ int showSettings(const std::string &part) {
                     readLoginItems();
                 });
             },
-        .findApplications =
+        .findApplications = findApplications,
+        .readPackages =
             [&] {
-                if (!applications) {
-                    applications = std::make_unique<ApplicationService>([&](const auto &all) {
-                        change([&](SettingsState &state) { state.applications = all; });
+                if (!packages) {
+                    packages = std::make_unique<PackageService>([&](const PackagesState &now) {
+                        change([&](SettingsState &state) { state.packages = now; });
                     });
                 }
+            },
+        .findPackages = [&](const auto &text) { packages->find(text); },
+        .askPackage = [&](const auto &package) { packages->ask(package); },
+        .changePackage = [&](const auto &package) { packages->change(package); },
+        .openApplication =
+            [&](const auto &id) {
+                findApplications();
+                applications->open(id);
             },
         .setWired = [&](const auto &name, bool isOn) { network.setWired(name, isOn); },
         .setTunnel = [&](const auto &path, bool isOn) { network.setTunnel(path, isOn); },
@@ -339,12 +375,15 @@ int showSettings(const std::string &part) {
     }
     files.start([] { return true; }, [] {});
     files.perform([&settings, readDefaultPrograms, readLoginItems, silent = settings->state().shell.silent] {
-        performOnMainThread([&settings, keyboard = userKeyboard(), names = layoutNames()] {
-            settings->change([&](SettingsState &state) {
-                state.keyboard = keyboard;
-                state.layoutNames = names;
-            });
-        });
+        performOnMainThread(
+            [&settings, keyboard = userKeyboard(), names = layoutNames(), screen = userScreen()] {
+                settings->change([&](SettingsState &state) {
+                    state.keyboard = keyboard;
+                    state.layoutNames = names;
+                    state.screen = screen;
+                });
+            }
+        );
         readDefaultPrograms();
         readLoginItems();
         auto shortcuts = userShortcuts();
@@ -365,6 +404,7 @@ int showSettings(const std::string &part) {
     SDL_SetEventFilter(nullptr, nullptr);
     files.stop();
     applications.reset();
+    packages.reset();
     audio.reset();
     return EXIT_SUCCESS;
 }
