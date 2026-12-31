@@ -12,10 +12,13 @@
 #include "Morphglass/Views/ContentUnavailable/ContentUnavailableView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Island/IslandView.h"
+#include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Notifications/NotificationCard.h"
 #include <algorithm>
 #include <cmath>
+#include <glib.h>
 
 namespace dewmorph {
 namespace {
@@ -32,6 +35,11 @@ constexpr lightmorph::Size largestList{640, 470};
 constexpr lightmorph::Size largestGrid{820, 562};
 // Of the height of the screen, over it.
 constexpr double panelTop = 0.2;
+// All of it is as much smaller out of the island, for the field to be as tall as what else opens there.
+constexpr double islandScale = IslandView::rowSize.height / barHeight;
+// As the island, but without going past its size: there is a text in it that is being written.
+constexpr double islandGrowth = 0.32;
+constexpr double islandList = 520;
 constexpr double margin = 20;
 constexpr double browseGap = 10;
 constexpr double fieldText = 26;
@@ -59,6 +67,7 @@ constexpr double rowText = 17;
 constexpr double tileHeight = 94;
 constexpr double tilePitch = 98;
 constexpr const char *answerIdentifier = "=";
+constexpr const char *timerSymbol = "clock";
 
 constexpr double tileGap = 4;
 constexpr double tileRadius = 14;
@@ -131,6 +140,65 @@ double widthOf(const Label &label) {
 
 } // namespace
 
+std::optional<double> typedSeconds(std::string_view text) {
+    constexpr double longest = 24 * 3600;
+    double seconds = 0;
+    double last = INFINITY;
+    size_t place = 0;
+    const auto skip = [&] {
+        while (place < text.size() && text[place] == ' ') {
+            ++place;
+        }
+    };
+    for (skip(); place < text.size(); skip()) {
+        double count = 0;
+        const size_t digits = place;
+        for (; place < text.size() && text[place] >= '0' && text[place] <= '9'; ++place) {
+            count = std::min(count * 10 + (text[place] - '0'), 1e6);
+        }
+        if (place == digits) {
+            return {};
+        }
+        skip();
+        std::string unit;
+        for (; place < text.size() && g_ascii_isalpha(text[place]); ++place) {
+            unit += g_ascii_tolower(text[place]);
+        }
+        const auto isOne = [&](std::initializer_list<std::string_view> names) {
+            return std::ranges::find(names, unit) != names.end();
+        };
+        const double length = isOne({"h", "hr", "hrs", "hour", "hours", "hora", "horas"})             ? 3600
+                              : isOne({"m", "min", "mins", "minute", "minutes", "minuto", "minutos"}) ? 60
+                              : isOne({"s", "sec", "secs", "second", "seconds", "seg", "segundo", "segundos"})
+                                  ? 1
+                                  : 0;
+        // From the largest, once each.
+        if (length == 0 || length >= last) {
+            return {};
+        }
+        last = length;
+        seconds += count * length;
+    }
+    return seconds > 0 && seconds <= longest ? std::optional(seconds) : std::nullopt;
+}
+
+namespace {
+
+// "1 h 30 min"
+std::string lengthText(double seconds) {
+    const auto all = static_cast<int>(seconds);
+    std::string text;
+    for (const auto &[count, unit] :
+         {std::pair(all / 3600, " h"), {all / 60 % 60, " min"}, {all % 60, " s"}}) {
+        if (count) {
+            text += (text.empty() ? "" : " ") + std::to_string(count) + unit;
+        }
+    }
+    return text;
+}
+
+} // namespace
+
 // The arrows go through the applications, and not through what is typed.
 class LauncherView::Field final : public TextField {
     public:
@@ -164,6 +232,17 @@ std::shared_ptr<LauncherView> LauncherView::create(
     view->body_->layer()->setCornerRadius(cornerRadius);
     view->body_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
     view->panel_->contentView()->addSubview(view->body_);
+    if (view->isOfIsland()) {
+        view->panel_->setEffect(nullptr);
+        view->panel_->setBackgroundColor(Color::black());
+        view->panel_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
+        view->panel_->setContinuousCornerRadius(cornerRadius * islandScale);
+        view->body_->setTransform(lightmorph::Transform3D::scale(islandScale, islandScale));
+        view->body_->setAlpha(0);
+        view->rim_ = IslandView::makeRim(cornerRadius * islandScale);
+        view->rim_->setAlpha(0);
+        view->panel_->contentView()->addSubview(view->rim_);
+    }
 
     view->browse_ = makeGlass(group);
     view->browse_->setContinuousCornerRadius(cornerRadius);
@@ -286,6 +365,11 @@ LauncherView::Tile LauncherView::makeTile(size_t application) {
 void LauncherView::open(std::string id) {
     const bool isAnswer = id == answerIdentifier;
     const auto act = isAnswer ? handlers_.copy : handlers_.open;
+    if (isAnswer && seconds_) {
+        const auto start = handlers_.startTimer;
+        start(*seconds_);
+        return;
+    }
     act(isAnswer ? std::string(applications_.back().name) : id);
 }
 
@@ -304,7 +388,7 @@ void LauncherView::style(const Tile &tile) const {
             : Image::systemNamed(
                   showsClipboard()               ? clipboardSymbol
                   : showsKeys()                  ? keysSymbol
-                  : shown.id == answerIdentifier ? "calculator"
+                  : shown.id == answerIdentifier ? (seconds_ ? timerSymbol : "calculator")
                                                  : applicationsSymbol,
                   ImageSymbolConfiguration::withPointSize(side * 2 / 3)
               );
@@ -371,9 +455,7 @@ void LauncherView::showClipboard() {
 
 void LauncherView::showKeys() {
     content_ = Content::Keys;
-    symbol_->setImage(
-        Image::systemNamed(keysSymbol, ImageSymbolConfiguration::withPointSize(symbolSize))
-    );
+    symbol_->setImage(Image::systemNamed(keysSymbol, ImageSymbolConfiguration::withPointSize(symbolSize)));
     update();
 }
 
@@ -385,9 +467,11 @@ void LauncherView::setKind(std::optional<ApplicationKind> kind) {
 double LauncherView::placeKinds(const std::vector<size_t> &found, double width) {
     double x = margin;
     for (size_t index = 0; index < kinds_.size(); ++index) {
-        const bool isShown = !kind_ && content_ == Content::Applications && std::ranges::any_of(found, [&](size_t each) {
-            return applications_[each].kind == static_cast<ApplicationKind>(index);
-        });
+        // The island has only what is asked for.
+        const bool isShown = !kind_ && !isOfIsland() && content_ == Content::Applications &&
+                             std::ranges::any_of(found, [&](size_t each) {
+                                 return applications_[each].kind == static_cast<ApplicationKind>(index);
+                             });
         kinds_[index]->setHidden(!isShown);
         if (isShown) {
             const double own = std::ceil(kinds_[index]->sizeThatFits({width, kindHeight}).width);
@@ -403,7 +487,8 @@ double LauncherView::placeKinds(const std::vector<size_t> &found, double width) 
 }
 
 void LauncherView::update() {
-    const auto room = bounds().size;
+    const double scale = isOfIsland() ? islandScale : 1;
+    const lightmorph::Size room{bounds().size.width / scale, bounds().size.height / scale};
     if (room.width <= 0) {
         return;
     }
@@ -412,7 +497,8 @@ void LauncherView::update() {
     const std::string text = field_->text();
     const bool isAll = isGrid && !kind_ && text.empty();
     const auto largest = isGrid ? largestGrid : largestList;
-    const double width = std::min(largest.width, room.width - 2 * margin);
+    const double width =
+        std::min(isOfIsland() && !isGrid ? islandList : largest.width, room.width - 2 * margin);
 
     token_->setHidden(!kind_);
     double start = fieldStart;
@@ -423,10 +509,13 @@ void LauncherView::update() {
         start += own;
     }
     field_->setContentInsets(start, margin + matchSide + kindGap);
-    field_->setPlaceholder(kind_ ? "" : isGrid             ? "Applications"
-                          : showsClipboard() ? "Clipboard"
-                          : showsKeys()      ? "Keybinds"
-                                             : "Search");
+    field_->setPlaceholder(
+        kind_              ? ""
+        : isGrid           ? "Applications"
+        : showsClipboard() ? "Clipboard"
+        : showsKeys()      ? "Keybinds"
+                           : "Search"
+    );
     field_->setFrame({0, 0, width, barHeight});
     match_->setFrame({width - margin - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
     line_->setFrame({margin, lineTop, width - 2 * margin, 1});
@@ -458,7 +547,10 @@ void LauncherView::update() {
         std::erase(found, applications_.size() - 1);
     }
     const double top = placeKinds(found, width);
-    if (const auto answer = hasAnswer && !kind_ ? calculated(text) : std::nullopt) {
+    seconds_ = hasAnswer && !kind_ && handlers_.startTimer ? typedSeconds(text) : std::nullopt;
+    if (const auto answer = seconds_              ? std::optional(lengthText(*seconds_) + " Timer")
+                            : hasAnswer && !kind_ ? calculated(text)
+                                                  : std::nullopt) {
         applications_.back().name = *answer;
         style(all_.back());
         found.insert(found.begin(), applications_.size() - 1);
@@ -499,6 +591,14 @@ void LauncherView::update() {
     y += rowMargin;
     const bool isEmpty = found.empty() && (!text.empty() || content_ != Content::Applications);
     nothing_->setHidden(!isEmpty);
+    if (isEmpty && isOfIsland()) {
+        // It says so beside the text, and does not open for that.
+        column_->setHidden(true);
+        line_->setHidden(true);
+        complete();
+        place({width, barHeight});
+        return;
+    }
     if (isEmpty) {
         auto words = ContentUnavailableConfiguration::search(text);
         if (text.empty() && showsKeys()) {
@@ -517,7 +617,8 @@ void LauncherView::update() {
         nothing_->setFrame({0, 0, width, y});
     }
     const double height = std::min(
-        isGrid ? largest.height : std::min(top + y, largest.height), room.height * (1 - panelTop) - margin
+        isGrid ? largest.height : std::min(top + y, largest.height),
+        room.height * (isOfIsland() ? 1 : 1 - panelTop) - margin
     );
     column_->setHidden(false);
     column_->setFrame({0, top, width, std::max(height - top, 0.0)});
@@ -533,6 +634,23 @@ void LauncherView::update() {
 
 void LauncherView::place(lightmorph::Size size) {
     const auto room = bounds().size;
+    if (isOfIsland()) {
+        const double width = size.width * islandScale;
+        const lightmorph::Rect frame{
+            (room.width - width) / 2, handlers_.pill().origin.y, width, size.height * islandScale
+        };
+        if (isIn_) {
+            animateCards(
+                *this,
+                [&] { setPanel(frame); },
+                {},
+                size.height * islandScale > panel_->bounds().size.height ? growth : shrinking
+            );
+        } else {
+            View::performWithoutAnimation([&] { setPanel(frame); });
+        }
+        return;
+    }
     const lightmorph::Rect frame{
         std::round((room.width - size.width) / 2), std::round(room.height * panelTop), size.width, size.height
     };
@@ -547,6 +665,15 @@ void LauncherView::place(lightmorph::Size size) {
     } else {
         View::performWithoutAnimation(change);
     }
+}
+
+// Of the island, with all that it has as large as it.
+void LauncherView::setPanel(const lightmorph::Rect &frame) {
+    const auto [width, height] = frame.size;
+    panel_->setFrame(frame);
+    rim_->setFrame({0, 0, width, height});
+    body_->setBounds({0, 0, width / islandScale, height / islandScale});
+    body_->setCenter({width / 2, height / 2});
 }
 
 void LauncherView::select(std::optional<size_t> place) {
@@ -569,20 +696,23 @@ void LauncherView::select(std::optional<size_t> place) {
 // It is beside the text and not in it, for the text to be what was typed.
 void LauncherView::complete() {
     const std::string text = field_->text();
-    const bool isShown = selected_ && !text.empty();
+    const bool hasNothing = isOfIsland() && shown_.empty();
+    const bool isShown = (selected_ || hasNothing) && !text.empty();
     completion_->setHidden(!isShown);
     match_->setHidden(true);
     if (!isShown) {
         return;
     }
-    const Application &one = applications_[shown_[*selected_].application];
-    const auto rest = restOfName(one.name, text);
+    static const Application nothing;
+    const Application &one = hasNothing ? nothing : applications_[shown_[*selected_].application];
+    const auto rest = hasNothing ? std::nullopt : restOfName(one.name, text);
     completion_->setText(
-        one.id == answerIdentifier ? " = " + one.name
-        : rest                     ? *rest + (showsClipboard() ? " — Copy"
-                                              : showsKeys()    ? ""
-                                                               : " — Open")
-                                   : " — " + one.name
+        hasNothing                   ? " — No Results"
+        : one.id == answerIdentifier ? (seconds_ ? " — Start Timer" : " = " + one.name)
+        : rest                       ? *rest + (showsClipboard() ? " — Copy"
+                                                : showsKeys()    ? ""
+                                                                 : " — Open")
+                                     : " — " + one.name
     );
     match_->setImage(one.icon);
     match_->setHidden(!rest);
@@ -680,6 +810,25 @@ void LauncherView::enter(lightmorph::Size room) {
     if (!isIn_) {
         isIn_ = true;
         field_->becomeFirstResponder();
+        if (isOfIsland()) {
+            // It is over the pill, as the pill is, and grows from there.
+            const auto frame = panel_->frame();
+            View::performWithoutAnimation([this] {
+                setPanel(handlers_.pill());
+                setAlpha(1);
+            });
+            animateCards(
+                *this,
+                [&] {
+                    setPanel(frame);
+                    body_->setAlpha(1);
+                    rim_->setAlpha(1);
+                },
+                {},
+                islandGrowth
+            );
+            return;
+        }
         View::animate(fade, [this] { setAlpha(1); });
     }
 }
@@ -688,13 +837,35 @@ void LauncherView::leave(std::function<void()> completion) {
     isIn_ = false;
     setUserInteractionEnabled(false);
     field_->resignFirstResponder();
+    if (isOfIsland()) {
+        animateCards(
+            *this,
+            [this] {
+                setPanel(handlers_.pill());
+                body_->setAlpha(0);
+                rim_->setAlpha(0);
+            },
+            {},
+            islandGrowth
+        );
+        // The pill may have something else by now, as a timer, which is seen as soon as this is as small.
+        const bool isStill = traitCollection().accessibilityReduceMotion;
+        View::animate(
+            fade,
+            isStill ? 0 : islandGrowth * 0.7,
+            {},
+            [this] { setAlpha(0); },
+            [completion = std::move(completion)](bool) { completion(); }
+        );
+        return;
+    }
     View::animate(
         fade, [this] { setAlpha(0); }, [completion = std::move(completion)](bool) { completion(); }
     );
 }
 
 void LauncherView::hovered(HoverGestureRecognizer &gesture) {
-    if (gesture.state() == GestureState::Changed && !isHovered_) {
+    if (gesture.state() == GestureState::Changed && !isHovered_ && !isOfIsland()) {
         isHovered_ = true;
         View::animate(fade, [this] { browse_->setAlpha(mode() == Mode::Bar ? 1 : 0); });
     }

@@ -47,6 +47,7 @@ void BarController::viewDidLoad() {
                  }
                  updateHeight();
              },
+         .search = [this] { hear("island"); },
          .openDrive = statusActions_.openDrive,
          .ejectDrive = statusActions_.ejectDrive}
     );
@@ -89,6 +90,8 @@ void BarController::viewDidLoad() {
     statusActions_.takeScreenshot = [this] { hear("screenshot"); };
     statusActions_.showApplications = [this] { hear("applications"); };
     statusActions_.showWallpapers = [this] { hear("wallpapers"); };
+    statusActions_.askToLeave = [this](SessionAction action) { askToLeave(action); };
+    statusActions_.hear = [this](const std::string &word) { hear(word); };
     status_ = StatusBar::create(
         statusActions_, std::move(room), std::static_pointer_cast<ViewController>(shared_from_this())
     );
@@ -111,6 +114,8 @@ void BarController::viewDidLoad() {
     addKey(morphglass::Key::Return, [this] {
         if (capture_) {
             capture_->take();
+        } else if (authorization_ && leaving_) {
+            leave();
         }
     });
     addKey(morphglass::Key::Space, [this] {
@@ -220,11 +225,7 @@ void BarController::hear(const std::string &word) {
         island_->setSummoned(false);
     }
     if (word == "restart" || word == "log-out") {
-        // It is asked here, over all that is open.
-        closeOverlay(true);
-        performLater([this, word] {
-            status_->confirm(word == "restart" ? SessionAction::Restart : SessionAction::LogOut);
-        });
+        askToLeave(word == "restart" ? SessionAction::Restart : SessionAction::LogOut);
         return;
     }
     if (word == "settings" || word == "activity") {
@@ -232,12 +233,13 @@ void BarController::hear(const std::string &word) {
         word == "settings" ? statusActions_.openSettings("") : statusActions_.openActivity();
         return;
     }
-    if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" || word == "search") {
+    if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" ||
+        word == "search" || word == "island") {
         const auto open = [this, word] {
             word == "wallpapers"  ? openWallpapers()
             : word == "clipboard" ? openClipboard()
             : word == "keys"      ? openKeys()
-                                  : openLauncher(word == "applications");
+                                  : openLauncher(word == "applications", word == "island");
         };
         const bool isThere = word == "wallpapers"
                                  ? wallpapers_ != nullptr
@@ -331,23 +333,46 @@ std::shared_ptr<const morphglass::Image> BarController::pictureForOverlay() {
 
 void BarController::openWallpapers() {
     const auto &actions = statusActions_.wallpapers;
-    WallpaperStrip::Handlers handlers;
+    WallpaperPicker::Handlers handlers;
     handlers.prepare = actions.prepare;
+    handlers.load = actions.load;
     handlers.show = actions.show;
     handlers.close = [this] { closeOverlay(true); };
-    const bool hasWindow = !status_->application().name.empty();
-    wallpapers_ = WallpaperStrip::create(pictureForOverlay(), view(), hasWindow, std::move(handlers));
-    actions.find([strip = std::weak_ptr(wallpapers_)](auto all, const auto &current) {
-        if (const auto shown = strip.lock()) {
+    handlers.showHeader = [this](bool isShown) {
+        for (const auto &each : header()) {
+            each->setAlpha(isShown ? 1 : 0);
+        }
+    };
+    wallpapers_ = WallpaperPicker::create(pictureForOverlay(), std::move(handlers));
+    actions.find([picker = std::weak_ptr(wallpapers_)](auto all, const auto &current) {
+        if (const auto shown = picker.lock()) {
             shown->setWallpapers(std::move(all), current);
         }
     });
     openOverlay(wallpapers_);
+    // It has the header over it, as the desktop, which is not for use meanwhile.
+    const auto all = view()->subviews();
+    view()->insertSubview(
+        wallpapers_, static_cast<size_t>(std::ranges::find(all, banners_) - all.begin()) + 1
+    );
+    for (const auto &each : header()) {
+        each->setUserInteractionEnabled(false);
+    }
 }
 
-void BarController::openLauncher(bool browses) {
+std::array<std::shared_ptr<morphglass::View>, 2> BarController::header() const {
+    return {status_, island_};
+}
+
+void BarController::openLauncher(bool browses, bool isOfIsland) {
+    std::function<lightmorph::Rect()> pill;
+    if (isOfIsland) {
+        pill = [this] { return islandFrame_; };
+        // They are under it, as with a picture.
+        banners_->setHeld(true);
+    }
     launcher_ = LauncherView::create(
-        pictureForOverlay(),
+        isOfIsland ? nullptr : pictureForOverlay(),
         view(),
         {.open =
              [this](const std::string &id) {
@@ -368,7 +393,13 @@ void BarController::openLauncher(bool browses) {
                      island_->showNotice("doc.on.clipboard.fill", "Copied");
                      remember(clippings_, std::move(copied), std::chrono::system_clock::now());
                  }
-             }}
+             },
+         .startTimer =
+             [this](double seconds) {
+                 island_->startTimer(seconds);
+                 closeOverlay(true);
+             },
+         .pill = pill}
     );
     launcher_->setApplications(applications_, recent_);
     if (browses) {
@@ -496,7 +527,22 @@ void BarController::listClippings() {
     launcher_->setApplications(std::move(rows), {});
 }
 
+void BarController::askToLeave(SessionAction action) {
+    // What the system asks is first.
+    if (!request_) {
+        setAuthorization(leaveRequest(action));
+        leaving_ = action;
+    }
+}
+
+void BarController::leave() {
+    const SessionAction action = *leaving_;
+    setAuthorization({});
+    statusActions_.session(action);
+}
+
 void BarController::setAuthorization(std::optional<AuthorizationRequest> request) {
+    leaving_.reset();
     request_ = std::move(request);
     if (!request_) {
         if (authorization_) {
@@ -525,15 +571,17 @@ void BarController::openAuthorization() {
     if (!request_) {
         return;
     }
-    authorization_ = AuthorizationView::create(
-        pictureForOverlay(),
-        view(),
-        *request_,
-        {.answer = [this, number = request_->number](
-                       const std::string &password
-                   ) { statusActions_.authorize(number, password); },
-         .cancel = [this, number = request_->number] { statusActions_.refuseToAuthorize(number); }}
-    );
+    AuthorizationView::Handlers handlers{
+        .answer = [this, number = request_->number](
+                      const std::string &password
+                  ) { statusActions_.authorize(number, password); },
+        .cancel = [this, number = request_->number] { statusActions_.refuseToAuthorize(number); }
+    };
+    if (leaving_) {
+        handlers.answer = [this](const std::string &) { leave(); };
+        handlers.cancel = [this] { setAuthorization({}); };
+    }
+    authorization_ = AuthorizationView::create(pictureForOverlay(), view(), *request_, std::move(handlers));
     openOverlay(authorization_);
 }
 
@@ -558,7 +606,12 @@ void BarController::closeOverlay(bool isSlow) {
             overlay_->removeFromSuperview();
             overlay_.reset();
             launcher_.reset();
-            wallpapers_.reset();
+            if (std::exchange(wallpapers_, nullptr)) {
+                for (const auto &each : header()) {
+                    each->setUserInteractionEnabled(true);
+                    each->setAlpha(1);
+                }
+            }
             authorization_.reset();
             banners_->setHeld(false);
             updateHeight();

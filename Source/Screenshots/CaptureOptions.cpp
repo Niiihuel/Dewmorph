@@ -80,7 +80,7 @@ std::vector<MenuSection> captureMenu(
             to.goesToClipboard = true;
         }));
     }
-    MenuRow other = row("Other Location…", false, [](auto &) {});
+    MenuRow other = row("Other Location", false, [](auto &) {});
     other.action = std::move(chooseFolder);
     places.rows.push_back(std::move(other));
 

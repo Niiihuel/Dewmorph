@@ -27,6 +27,9 @@ class WallpaperView final : public morphglass::View {
     static std::shared_ptr<WallpaperView>
     create(const std::shared_ptr<const morphglass::Image> &picture, Opener open);
 
+    // The same one with more or less of its pixels. One that has moved stays where it is.
+    void setPicture(const std::shared_ptr<const morphglass::Image> &picture);
+
     // From where it is, over and over.
     void play();
 

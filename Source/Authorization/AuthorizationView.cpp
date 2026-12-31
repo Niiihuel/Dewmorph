@@ -83,7 +83,7 @@ std::shared_ptr<AuthorizationView> AuthorizationView::create(
     const auto &content = view->panel_->contentView();
 
     const auto icon = std::make_shared<ImageView>(
-        Image::systemNamed("lock.fill", ImageSymbolConfiguration::withPointSize(iconSide * 0.8))
+        Image::systemNamed(request.symbol, ImageSymbolConfiguration::withPointSize(iconSide * 0.8))
     );
     icon->setTintColor(Color::label());
     icon->setContentGravity(lightmorph::ContentGravity::Center);

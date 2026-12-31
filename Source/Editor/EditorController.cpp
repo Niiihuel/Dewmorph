@@ -201,13 +201,13 @@ void EditorController::updateMenu() {
         Menu::create(
             {part(
                  {action("New", "square.and.pencil", [this] { actions_.openWindow(""); }),
-                  action("Open…", "folder", actions_.choose)}
+                  action("Open", "folder", actions_.choose)}
              ),
              part(
                  {action(
                       "Save", "internaldrive", [this] { save(); }, !isLocked_
                   ),
-                  action("Save As…", "doc.on.doc", [this] { saveAs(); }),
+                  action("Save As", "doc.on.doc", [this] { saveAs(); }),
                   action(
                       "Revert to Opened", "arrow.uturn.backward", [this] { revert(); }, hasFile && !isLocked_
                   )}
@@ -322,7 +322,7 @@ void EditorController::save(std::function<void()> done) {
                 );
             }
             alert->addAction(
-                AlertAction::create("Save As…", AlertAction::Style::Default, [this, done](AlertAction &) {
+                AlertAction::create("Save As", AlertAction::Style::Default, [this, done](AlertAction &) {
                     saveAs(done);
                 })
             );
@@ -435,7 +435,7 @@ void EditorController::close() {
         actions_.close();
     }));
     alert->addAction(AlertAction::create("Cancel", AlertAction::Style::Cancel));
-    const auto keeping = AlertAction::create("Save…", AlertAction::Style::Default, [this](AlertAction &) {
+    const auto keeping = AlertAction::create("Save", AlertAction::Style::Default, [this](AlertAction &) {
         saveAs(actions_.close);
     });
     alert->addAction(keeping);

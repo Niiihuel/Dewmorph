@@ -200,7 +200,7 @@ add_library(DewmorphShell STATIC
     Source/Updates/UpdateService.cpp
     Source/Wallpaper/DesktopWallpaper.cpp
     Source/Wallpaper/Wallpaper.cpp
-    Source/Wallpaper/WallpaperStrip.cpp
+    Source/Wallpaper/WallpaperPicker.cpp
     Source/Wallpaper/WallpaperView.cpp
     Source/Windows/BackgroundBlur.cpp
     Source/Windows/BareWindow.cpp

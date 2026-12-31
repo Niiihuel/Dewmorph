@@ -21,6 +21,8 @@ struct ShellSettings {
     // None once its time has come.
     Quiet quiet{};
     bool isNightShift = false;
+    // As the user left it, for the next time.
+    bool isBluetoothOff = false;
     ControlLayout layout{};
     CaptureOptions capture{};
     // Without the user, until the screen is locked and goes off.

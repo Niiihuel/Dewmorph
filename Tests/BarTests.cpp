@@ -3,6 +3,7 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Bluetooth/BluetoothMemory.h"
 #include "Activity/ActivityController.h"
 #include "Activity/NetworkReader.h"
 #include "Appearance/AppearanceService.h"
@@ -11,8 +12,8 @@
 #include "Media/MediaSound.h"
 #include "Notifications/NotificationHistory.h"
 #include "Services/CapsLock.h"
-#include "Player/PlayerController.h"
 #include "Storage/StorageController.h"
+#include "Player/PlayerController.h"
 #include "Screenshots/MarkupView.h"
 #include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
@@ -158,6 +159,8 @@ struct Hands {
     }
 };
 
+std::shared_ptr<const morphglass::Image> plain(size_t width, size_t height, uint32_t color);
+
 struct Desktop : Hands {
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
@@ -177,7 +180,8 @@ struct Desktop : Hands {
     ControlLayout layout;
     std::vector<std::string> recent;
     WallpaperActions::Found foundWallpapers;
-    lightmorph::Rect shownFrom;
+    std::string loads;
+    double loadedSide = 0;
     bool captures = false;
     bool isTall = false;
     std::shared_ptr<const morphglass::Image> picture;
@@ -344,11 +348,12 @@ struct Desktop : Hands {
                 .wallpapers =
                     {.find = [this](auto found) { foundWallpapers = std::move(found); },
                      .prepare = [this](const auto &file) { asked = "prepare " + file.string(); },
-                     .show =
-                         [this](const auto &file, const auto &from) {
-                             asked = "show " + file.string();
-                             shownFrom = from;
-                         },
+                     .load = [this](const auto &file, double side, auto loaded) {
+                         loads += file.string() + " ";
+                         loadedSide = side;
+                         loaded(plain(32, 18, 0xff0000ff));
+                     },
+                     .show = [this](const auto &file) { asked = "show " + file.string(); },
                      .end = [this] { asked = "end"; }},
                 .ring = [this](bool isOn) { rings += isOn ? '+' : '-'; },
                 .openDrive = [this](const auto &drive) { asked = "open " + drive; },
@@ -524,14 +529,15 @@ void applications() {
     desktop.scene.advance(2);
     desktop.requireIsland(Stage::Rest, 124, 30, "once the pointer leaves");
 
-    // Pressed, it has the timer, and the wheel goes from there to the volumes.
-    desktop.scene.tap({756, 19});
+    // The wheel goes from the timer to the volumes.
+    desktop.bar->hear("timer");
     desktop.scene.advance(0.8);
-    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it is pressed");
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "with the timer");
     desktop.wheel({756, 20}, {0, -16});
     desktop.requireIsland(Stage::Applications, 228, 214, "after the wheel in the timer");
+    desktop.bar->hear("timer");
     desktop.scene.advance(2);
-    desktop.requireIsland(Stage::Rest, 124, 30, "after it was pressed");
+    desktop.requireIsland(Stage::Rest, 124, 30, "after the timer");
 }
 
 // While it opens and closes, what it shows keeps its place in it.
@@ -783,9 +789,9 @@ void timer() {
     );
 
     desktop.hover({756, 19});
-    desktop.scene.tap({756, 19});
+    desktop.bar->hear("timer");
     desktop.scene.advance(0.8);
-    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it is pressed at rest");
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when it is asked for");
     require(island.timer()->buttons().size() == 3, "There are other times to choose");
     desktop.scene.advance(3);
     desktop.requireIsland(Stage::ActivityCard, 326, 84, "under the pointer");
@@ -838,6 +844,84 @@ void timer() {
     desktop.scene.advance(62);
     require(island.timer()->state() == State::Idle && desktop.rings.ends_with("+-"), "It rings forever");
     desktop.requireIsland(Stage::Rest, 124, 30, "after it rang for a minute");
+}
+
+// The pill that has nothing opens into the search, which goes back to it.
+void searchInIsland() {
+    using Key = morphglass::Key;
+    require(
+        typedSeconds("15 min") == 900 && typedSeconds("1h 30m") == 5400 &&
+            typedSeconds(" 45 segundos ") == 45 && typedSeconds("2 HORAS") == 7200,
+        "A time is not understood"
+    );
+    for (const char *text :
+         {"", "15", "min", "5 minecraft", "30 m 1 h", "5 m 5 m", "25 h", "0 min", "99999999999 s"}) {
+        require(!typedSeconds(text), "This is not a time: " + std::string(text));
+    }
+
+    Desktop desktop(1512, 900);
+    IslandView &island = desktop.island();
+    desktop.bar->setApplications({{.id = "A", .name = "Files"}, {.id = "B", .name = "Firefox"}});
+    const auto launcher = [&]() -> LauncherView & {
+        require(desktop.bar->launcher() != nullptr, "The search is not there");
+        return *desktop.bar->launcher();
+    };
+    const auto press = [&] {
+        desktop.scene.tap({756, 19});
+        desktop.scene.advance(0.8);
+    };
+    const auto type = [&](const char *text) {
+        morphglass::testing::all<morphglass::TextField>(desktop.bar->launcher()).front()->insertText(text);
+        desktop.scene.advance(0.8);
+    };
+    const auto pill = island.frame();
+    press();
+    const auto field = launcher().panel()->frame();
+    require(
+        launcher().isOfIsland() && near(field.origin.y, pill.origin.y) && near(field.size.height, 44) &&
+            near(field.origin.x + field.size.width / 2, 756) && desktop.captures,
+        "The field does not come out of the island"
+    );
+    type("fi");
+    require(launcher().shown() == std::vector<std::string>{"A", "B"}, "It does not find");
+    const auto list = launcher().panel()->frame();
+    require(
+        near(list.origin.y, field.origin.y) && list.size.height > 100 && list.size.height < 200,
+        "The list does not hang from the field"
+    );
+    for (const auto &kind : launcher().kindButtons()) {
+        require(kind->isHidden(), "The island has the kinds");
+    }
+    type("zz");
+    require(
+        near(launcher().panel()->frame().size.height, field.size.height) &&
+            launcher().completion()->text() == " — No Results" && !launcher().completion()->isHidden(),
+        "It opens for nothing"
+    );
+    desktop.key(Key::Escape);
+    require(launcher().shown().empty(), "Escape does not forget what was typed");
+    desktop.key(Key::Escape);
+    desktop.scene.advance(0.8);
+    require(!desktop.bar->launcher() && !desktop.captures && !desktop.isTall, "Escape does not close it");
+    desktop.requireIsland(Stage::Rest, 124, 30, "after the search");
+
+    // A time that is typed.
+    press();
+    type("1h 5 min");
+    require(
+        launcher().completion()->text() == " — Start Timer", "It says " + launcher().completion()->text()
+    );
+    desktop.key(Key::Return);
+    desktop.scene.advance(1);
+    require(
+        !desktop.bar->launcher() && island.timer()->state() == ActivityView::State::Running &&
+            island.timer()->time().starts_with("1:04:"),
+        "The timer does not start: " + island.timer()->time()
+    );
+    desktop.requireIsland(Stage::Activity, 168, 30, "with the timer");
+    // It has something now, which is what opens.
+    press();
+    require(!desktop.bar->launcher() && island.stage() == Stage::ActivityCard, "The timer does not open");
 }
 
 // With its word, and all of it with the keys.
@@ -2276,21 +2360,43 @@ void commands() {
     desktop.tap(status.icon(Menu::System));
     desktop.tap(cell("Lock Screen"));
     requireAsked(session(SessionAction::Lock));
-    // What closes the applications asks first.
+    // What closes the applications asks first, in the middle of the screen.
     for (const auto &[id, action] :
-         {std::pair("Restart…", SessionAction::Restart),
-          std::pair("Shut Down…", SessionAction::ShutDown),
-          std::pair("Log Out…", SessionAction::LogOut)}) {
-        desktop.tap(status.icon(Menu::System));
-        desktop.tap(cell(id));
-        desktop.scene.advance(0.4);
-        require(desktop.asked.empty(), std::string("It does not ask before ") + id);
-        // What happens in the meantime leaves the page as it is.
-        status.setBattery({.isPresent = true, .level = 0.4});
-        desktop.scene.advance(0.4);
-        desktop.tap(cell("confirm"));
+         {std::pair("Restart", SessionAction::Restart),
+          std::pair("Shut Down", SessionAction::ShutDown),
+          std::pair("Log Out", SessionAction::LogOut)}) {
+        const auto open = [&] {
+            desktop.tap(status.icon(Menu::System));
+            desktop.tap(cell(id));
+            desktop.scene.advance(1.4);
+            require(
+                desktop.asked.empty() && !status.openMenu() && desktop.bar->authorization() &&
+                    !desktop.bar->authorization()->field(),
+                std::string("It does not ask before ") + id
+            );
+        };
+        open();
+        desktop.key(morphglass::Key::Escape);
+        desktop.scene.advance(0.6);
+        require(desktop.asked.empty() && !desktop.bar->authorization(), std::string("No does ") + id);
+        open();
+        desktop.tap(desktop.bar->authorization()->button());
         requireAsked(session(action));
+        require(!desktop.bar->authorization(), "The question stays");
     }
+    // Return answers it, and what the system asks takes its place.
+    desktop.bar->hear("restart");
+    desktop.scene.advance(1);
+    desktop.key(morphglass::Key::Return);
+    requireAsked(session(SessionAction::Restart));
+    desktop.bar->hear("log-out");
+    desktop.scene.advance(1);
+    desktop.bar->setAuthorization(AuthorizationRequest{9, "A program.", "Somebody"});
+    desktop.scene.advance(1);
+    desktop.bar->hear("log-out");
+    desktop.key(morphglass::Key::Escape);
+    desktop.bar->setAuthorization({});
+    requireAsked("do not authorize 9");
 
     desktop.tap(status.icon(Menu::Application));
     desktop.requireMenu(Menu::Application, "after the application's is pressed");
@@ -2375,7 +2481,7 @@ void controls() {
     requirePanel(424, "after its icon is pressed");
     require(desktop.captures && desktop.isTall, "The panel has no room for the controls");
     require(
-        tiles().size() == 6 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
+        tiles().size() == 14 && tiles()[0]->isOn() && tiles()[1]->subtitle() == "On", "The tiles do not tell"
     );
     require(
         near(slider("Display")->value(), 0.65) && near(slider("Sound")->value(), 0.5),
@@ -2616,11 +2722,13 @@ void controlGrid() {
         "Two are in the same place"
     );
 
-    for (const ControlPlace place : {ControlPlace{}, {3, 12, 1}, {0, 0, 4}, {0, 4, 2, 1, true}}) {
+    for (const ControlPlace place :
+         {ControlPlace{}, {3, 12, 1}, {0, 0, 4}, {0, 4, 2, 1, true}, {2, 3, 2, 2}, {2, 3, 2, 2, true}}) {
         const auto read = controlPlace(numberOf(place));
         require(
             read && read->column == std::max(place.column, 0) && read->row == place.row &&
-                read->width == place.width && read->isRemoved == place.isRemoved,
+                read->width == place.width && read->height == place.height &&
+                read->isRemoved == place.isRemoved,
             "A place is not kept"
         );
     }
@@ -2653,7 +2761,7 @@ void editing() {
     desktop.tap(status.icon(Menu::ControlCenter));
     const auto button = [&](const std::string &name) -> std::shared_ptr<Button> {
         for (const auto &each : morphglass::testing::all<Button>(status.controls()->view())) {
-            if (each->accessibilityLabel() == name && each->alpha() > 0) {
+            if (each->accessibilityLabel() == name && each->alpha() > 0 && !each->isHidden()) {
                 return each;
             }
         }
@@ -2694,7 +2802,7 @@ void editing() {
     desktop.asked.clear();
     press("Edit Controls");
     require(
-        near(height(), 528) && button("Done") && button("Remove Wi-Fi") && button("Remove Now Playing"),
+        near(height(), 746) && button("Done") && button("Remove Wi-Fi") && button("Remove Now Playing"),
         "The controls are not edited: " + std::to_string(height())
     );
     // Around each one, all at once.
@@ -2742,8 +2850,31 @@ void editing() {
         "It is not made narrower"
     );
     require(near(stretch("Focus", 30), 64), "It does not go back to its size");
+    // At the end of its row there is only room at the other side.
+    {
+        using morphglass::PointerPhase;
+        const auto night = tile("Night Shift");
+        const auto frame = night->frame();
+        const auto grip = *status.controls()->view()->convertPointToView(
+            {frame.origin.x + frame.size.width - 8, frame.origin.y + frame.size.height - 8},
+            desktop.bar->view()
+        );
+        desktop.scene.send(PointerPhase::Began, grip);
+        // The first ten are those that make it a drag.
+        desktop.scene.send(PointerPhase::Moved, {grip.x - 60, grip.y});
+        desktop.scene.advance(1);
+        require(
+            near(night->bounds().size.width, 114) && near(night->frame().origin.x, frame.origin.x - 50),
+            "The last one does not grow: " + std::to_string(night->bounds().size.width) + " at " +
+                std::to_string(night->frame().origin.x)
+        );
+        desktop.scene.send(PointerPhase::Moved, grip);
+        desktop.scene.send(PointerPhase::Ended, grip);
+        desktop.scene.advance(1.2);
+        require(isAt("Night Shift", 3, 2) && isAt("Dark Mode", 2, 2), "They do not go back");
+    }
     require(near(stretch("Focus", 300), 144) && isAt("Focus", 0, 1), "It is not made wider");
-    // Under the pointer it stays by one of its sizes, and over the others.
+    // It goes with the pointer, a little further than its sizes, and over the others.
     {
         using morphglass::PointerPhase;
         const auto focus = tile("Focus");
@@ -2753,17 +2884,29 @@ void editing() {
             desktop.bar->view()
         );
         desktop.scene.send(PointerPhase::Began, grip);
-        std::vector<double> widths;
-        for (const double by : {-20, -40, -60, -90}) {
-            desktop.scene.send(PointerPhase::Moved, {grip.x + by, grip.y});
+        const auto sizeAt = [&](double x, double y) {
+            desktop.scene.send(PointerPhase::Moved, {grip.x + x, grip.y + y});
             desktop.scene.advance(1);
-            widths.push_back(focus->bounds().size.width);
-        }
-        const auto all = status.controls()->view()->subviews();
+            return focus->bounds().size;
+        };
         require(
-            widths[0] < 144 && widths[1] > 136 && widths[2] < 72 && widths[3] < widths[2] &&
-                all[all.size() - 2] == focus,
-            "It stays between two sizes: " + std::to_string(widths[1]) + ", " + std::to_string(widths[2])
+            near(sizeAt(-30, 0).width, 124) && near(sizeAt(-70, 0).width, 84),
+            "It does not go with the pointer: " + std::to_string(focus->bounds().size.width)
+        );
+        require(focus->tileSize() == morphglass::ControlTileSize::Small, "It has a name without room for it");
+        const double past = sizeAt(-300, 0).width;
+        require(past < 64 && past > 50, "It goes too far: " + std::to_string(past));
+        const auto all = status.controls()->view()->subviews();
+        require(all[all.size() - 2] == focus, "It is not over the others");
+        const double half = sizeAt(0, 40).height;
+        const double whole = sizeAt(0, 80).height;
+        require(
+            near(half, 104) && near(whole, 144) && focus->tileSize() == morphglass::ControlTileSize::Large &&
+                isAt("Bluetooth", 0, 5),
+            "It is not made taller: " + std::to_string(half) + ", " + std::to_string(whole) + ", " +
+                std::to_string(static_cast<int>(focus->tileSize())) + ", Bluetooth at " +
+                std::to_string(tile("Bluetooth")->frame().origin.x) + ", " +
+                std::to_string(tile("Bluetooth")->frame().origin.y)
         );
         desktop.scene.send(PointerPhase::Moved, grip);
         desktop.scene.send(PointerPhase::Ended, grip);
@@ -2827,6 +2970,23 @@ void editing() {
     require(
         near(tile("Dark Mode")->bounds().size.width, 144) && isAt("Dark Mode", 2, 2), "It is not made wide"
     );
+    choose("Dark Mode", "Large");
+    require(
+        near(tile("Dark Mode")->bounds().size.height, 144) &&
+            desktop.placed.at(Control::Dark) == ControlPlace{2, 2, 2, 2},
+        "It is not made large"
+    );
+    choose("Dark Mode", "Medium");
+    // One that is not there at first, by a press anywhere on it.
+    desktop.tap(tile("Wallpapers"));
+    desktop.scene.advance(1.2);
+    require(
+        !desktop.placed.at(Control::Wallpapers).isRemoved && button("Remove Wallpapers") &&
+            !desktop.placed.contains(Control::Timer),
+        "It is not added"
+    );
+    press("Remove Wallpapers");
+    require(desktop.placed.at(Control::Wallpapers).isRemoved, "It cannot be taken away again");
     choose("Bluetooth", "Remove");
     require(button("Add Bluetooth") != nullptr, "The menu does not take it away");
 
@@ -3327,7 +3487,7 @@ void choosing() {
     desktop.tap(button("Capture Selected Portion"));
     choose("5 Seconds");
     require(desktop.keptCapture.delay == 5 && desktop.keptCapture.goesToClipboard, "It loses the others");
-    choose("Other Location…");
+    choose("Other Location");
     requireGone("under the dialog");
     require(desktop.asked == "choose a folder", "There is no dialog");
     desktop.chooseFolder("/elsewhere");
@@ -3505,7 +3665,7 @@ void captureOptions() {
     // Whose folders are those of who runs this comes before.
     const auto video = rows(captureMenu(options, inputs, [](const auto &) {}, [] {}));
     require(
-        video == " Screenshots *ñ Other Location…\nTimer: None 5 Seconds *10 Seconds\n"
+        video == " Screenshots *ñ Other Location\nTimer: None 5 Seconds *10 Seconds\n"
                  "Microphone: None *Microphone Headset\nOptions: Show Floating Thumbnail Remember Last "
                  "Selection\n",
         "The menu of a video is another: " + video
@@ -3513,7 +3673,7 @@ void captureOptions() {
     const auto picture = rows(captureMenu({}, inputs, [](const auto &) {}, [] {}));
     require(
         picture ==
-            "*Screenshots Clipboard Other Location…\nTimer: *None 5 Seconds 10 Seconds\n"
+            "*Screenshots Clipboard Other Location\nTimer: *None 5 Seconds 10 Seconds\n"
             "Options: *Show Floating Thumbnail *Remember Last Selection Show Mouse Pointer Freeze Screen\n",
         "The menu of a picture is another: " + picture
     );
@@ -3559,7 +3719,7 @@ void movingAnywhere() {
     desktop.show();
     const auto button = [&](const std::string &name) -> std::shared_ptr<Button> {
         for (const auto &each : morphglass::testing::all<Button>(status.controls()->view())) {
-            if (each->accessibilityLabel() == name && each->alpha() > 0) {
+            if (each->accessibilityLabel() == name && each->alpha() > 0 && !each->isHidden()) {
                 return each;
             }
         }
@@ -3617,6 +3777,11 @@ void movingAnywhere() {
     tapIcon(Menu::ControlCenter);
     press("Edit Controls");
     require(isIn(Menu::AddPanel) && button("Reset"), "There is nothing to add a panel with, or to go back");
+    const auto battery = status.icon(Menu::Battery)->frame();
+    require(
+        near(status.icon(Menu::WiFi)->frame().origin.x - battery.origin.x - battery.size.width, 6),
+        "The icons touch each other while they are edited"
+    );
     drag(desktop.scene.centerOf(tile("Dark Mode")), {x(Menu::Battery) + 14, 16});
     require(
         isIn(Menu::Dark) &&
@@ -5095,6 +5260,24 @@ void clippings() {
     require(wantedType({"text/plain", "text/uri-list"}) == "text/uri-list", "Files are taken for a text");
     require(!wantedType({"text/plain", "x-kde-passwordManagerHint"}), "A password is kept");
     require(!wantedType({"text/html"}) && !wantedType({}), "What cannot be shown is taken");
+    // For when the program that has it closes.
+    require(
+        keptTypes({"text/html", "UTF8_STRING", "image/png", "text/plain", "application/x-own"}) ==
+                std::vector<std::string>{"UTF8_STRING", "text/html"} &&
+            keptTypes({"text/plain", "x-special/gnome-copied-files", "text/uri-list"}) ==
+                std::vector<std::string>{"text/uri-list", "text/plain", "x-special/gnome-copied-files"},
+        "It does not keep what is pasted"
+    );
+    require(keptTypes({"text/plain", "x-kde-passwordManagerHint"}).empty(), "A password outlives its program");
+    const auto kept = [](const char *data) { return std::make_shared<const std::string>(data); };
+    const std::map<std::string, std::shared_ptr<const std::string>> page{
+        {"UTF8_STRING", kept("words")}, {"text/html", kept("<b>words</b>")}
+    };
+    require(
+        *dataOf(page, "text/plain") == "words" && *dataOf(page, "text/html") == "<b>words</b>" &&
+            !dataOf(page, "image/png"),
+        "It gives something else than what is asked for"
+    );
 
     require(clippingOf(text, "  two\n\twords ")->title == "two words", "The text is not in a line");
     require(!clippingOf(text, " \n ") && !clippingOf("image/png", "no picture"), "Nothing is something");
@@ -5260,24 +5443,6 @@ void launcher() {
     say("search");
     requireSize(640, 54, "at first");
     require(desktop.captures && desktop.isTall && view().shown().empty(), "It is not the field alone");
-    // For when the program that has it closes.
-    require(
-        keptTypes({"text/html", "UTF8_STRING", "image/png", "text/plain", "application/x-own"}) ==
-                std::vector<std::string>{"UTF8_STRING", "text/html"} &&
-            keptTypes({"text/plain", "x-special/gnome-copied-files", "text/uri-list"}) ==
-                std::vector<std::string>{"text/uri-list", "text/plain", "x-special/gnome-copied-files"},
-        "It does not keep what is pasted"
-    );
-    require(keptTypes({"text/plain", "x-kde-passwordManagerHint"}).empty(), "A password outlives its program");
-    const auto kept = [](const char *data) { return std::make_shared<const std::string>(data); };
-    const std::map<std::string, std::shared_ptr<const std::string>> page{
-        {"UTF8_STRING", kept("words")}, {"text/html", kept("<b>words</b>")}
-    };
-    require(
-        *dataOf(page, "text/plain") == "words" && *dataOf(page, "text/html") == "<b>words</b>" &&
-            !dataOf(page, "image/png"),
-        "It gives something else than what is asked for"
-    );
     type("a");
     requireSize(640, 470, "with a long list");
     require(view().shown().size() == 20 && view().selected() == "A", "The first one is not selected");
@@ -5416,20 +5581,21 @@ void wallpapers() {
     require(findWallpapers(folder / "all").empty(), "There are some without a folder");
     std::filesystem::remove_all(folder);
 
-    // A window at the left of a desktop of blue, which becomes red.
-    std::vector<uint32_t> values(8, 0xffff0000);
-    values[0] = values[4] = 0xff00ff00;
-    const auto screen = morphglass::Image::fromSource(std::make_shared<Pixels>(4, 2, values, true));
-    const auto bytesOf = [](const morphglass::Image &image) {
-        std::vector<uint8_t> bytes;
-        image.source()->rasterize(4, 2, {4, 2}, bytes);
-        return bytes;
-    };
-    const auto blue = plain(16, 9, 0xffff0000);
-    const auto red = plain(9, 16, 0xff0000ff);
-    const auto after = bytesOf(*repainted(*screen, blue, *red));
-    require(after[0] == 0 && after[1] == 255 && after[4] == 255 && after[6] == 0, "The window is not kept");
-    require(bytesOf(*repainted(*screen, nullptr, *red))[0] == 255, "What is not known is kept");
+    // Half red and half blue: it is dark, and what is between them is of both.
+    std::vector<uint32_t> values(200 * 100, 0xffff0000);
+    for (size_t at = 0; at < values.size(); ++at) {
+        if (at % 200 < 100) {
+            values[at] = 0xff0000ff;
+        }
+    }
+    const auto soft =
+        blurred(*morphglass::Image::fromSource(std::make_shared<Pixels>(200, 100, values, true)));
+    require(near(soft->pixelSize().width, 96) && near(soft->pixelSize().height, 48), "It keeps its shapes");
+    std::vector<uint8_t> bytes;
+    soft->source()->rasterize(96, 48, {96, 48}, bytes);
+    require(bytes[0] == 127 && bytes[2] == 0 && bytes[3] == 255, "It is not darker");
+    const size_t middle = 4 * (24 * 96 + 48);
+    require(bytes[middle] > 40 && bytes[middle] < 87 && bytes[middle + 2] > 40, "It is not blurred");
 }
 
 // One that moves, on the desktop and on the lock screen.
@@ -5473,8 +5639,8 @@ void livingWallpaper() {
     require(media->playing, "It does not go on with the user back");
 }
 
-// The strip that chooses the wallpaper.
-void wallpaperStrip() {
+// What chooses the wallpaper.
+void wallpaperPicker() {
     using Key = morphglass::Key;
     Desktop desktop(1440, 900);
     desktop.picture = plain(1440, 900, 0xff204060);
@@ -5482,104 +5648,101 @@ void wallpaperStrip() {
         desktop.bar->hear(word);
         desktop.scene.advance(1);
     };
-    const auto strip = [&]() -> WallpaperStrip & {
-        require(desktop.bar->wallpapers() != nullptr, "The strip is not there");
+    const auto picker = [&]() -> WallpaperPicker & {
+        require(desktop.bar->wallpapers() != nullptr, "What chooses it is not there");
         return *desktop.bar->wallpapers();
     };
+    const auto name = [&] { return picker().selected() ? picker().selected()->name : "none"; };
     std::vector<Wallpaper> all;
     for (int index = 0; index < 25; ++index) {
-        const std::string name = std::to_string(index);
-        all.push_back({.file = name, .name = name, .small = plain(16, 9, 0xff0000ff)});
+        const std::string number = std::to_string(index);
+        all.push_back({.file = number, .name = number, .small = plain(16, 9, 0xff0000ff)});
     }
+    all[7].name = "Casa en la montaña";
     // They can be read before the panel has the size of the screen.
     desktop.bar->hear("wallpapers");
     desktop.foundWallpapers(all, "3");
     desktop.scene.advance(1);
-    require(near(strip().openCard().size.width, 346), "The cards that come first are not placed");
+    const auto card = picker().cardFrame(3);
+    require(
+        near(card.origin.x, 240) && near(card.size.width, 960) && near(card.size.height, 600),
+        "The desktop does not draw back into its card: " + std::to_string(card.origin.x) + ", " +
+            std::to_string(card.size.width)
+    );
+    const auto beside = picker().cardFrame(4);
+    require(
+        near(beside.origin.x, card.origin.x + card.size.width + 48, 1) && beside.size.width < 760,
+        "The next one is not at its side: " + std::to_string(beside.origin.x)
+    );
+    require(desktop.loads == "3 4 2 " && near(desktop.loadedSide, 1440), "What is read is " + desktop.loads);
     say("wallpapers");
+    require(!desktop.bar->wallpapers() && desktop.asked == "end", "The word does not close it");
+
     desktop.asked.clear();
     say("wallpapers");
-    require(desktop.captures && desktop.isTall && !strip().selected(), "It does not have the keyboard");
-    const auto panel = strip().panel()->frame();
-    require(
-        near(panel.origin.x, 130) && near(panel.size.width, 1180) &&
-            near(panel.origin.y + panel.size.height, 900 - 26),
-        "It is not at the foot of the screen"
-    );
+    require(desktop.captures && desktop.isTall && !picker().selected(), "It does not have the keyboard");
     desktop.key(Key::Return);
     require(desktop.asked.empty(), "There is something to choose before there is anything");
     desktop.foundWallpapers(all, "3");
     desktop.scene.advance(1);
-    require(strip().selected()->name == "3", "The one of the desktop is not selected");
+    require(name() == "3", "The one of the desktop is not selected");
     require(desktop.asked == "prepare 3", "It is not read ahead: " + desktop.asked);
-    require(near(strip().openCard().size.width, 346), "Its card is not open");
-    desktop.key(Key::Left);
-    desktop.key(Key::Right);
-    desktop.key(Key::Right);
-    desktop.key(Key::Return);
-    require(desktop.asked == "show 4", "It is not chosen: " + desktop.asked);
-    const auto card = strip().openCard();
-    require(
-        near(desktop.shownFrom.origin.x, card.origin.x, 2) && near(desktop.shownFrom.size.height, 216) &&
-            desktop.shownFrom.origin.y > panel.origin.y,
-        "It does not grow from its card: " + std::to_string(desktop.shownFrom.origin.x) + ", " +
-            std::to_string(desktop.shownFrom.origin.y) + ", " + std::to_string(card.origin.x) + ", " +
-            std::to_string(desktop.shownFrom.size.height)
-    );
-    require(desktop.bar->wallpapers() != nullptr, "It does not stay to try others");
     desktop.key(Key::End);
-    desktop.scene.advance(1);
-    require(
-        strip().selected()->name == "24" &&
-            strip().openCard().origin.x + 346 <= panel.origin.x + panel.size.width - 15,
-        "The last one is not whole"
-    );
     desktop.key(Key::Right);
-    require(strip().selected()->name == "24", "There is one after the last one");
+    require(name() == "24", "There is one after the last one");
     desktop.key(Key::Home);
+    desktop.key(Key::Left);
+    require(name() == "0", "There is one before the first one");
     desktop.wheel({700, 760}, {0, -48});
-    require(strip().selected()->name == "1", "The wheel goes to " + strip().selected()->name);
+    require(name() == "1", "The wheel goes to " + name());
     desktop.wheel({700, 760}, {-96, 0});
-    require(strip().selected()->name == "3", "The trackpad goes to " + strip().selected()->name);
+    require(name() == "3", "The trackpad goes to " + name());
     desktop.wheel({700, 760}, {0, 480});
-    require(strip().selected()->name == "0", "It goes before the first one");
+    require(name() == "0", "It goes before the first one");
+    // By any of its words, without its accents.
+    for (const char *letter : {"m", "o", "n", "t", "a", "n"}) {
+        desktop.scene.key(Key::Unknown, 0, letter);
+    }
+    desktop.scene.advance(1);
+    require(name() == "Casa en la montaña", "What is typed goes to " + name());
 
-    // A press opens another card, and one on the open one chooses it.
-    desktop.press({panel.origin.x + 16 + 346 + 8 + 20, 760});
+    // A press goes to the one at the side, and one on that of the middle chooses it.
+    desktop.press({1400, 440});
     desktop.scene.advance(1);
-    require(strip().selected()->name == "1", "A press does not select " + strip().selected()->name);
-    desktop.press({panel.origin.x + 16 + 66 + 100, 760});
-    desktop.scene.advance(1);
-    require(desktop.asked == "show 1", "A press does not choose: " + desktop.asked);
-
-    require(strip().kinds()->isHidden(), "There are kinds with a single one");
-    all[7].video = "7.mp4";
-    desktop.foundWallpapers(all, "");
-    desktop.scene.advance(0.1);
-    const auto live = strip().kinds()->segmentFrames()[1];
-    const auto kinds = *strip().kinds()->convertPointToView({}, desktop.bar->view());
-    desktop.press({kinds.x + live.origin.x + live.size.width / 2, kinds.y + live.size.height / 2});
-    desktop.scene.advance(1);
-    require(!strip().kinds()->isHidden() && strip().selected()->name == "7", "Those that move are not apart");
-    desktop.foundWallpapers({}, "");
-    desktop.scene.advance(1);
-    require(!strip().selected(), "One that is gone stays");
-
-    desktop.press({700, 300});
-    desktop.scene.advance(1);
+    require(name() == "8" && desktop.bar->wallpapers(), "A press goes to " + name());
+    desktop.press({720, 440});
+    desktop.scene.advance(0.3);
+    require(desktop.asked == "show 8", "A press does not choose: " + desktop.asked);
+    require(picker().cardFrame(8).size.width > 1000, "It does not grow");
+    desktop.scene.key(Key::Left);
+    desktop.scene.key(Key::Escape);
+    require(name() == "8" && picker().isIn(), "It can be changed as it grows");
+    desktop.scene.advance(2);
     require(
         !desktop.bar->wallpapers() && !desktop.captures && !desktop.isTall && desktop.asked == "end",
-        "A press beside it does not close it"
+        "It does not leave with the one that was chosen"
     );
+
+    say("wallpapers");
+    desktop.foundWallpapers({}, "");
+    desktop.scene.advance(1);
+    require(!picker().selected(), "There is one without any");
+    desktop.press({700, 860});
+    desktop.scene.advance(1);
+    require(!desktop.bar->wallpapers(), "A press beside them does not close it");
     say("wallpapers");
     desktop.key(Key::Escape);
     desktop.scene.advance(1);
     require(!desktop.bar->wallpapers(), "Escape does not close it");
+    // Without a picture of the screen it is there all the same.
+    desktop.picture = nullptr;
+    say("wallpapers");
+    desktop.foundWallpapers(all, "");
+    desktop.scene.advance(1);
+    require(name() == "0" && near(picker().alpha(), 1), "It needs the picture of the screen");
     say("search");
     say("wallpapers");
     require(!desktop.bar->launcher() && desktop.bar->wallpapers(), "It does not take the place of the field");
-    say("wallpapers");
-    require(!desktop.bar->wallpapers(), "The word does not close it");
 }
 
 // The pictures of files, and the icons that programs bring.
@@ -7732,6 +7895,30 @@ void usageWindow() {
     require(!activity->presentedViewController() && ended.empty(), "The system can be ended");
 }
 
+// BlueZ turns it on by itself as the computer starts, and as the radio comes back.
+void bluetoothMemory() {
+    using std::chrono::seconds;
+    const BluetoothMemory::Time start{};
+    BluetoothMemory memory(true);
+    require(!memory.mustTurnOff(true, false, start), "What is off is turned off");
+    require(memory.mustTurnOff(true, true, start + seconds(1)), "It is left on after the computer starts");
+    require(!memory.mustTurnOff(true, false, start + seconds(2)) && memory.isOff(), "It is forgotten");
+    require(
+        !memory.mustTurnOff(false, false, start + seconds(100)) && memory.isOff(), "It is on without a radio"
+    );
+    require(memory.mustTurnOff(true, true, start + seconds(101)), "It is left on after a sleep");
+    // The user turns it on at once, and off with another program later.
+    memory.choose(true);
+    require(
+        !memory.mustTurnOff(true, true, start + seconds(102)) && !memory.isOff(), "It cannot be turned on"
+    );
+    require(
+        !memory.mustTurnOff(true, false, start + seconds(200)) && memory.isOff(), "The other is not heard"
+    );
+    BluetoothMemory fresh(false);
+    require(!fresh.mustTurnOff(true, true, start) && !fresh.isOff(), "It is turned off at first");
+}
+
 void settings() {
     namespace fs = std::filesystem;
     using morphglass::Key;
@@ -7741,13 +7928,15 @@ void settings() {
     ShellSettings now = before;
     now.idleMinutes = 10;
     now.silent = {"Mail", "Another, with a comma"};
+    now.isBluetoothOff = true;
     keep("NightShift", 1, folder);
     keep(now, before, folder);
     const ShellSettings after = keptShellSettings(folder);
     fs::remove_all(folder);
     require(before.idleMinutes == ShellSettings::usualIdleMinutes, "The screen does not go off at first");
     require(
-        after.idleMinutes == 10 && after.silent == now.silent && after.isNightShift,
+        after.idleMinutes == 10 && after.silent == now.silent && after.isNightShift && after.isBluetoothOff &&
+            !before.isBluetoothOff,
         "The settings are not kept"
     );
 
@@ -7982,7 +8171,7 @@ void updates() {
     settings.updates.step = "Installing 1 of 1";
     require(row("Installing 1 of 1") && !row("Update Now") && !row("Check Now"), "It is installed twice");
     settings.updates = {.isPresent = true, .wasChecked = true, .needsRestart = true};
-    row("Restart…")->action();
+    row("Restart")->action();
     require(
         said == "restart" && stateText(Pane::Updates, settings) == "Restart to Finish", "It does not end"
     );
@@ -8015,6 +8204,39 @@ void keyboards() {
         names.size() == 3 && layoutTitle(names, {"latam", "dvorak"}) == "Spanish (Dvorak)",
         "It has another name"
     );
+
+    // All of the screen as large as in a Mac at first, and then more or less.
+    const auto screen = readScreen(
+        R"j({"name":"eDP-1","make":"Some (Corp.)","model":"X-0","serial":null,"physical_size":[300,190],)j"
+        R"j("modes":[{"width":1920,"height":1200},{"width":2880,"height":1800}],"current_mode":1,)j"
+        R"j("logical":{"x":0,"y":0,"width":1440,"height":900,"scale":2.0,"transform":"Normal"}})j"
+    );
+    require(screen && screen->width == 2880 && screen->scale == 2, "The screen is another");
+    require(!readScreen("null") && !readScreen(""), "There is a screen where there is none");
+    require(
+        screenScales(*screen) == std::vector{2.5, 2.25, 2.0, 1.8, 1.6} &&
+            screenSizeText(*screen, 1.8) == "1600 × 1000",
+        "The sizes are others"
+    );
+    Screen odd = *screen;
+    odd.scale = 1.75;
+    require(screenScales(odd)[3] == 1.8 && screenScales(odd)[4] == 1.75, "The one of now is not there");
+    const auto few = screenScales({.width = 1920, .height = 1080, .length = 530});
+    require(
+        few.size() == 3 && few[1] == 1.2 && few[2] == 1, "A screen of few pixels has less than one for a point"
+    );
+    const std::string kept = "/- output \"eDP-1\" {\n    scale 1\n}\n";
+    require(
+        withScale(kept + "output \"eDP-1\" {\n    // scale 3\n    scale 2 // {\n}\n", *screen, 1.8) ==
+            kept + "output \"eDP-1\" {\n    // scale 3\n    scale 1.8 // {\n}\n",
+        "Another line is changed"
+    );
+    require(
+        withScale("output \"some (corp.) x-0 unknown\" { mode \"1x1\"; }", *screen, 2.5) ==
+            "output \"some (corp.) x-0 unknown\" {\n    scale 2.5\n mode \"1x1\"; }",
+        "It has no scale by its other name"
+    );
+    require(!withScale(kept + "output \"DP-1\" {}", *screen, 1), "The one of another screen is changed");
 
     // One is added from its page, and goes away from its own.
     std::string opened;
@@ -8224,39 +8446,6 @@ void viewer() {
     };
     const auto command = [&](const char *input) { press(Key::Unknown, morphglass::ControlModifier, input); };
     require(sheets->page() == 0 && sheets->sheet(0) && sheets->sheet(0)->image(), "The first page is not drawn");
-    // All of the screen as large as in a Mac at first, and then more or less.
-    const auto screen = readScreen(
-        R"j({"name":"eDP-1","make":"Some (Corp.)","model":"X-0","serial":null,"physical_size":[300,190],)j"
-        R"j("modes":[{"width":1920,"height":1200},{"width":2880,"height":1800}],"current_mode":1,)j"
-        R"j("logical":{"x":0,"y":0,"width":1440,"height":900,"scale":2.0,"transform":"Normal"}})j"
-    );
-    require(screen && screen->width == 2880 && screen->scale == 2, "The screen is another");
-    require(!readScreen("null") && !readScreen(""), "There is a screen where there is none");
-    require(
-        screenScales(*screen) == std::vector{2.5, 2.25, 2.0, 1.8, 1.6} &&
-            screenSizeText(*screen, 1.8) == "1600 × 1000",
-        "The sizes are others"
-    );
-    Screen odd = *screen;
-    odd.scale = 1.75;
-    require(screenScales(odd)[3] == 1.8 && screenScales(odd)[4] == 1.75, "The one of now is not there");
-    const auto few = screenScales({.width = 1920, .height = 1080, .length = 530});
-    require(
-        few.size() == 3 && few[1] == 1.2 && few[2] == 1, "A screen of few pixels has less than one for a point"
-    );
-    const std::string kept = "/- output \"eDP-1\" {\n    scale 1\n}\n";
-    require(
-        withScale(kept + "output \"eDP-1\" {\n    // scale 3\n    scale 2 // {\n}\n", *screen, 1.8) ==
-            kept + "output \"eDP-1\" {\n    // scale 3\n    scale 1.8 // {\n}\n",
-        "Another line is changed"
-    );
-    require(
-        withScale("output \"some (corp.) x-0 unknown\" { mode \"1x1\"; }", *screen, 2.5) ==
-            "output \"some (corp.) x-0 unknown\" {\n    scale 2.5\n mode \"1x1\"; }",
-        "It has no scale by its other name"
-    );
-    require(!withScale(kept + "output \"DP-1\" {}", *screen, 1), "The one of another screen is changed");
-
     require(viewer->thumbnails()->cell(1) != nullptr, "The pages are not at the side");
 
     // As wide as the window, then with its own size and larger, and turned.
@@ -8707,7 +8896,7 @@ void editorWindow() {
     require(editor->text()->text() == "idea", "What was written is lost");
     chosen = folder.path / "idea.txt";
     command("w");
-    answer("Save…");
+    answer("Save");
     require(
         closed == 3 && bytes(chosen) == "idea" && std::filesystem::is_empty(folder.path / "drafts"),
         "It is not saved"
@@ -8741,144 +8930,6 @@ void playerWindow() {
     );
 }
 
-int main(int count, char **words) {
-    // Not the settings of who runs this.
-    setenv("GSETTINGS_BACKEND", "memory", true);
-    try {
-        fileStore();
-        archives();
-        filesWindow();
-        fileChooser();
-        filesWays();
-        // `DewmorphTests files` is for the file manager alone.
-        if (count > 1 && std::string(words[1]) == "viewer") {
-            documents();
-            viewer();
-            playerWindow();
-            return 0;
-        }
-        if (count > 1 && std::string(words[1]) == "usage") {
-            usage();
-            usageDetails();
-            usageWindow();
-            return 0;
-        }
-        if (count > 1 && std::string(words[1]) == "files") {
-            return 0;
-        }
-        if (count > 1 && std::string(words[1]) == "updates") {
-            updates();
-            keyboards();
-            loginPrograms();
-            tunnels();
-            return 0;
-        }
-        if (count > 1 && std::string(words[1]) == "pinentry") {
-            authorization();
-            pinentry();
-            return 0;
-        }
-        if (count > 1 && std::string(words[1]) == "editor") {
-            texts();
-            editorWindow();
-            return 0;
-        }
-        calculations();
-        calculatorWindow();
-        if (count > 1 && std::string(words[1]) == "calculator") {
-            return 0;
-        }
-        rest();
-        volume();
-        soundLevels();
-        soundsOfPlayers();
-        keysWithSymbols();
-        capitals();
-        notices();
-        timer();
-        timerWithKeys();
-        drives();
-        activities();
-        applications();
-        movement();
-        media();
-        turns();
-        icons();
-        menuMotion();
-        glass();
-        networks();
-        pages();
-        clocks();
-        lockScreen();
-        faces();
-        passwords();
-        logins();
-        screenRequests();
-        windows();
-        niri();
-        hyprland();
-        screenNames();
-        commands();
-        controls();
-        controlGrid();
-        keyboard();
-        latePicture();
-        settings();
-        usage();
-        usageDetails();
-        usageWindow();
-        updates();
-        keyboards();
-        loginPrograms();
-        tunnels();
-        texts();
-        editorWindow();
-        documents();
-        viewer();
-        playerWindow();
-        editing();
-        movingAnywhere();
-        captures();
-        cameras();
-        screenshots();
-        choosing();
-        drawing();
-        keepingTools();
-        drawingInAnyWindow();
-        sketches();
-        captureOptions();
-        finding();
-        authorization();
-        pinentry();
-        clippings();
-        clipboard();
-        keybinds();
-        launcher();
-        soundOfVideos();
-        windowsOfScreen();
-        windowsOfColumns();
-        windowPictures();
-        screens();
-        notifications();
-        notificationHistory();
-        center();
-        quiet();
-        iconThemes();
-        appearance();
-        edges();
-        messages();
-        pictures();
-        wallpapers();
-        livingWallpaper();
-        wallpaperStrip();
-        tray();
-        traySent();
-    } catch (const std::exception &error) {
-        std::cerr << "FAILED: " << error.what() << '\n';
-        return 1;
-    }
-    return 0;
-}
 void storage() {
     const TestFolder folder;
     const std::string root = folder.path.string();
@@ -9077,6 +9128,31 @@ void storageWindow() {
     require(storage->ring()->size() == "Empty" && !storage->button()->isEnabled(), "It is not told");
 }
 
+int main(int count, char **words) {
+    // Not the settings of who runs this.
+    setenv("GSETTINGS_BACKEND", "memory", true);
+    try {
+        fileStore();
+        archives();
+        filesWindow();
+        fileChooser();
+        filesWays();
+        // `DewmorphTests files` is for the file manager alone.
+        if (count > 1 && std::string(words[1]) == "viewer") {
+            documents();
+            viewer();
+            playerWindow();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "usage") {
+            usage();
+            usageDetails();
+            usageWindow();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "files") {
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "storage") {
             storage();
             storageWindow();
@@ -9088,5 +9164,120 @@ void storageWindow() {
             wallpaperPicker();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "updates") {
+            updates();
+            keyboards();
+            loginPrograms();
+            tunnels();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "pinentry") {
+            authorization();
+            pinentry();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "editor") {
+            texts();
+            editorWindow();
+            return 0;
+        }
+        calculations();
+        calculatorWindow();
+        if (count > 1 && std::string(words[1]) == "calculator") {
+            return 0;
+        }
+        rest();
+        volume();
+        soundLevels();
+        soundsOfPlayers();
+        keysWithSymbols();
+        capitals();
+        notices();
+        timer();
+        searchInIsland();
+        timerWithKeys();
+        drives();
+        activities();
+        applications();
+        movement();
+        media();
+        turns();
+        icons();
+        menuMotion();
+        glass();
+        networks();
+        pages();
+        clocks();
+        lockScreen();
+        faces();
+        passwords();
+        logins();
+        screenRequests();
+        windows();
+        niri();
+        hyprland();
+        screenNames();
+        commands();
+        controls();
+        controlGrid();
+        keyboard();
+        latePicture();
+        settings();
+        usage();
+        usageDetails();
+        usageWindow();
+        updates();
+        keyboards();
+        loginPrograms();
+        tunnels();
         storage();
         storageWindow();
+        texts();
+        editorWindow();
+        documents();
+        viewer();
+        playerWindow();
+        editing();
+        bluetoothMemory();
+        movingAnywhere();
+        captures();
+        cameras();
+        screenshots();
+        choosing();
+        drawing();
+        keepingTools();
+        drawingInAnyWindow();
+        sketches();
+        captureOptions();
+        finding();
+        authorization();
+        pinentry();
+        clippings();
+        clipboard();
+        keybinds();
+        launcher();
+        soundOfVideos();
+        windowsOfScreen();
+        windowsOfColumns();
+        windowPictures();
+        screens();
+        notifications();
+        notificationHistory();
+        center();
+        quiet();
+        iconThemes();
+        appearance();
+        edges();
+        messages();
+        pictures();
+        wallpapers();
+        livingWallpaper();
+        wallpaperPicker();
+        tray();
+        traySent();
+    } catch (const std::exception &error) {
+        std::cerr << "FAILED: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

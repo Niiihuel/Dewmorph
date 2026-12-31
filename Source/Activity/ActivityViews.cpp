@@ -357,17 +357,19 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
     ) override {
         const ActivityRow &row = table_.rows_[indexPath.item];
         table_.select(row.key);
-        return ContextMenuConfiguration::create(row.key, [this, canQuit = table_.handlers_.canQuit(row)](const auto &) {
-            const auto info = Action::create("Get Info", [this](Action &) { table_.handlers_.info(); });
-            if (!canQuit) {
-                return Menu::create({info});
+        return ContextMenuConfiguration::create(
+            row.key, [this, canQuit = table_.handlers_.canQuit(row)](const auto &) {
+                const auto info = Action::create("Get Info", [this](Action &) { table_.handlers_.info(); });
+                if (!canQuit) {
+                    return Menu::create({info});
+                }
+                const auto quit = Action::create("Quit", [this](Action &) { table_.handlers_.quit(false); });
+                const auto force =
+                    Action::create("Force Quit", [this](Action &) { table_.handlers_.quit(true); });
+                force->setAttributes(MenuElementAttributes::Destructive);
+                return Menu::create({info, quit, force});
             }
-            const auto quit = Action::create("Quit…", [this](Action &) { table_.handlers_.quit(false); });
-            const auto force =
-                Action::create("Force Quit…", [this](Action &) { table_.handlers_.quit(true); });
-            force->setAttributes(MenuElementAttributes::Destructive);
-            return Menu::create({info, quit, force});
-        });
+        );
     }
 
     private:

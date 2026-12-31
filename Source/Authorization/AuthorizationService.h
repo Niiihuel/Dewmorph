@@ -36,6 +36,7 @@ struct AuthorizationRequest {
     // Nothing for there to be only the other button.
     std::string refuse = "Cancel";
     bool takesEmpty = false;
+    std::string symbol = "lock.fill";
 };
 
 // The agent of polkit for this session, on a thread of its own: the system asks it for the password, and it

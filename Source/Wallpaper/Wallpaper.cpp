@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
-#include <cmath>
 #include <format>
 #include <glib.h>
 #include <regex>
@@ -25,14 +24,14 @@ using morphglass::Image;
 constexpr std::array<std::string_view, 4> kinds{".jpg", ".jpeg", ".png", ".webp"};
 constexpr const char *videoKind = ".mp4";
 constexpr const char *liveEnding = ".live";
-// Of the open card of the strip, with two pixels for each point.
+// Of the cards that are not in the middle, and of those of the settings.
 constexpr double smallSide = 768;
 // Each has a whole picture in memory for a moment.
 constexpr size_t loaders = 4;
-// Between what is still the wallpaper and what is not, of 255: a video rests at another frame than its
-// picture.
-constexpr float leastApart = 12;
-constexpr float mostApart = 36;
+// Of what is left of one that is blurred, and how far each of its three passes goes at each side.
+constexpr double blurredSide = 96;
+constexpr int blurReach = 3;
+constexpr uint32_t blurredLight = 50;
 
 std::string nameOf(const std::filesystem::path &file) {
     std::string name = file.stem();
@@ -49,18 +48,6 @@ std::string nameOf(const std::filesystem::path &file) {
     }
     return name;
 }
-
-struct Bytes {
-    explicit Bytes(const Image &image)
-        : width(static_cast<size_t>(image.pixelSize().width)),
-          height(static_cast<size_t>(image.pixelSize().height)) {
-        image.source()->rasterize(width, height, image.pixelSize(), values);
-    }
-
-    size_t width;
-    size_t height;
-    std::vector<uint8_t> values{};
-};
 
 } // namespace
 
@@ -141,46 +128,41 @@ void loadSmall(std::vector<Wallpaper> &wallpapers, const std::filesystem::path &
     }
 }
 
-std::shared_ptr<const Image>
-repainted(const Image &screen, const std::shared_ptr<const Image> &before, const Image &after) {
-    const auto width = static_cast<size_t>(screen.size().width);
-    const auto height = static_cast<size_t>(screen.size().height);
-    const Bytes from(screen);
-    const Bytes to(after);
-    const auto old = before ? std::optional<Bytes>(*before) : std::nullopt;
-    // Each covers the screen, as the wallpaper does.
-    const auto covering = [&](const Bytes &picture, size_t x, size_t y) {
-        const double scale =
-            std::max(double(width) / double(picture.width), double(height) / double(picture.height));
-        const auto at = [scale](size_t place, size_t length, size_t own) {
-            const double middle = (double(place) + 0.5 - double(length) / 2) / scale + double(own) / 2;
-            return std::min(static_cast<size_t>(std::max(middle, 0.0)), own - 1);
-        };
-        return &picture.values
-                    [4 * (at(y, height, picture.height) * picture.width + at(x, width, picture.width))];
-    };
-    std::vector<uint32_t> values(width * height);
-    for (size_t y = 0; y < height; ++y) {
-        for (size_t x = 0; x < width; ++x) {
-            const uint8_t *seen =
-                &from.values[4 * (y * from.height / height * from.width + x * from.width / width)];
-            const uint8_t *fresh = covering(to, x, y);
-            // How much of what is there is not the wallpaper.
-            float kept = 0;
-            if (old) {
-                const uint8_t *was = covering(*old, x, y);
-                int apart = 0;
-                for (size_t channel = 0; channel < 3; ++channel) {
-                    apart = std::max(apart, std::abs(seen[channel] - was[channel]));
+std::shared_ptr<const Image> blurred(const Image &picture) {
+    const auto whole = picture.pixelSize();
+    const double ratio = std::min(blurredSide / std::max(whole.width, whole.height), 1.0);
+    const int width = std::max(static_cast<int>(whole.width * ratio), 1);
+    const int height = std::max(static_cast<int>(whole.height * ratio), 1);
+    const auto small = shrunk(Image::fromSource(picture.source()), blurredSide);
+    std::vector<uint8_t> bytes;
+    if (!small->source()->rasterize(size_t(width), size_t(height), small->pixelSize(), bytes)) {
+        return nullptr;
+    }
+    const auto pass = [&](int length, int lines, int step, int stride) {
+        std::vector<uint8_t> line(static_cast<size_t>(length));
+        for (int start = 0; start < lines * 4; ++start) {
+            // Each of the colors, on its own.
+            const int from = start / 4 * stride * 4 + start % 4;
+            for (int at = 0; at < length; ++at) {
+                line[size_t(at)] = bytes[size_t(from + at * step * 4)];
+            }
+            for (int at = 0; at < length; ++at) {
+                int sum = 0;
+                for (int near = at - blurReach; near <= at + blurReach; ++near) {
+                    sum += line[size_t(std::clamp(near, 0, length - 1))];
                 }
-                kept = std::clamp((float(apart) - leastApart) / (mostApart - leastApart), 0.0F, 1.0F);
+                bytes[size_t(from + at * step * 4)] = static_cast<uint8_t>(sum / (2 * blurReach + 1));
             }
-            uint32_t &value = values[y * width + x];
-            value = 0xFF000000;
-            for (size_t channel = 0; channel < 3; ++channel) {
-                const float mixed = float(fresh[channel]) + kept * float(seen[channel] - fresh[channel]);
-                value |= static_cast<uint32_t>(mixed) << (8 * channel);
-            }
+        }
+    };
+    for (int count = 0; count < 3; ++count) {
+        pass(width, height, 1, width);
+        pass(height, width, width, 1);
+    }
+    std::vector<uint32_t> values(bytes.size() / 4, 0xFF000000);
+    for (size_t at = 0; at < bytes.size(); ++at) {
+        if (at % 4 != 3) {
+            values[at / 4] |= bytes[at] * blurredLight / 100 << (8 * (at % 4));
         }
     }
     return Image::fromSource(std::make_shared<Pixels>(width, height, std::move(values), true));

@@ -13,6 +13,9 @@ namespace {
 
 // More than any grid has.
 constexpr int mostRows = 100;
+constexpr int mostHeight = 2;
+// Of a place that is taller than one row, in how it is kept.
+constexpr int64_t rowNumber = 100'000;
 
 bool overlap(const ControlPlace &one, const ControlPlace &other) {
     return one.column < other.column + other.width && other.column < one.column + one.width &&
@@ -93,21 +96,23 @@ ControlPlaces moveControl(ControlPlaces places, Control control, const ControlPl
 }
 
 int64_t numberOf(const ControlPlace &place) {
-    const int64_t number = place.width * 10'000 + place.row * 100 + std::max(place.column, 0);
+    const int64_t number =
+        (place.height - 1) * rowNumber + place.width * 10'000 + place.row * 100 + std::max(place.column, 0);
     return place.isRemoved ? -number : number;
 }
 
 std::optional<ControlPlace> controlPlace(int64_t number) {
     // Without the sign, which the least of all cannot lose.
     const bool isRemoved = number < 0;
-    if (number <= -100'000 || number >= 100'000) {
+    if (number <= -mostHeight * rowNumber || number >= mostHeight * rowNumber) {
         return std::nullopt;
     }
     number = std::abs(number);
     const ControlPlace place{
         .column = static_cast<int>(number % 100),
         .row = static_cast<int>(number / 100 % mostRows),
-        .width = static_cast<int>(number / 10'000),
+        .width = static_cast<int>(number % rowNumber / 10'000),
+        .height = static_cast<int>(number / rowNumber) + 1,
         .isRemoved = isRemoved
     };
     if (place.width < 1 || place.column + place.width > gridColumns) {
@@ -136,6 +141,22 @@ const char *keptName(Control control) {
             return "ControlSound";
         case Control::Screenshot:
             return "ControlScreenshot";
+        case Control::LowPower:
+            return "ControlLowPower";
+        case Control::MuteMicrophone:
+            return "ControlMuteMicrophone";
+        case Control::Lock:
+            return "ControlLock";
+        case Control::Timer:
+            return "ControlTimer";
+        case Control::Clipboard:
+            return "ControlClipboard";
+        case Control::Wallpapers:
+            return "ControlWallpapers";
+        case Control::Activity:
+            return "ControlActivity";
+        case Control::Settings:
+            return "ControlSettings";
     }
     return "";
 }

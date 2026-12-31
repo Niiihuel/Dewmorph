@@ -6,6 +6,7 @@
 #include "ControlCenter/ControlCenterController.h"
 #include "Appearance/Accent.h"
 #include "ControlCenter/SliderRow.h"
+#include "Morphglass/Application/Window.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
@@ -51,6 +52,9 @@ constexpr double outputsSide = 26;
 constexpr double outputsRight = 14;
 constexpr double outputsSymbol = 14;
 constexpr double outputsRoom = 34;
+// It comes between these widths, from that of two places on.
+constexpr double outputsStart = 2 * usualPitch;
+constexpr double outputsEnd = outputsStart + 50;
 // "Edit Controls", as on a Mac, and what is around it.
 constexpr lightmorph::Size editSize{94, 24};
 constexpr double editMargin = 12;
@@ -73,13 +77,34 @@ constexpr double gripStart = 25 * std::numbers::pi / 180;
 constexpr double gripEnd = 65 * std::numbers::pi / 180;
 // Of what is not there, which cannot be nothing.
 constexpr double goneScale = 0.05;
-// How much a tile goes with the pointer from the size that it has to the next one, where it jumps. With more
-// its name would not fit.
-constexpr double stretchFollowing = 0.2;
-// Of the name of a tile that grows, which waits until there is room for it.
-constexpr double nameDelay = 0.3;
+// How far a tile goes with the pointer past the last of its sizes, and how much it resists.
+constexpr double mostPast = 12;
+constexpr double pastResistance = 40;
+// What a size is nearer for being the one it has, so that a pointer between two does not make it tremble.
+constexpr double sizeHold = 8;
+// From these on a control has its name beside its symbol, and under it.
+constexpr double mediumWidth = 90;
+constexpr double largeHeight = 104;
+// The name is seen between these widths. In less room it would be cut.
+constexpr double nameStart = 132;
+constexpr double nameEnd = 140;
+// Around the height where it changes its place, which is not seen.
+constexpr double nameTurn = 24;
+// Of the name of a tile that grows by itself, which waits until there is room for it.
+constexpr double nameDelay = 0.25;
 constexpr double nameFade = 0.2;
+constexpr double nameLeave = 0.12;
+// Of those that are not in the grid: they come once "Done" is under them, and leave before it goes up.
+constexpr double othersDelay = 0.16;
+constexpr double othersFade = 0.2;
+constexpr double othersLeave = 0.1;
 constexpr double othersTitleHeight = 26;
+constexpr double captionSize = 11;
+constexpr double captionGap = 4;
+constexpr double captionHeight = 16;
+constexpr double othersSpacing = 8;
+// Of the screen, over the panel with the header, and under it.
+constexpr double aroundPanel = 48;
 constexpr double liftedScale = 1.06;
 constexpr double ringsFade = 0.2;
 // Who uses the camera or the microphone.
@@ -88,6 +113,9 @@ constexpr double captureDisc = 18;
 constexpr double captureSymbol = 9;
 constexpr double captureGap = 5;
 constexpr double capturesGap = 14;
+
+// Of power-profiles-daemon.
+constexpr const char *lowPowerMode = "power-saver";
 
 double marginOf(bool isEditing) {
     return isEditing ? editingRoom : usualMargin;
@@ -225,28 +253,15 @@ std::shared_ptr<View> findLayer(const View &view, std::string_view name) {
     return nullptr;
 }
 
-// Of a control with a name, which only the wide one shows.
-void setColumns(View &view, int columns) {
-    const auto tile = dynamic_cast<ControlTile *>(&view);
-    if (!tile) {
-        return;
-    }
-    if (columns > 1) {
-        // The kit writes the name in the room that there is at each moment, in two lines or cut.
-        const auto text = tile->window() && tile->tileSize() == ControlTileSize::Small
-                              ? findLayer(*tile, "ControlTileText")
-                              : nullptr;
-        tile->setTileSize(ControlTileSize::Medium);
-        if (text) {
-            View::performWithoutAnimation([&] { text->setAlpha(0); });
-            View::animate(nameFade, nameDelay, AnimationOptions(AnimationCurve::EaseOut), [&] {
-                text->setAlpha(1);
-            });
-        }
-    } else {
-        // The name would be cut as it goes, and the shade of the disc would cover the tile.
-        View::performWithoutAnimation([&] { tile->setTileSize(ControlTileSize::Small); });
-    }
+void comeLater(const std::function<void()> &changes) {
+    View::animate(othersFade, othersDelay, AnimationOptions(AnimationCurve::EaseOut), changes);
+}
+
+// Under the pointer, between the least and the most that it can be, and a little more.
+double held(double length, double least, double most) {
+    const double inside = std::clamp(length, least, most);
+    const double past = length - inside;
+    return inside + mostPast * past / (std::abs(past) + pastResistance);
 }
 
 bool contains(lightmorph::Rect frame, lightmorph::Point point) {
@@ -309,13 +324,14 @@ class ControlCenterController::SliderTile final : public Card {
         Card::layoutSubviews();
         const double width = bounds().size.width;
         // The title opens them too.
-        const bool hasOutputs = outputs_ && width > 2 * usualPitch;
-        const auto fitting = row_->sizeThatFits({hasOutputs ? width - outputsRoom : width, tileSide});
+        const double shown =
+            outputs_ ? std::clamp((width - outputsStart) / (outputsEnd - outputsStart), 0.0, 1.0) : 0;
+        const auto fitting = row_->sizeThatFits({width - shown * outputsRoom, tileSide});
         row_->setFrame({0, sliderMiddle - fitting.height / 2, fitting.width, fitting.height});
         if (outputs_) {
             const double top = sliderMiddle - outputsSide / 2;
             title_->setFrame({0, 0, width, top});
-            outputs_->setAlpha(hasOutputs ? 1 : 0);
+            outputs_->setAlpha(static_cast<float>(shown));
             outputs_->setFrame({width - outputsRight - outputsSide, top, outputsSide, outputsSide});
         }
     }
@@ -380,6 +396,27 @@ ControlCenterController::ControlCenterController(
         [take = actions.takeScreenshot](const auto &) { take(); }, ControlEvent::TouchUpInside
     );
     captures_ = std::make_shared<View>();
+    lowPower_ = tile(
+        "bolt.fill",
+        "Low Power",
+        [this, set = actions.setPowerMode](bool isOn) { set(isOn ? lowPowerMode : usualMode_); },
+        {}
+    );
+    lowPower_->setOnTintColor(Color::systemYellow());
+    muteMicrophone_ = tile(
+        "mic.fill", "Mute Mic", [this, set = actions.setMuted](bool isOn) { set(inputNodes_, isOn); }, {}
+    );
+    muteMicrophone_->setOnTintColor(Color::systemRed());
+    // What the header does at a word.
+    const auto command = [&](const char *symbol, const char *title, const char *word) {
+        const auto button = tile(symbol, title, [](bool) {}, {});
+        button->setToggle(false);
+        button->addAction(
+            [hear = actions.hear, word = std::string(word)](const auto &) { hear(word); },
+            ControlEvent::TouchUpInside
+        );
+        return button;
+    };
 
     const auto media = std::make_shared<Card>(isGlass);
     static_assert(MediaTile::side == 2 * usualPitch - ControlTile::spacing);
@@ -397,18 +434,26 @@ ControlCenterController::ControlCenterController(
         openSound
     );
 
-    const std::vector<int> smallOrMedium{1, 2};
-    const std::vector<int> slider{2, 3, 4};
+    const std::vector<Size> any{{1, 1}, {2, 1}, {2, 2}};
+    const std::vector<Size> slider{{2, 1}, {3, 1}, {4, 1}};
     tiles_ = {
-        {Control::WiFi, {"Wi-Fi", wifi_, smallOrMedium}},
-        {Control::Media, {"Now Playing", media_, {2}}},
-        {Control::Bluetooth, {"Bluetooth", bluetooth_, smallOrMedium}},
-        {Control::Focus, {"Focus", focus_, smallOrMedium}},
-        {Control::Dark, {"Dark Mode", dark_, smallOrMedium}},
-        {Control::NightShift, {"Night Shift", night_, smallOrMedium}},
+        {Control::WiFi, {"Wi-Fi", wifi_, any}},
+        {Control::Media, {"Now Playing", media_, {{2, 2}}}},
+        {Control::Bluetooth, {"Bluetooth", bluetooth_, any}},
+        {Control::Focus, {"Focus", focus_, any}},
+        {Control::Dark, {"Dark Mode", dark_, any}},
+        {Control::NightShift, {"Night Shift", night_, any}},
         {Control::Display, {"Display", display_, slider}},
         {Control::Sound, {"Sound", sound_, slider}},
-        {Control::Screenshot, {"Screenshot", screenshot_, smallOrMedium, isGlass}}
+        {Control::Screenshot, {"Screenshot", screenshot_, any, isGlass}},
+        {Control::LowPower, {"Low Power", lowPower_, any, false}},
+        {Control::MuteMicrophone, {"Mute Mic", muteMicrophone_, any, false}},
+        {Control::Lock, {"Lock", command("lock.fill", "Lock", "lock"), any}},
+        {Control::Timer, {"Timer", command("clock.fill", "Timer", "timer"), any}},
+        {Control::Clipboard, {"Clipboard", command("doc.on.clipboard.fill", "Clipboard", "clipboard"), any}},
+        {Control::Wallpapers, {"Wallpapers", command("photo.fill", "Wallpapers", "wallpapers"), any}},
+        {Control::Activity, {"Activity", command("chart.bar.fill", "Activity", "activity"), any}},
+        {Control::Settings, {"Settings", command("gearshape.fill", "Settings", "settings"), any}}
     };
     firstPlaces_ = {
         {Control::WiFi, {.width = 2}},
@@ -421,6 +466,9 @@ ControlCenterController::ControlCenterController(
         {Control::Sound, {.width = 4}},
         {Control::Screenshot, {}}
     };
+    for (const Control control : allControls) {
+        firstPlaces_.try_emplace(control, ControlPlace{.isRemoved = true});
+    }
     places_ = firstPlaces_;
 
     rings_ = std::make_shared<View>();
@@ -441,10 +489,21 @@ ControlCenterController::ControlCenterController(
         const auto bead = makeBead(isGlass, badgeSide);
         bead->setCenter({badgeSide / 2, badgeSide / 2});
         tile.badge->addSubview(bead);
-        if (tile.widths.size() > 1) {
+        if (tile.sizes.size() > 1) {
             tile.grip = makeGrip();
             tile.grip->setAlpha(0);
         }
+
+        tile.adder = std::make_shared<Button>();
+        tile.adder->setAccessibilityLabel("Add " + std::string(tile.name));
+        tile.adder->setHidden(true);
+        tile.caption = std::make_shared<Label>();
+        tile.caption->setFont(Font::systemFont(captionSize));
+        tile.caption->setTextColor(Color::secondaryLabel());
+        tile.caption->setTextAlignment(TextAlignment::Center);
+        // The large ones say it themselves.
+        tile.caption->setText(tile.sizes.front().width == 1 ? tile.name : "");
+        tile.caption->setAlpha(0);
     }
 
     slots_ = std::make_shared<View>();
@@ -461,7 +520,7 @@ ControlCenterController::ControlCenterController(
         label->setText(text);
         return label;
     };
-    othersTitle_ = label("More Controls", FontWeight::Semibold, Color::secondaryLabel());
+    othersTitle_ = label("Add Controls", FontWeight::Semibold, Color::secondaryLabel());
     othersTitle_->setAlpha(0);
     const auto button = [&](lightmorph::Size size, const char *text, auto press) {
         const auto capsule = std::make_shared<Card>(isGlass);
@@ -503,10 +562,13 @@ void ControlCenterController::viewDidLoad() {
         view()->addSubview(tiles_.at(control).view);
     }
     for (const Control control : allControls) {
-        tiles_.at(control).badge->addAction(
-            [this, control](const auto &) { places_.at(control).isRemoved ? add(control) : remove(control); },
-            ControlEvent::TouchUpInside
+        const Tile &tile = tiles_.at(control);
+        view()->addSubview(tile.caption);
+        view()->addSubview(tile.adder);
+        tile.badge->addAction(
+            [this, control](const auto &) { remove(control); }, ControlEvent::TouchUpInside
         );
+        tile.adder->addAction([this, control](const auto &) { add(control); }, ControlEvent::TouchUpInside);
     }
     view()->addSubview(marks_);
     const auto self = std::static_pointer_cast<ControlCenterController>(shared_from_this());
@@ -520,6 +582,8 @@ void ControlCenterController::viewDidLoad() {
 
 void ControlCenterController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
+    // The screen is known now.
+    layoutTiles();
     pulse();
 }
 
@@ -558,11 +622,14 @@ void ControlCenterController::setPlaces(const ControlPlaces &places) {
     for (auto [control, place] : places) {
         const Tile &tile = tiles_.at(control);
         auto &own = places_.at(control);
-        if (std::ranges::find(tile.widths, place.width) == tile.widths.end()) {
+        const auto size = std::ranges::find_if(tile.sizes, [&](Size size) {
+            return size.width == place.width && size.height == place.height;
+        });
+        if (size == tile.sizes.end()) {
             place.width = own.width;
+            place.height = own.height;
             place.column = std::min(place.column, gridColumns - place.width);
         }
-        place.height = own.height;
         own = place;
     }
     layoutTiles();
@@ -589,6 +656,60 @@ ControlPlaces ControlCenterController::presentPlaces() const {
     return present;
 }
 
+// Of a control with a name, by the room that it has at this moment: its symbol stays where it is, and the
+// name is only seen where it fits. Without `isHeld` it goes there by itself.
+void ControlCenterController::dress(Control control, lightmorph::Size size, bool isHeld) {
+    Tile &own = tiles_.at(control);
+    const auto tile = std::dynamic_pointer_cast<ControlTile>(own.view);
+    if (!tile) {
+        return;
+    }
+    const auto look = own.look = size.width < mediumWidth    ? ControlTileSize::Small
+                                 : size.height > largeHeight ? ControlTileSize::Large
+                                                             : ControlTileSize::Medium;
+    const auto text = findLayer(*tile, "ControlTileText");
+    const auto alpha = static_cast<float>(std::clamp(
+        std::min(
+            (size.width - nameStart) / (nameEnd - nameStart), std::abs(size.height - largeHeight) / nameTurn
+        ),
+        0.0,
+        1.0
+    ));
+    if (isHeld || !tile->window()) {
+        if (tile->tileSize() != look) {
+            animateCards(*tile, [&] { tile->setTileSize(look); });
+        }
+        text->setAlpha(alpha);
+        return;
+    }
+    if (look == ControlTileSize::Small && tile->tileSize() != look) {
+        // A small one has its symbol in the middle, which is far until it is almost there.
+        const auto self = std::static_pointer_cast<ControlCenterController>(shared_from_this());
+        View::animate(
+            nameLeave,
+            0,
+            AnimationOptions(AnimationCurve::EaseOut),
+            [&] { text->setAlpha(alpha); },
+            [weak = std::weak_ptr(self), control](bool) {
+                const auto self = weak.lock();
+                if (self && self->tiles_.at(control).look == ControlTileSize::Small) {
+                    const auto tile = std::static_pointer_cast<ControlTile>(self->tiles_.at(control).view);
+                    animateCards(*tile, [&] { tile->setTileSize(ControlTileSize::Small); });
+                }
+            }
+        );
+        return;
+    }
+    tile->setTileSize(look);
+    if (alpha > text->alpha()) {
+        View::animate(nameFade, nameDelay, AnimationOptions(AnimationCurve::EaseOut), [&] {
+            text->setAlpha(alpha);
+        });
+    } else {
+        text->setAlpha(alpha);
+    }
+}
+
 void ControlCenterController::layoutTiles() {
     const double margin = marginOf(isEditing_);
     const double spacing = spacingOf(isEditing_);
@@ -602,50 +723,83 @@ void ControlCenterController::layoutTiles() {
     for (const auto &[control, place] : arranged_) {
         used = std::max(used, place.row + place.height);
     }
-    // One more to move them to, and the panel does not shrink under the pointer.
-    rows_ = drag_ ? std::max(rows_, used) : used + (isEditing_ ? 1 : 0);
+    ControlPlaces others;
+    for (const auto &[control, place] : present) {
+        if (isEditing_ && place.isRemoved) {
+            const Size least = tiles_.at(control).sizes.front();
+            others[control] = {.width = least.width, .height = least.height};
+        }
+    }
+    others = arrangeControls(others);
+    int othersRows = 0;
+    for (const auto &[control, place] : others) {
+        othersRows = std::max(othersRows, place.row + place.height);
+    }
+    const double othersPitch = tileSide + captionGap + captionHeight + othersSpacing;
+    const double othersHeight =
+        othersRows ? spacing + othersTitleHeight + othersRows * othersPitch - othersSpacing : 0;
     const double top = margin + captures_->bounds().size.height;
+    const double foot = editSize.height + 2 * editMargin;
+
+    // One more to move them to, unless "Done" would be out of the screen for it. The panel does not shrink
+    // under the pointer.
+    // shortcut: with many large ones in a low screen it still is, and Escape ends the editing; let the grid
+    // scroll if anybody gets there.
+    const auto window = view()->window();
+    const bool hasRoom = !window || top + (used + 1) * pitch - spacing + othersHeight + foot + aroundPanel <=
+                                        window->bounds().size.height;
+    rows_ = drag_ ? std::max(rows_, used) : used + (isEditing_ && hasRoom ? 1 : 0);
     captures_->setFrame(
         {margin + (contentWidth - usualWidth) / 2, margin, usualWidth, captures_->bounds().size.height}
     );
     double bottom = top + rows_ * pitch - spacing;
-
-    ControlPlaces others;
-    for (auto [control, place] : present) {
-        if (isEditing_ && place.isRemoved) {
-            place.isRemoved = false;
-            place.column = ControlPlace::none;
-            others[control] = place;
-        }
-    }
-    others = arrangeControls(others);
-    othersTitle_->setAlpha(others.empty() ? 0 : 1);
+    const auto showTitle = [&] { othersTitle_->setAlpha(others.empty() ? 0 : 1); };
+    othersTitle_->alpha() == 0 && view()->window() ? comeLater(showTitle) : showTitle();
     othersTitle_->setFrame({margin + sliderTitle.x, bottom + spacing, contentWidth, othersTitleHeight});
     const double othersTop = bottom + spacing + othersTitleHeight;
-    for (const auto &[control, place] : others) {
-        bottom = std::max(bottom, othersTop + (place.row + place.height) * pitch - spacing);
-    }
+    bottom += othersHeight;
 
-    for (const auto &[control, tile] : tiles_) {
+    for (auto &[control, tile] : tiles_) {
         if (drag_ && drag_->control == control) {
             tile.view->setAlpha(drag_->isInHeader ? 0 : 1);
             layoutMarks(control, tile.view->frame(), false);
+            tile.adder->setHidden(true);
+            tile.caption->setAlpha(0);
             continue;
         }
         const bool isOther = others.contains(control);
         if (!isOther && !arranged_.contains(control)) {
-            tile.view->setHidden(true);
+            tile.adder->setHidden(true);
+            if (tile.view->window() && !tile.view->isHidden()) {
+                View::animate(
+                    othersLeave,
+                    [&] {
+                        tile.view->setAlpha(0);
+                        tile.caption->setAlpha(0);
+                    },
+                    [weak = std::weak_ptr(tile.view)](bool) {
+                        if (const auto view = weak.lock(); view && view->alpha() == 0) {
+                            view->setHidden(true);
+                        }
+                    }
+                );
+            } else {
+                tile.view->setHidden(true);
+                tile.caption->setAlpha(0);
+            }
             layoutMarks(control, tile.view->frame(), false, false);
             continue;
         }
         const ControlPlace &place = isOther ? others.at(control) : arranged_.at(control);
         const lightmorph::Rect frame{
             margin + place.column * pitch,
-            (isOther ? othersTop : top) + place.row * pitch,
+            isOther ? othersTop + place.row * othersPitch : top + place.row * pitch,
             place.width * pitch - spacing,
             place.height * pitch - spacing
         };
-        if (tile.view->isHidden()) {
+        const bool comes = tile.view->isHidden();
+        if (comes) {
+            tile.last = {};
             // It comes where it is.
             View::performWithoutAnimation([&] {
                 tile.view->setHidden(false);
@@ -653,12 +807,29 @@ void ControlCenterController::layoutTiles() {
                 tile.view->setAlpha(0);
             });
         }
-        setColumns(*tile.view, place.width);
+        dress(control, frame.size, false);
         // It may still be as it was under the pointer, which a frame cannot be set to.
         tile.view->setBounds({0, 0, frame.size.width, frame.size.height});
         tile.view->setCenter({frame.origin.x + frame.size.width / 2, frame.origin.y + frame.size.height / 2});
-        tile.view->setAlpha(1);
-        layoutMarks(control, frame, isOther);
+        const bool waits = comes && isOther && tile.view->window();
+        layoutMarks(control, frame, isOther, true, waits);
+        tile.adder->setHidden(!isOther);
+        tile.adder->setFrame(frame);
+        const lightmorph::Rect under{
+            frame.origin.x - spacing / 2,
+            frame.origin.y + frame.size.height + captionGap,
+            frame.size.width + spacing,
+            captionHeight
+        };
+        if (tile.caption->alpha() == 0) {
+            View::performWithoutAnimation([&] { tile.caption->setFrame(under); });
+        }
+        tile.caption->setFrame(under);
+        const auto come = [&] {
+            tile.view->setAlpha(1);
+            tile.caption->setAlpha(isOther ? 1 : 0);
+        };
+        waits ? comeLater(come) : come();
     }
     // What plays has one size.
     nowPlaying_->setCenter({media_->bounds().size.width / 2, media_->bounds().size.height / 2});
@@ -676,13 +847,15 @@ void ControlCenterController::layoutTiles() {
          resetSize.height}
     );
     resetCapsule_->setAlpha(isEditing_ ? 1 : 0);
-    setPreferredContentSize({width, bottom + editSize.height + 2 * editMargin});
+    setPreferredContentSize({width, bottom + foot});
 }
 
 void ControlCenterController::layoutMarks(
-    Control control, lightmorph::Rect frame, bool isOther, bool isShown
+    Control control, lightmorph::Rect frame, bool isOther, bool isShown, bool waits
 ) {
-    const Tile &tile = tiles_.at(control);
+    Tile &tile = tiles_.at(control);
+    const auto last = std::exchange(tile.last, frame);
+    const auto before = last.size.width > 0 ? last : frame;
     const bool isEdited = isEditing_ && isShown;
     const bool isUnderPointer = drag_ && drag_->control == control;
     const bool hasRing = isEdited && !isOther && !(isUnderPointer && !drag_->stretched);
@@ -697,47 +870,62 @@ void ControlCenterController::layoutMarks(
     tile.ring->setAlpha(hasRing ? 1 : 0);
 
     // They leave the tiles while one is dragged, but for the grip that is.
-    const auto show = [this](const std::shared_ptr<View> &mark, lightmorph::Point middle, bool isShown) {
-        const auto gone = lightmorph::Transform3D::scale(goneScale, goneScale);
-        if (isShown) {
-            if (!mark->superview()) {
-                View::performWithoutAnimation([&] {
-                    marks_->contentView()->addSubview(mark);
-                    mark->setCenter(middle);
-                    mark->setTransform(gone);
-                });
-            }
-            mark->setCenter(middle);
-            mark->setAlpha(1);
-            mark->setTransform(lightmorph::Transform3D::identity);
-        } else if (mark->superview()) {
-            // Glass that melts with other glass is seen for as long as it is there: it does not fade, nor
-            // hides, with what it is in.
-            View::animate(
-                ringsFade,
-                [&] {
-                    mark->setCenter(middle);
-                    mark->setAlpha(0);
-                    mark->setTransform(gone);
-                },
-                [weak = std::weak_ptr(mark)](bool isFinished) {
-                    if (const auto mark = weak.lock(); mark && isFinished && mark->alpha() == 0) {
-                        mark->removeFromSuperview();
-                    }
+    const auto show =
+        [this, waits](
+            const std::shared_ptr<View> &mark, lightmorph::Point from, lightmorph::Point middle, bool isShown
+        ) {
+            const auto gone = lightmorph::Transform3D::scale(goneScale, goneScale);
+            if (isShown) {
+                if (!mark->superview()) {
+                    View::performWithoutAnimation([&] {
+                        marks_->contentView()->addSubview(mark);
+                        mark->setCenter(from);
+                        mark->setTransform(gone);
+                    });
                 }
-            );
-        }
-    };
+                mark->setCenter(middle);
+                const auto come = [&] {
+                    mark->setAlpha(1);
+                    mark->setTransform(lightmorph::Transform3D::identity);
+                };
+                waits ? comeLater(come) : come();
+            } else if (mark->superview()) {
+                // Glass that melts with other glass is seen for as long as it is there: it does not fade, nor
+                // hides, with what it is in.
+                View::animate(
+                    ringsFade,
+                    [&] {
+                        mark->setCenter(middle);
+                        mark->setAlpha(0);
+                        mark->setTransform(gone);
+                    },
+                    [weak = std::weak_ptr(mark)](bool isFinished) {
+                        if (const auto mark = weak.lock(); mark && isFinished && mark->alpha() == 0) {
+                            mark->removeFromSuperview();
+                        }
+                    }
+                );
+            }
+        };
     if (tile.grip) {
         const double inset = tileCornerRadius - gripRadius / std::numbers::sqrt2;
+        const auto corner = [&](lightmorph::Rect frame) {
+            return lightmorph::Point{
+                frame.origin.x + frame.size.width - inset, frame.origin.y + frame.size.height - inset
+            };
+        };
         show(
             tile.grip,
-            {frame.origin.x + frame.size.width - inset, frame.origin.y + frame.size.height - inset},
+            corner(before),
+            corner(frame),
             isEdited && !isOther && (!drag_ || (isUnderPointer && drag_->stretched))
         );
     }
-    const std::string label = (isOther ? "Add " : "Remove ") + std::string(tile.name);
-    if (tile.badge->accessibilityLabel() != label) {
+    // Only a picture there: all of the tile is what adds it.
+    tile.badge->setUserInteractionEnabled(!isOther);
+    tile.badge->setIsAccessibilityElement(!isOther);
+    const std::string label = (isOther ? "" : "Remove ") + std::string(tile.name);
+    if (isShown && tile.badge->accessibilityLabel() != label) {
         View::performWithoutAnimation([&] {
             const auto parts = tile.badge->subviews();
             if (parts.size() > 1) {
@@ -759,7 +947,12 @@ void ControlCenterController::layoutMarks(
             tile.badge->setAccessibilityLabel(label);
         });
     }
-    show(tile.badge, {frame.origin.x + badgeInset, frame.origin.y + badgeInset}, isEdited && !drag_);
+    show(
+        tile.badge,
+        {before.origin.x + badgeInset, before.origin.y + badgeInset},
+        {frame.origin.x + badgeInset, frame.origin.y + badgeInset},
+        isEdited && !drag_
+    );
 }
 
 void ControlCenterController::layoutSlots(double top) {
@@ -792,7 +985,7 @@ void ControlCenterController::layoutSlots(double top) {
         });
         slots[index + 1]->setAlpha(index < count && !isTaken ? 1 : 0);
     }
-    const bool hasTarget = drag_ && drag_->to && !drag_->stretched;
+    const bool hasTarget = drag_ && drag_->to;
     if (hasTarget) {
         const lightmorph::Rect frame{
             drag_->to->column * pitch,
@@ -839,7 +1032,7 @@ void ControlCenterController::place(const ControlPlaces &places) {
     }
     ControlPlaces own;
     for (const auto &[control, place] : places_) {
-        if (place.isRemoved || place.column != ControlPlace::none) {
+        if (place != firstPlaces_.at(control)) {
             own[control] = place;
         }
     }
@@ -869,10 +1062,11 @@ void ControlCenterController::put(Control control, lightmorph::Point point) {
     }
 }
 
-void ControlCenterController::resize(Control control, int width) {
+void ControlCenterController::resize(Control control, Size size) {
     auto to = arranged_.at(control);
-    to.width = width;
-    to.column = std::min(to.column, gridColumns - width);
+    to.width = size.width;
+    to.height = size.height;
+    to.column = std::min(to.column, gridColumns - size.width);
     place(moveControl(arranged_, control, to));
 }
 
@@ -904,17 +1098,18 @@ std::shared_ptr<ContextMenuConfiguration> ControlCenterController::configuration
     std::vector<std::shared_ptr<MenuElement>> elements;
     if (const auto place = arranged_.find(*control); place != arranged_.end()) {
         constexpr std::array names{"Small", "Medium", "Large"};
-        const auto &widths = tiles_.at(*control).widths;
+        const auto &all = tiles_.at(*control).sizes;
         std::vector<std::shared_ptr<MenuElement>> sizes;
-        for (size_t index = 0; widths.size() > 1 && index < widths.size(); ++index) {
-            const auto size =
-                action(names.at(index), [control = *control, width = widths[index]](auto &self) {
-                    if (self.arranged_.contains(control)) {
-                        self.resize(control, width);
-                    }
-                });
+        for (size_t index = 0; all.size() > 1 && index < all.size(); ++index) {
+            const auto size = action(names.at(index), [control = *control, size = all[index]](auto &self) {
+                if (self.arranged_.contains(control)) {
+                    self.resize(control, size);
+                }
+            });
             size->setState(
-                widths[index] == place->second.width ? MenuElementState::On : MenuElementState::Off
+                all[index].width == place->second.width && all[index].height == place->second.height
+                    ? MenuElementState::On
+                    : MenuElementState::Off
             );
             sizes.push_back(size);
         }
@@ -956,7 +1151,7 @@ void ControlCenterController::drag(PanGestureRecognizer &gesture) {
                 view()->addSubview(tile.view);
                 view()->addSubview(marks_);
                 animateCards(*view(), [this] { layoutTiles(); });
-                stretch(gesture.translation().x);
+                stretch({gesture.translation().x, gesture.translation().y});
                 return;
             }
         }
@@ -979,6 +1174,16 @@ void ControlCenterController::drag(PanGestureRecognizer &gesture) {
         tile->layer()->setShadowRadius(12);
         tile->layer()->setShadowOffset({0, 6});
         animateCards(*view(), [&] {
+            if (!drag_->to) {
+                // As it is going to be in the grid.
+                const ControlPlace &place = places_.at(*control);
+                const double pitch = tileSide + spacingOf(true);
+                const lightmorph::Size size{
+                    place.width * pitch - spacingOf(true), place.height * pitch - spacingOf(true)
+                };
+                dress(*control, size, false);
+                tile->setBounds({0, 0, size.width, size.height});
+            }
             tile->setTransform(lightmorph::Transform3D::scale(liftedScale, liftedScale));
             tile->layer()->setShadowOpacity(0.3F);
             layoutTiles();
@@ -991,7 +1196,7 @@ void ControlCenterController::drag(PanGestureRecognizer &gesture) {
     }
     if (state == GestureState::Changed) {
         if (drag_->stretched) {
-            stretch(gesture.translation().x);
+            stretch({gesture.translation().x, gesture.translation().y});
         } else if (point) {
             follow(*point);
         }
@@ -1018,33 +1223,48 @@ void ControlCenterController::drag(PanGestureRecognizer &gesture) {
     }
 }
 
-void ControlCenterController::stretch(double by) {
+void ControlCenterController::stretch(lightmorph::Point by) {
     const Tile &tile = tiles_.at(drag_->control);
     const double spacing = spacingOf(true);
     const double pitch = tileSide + spacing;
-    const auto lengthOf = [&](int width) { return width * pitch - spacing; };
+    const auto lengthOf = [&](int places) { return places * pitch - spacing; };
+    const auto place = drag_->places.at(drag_->control);
+    const Size least = tile.sizes.front();
+    const Size most = tile.sizes.back();
     auto frame = *drag_->stretched;
-    const double wanted = frame.size.width + by;
-    auto to = drag_->places.at(drag_->control);
-    to.width =
-        std::ranges::min(tile.widths, {}, [&](int width) { return std::abs(lengthOf(width) - wanted); });
+    const double end = marginOf(true) + gridColumns * pitch - spacing;
+    if (by.x < 0 && place.width == least.width && place.column + place.width == gridColumns) {
+        // At the end of its row it has room only at its other side.
+        by.x = -by.x;
+    }
+    frame.size.width = held(frame.size.width + by.x, lengthOf(least.width), lengthOf(most.width));
+    frame.size.height = held(frame.size.height + by.y, lengthOf(least.height), lengthOf(most.height));
+    if (most.height > 1 && frame.size.height > lengthOf(1)) {
+        // None is taller than it is wide.
+        frame.size.width = std::max(frame.size.width, frame.size.height);
+    }
+    frame.origin.x = std::min(frame.origin.x, std::max(marginOf(true), end - frame.size.width));
+    const Size size = std::ranges::min(tile.sizes, {}, [&](Size size) {
+        const bool isOwn = drag_->to->width == size.width && drag_->to->height == size.height;
+        return std::hypot(
+                   lengthOf(size.width) - frame.size.width, lengthOf(size.height) - frame.size.height
+               ) -
+               (isOwn ? sizeHold : 0);
+    });
+    auto to = place;
+    to.width = size.width;
+    to.height = size.height;
     to.column = std::min(to.column, gridColumns - to.width);
-    frame.size.width = std::lerp(lengthOf(to.width), wanted, stretchFollowing);
-    const auto show = [&] {
+    View::performWithoutAnimation([&] {
         tile.view->setFrame(frame);
         layoutMarks(drag_->control, frame, false);
-    };
+        dress(drag_->control, frame.size, true);
+        tile.view->layoutIfNeeded();
+    });
     if (to != drag_->to) {
         drag_->to = to;
         arranged_ = moveControl(drag_->places, drag_->control, to);
-        animateCards(*view(), [&] {
-            setColumns(*tile.view, to.width);
-            show();
-            layoutTiles();
-        });
-    } else {
-        // What is still on its way to a size goes on from there.
-        View::performWithoutAnimation(show);
+        animateCards(*view(), [this] { layoutTiles(); });
     }
 }
 
@@ -1198,6 +1418,21 @@ void ControlCenterController::setDark(std::optional<bool> isDark) {
 void ControlCenterController::setNightShift(std::optional<bool> isOn) {
     night_->setOn(isOn.value_or(false), true);
     setPresent(Control::NightShift, isOn.has_value());
+}
+
+void ControlCenterController::setInput(const std::optional<AudioStream> &input) {
+    inputNodes_ = input ? input->nodes : std::vector<uint32_t>{};
+    muteMicrophone_->setOn(input && input->muted, true);
+    setPresent(Control::MuteMicrophone, input.has_value());
+}
+
+void ControlCenterController::setBattery(const BatteryState &state) {
+    const bool isLow = state.mode == lowPowerMode;
+    if (!isLow && !state.mode.empty()) {
+        usualMode_ = state.mode;
+    }
+    lowPower_->setOn(isLow, true);
+    setPresent(Control::LowPower, std::ranges::find(state.modes, lowPowerMode) != state.modes.end());
 }
 
 void ControlCenterController::setMedia(const std::optional<MediaItem> &item) {

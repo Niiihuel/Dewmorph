@@ -6,6 +6,8 @@
 #include "ControlCenter/SliderRow.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Slider/Slider.h"
+#include <algorithm>
+#include <cmath>
 
 namespace dewmorph {
 namespace {
@@ -15,7 +17,9 @@ using namespace morphglass;
 constexpr double height = 24;
 constexpr double trackHeight = 4;
 constexpr double symbolSize = 13;
-constexpr double narrowest = 170;
+// Between these widths the second symbol leaves its room to the track.
+constexpr double narrow = 146;
+constexpr double wide = 176;
 constexpr double narrowEnd = 18;
 constexpr double usualWidth = 240;
 constexpr double ringGap = 2;
@@ -96,9 +100,9 @@ void SliderRow::layoutSubviews() {
     const auto size = bounds().size;
     lowSymbol_->setCenter({low_.middle, size.height / 2});
     highSymbol_->setCenter({size.width - high_.middle, size.height / 2});
-    const bool isNarrow = size.width < narrowest;
-    highSymbol_->setAlpha(isNarrow ? 0 : 1);
-    const double end = isNarrow ? narrowEnd : high_.track;
+    const double shown = std::clamp((size.width - narrow) / (wide - narrow), 0.0, 1.0);
+    highSymbol_->setAlpha(static_cast<float>(shown));
+    const double end = std::lerp(narrowEnd, high_.track, shown);
     slider_->setFrame({low_.track, 0, size.width - low_.track - end, size.height});
 }
 

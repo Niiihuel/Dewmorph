@@ -157,7 +157,7 @@ std::vector<MenuSection> barSections(const SettingsState &state, const SettingsA
         std::move(clock),
         std::move(shown),
         {.title = "Control Center",
-         .rows = {buttonRow("Edit Controls…", [say = actions.say] { say("edit-controls"); })}}
+         .rows = {buttonRow("Edit Controls", [say = actions.say] { say("edit-controls"); })}}
     };
 }
 
@@ -294,8 +294,7 @@ updateSections(const SettingsState &state, const SettingsActions &actions, const
             updates.needsRestart ? "The computer has to restart" : "Log out to use the new version"
         );
         now.rows.push_back(
-            updates.needsRestart ? buttonRow("Restart…", say("restart"))
-                                 : buttonRow("Log Out…", say("log-out"))
+            updates.needsRestart ? buttonRow("Restart", say("restart")) : buttonRow("Log Out", say("log-out"))
         );
     } else if (updates.isChecking) {
         tell("checking", "Looking for Updates…", "");
@@ -412,7 +411,7 @@ std::vector<MenuSection> keyboardSections(const SettingsState &state, const Sett
         }
     }
     if (keyboard.layouts.size() < Keyboard::mostLayouts) {
-        layouts.rows.push_back(buttonRow("Add a Layout…", [open = actions.openLayouts] { open(""); }));
+        layouts.rows.push_back(buttonRow("Add a Layout", [open = actions.openLayouts] { open(""); }));
     }
     const auto optionRow = [&](const char *title,
                                const std::vector<std::string> &kinds,
@@ -511,7 +510,7 @@ std::vector<MenuSection> loginSections(const SettingsState &state, const Setting
         all.rows.back().id = "login " + each.id;
         all.rows.back().image = each.icon;
     }
-    all.rows.push_back(buttonRow("Add an Application…", actions.openApplications));
+    all.rows.push_back(buttonRow("Add an Application", actions.openApplications));
     return {std::move(all)};
 }
 
@@ -567,7 +566,7 @@ std::vector<MenuSection> connectionSections(const SettingsState &state, const Se
         row.detail = stateOf(tunnel);
         tunnels.rows.push_back(std::move(row));
     }
-    tunnels.rows.push_back(buttonRow("Add From a File…", actions.addTunnel));
+    tunnels.rows.push_back(buttonRow("Add From a File", actions.addTunnel));
     if (!state.tunnelProblem.empty()) {
         tunnels.rows.push_back(problemRow(state.tunnelProblem));
     }
@@ -717,7 +716,7 @@ std::vector<MenuSection> tunnelPage(
         {.title = "",
          .rows = {
              {.kind = Kind::Property, .id = "kind", .title = "Type", .value = tunnel.kind},
-             buttonRow("Remove This VPN…", std::move(remove))
+             buttonRow("Remove This VPN", std::move(remove))
          }}
     };
 }
@@ -902,6 +901,7 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             if (state.brightness) {
                 auto &rows = sections.back().rows;
                 rows.insert(rows.begin(), sliderRow("Brightness", views.slider));
+            }
             if (state.screen) {
                 constexpr const char *title = "Larger Text or More Space";
                 MenuSection sizes{.title = title, .rows = {viewRow(title, views.sizes)}};
@@ -909,7 +909,6 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
                     sizes.rows.push_back(problemRow(state.screenProblem));
                 }
                 add({std::move(sizes)});
-            }
             }
             break;
         case Pane::Notifications:

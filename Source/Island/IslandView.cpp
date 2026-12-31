@@ -31,6 +31,7 @@ constexpr double margin = 5;
 constexpr double cornerRadius = 42;
 // shortcut: the first five applications that sound; scroll the rows if more ever do at once.
 constexpr size_t mostApplications = 5;
+static_assert(IslandView::rowSize.height == 2 * margin + rowHeight);
 static_assert(2 * margin + (1 + mostApplications) * rowHeight < IslandView::largestSize.height);
 static_assert(MediaView::tallestCard < IslandView::largestSize.height);
 
@@ -75,6 +76,22 @@ Gradient backgroundFor(IslandView::Stage stage, double height) {
 }
 
 } // namespace
+
+std::shared_ptr<ShapeView> IslandView::makeRim(double cornerRadius) {
+    const auto rim = ShapeView::create(Shape::roundedRectangle(cornerRadius), std::nullopt);
+    rim->setStroke(
+        Gradient::linear(
+            {{Color::white().withAlphaComponent(0.06), 0},
+             {Color::white().withAlphaComponent(0.1), 0.6},
+             {Color::white().withAlphaComponent(0.55), 1}}
+        )
+    );
+    StrokeStyle line;
+    line.isInside = true;
+    rim->setStrokeStyle(line);
+    rim->setUserInteractionEnabled(false);
+    return rim;
+}
 
 std::shared_ptr<IslandView> IslandView::create(
     std::function<void()> resize,
@@ -150,18 +167,7 @@ std::shared_ptr<IslandView> IslandView::create(
     bubbleTap->addTarget(island, &IslandView::pressBubble);
     island->bubble_->addGestureRecognizer(bubbleTap);
 
-    island->rim_ = ShapeView::create(Shape::roundedRectangle(cornerRadius), std::nullopt);
-    island->rim_->setStroke(
-        Gradient::linear(
-            {{Color::white().withAlphaComponent(0.06), 0},
-             {Color::white().withAlphaComponent(0.1), 0.6},
-             {Color::white().withAlphaComponent(0.55), 1}}
-        )
-    );
-    StrokeStyle line;
-    line.isInside = true;
-    island->rim_->setStrokeStyle(line);
-    island->rim_->setUserInteractionEnabled(false);
+    island->rim_ = makeRim(cornerRadius);
     island->rim_->setAlpha(0);
     island->addSubview(island->rim_);
     for (const auto &activity : usual) {
@@ -692,7 +698,7 @@ void IslandView::press() {
             present(Stage::Card);
             closeLater();
         } else {
-            open(timer());
+            activityActions_.search();
         }
     }
 }

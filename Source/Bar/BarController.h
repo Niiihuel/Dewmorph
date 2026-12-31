@@ -13,7 +13,7 @@
 #include "Screenshots/CaptureView.h"
 #include "Screenshots/ThumbnailView.h"
 #include "Status/StatusBar.h"
-#include "Wallpaper/WallpaperStrip.h"
+#include "Wallpaper/WallpaperPicker.h"
 
 namespace dewmorph {
 
@@ -76,15 +76,15 @@ class BarController final : public morphglass::ViewController {
     // over. Once its view is loaded.
     void setAuthorization(std::optional<AuthorizationRequest> request);
 
-    // What a key of the user's asks for: `clipboard` for what was copied, `keys` for those of the keys, `search` for the field that finds
-    // applications and `applications` for all of them, which close it too, `screenshot`
-    // for the bar, `wallpapers` for the strip of those, `screenshot-screen` for all of the screen at once,
-    // `screenshot-part` for the cross, `controls` for the Control Center and `edit-controls` to change it,
-    // `menu` for the first one of the header, from which the arrows go to the others, `timer` for that of the
-    // island,
-    // `settings` for their window, and `lock` to lock the screen. Those of the keys with a symbol are
-    // `volume-up`, `volume-down`, `mute`, `mute-microphone`, `brightness-up`, `brightness-down`, `play`,
-    // which pauses too, `next` and `previous`.
+    // What a key of the user's asks for: `clipboard` for what was copied, `keys` for those of the keys,
+    // `search` for the field that finds applications, `island` for the same out of the island, and
+    // `applications` for all of them, which close it too, `screenshot` for the bar, `wallpapers` for
+    // what chooses one, `screenshot-screen` for all of the screen at once, `screenshot-part` for the cross,
+    // `controls` for the Control Center and `edit-controls` to change it, `menu` for the first one of the
+    // header, from which the arrows go to the others, `timer` for that of the island, `settings` for their
+    // window, and `lock` to lock the screen. Those of the keys with a symbol are `volume-up`, `volume-down`,
+    // `mute`, `mute-microphone`, `brightness-up`, `brightness-down`, `play`, which pauses too, `next` and
+    // `previous`.
     void hear(const std::string &word);
 
     const std::shared_ptr<IslandView> &island() const {
@@ -105,7 +105,7 @@ class BarController final : public morphglass::ViewController {
     }
 
     // The same.
-    const std::shared_ptr<WallpaperStrip> &wallpapers() const {
+    const std::shared_ptr<WallpaperPicker> &wallpapers() const {
         return wallpapers_;
     }
 
@@ -143,10 +143,12 @@ class BarController final : public morphglass::ViewController {
     // For the glass of what covers the screen.
     std::shared_ptr<const morphglass::Image> pictureForOverlay();
 
-    // With all the applications, or only the field.
-    void openLauncher(bool browses);
+    // With all the applications, or only the field, which may come out of the island.
+    void openLauncher(bool browses, bool isOfIsland = false);
 
     void openWallpapers();
+
+    std::array<std::shared_ptr<morphglass::View>, 2> header() const;
 
     void openClipboard();
 
@@ -155,6 +157,12 @@ class BarController final : public morphglass::ViewController {
     void listClippings();
 
     void openAuthorization();
+
+    // Asks before what closes the applications.
+    void askToLeave(SessionAction action);
+
+    // Once it is answered.
+    void leave();
 
     void openOverlay(std::shared_ptr<Overlay> overlay);
 
@@ -202,10 +210,12 @@ class BarController final : public morphglass::ViewController {
     std::optional<bool> isQuiet_;
     std::optional<std::vector<BluetoothDevice>> heard_;
     std::optional<AuthorizationRequest> request_;
+    // What is done if that is a question of the header's own.
+    std::optional<SessionAction> leaving_;
     // Null, or one of the three that follow, which are null without it.
     std::shared_ptr<Overlay> overlay_;
     std::shared_ptr<LauncherView> launcher_;
-    std::shared_ptr<WallpaperStrip> wallpapers_;
+    std::shared_ptr<WallpaperPicker> wallpapers_;
     std::shared_ptr<AuthorizationView> authorization_;
     CaptureOptions captureOptions_;
     std::shared_ptr<CaptureView> capture_;

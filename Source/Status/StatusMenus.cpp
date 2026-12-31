@@ -58,6 +58,22 @@ const char *sessionName(SessionAction action) {
     return "";
 }
 
+const char *sessionSymbol(SessionAction action) {
+    switch (action) {
+        case SessionAction::Sleep:
+            return "moon.fill";
+        case SessionAction::Restart:
+            return "arrow.clockwise";
+        case SessionAction::ShutDown:
+            return "power";
+        case SessionAction::Lock:
+            return "lock.fill";
+        case SessionAction::LogOut:
+            return "rectangle.portrait.and.arrow.right";
+    }
+    return "";
+}
+
 MenuRow backRow(std::string title, std::function<void()> back) {
     return {.kind = Kind::Back, .id = "back", .title = std::move(title), .action = std::move(back)};
 }
@@ -129,6 +145,19 @@ MenuRow windowRow(const char *title, const char *icon, WindowAction action, cons
 
 } // namespace
 
+AuthorizationRequest leaveRequest(SessionAction action) {
+    const std::string name = sessionName(action);
+    return {
+        .message = "The applications will close, and what is not saved will be lost.",
+        .title = action == SessionAction::LogOut     ? "Are you sure you want to log out?"
+                 : action == SessionAction::ShutDown ? "Are you sure you want to shut down the computer?"
+                                                     : "Are you sure you want to restart the computer?",
+        .prompt = "",
+        .accept = name,
+        .symbol = sessionSymbol(action)
+    };
+}
+
 const char *deviceSymbol(const std::string &icon) {
     const auto starts = [&](const char *prefix) { return icon.starts_with(prefix); };
     return starts("audio-head")       ? "headphones"
@@ -142,17 +171,14 @@ const char *deviceSymbol(const std::string &icon) {
                                       : "bluetooth";
 }
 
-std::vector<MenuSection> systemMenu(
-    const StatusActions &actions,
-    size_t updates,
-    const std::function<void()> &openComputer,
-    const std::function<void(SessionAction action)> &confirm
-) {
-    const auto row = [&](SessionAction action, const char *icon, bool isPage) {
-        const auto &does = isPage ? confirm : actions.session;
-        // As a Mac tells that it asks first.
-        const std::string title = std::string(sessionName(action)) + (isPage ? "…" : "");
-        return MenuRow{.id = title, .title = title, .icon = icon, .action = [does, action] { does(action); }};
+std::vector<MenuSection>
+systemMenu(const StatusActions &actions, size_t updates, const std::function<void()> &openComputer) {
+    const auto row = [&](SessionAction action, bool asks) {
+        const auto &does = asks ? actions.askToLeave : actions.session;
+        const char *title = sessionName(action);
+        return MenuRow{.id = title, .title = title, .icon = sessionSymbol(action), .action = [does, action] {
+                           does(action);
+                       }};
     };
     return {
         {.title = "",
@@ -162,7 +188,7 @@ std::vector<MenuSection> systemMenu(
                .icon = "info.circle",
                .action = openComputer},
               {.id = "settings",
-               .title = "System Settings…",
+               .title = "System Settings",
                .value = updates == 0   ? ""
                         : updates == 1 ? "1 update"
                                        : std::to_string(updates) + " updates",
@@ -179,14 +205,10 @@ std::vector<MenuSection> systemMenu(
                .action = actions.showWallpapers}}},
         {.title = "",
          .rows =
-             {row(SessionAction::Sleep, "moon.fill", false),
-              row(SessionAction::Restart, "arrow.clockwise", true),
-              row(SessionAction::ShutDown, "power", true)}},
-        {.title = "",
-         .rows = {
-             row(SessionAction::Lock, "lock.fill", false),
-             row(SessionAction::LogOut, "rectangle.portrait.and.arrow.right", true)
-         }}
+             {row(SessionAction::Sleep, false),
+              row(SessionAction::Restart, true),
+              row(SessionAction::ShutDown, true)}},
+        {.title = "", .rows = {row(SessionAction::Lock, false), row(SessionAction::LogOut, true)}}
     };
 }
 
@@ -203,18 +225,6 @@ std::vector<MenuSection> computerPage(const Computer &computer, std::function<vo
         addProperty(sections.back().rows, title, detail);
     }
     return sections;
-}
-
-std::vector<MenuSection>
-confirmationPage(SessionAction action, const StatusActions &actions, std::function<void()> back) {
-    const std::string name = sessionName(action);
-    return confirmationPage(
-        name,
-        "The applications will close, and what is not saved will be lost.",
-        name + " Now",
-        [ask = actions.session, action] { ask(action); },
-        std::move(back)
-    );
 }
 
 std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions) {
@@ -400,7 +410,7 @@ std::vector<MenuSection> networkPage(
              .rows = {
                  {.kind = Kind::Button,
                   .id = "forget",
-                  .title = "Forget This Network…",
+                  .title = "Forget This Network",
                   .action = std::move(forget)}
              }}
         );

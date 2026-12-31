@@ -34,8 +34,11 @@ class WallpaperService final {
     // It may be the next one: a large picture takes a moment to read.
     void prepare(const std::filesystem::path &file);
 
-    // It grows from this place of the screen.
-    void show(const std::filesystem::path &file, const lightmorph::Rect &from);
+    // `loaded` is called on the main thread.
+    void load(const std::filesystem::path &file, double side, WallpaperActions::Loaded loaded);
+
+    // At once, for who covers it meanwhile.
+    void show(const std::filesystem::path &file);
 
     // The user chose it elsewhere, as in the settings.
     void follow(const std::filesystem::path &file);

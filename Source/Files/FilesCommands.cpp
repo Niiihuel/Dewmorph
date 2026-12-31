@@ -356,15 +356,16 @@ void FilesController::trashSelected() {
         deleteForGood(uris, "Delete " + fileCountText(uris.size()) + " for good?");
         return;
     }
-    change("Move to Trash", "Not everything is in the trash", "", [uris](FileTask &) { return trashFiles(uris); });
+    change("Move to Trash", "Not everything is in the trash", "", [uris](FileTask &) {
+        return trashFiles(uris);
+    });
 }
 
 void FilesController::toggleTag(const std::string &tag) {
     const auto selected = files()->selected();
     // As in the Finder: all of them get it, unless they all have it.
-    const bool isAdded = !std::ranges::all_of(selected, [&](const FileEntry &entry) {
-        return isAmong(entry.tags, tag);
-    });
+    const bool isAdded =
+        !std::ranges::all_of(selected, [&](const FileEntry &entry) { return isAmong(entry.tags, tag); });
     change("", "Not everything has the tag", "", [selected, tag, isAdded](FileTask &) {
         FileOutcome outcome;
         for (const FileEntry &entry : selected) {
@@ -688,9 +689,8 @@ void FilesController::tell(const std::string &title, const std::string &problem,
 std::shared_ptr<Menu> FilesController::orderMenu() {
     std::vector<std::shared_ptr<MenuElement>> all;
     for (const Order &each : orders) {
-        const auto action = Action::create(each.title, [this, order = each.order](Action &) {
-            sortBy(order);
-        });
+        const auto action =
+            Action::create(each.title, [this, order = each.order](Action &) { sortBy(order); });
         action->setState(each.order == look_.order ? MenuElementState::On : MenuElementState::Off);
         all.push_back(action);
     }
@@ -724,9 +724,8 @@ std::shared_ptr<Menu> FilesController::tagMenu(const std::vector<FileEntry> &ent
     for (const char *tag : fileTags) {
         const auto image = symbol("circle.fill")->withTintColor(tagColor(tag));
         const auto one = Action::create(tag, image, "", [this, tag](Action &) { toggleTag(tag); });
-        const bool isOn = std::ranges::all_of(entries, [&](const FileEntry &entry) {
-            return isAmong(entry.tags, tag);
-        });
+        const bool isOn =
+            std::ranges::all_of(entries, [&](const FileEntry &entry) { return isAmong(entry.tags, tag); });
         one->setState(isOn ? MenuElementState::On : MenuElementState::Off);
         all.push_back(one);
     }
@@ -735,7 +734,7 @@ std::shared_ptr<Menu> FilesController::tagMenu(const std::vector<FileEntry> &ent
 
 std::shared_ptr<Menu> FilesController::trashMenu() {
     if (files()->selected().empty()) {
-        const auto empty = destructive("Empty Trash…", [this] {
+        const auto empty = destructive("Empty Trash", [this] {
             std::vector<std::string> all;
             for (const FileEntry &entry : folder().entries) {
                 all.push_back(entry.uri);
@@ -758,7 +757,7 @@ std::shared_ptr<Menu> FilesController::trashMenu() {
                     });
                 }
             ),
-            destructive("Delete Immediately…", [this] { trashSelected(); })
+            destructive("Delete Immediately", [this] { trashSelected(); })
         }
     );
 }
@@ -820,8 +819,10 @@ std::shared_ptr<Menu> FilesController::menu() {
         opening.push_back(action("Open in New Window", "plus.square.on.square", [this, uri = first.uri] {
             actions_.openWindow(uri);
         }));
-    } else if (std::ranges::all_of(selected, [&](const FileEntry &entry) { return entry.type == first.type; }) &&
-               !programs(first.type).empty()) {
+    } else if (
+        std::ranges::all_of(selected, [&](const FileEntry &entry) { return entry.type == first.type; }) &&
+        !programs(first.type).empty()
+    ) {
         opening.push_back(programMenu(first));
     }
     if (isOne && !takesFiles()) {

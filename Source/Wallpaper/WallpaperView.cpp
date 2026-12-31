@@ -29,6 +29,12 @@ void WallpaperView::layoutSubviews() {
     picture_->setFrame(bounds());
 }
 
+void WallpaperView::setPicture(const std::shared_ptr<const Image> &picture) {
+    if (!player_) {
+        picture_->setImage(picture);
+    }
+}
+
 void WallpaperView::play() {
     if (!player_ && open_) {
         player_ = open_();
