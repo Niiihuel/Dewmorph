@@ -10,6 +10,8 @@ With nothing in it, a press opens the search: the pill grows into the field, fin
 
 A disk or a card that is plugged in opens the island for a few seconds, with its name, a button that opens its files and one that ejects it, and is in the circle until it is taken away. "Safe to Remove" says when it can be: all that was written to it is there by then, which may take a while with a slow one. With "Disk in Use" a program still has something of it open. Those that are encrypted are not shown.
 
+"Applications", in the settings, has those that are installed, each with its size, and removes them: before that it tells what goes with it, how much is free afterwards, or which other one needs it. What is typed there is looked for among the new ones too, those of the repositories of the system, which it installs. pacman does it in `dewmorph-package@.service`, for which the shell asks for the password, and it goes on if the settings are closed. The applications of Flatpak are only removed. The list of the new ones comes with `archlinux-appstream-data`.
+
 "Automatically Hide the Menu Bar", in "Bar & Controls" of the settings, gives its place to the windows: the header comes down over them when the pointer gets to the top of the screen or a key opens one of its menus, and what the island has to tell is seen all the same. Over what is in the full screen niri shows no header, hidden or not.
 
 A press on anything else in the header opens its menu in a popover of Liquid Glass, in its light or dark appearance; the pointer over another one goes to that one, and a press elsewhere or Escape closes it. At the left are:

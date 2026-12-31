@@ -29,7 +29,8 @@ package_dewmorph() {
         libxkbcommon pacman-contrib pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
     optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
         'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
-        'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application')
+        'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application'
+        'archlinux-appstream-data: finding applications to install' 'flatpak: removing its applications')
 
     cmake --install build --prefix "$pkgdir/usr"
     install -d "$pkgdir/usr/bin"

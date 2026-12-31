@@ -238,6 +238,14 @@ int showSettings(const std::string &part) {
         });
     };
     std::unique_ptr<ApplicationService> applications;
+    std::unique_ptr<PackageService> packages;
+    const auto findApplications = [&] {
+        if (!applications) {
+            applications = std::make_unique<ApplicationService>([&](const auto &all) {
+                change([&](SettingsState &state) { state.applications = all; });
+            });
+        }
+    };
     SettingsActions actions{
         .status =
             {.setPowerMode = [&](const auto &mode) { battery.setMode(mode); },
@@ -294,13 +302,22 @@ int showSettings(const std::string &part) {
                     readLoginItems();
                 });
             },
-        .findApplications =
+        .findApplications = findApplications,
+        .readPackages =
             [&] {
-                if (!applications) {
-                    applications = std::make_unique<ApplicationService>([&](const auto &all) {
-                        change([&](SettingsState &state) { state.applications = all; });
+                if (!packages) {
+                    packages = std::make_unique<PackageService>([&](const PackagesState &now) {
+                        change([&](SettingsState &state) { state.packages = now; });
                     });
                 }
+            },
+        .findPackages = [&](const auto &text) { packages->find(text); },
+        .askPackage = [&](const auto &package) { packages->ask(package); },
+        .changePackage = [&](const auto &package) { packages->change(package); },
+        .openApplication =
+            [&](const auto &id) {
+                findApplications();
+                applications->open(id);
             },
         .setWired = [&](const auto &name, bool isOn) { network.setWired(name, isOn); },
         .setTunnel = [&](const auto &path, bool isOn) { network.setTunnel(path, isOn); },
@@ -386,6 +403,7 @@ int showSettings(const std::string &part) {
     SDL_SetEventFilter(nullptr, nullptr);
     files.stop();
     applications.reset();
+    packages.reset();
     audio.reset();
     return EXIT_SUCCESS;
 }

@@ -91,6 +91,7 @@ add_library(DewmorphShell STATIC
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
     Source/Applications/ApplicationService.cpp
+    Source/Applications/PackageService.cpp
     Source/Audio/AudioService.cpp
     Source/Audio/ReceiverService.cpp
     Source/Audio/SoundLevels.cpp
@@ -302,6 +303,7 @@ add_test(NAME DewmorphTests COMMAND DewmorphTests)
 # For a package: the program and what it draws with stay together, as it looks for it beside itself.
 install(TARGETS Dewmorph RUNTIME DESTINATION lib/dewmorph)
 install(FILES "$<TARGET_FILE_DIR:Dewmorph>/Morphglass.resources" DESTINATION lib/dewmorph)
-# What installs the updates, as the administrator.
-install(PROGRAMS packaging/updates/dewmorph-update DESTINATION lib/dewmorph)
-install(FILES packaging/updates/dewmorph-update.service DESTINATION lib/systemd/system)
+# What installs the updates and the applications, as the administrator.
+install(PROGRAMS packaging/updates/dewmorph-update packaging/updates/dewmorph-package DESTINATION lib/dewmorph)
+install(FILES packaging/updates/dewmorph-update.service packaging/updates/dewmorph-package@.service
+    DESTINATION lib/systemd/system)

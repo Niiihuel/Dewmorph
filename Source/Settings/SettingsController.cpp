@@ -16,6 +16,7 @@
 #include "Morphglass/Views/NavigationBar/NavigationBar.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
+#include "Morphglass/Views/SearchTextField/SearchTextField.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
@@ -128,6 +129,12 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
         openPage([this] {
             return applicationsPage(state_.applications, actions_, [this] { closePage(1); });
         });
+    };
+    actions_.openPackage = [this](const Package &package) {
+        if (state_.packages.asked != package.name || !state_.packages.change) {
+            actions_.askPackage(package);
+        }
+        openPage([this, name = package.name] { return packageSections(name, false); });
     };
     actions_.openTunnel = [this](const std::string &path) {
         openPage([this, path] { return tunnelSections(path, false); });
@@ -246,6 +253,9 @@ void SettingsController::open(Pane pane, const std::string &row) {
     if (pane == Pane::Bluetooth) {
         actions_.status.search(true);
     }
+    if (pane == Pane::Applications) {
+        actions_.readPackages();
+    }
     if (pane == Pane::Updates && !state_.updates.wasChecked) {
         actions_.checkUpdates();
     }
@@ -339,11 +349,15 @@ void SettingsController::didShow(
         if (pane_ == Pane::Bluetooth) {
             actions_.status.search(false);
         }
+        if (pane_ == Pane::Applications) {
+            actions_.findPackages("");
+        }
         pane_.reset();
         views_ = {};
         preview_.reset();
         slider_.reset();
         progress_.reset();
+        packageSearch_.reset();
         choices_.reset();
         accents_.reset();
         sizes_.reset();
@@ -400,6 +414,19 @@ std::vector<MenuSection> SettingsController::tunnelSections(const std::string &p
     );
 }
 
+std::vector<MenuSection> SettingsController::packageSections(const std::string &name, bool isRemoving) {
+    if (isRemoving) {
+        return removingPage(state_.packages, name, actions_, [this] { closePage(2); });
+    }
+    return packagePage(
+        state_.packages,
+        name,
+        actions_,
+        [this] { closePage(1); },
+        [this, name] { openPage([this, name] { return packageSections(name, true); }); }
+    );
+}
+
 std::vector<MenuSection> SettingsController::deviceSections(const std::string &path) {
     const auto device = std::ranges::find(state_.bluetooth.devices, path, &BluetoothDevice::path);
     if (!state_.bluetooth.isOn || device == state_.bluetooth.devices.end()) {
@@ -429,6 +456,13 @@ void SettingsController::makeViews(Pane pane) {
         sizes_ = ChoiceGrid::create({.least = sizeCard, .gap = 10}, [this](size_t index) {
             actions_.setScale(scales_.at(index));
         });
+    } else if (pane == Pane::Applications) {
+        packageSearch_ = std::make_shared<SearchTextField>();
+        packageSearch_->setPlaceholder("Search Installed and New Applications");
+        packageSearch_->addAction(
+            [this](const auto &) { actions_.findPackages(packageSearch_->text()); },
+            ControlEvent::EditingChanged
+        );
     } else if (pane == Pane::Updates) {
         progress_ = std::make_shared<ProgressBar>();
     } else if (pane == Pane::Appearance) {
@@ -461,7 +495,8 @@ void SettingsController::makeViews(Pane pane) {
         .choices = choices_,
         .accents = accents_,
         .sizes = sizes_,
-        .progress = progress_
+        .progress = progress_,
+        .search = packageSearch_
     };
 }
 

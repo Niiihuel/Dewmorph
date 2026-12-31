@@ -3,6 +3,7 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Applications/PackageService.h"
 #include "Bluetooth/BluetoothMemory.h"
 #include "Activity/ActivityController.h"
 #include "Activity/NetworkReader.h"
@@ -7980,6 +7981,175 @@ void bluetoothMemory() {
     require(!fresh.mustTurnOff(true, true, start) && !fresh.isOff(), "It is turned off at first");
 }
 
+// What is installed, to remove it, and what can be, with what the programs of the system write.
+void packages() {
+    using morphglass::Key;
+    const auto owners = readOwners(
+        "/usr/share/applications/a b.desktop is owned by one-more 1.2-3\n/x is owned by two 1:4-1\n"
+    );
+    require(
+        owners.size() == 2 && owners.at("/usr/share/applications/a b.desktop") == "one-more" &&
+            owners.at("/x") == "two",
+        "It does not know whose a file is"
+    );
+    const auto read = readPackages(
+        "Name            : one\nVersion         : 1.2-3\nDescription     : Does : things\n"
+        "Depends On      : a  b\n                  c : d\nInstalled Size  : 2.00 MiB\n\n"
+        "Name            : two\nInstalled Size  : 512.00 B\n"
+    );
+    require(
+        read.size() == 2 && read.at("one").version == "1.2-3" && read.at("one").summary == "Does : things" &&
+            read.at("one").size == 2097152 && read.at("two").size == 512,
+        "A package is not read"
+    );
+    require(
+        bytesOf("46.0\u00a0MB") == 46000000 && bytesOf("1.5 GiB") == 1610612736 && bytesOf("") == 0 &&
+            bytesOf("None") == 0,
+        "A size is another one"
+    );
+    const PackageChange removing = readChange("one", "library 500\none 1500\n", "");
+    require(
+        removing.size == 2000 && removing.others == std::vector<std::string>{"library"} &&
+            removing.neededBy.empty() && removing.problem.empty(),
+        "It does not tell what goes with it"
+    );
+    const PackageChange needed = readChange(
+        "kitty",
+        "",
+        "error: failed to prepare transaction (could not satisfy dependencies)\n"
+        ":: removing kitty breaks dependency 'kitty' required by desktop\n"
+        ":: removing kitty breaks dependency 'kitty-terminfo' required by desktop\n"
+    );
+    require(needed.neededBy == std::vector<std::string>{"desktop"}, "It does not tell who needs it");
+    // As `systemd-escape` does.
+    require(
+        escapedForUnit("install:notepad++-x.y") == "install:notepad\\x2b\\x2b\\x2dx\\x2ey",
+        "The name of the unit is another one: " + escapedForUnit("install:notepad++-x.y")
+    );
+
+    const std::string list = R"x(<?xml version="1.0"?><components version="1.0" origin="extra">
+<component type="desktop-application"><id>gimp.desktop</id><name>GIMP</name><name xml:lang="es">Editor</name>
+<summary>Pictures</summary><summary xml:lang="fr">Images</summary><summary xml:lang="es">Fotos &amp; dibujos</summary>
+<developer><name>Nobody</name></developer><pkgname>gimp</pkgname>
+<icon type="cached" width="48" height="48">a.png</icon><icon type="cached" width="64" height="64">b.png</icon>
+<icon type="cached" width="128" height="128">c.png</icon><icon type="stock">gimp</icon>
+<keywords><keyword>paint</keyword></keywords></component>
+<component type="font"><id>x</id><name>Font</name><pkgname>font</pkgname></component>
+<component type="desktop-application"><id>none</id><name>Without a Package</name></component></components>)x";
+    std::vector<Package> all;
+    {
+        CatalogReader reader({"es_AR", "es"}, all);
+        // It comes in parts, which end anywhere.
+        for (size_t at = 0; at < list.size(); at += 7) {
+            require(reader.read(std::string_view(list).substr(at, 7)), "The list is not read");
+        }
+        require(!reader.read("</other>"), "It reads anything");
+    }
+    require(all.size() == 1, "Not only the applications are there");
+    require(
+        all[0].name == "gimp" && all[0].application.name == "Editor" && all[0].summary == "Fotos & dibujos" &&
+            all[0].icon.ends_with("/icons/extra/64x64/b.png"),
+        "An application is another one: " + all[0].application.name + ", " + all[0].summary + ", " +
+            all[0].icon
+    );
+    require(
+        findApplications({all[0].application}, "paint", std::nullopt).size() == 1 &&
+            findApplications({all[0].application}, "gim", std::nullopt).size() == 1,
+        "It is not found"
+    );
+
+    Hands hands({760, 612});
+    std::shared_ptr<SettingsController> controller;
+    std::string asked;
+    controller = std::make_shared<SettingsController>(
+        SettingsActions{
+            .readPackages = [&] { asked += "read "; },
+            .findPackages = [&](const auto &text) { asked += "find:" + text + " "; },
+            .askPackage = [&](const auto &package) { asked += "ask:" + package.name + " "; },
+            .changePackage =
+                [&](const auto &package) {
+                    asked += (package.isInstalled ? "remove:" : "install:") + package.name + " ";
+                },
+            .openApplication = [&](const auto &id) { asked += "open:" + id + " "; }
+        },
+        [] {}
+    );
+    hands.scene.window->setRootViewController(SettingsController::create(controller));
+    hands.scene.advance(1);
+    const auto label = [&](const std::string &text) {
+        const auto labels = morphglass::testing::all<morphglass::Label>(controller->page()->view());
+        // A row that is gone stays hidden, for the next one.
+        const auto found = std::ranges::find_if(labels, [&](const auto &each) {
+            bool isSeen = each->text() == text;
+            for (morphglass::View *view = each.get(); view && isSeen; view = view->superview().get()) {
+                isSeen = !view->isHidden() && view->alpha() > 0;
+            }
+            return isSeen;
+        });
+        return found == labels.end() ? nullptr : *found;
+    };
+    const auto press = [&](const std::string &text) {
+        require(label(text) != nullptr, "There is no " + text);
+        hands.tap(label(text));
+        hands.scene.advance(1);
+    };
+    const auto change = [&](const auto &edit) {
+        controller->change([&](SettingsState &state) { edit(state.packages); });
+        hands.scene.advance(1);
+    };
+    controller->open(Pane::Applications);
+    hands.scene.advance(1);
+    Package one{
+        .name = "one",
+        .application = {.id = "one.desktop", .name = "One"},
+        .others = {"One More"},
+        .version = "1.2",
+        .size = 2000000,
+        .isInstalled = true
+    };
+    change([&](PackagesState &state) {
+        state.isRead = true;
+        state.installed = {one, {.name = "two", .application = {.name = "Two"}, .isInstalled = true}};
+    });
+    morphglass::testing::all<morphglass::SearchTextField>(controller->page()->view())
+        .front()
+        ->insertText("On");
+    require(asked == "read find:On ", "It does not look for them: " + asked);
+    change([&](PackagesState &state) {
+        state.wanted = "On";
+        state.found = {{.name = "onion", .application = {.name = "Onion"}, .summary = "Layers"}};
+    });
+    require(label("One") && !label("Two") && label("Onion"), "It shows others than what is looked for");
+    press("One");
+    require(asked.ends_with("ask:one ") && label("Uninstall"), "It has no page");
+    press("Uninstall");
+    require(controller->page()->title() == "One", "It is removed before it is known what goes with it");
+    change([](PackagesState &state) {
+        state.asked = "one";
+        state.change = PackageChange{.size = 3000000, .others = {"library"}};
+    });
+    press("Uninstall");
+    require(controller->page()->title() == "Uninstall “One”?", "It does not ask first");
+    press("Uninstall");
+    require(asked.ends_with(" remove:one "), "It is not removed: " + asked);
+    change([](PackagesState &state) { state.changing = "one"; });
+    require(label("Uninstalling…") && !label("Uninstall"), "It does not tell that it goes");
+    change([](PackagesState &state) {
+        state.changing.clear();
+        state.installed.erase(state.installed.begin());
+    });
+    require(controller->page()->title() == "Applications", "The page of one that is gone stays");
+    press("Onion");
+    change([](PackagesState &state) {
+        state.asked = "onion";
+        state.change = PackageChange{.isInstalling = true, .size = 1};
+    });
+    press("Install");
+    require(asked.ends_with("ask:onion install:onion "), "It is not installed: " + asked);
+    change([](PackagesState &state) { state.change->neededBy = {"desktop"}; });
+    require(!label("Install") && label("Needed by desktop"), "One that is needed can be removed");
+}
+
 void settings() {
     namespace fs = std::filesystem;
     using morphglass::Key;
@@ -9272,6 +9442,10 @@ int main(int count, char **words) {
             hidingHeader();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "packages") {
+            packages();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "storage") {
             storage();
             storageWindow();
@@ -9350,6 +9524,7 @@ int main(int count, char **words) {
         keyboards();
         loginPrograms();
         tunnels();
+        packages();
         storage();
         storageWindow();
         texts();

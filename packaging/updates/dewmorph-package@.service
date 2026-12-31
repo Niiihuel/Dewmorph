@@ -1,0 +1,11 @@
+[Unit]
+Description=Install or remove an application, for Dewmorph (%I)
+CollectMode=inactive-or-failed
+
+[Service]
+Type=oneshot
+# The computer does not sleep nor turn off in the middle, also with its lid closed.
+ExecStart=/usr/bin/systemd-inhibit --what=sleep:shutdown:handle-lid-switch --who=Dewmorph "--why=Installing or removing an application" /usr/lib/dewmorph/dewmorph-package %I
+StandardInput=null
+StandardOutput=truncate:/run/dewmorph-package.log
+StandardError=inherit
