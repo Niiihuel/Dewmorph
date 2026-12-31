@@ -413,7 +413,7 @@ FileOutcome putBackFiles(const std::vector<std::string> &uris) {
                     return uriOf(place);
                 }
             } else if (!error.error) {
-                g_set_error(
+                g_set_error_literal(
                     &error.error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, tr("It is not known where it was.")
                 );
             }
@@ -467,7 +467,7 @@ FileOutcome undoChange(const FileChange &change) {
         }
         Error error;
         if (now.empty()) {
-            g_set_error(
+            g_set_error_literal(
                 &error.error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND, tr("It is not in the trash any longer.")
             );
         } else if (moveTree(fileOf(now).get(), fileOf(place->from).get(), task, &error.error)) {

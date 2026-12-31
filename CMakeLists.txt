@@ -269,6 +269,8 @@ target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SD
     PRIVATE Morphglass::FFmpeg PkgConfig::ARCHIVE PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
     CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
+# As the packages are built, for it to be seen before.
+target_compile_options(DewmorphShell PRIVATE -Wformat -Werror=format-security)
 
 add_executable(Dewmorph Source/main.cpp)
 target_link_libraries(Dewmorph PRIVATE DewmorphShell)
