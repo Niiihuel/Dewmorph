@@ -4,338 +4,266 @@
 //
 
 #include "Activity/ActivityPanel.h"
-#include "Appearance/Accent.h"
-#include "Language/Language.h"
-#include "Morphglass/Charts/Chart.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/ShapeView/ShapeView.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
-#include <array>
 #include <cmath>
 
 namespace dewmorph {
 namespace {
 using namespace morphglass;
+using lightmorph::Path;
+using lightmorph::Rect;
 
-constexpr double margin = 22;
-constexpr double topHeight = 30;
-constexpr double factsHeight = 34;
-constexpr double gap = 14;
-constexpr size_t mostFacts = 6;
-constexpr size_t mostParts = 3;
+// Those of the Activity Monitor of a Mac.
+constexpr double boxTop = 13;
+constexpr double boxWidth = 579;
+constexpr double boxHeight = 89.5;
+constexpr double boxRadius = 4;
+constexpr double sideMargin = 10;
+constexpr double firstLine = 15;
+constexpr double lineStep = 20;
+constexpr double lineInset = 9;
+constexpr double apartFirst = 27;
+constexpr double apartStep = 18;
+constexpr double textInset = 3;
+constexpr double textHeight = 16;
+constexpr double titleHeight = 23;
+constexpr double titleInset = 12;
+constexpr double chartEdge = 2;
+// What does nearly nothing is not seen as much.
+constexpr double leastScale = 0.1;
 
-// Of the second chart, which goes when there is no room for both.
-constexpr double partsWidth = 210;
-constexpr double leastWidth = 540;
-constexpr double mostRing = 104;
-constexpr double legendHeight = 19;
-constexpr double dotSide = 8;
+// The parts of the box: with the chart in the middle, and with it at the start.
+constexpr std::array inMiddle{197.0, 184.0, 198.0};
+constexpr std::array atStart{193.5, 192.0, 193.5};
 
-constexpr double leastHeight = 210;
-constexpr double mostHeight = 330;
-constexpr double heightShare = 0.44;
+Color edgeColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(0.65F, 0.65F, 0.65F)
+                                                                     : Color(0.776F, 0.776F, 0.776F);
+    });
+}
 
-constexpr int secondsEach = 2;
+Color boxColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? tintedGray(35) : Color::white();
+    });
+}
 
-std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
+std::shared_ptr<Label> makeLabel(double size, FontWeight weight, TextAlignment alignment) {
     const auto label = std::make_shared<Label>();
     label->setFont(Font::systemFont(size, weight));
-    label->setTextColor(color);
+    label->setTextColor(Color::label());
+    label->setTextAlignment(alignment);
     return label;
 }
 
-// The accent for what there is most reason to look at, and gray for what is left.
-Color partColor(size_t part, size_t count) {
-    return part == 0           ? accentColor()
-           : part + 1 == count ? Color::tertiarySystemFill()
-                               : accentColor().withAlphaComponent(0.4);
+std::shared_ptr<View> makeLine() {
+    const auto line = std::make_shared<View>();
+    line->setBackgroundColor(edgeColor());
+    return line;
 }
 
-Color lineColor(size_t line) {
-    return line ? Color::secondaryLabel() : accentColor();
+// From the foot of the chart, or from its middle: up with the first one, and down with the other.
+Shape areaOf(const Levels &levels, size_t which, bool isOfBoth, bool isOfAny) {
+    std::vector<double> shares;
+    double most = isOfBoth ? 1 : 0;
+    for (const auto &level : levels) {
+        most = isOfBoth ? std::max({most, level[0], level[1]}) : isOfAny ? std::max(most, level[0]) : 1;
+    }
+    for (const auto &level : levels) {
+        shares.push_back(std::clamp(level[which] / std::max(most, leastScale), 0.0, 1.0));
+    }
+    return Shape::custom(
+        "levels",
+        [which, isOfBoth](Rect rect, const std::vector<double> &shares) {
+            Path path;
+            if (shares.size() < 2) {
+                return path;
+            }
+            const double base = isOfBoth ? rect.size.height / 2 : rect.size.height;
+            const double way = (which && isOfBoth ? 1 : -1) * base;
+            const double step = rect.size.width / static_cast<double>(ActivityPanel::length - 1);
+            const double start = rect.size.width - step * static_cast<double>(shares.size() - 1);
+            path.moveToPoint({start, base});
+            for (size_t index = 0; index < shares.size(); ++index) {
+                path.addLineToPoint({start + step * static_cast<double>(index), base + way * shares[index]});
+            }
+            path.addLineToPoint({rect.size.width, base});
+            path.closeSubpath();
+            return path;
+        },
+        std::move(shares)
+    );
 }
 
-std::shared_ptr<Chart> makeChart() {
-    auto chart = Chart::create();
-    chart->setXAxis(std::vector<AxisMarks>{});
-    chart->setYAxis(std::vector<AxisMarks>{});
-    chart->setLegend({.isHidden = true});
-    return chart;
-}
-
-AxisMarks axisOf(std::vector<Plottable> values, std::vector<std::string> texts) {
-    return {
-        .values = AxisMarkValues::exactly(std::move(values)),
-        .content = [texts = std::move(texts)](const AxisValue &value) {
-            return AxisMark{
-                .gridLine = AxisGridLine{.color = Color::separator().withAlphaComponent(0.35)},
-                .label = AxisValueLabel{
-                    .text = texts[std::min(value.index, texts.size() - 1)],
-                    .font = Font::systemFont(10),
-                    .color = Color::tertiaryLabel()
-                }
-            };
-        }
-    };
+Shape pastOf(const std::vector<std::pair<double, double>> &points) {
+    std::vector<double> places;
+    for (const auto &[x, y] : points) {
+        places.insert(places.end(), {x, y});
+    }
+    return Shape::custom(
+        "past",
+        [](Rect rect, const std::vector<double> &places) {
+            Path path;
+            if (places.size() < 4) {
+                return path;
+            }
+            const auto [width, height] = rect.size;
+            path.moveToPoint({width * places.front(), height});
+            for (size_t index = 0; index + 1 < places.size(); index += 2) {
+                path.addLineToPoint({width * places[index], height * (1 - places[index + 1])});
+            }
+            path.addLineToPoint({width * places[places.size() - 2], height});
+            path.closeSubpath();
+            return path;
+        },
+        std::move(places)
+    );
 }
 
 } // namespace
 
 std::shared_ptr<ActivityPanel> ActivityPanel::create() {
     std::shared_ptr<ActivityPanel> panel(new ActivityPanel);
-    panel->value_ = makeLabel(20, FontWeight::Semibold, Color::label());
-    panel->about_ = makeLabel(12, FontWeight::Regular, Color::secondaryLabel());
-    panel->chart_ = makeChart();
-    constexpr int last = static_cast<int>(length) - 1;
-    panel->chart_->setXScale({.domain = {0, last}});
-    AxisMarks times = axisOf({0, last / 2, last}, {"2 min", "1 min", tr("Now")});
-    times.preset = AxisMarkPreset::Aligned;
-    panel->chart_->setXAxis(std::vector{std::move(times)});
-    panel->chart_->setXSelectionHandler([self = panel.get()](const Plottable &time) {
-        const double *number = time.number();
-        self->point(
-            number ? std::optional(static_cast<size_t>(std::max(0L, std::lround(*number)))) : std::nullopt
-        );
-    });
-    panel->partsTitle_ = makeLabel(12, FontWeight::Regular, Color::secondaryLabel());
-    panel->parts_ = makeChart();
-    panel->parts_->setUserInteractionEnabled(false);
-    panel->whole_ = makeLabel(14, FontWeight::Semibold, Color::label());
-    panel->whole_->setTextAlignment(TextAlignment::Center);
-    for (const auto &view : std::initializer_list<std::shared_ptr<View>>{
-             panel->chart_, panel->parts_, panel->value_, panel->about_, panel->partsTitle_, panel->whole_
-         }) {
-        panel->addSubview(view);
+    panel->edge_ = makeLine();
+    panel->addSubview(panel->edge_);
+    panel->box_ = ShapeView::create(Shape::roundedRectangle(boxRadius), boxColor());
+    panel->box_->setStroke(edgeColor());
+    panel->box_->setStrokeStyle({.lineWidth = 1, .isInside = true});
+    panel->addSubview(panel->box_);
+    for (auto &wall : panel->walls_) {
+        wall = makeLine();
+        panel->addSubview(wall);
     }
-    const auto addFact = [&](std::vector<Fact> &facts, bool isPart) {
-        Fact fact{
-            makeLabel(11, FontWeight::Regular, Color::secondaryLabel()),
-            makeLabel(isPart ? 11 : 12, FontWeight::Medium, Color::label())
-        };
-        if (isPart) {
-            fact.value->setTextAlignment(TextAlignment::Right);
-            fact.dot = std::make_shared<View>();
-            fact.dot->layer()->setCornerRadius(dotSide / 2);
-            panel->addSubview(fact.dot);
+    for (auto *lines : {&panel->facts_, &panel->others_}) {
+        for (Line &line : *lines) {
+            line = {
+                makeLabel(11, FontWeight::Regular, TextAlignment::Left),
+                makeLabel(11, FontWeight::Regular, TextAlignment::Right),
+                makeLine()
+            };
+            panel->addSubview(line.title);
+            panel->addSubview(line.value);
+            panel->addSubview(line.line);
         }
-        panel->addSubview(fact.title);
-        panel->addSubview(fact.value);
-        facts.push_back(std::move(fact));
-    };
-    for (size_t index = 0; index < mostFacts; ++index) {
-        addFact(panel->facts_, false);
     }
-    for (size_t index = 0; index < mostParts; ++index) {
-        addFact(panel->legend_, true);
+    for (const auto &[title, line] :
+         {std::pair(&panel->title_, &panel->titleLine_), std::pair(&panel->pastTitle_, &panel->pastLine_)}) {
+        *title = makeLabel(9, FontWeight::Bold, TextAlignment::Center);
+        (*title)->setTextColor(Color::secondaryLabel());
+        panel->addSubview(*title);
+        *line = makeLine();
+        panel->addSubview(*line);
+    }
+    panel->past_ = ShapeView::create(Shape::rectangle());
+    panel->past_->setFill(Color::systemGreen().withAlphaComponent(0.3F));
+    panel->past_->setStroke(Color::systemGreen());
+    panel->addSubview(panel->past_);
+    for (auto &area : panel->areas_) {
+        area = ShapeView::create(Shape::rectangle());
+        panel->addSubview(area);
     }
     return panel;
 }
 
-double ActivityPanel::heightWithin(double height) {
-    return std::round(std::clamp(height * heightShare, leastHeight, mostHeight));
-}
-
-const std::string &ActivityPanel::value() const {
-    return value_->text();
-}
-
-void ActivityPanel::show(const char *title, ResourceUse use, Levels levels, bool isOfBytes) {
-    const bool isOther = name_ != title;
-    name_ = title;
+void ActivityPanel::show(ResourceUse use, Levels levels) {
     use_ = std::move(use);
     levels_ = std::move(levels);
-    isOfBytes_ = isOfBytes;
-    if (isOther) {
-        pointed_.reset();
+    showLines(facts_, use_.facts);
+    showLines(others_, use_.others);
+    title_->setText(use_.title);
+    pastTitle_->setText(use_.pastTitle);
+    for (const std::shared_ptr<View> &view : std::initializer_list<std::shared_ptr<View>>{pastLine_, past_}) {
+        view->setHidden(use_.past.empty());
     }
-    for (size_t index = 0; index < facts_.size(); ++index) {
-        const bool isThere = index < use_.facts.size();
-        facts_[index].title->setText(isThere ? use_.facts[index].title : "");
-        facts_[index].value->setText(isThere ? use_.facts[index].value : "");
-        // With two lines, each is told by the color of its number.
-        facts_[index].title->setTextColor(
-            index == 0 && use_.levels.size() > 1 ? accentColor() : Color::secondaryLabel()
-        );
+    past_->setShape(pastOf(use_.past));
+    for (size_t index = 0; index < areas_.size(); ++index) {
+        const bool isThere = index < use_.levels.size();
+        areas_[index]->setHidden(!isThere);
+        if (isThere) {
+            const Color color = use_.startsWithChart && !use_.isOfAny ? Color::systemGreen()
+                                : index                               ? Color::systemRed()
+                                                                      : Color::systemCyan();
+            areas_[index]->setFill(color.withAlphaComponent(0.3F));
+            areas_[index]->setStroke(color);
+            areas_[index]->setShape(areaOf(levels_, index, use_.isOfBoth, use_.isOfAny));
+        }
     }
-    showLevels();
-    showParts(isOther);
     setNeedsLayout();
 }
 
-void ActivityPanel::point(std::optional<size_t> time) {
-    if (time != pointed_) {
-        pointed_ = time;
-        showLevels();
-        setNeedsLayout();
-    }
-}
-
-void ActivityPanel::showLevels() {
-    const size_t first = length - levels_.size();
-    const auto textOf = [this](double level) {
-        return isOfBytes_ ? sizeText(level) + "/s" : percentText(level);
-    };
-    const bool isPointed = pointed_ && *pointed_ >= first && *pointed_ < length;
-    if (isPointed) {
-        const auto &then = levels_[*pointed_ - first];
-        double sum = 0;
-        std::string about;
-        for (size_t line = 0; line < then.size(); ++line) {
-            sum += then[line];
-            // The facts begin with one for each line.
-            about += then.size() > 1 ? use_.facts[line].title + " " + textOf(then[line]) + ", " : "";
-        }
-        const size_t ago = (length - 1 - *pointed_) * secondsEach;
-        value_->setText(textOf(sum));
-        about_->setText(about + (ago ? std::to_string(ago) + tr(" s ago") : "now"));
-    } else {
-        value_->setText(use_.value);
-        about_->setText(use_.about);
-    }
-    double most = 0;
-    std::vector<ChartMark> marks;
-    const auto add = [&](ChartMarkKind kind, size_t line, size_t index) -> ChartMark & {
-        ChartMark mark{.kind = kind};
-        mark.x = {.label = tr("Time"), .value = first + index};
-        mark.y = {.label = name_, .value = levels_[index][line]};
-        mark.series = {.label = tr("Line"), .value = std::to_string(line)};
-        mark.stacking = MarkStackingMethod::Unstacked;
-        mark.interpolation = InterpolationMethod::monotone();
-        mark.foregroundStyle = lineColor(line);
-        return marks.emplace_back(std::move(mark));
-    };
-    for (size_t line = use_.levels.size(); line-- > 0;) {
-        for (size_t index = 0; index < levels_.size() && !line; ++index) {
-            ChartMark &mark = add(ChartMarkKind::Area, line, index);
-            mark.foregroundStyle = Gradient::linear(
-                {{accentColor().withAlphaComponent(0.3), 0}, {accentColor().withAlphaComponent(0.02), 1}}
-            );
-            mark.alignsStyleWithPlot = true;
-            mark.isAccessibilityHidden = true;
-        }
-        for (size_t index = 0; index < levels_.size(); ++index) {
-            most = std::max(most, levels_[index][line]);
-            add(ChartMarkKind::Line, line, index).lineStyle =
-                StrokeStyle{.lineWidth = 1.5, .lineJoin = lightmorph::path::LineJoin::Round};
-        }
-    }
-    if (isPointed) {
-        ChartMark rule{.kind = ChartMarkKind::Rule};
-        rule.x = {.label = tr("Time"), .value = *pointed_};
-        rule.foregroundStyle = Color::tertiaryLabel();
-        rule.lineStyle = StrokeStyle{.lineWidth = 1};
-        marks.push_back(std::move(rule));
-        for (size_t line = 0; line < use_.levels.size(); ++line) {
-            add(ChartMarkKind::Point, line, *pointed_ - first).symbolSize = 36;
-        }
-    }
-    const double end = isOfBytes_ ? chartEnd(most) : 1;
-    chart_->setYScale({.domain = {0, end}});
-    AxisMarks levels = axisOf(
-        {0, end / 2, end},
-        isOfBytes_ ? std::vector{std::string("0"), textOf(end / 2), textOf(end)}
-                   : std::vector<std::string>{"0%", "50%", "100%"}
-    );
-    levels.position = AxisMarkPosition::Trailing;
-    chart_->setYAxis(std::vector{std::move(levels)});
-    chart_->setMarks(std::move(marks));
-}
-
-void ActivityPanel::showParts(bool isOther) {
-    std::vector<ChartMark> marks;
-    for (size_t core = 0; core < use_.cores.size(); ++core) {
-        const auto add = [&](const char *kind, double level, const Color &color) {
-            ChartMark mark{.kind = ChartMarkKind::Bar};
-            mark.x = {.label = tr("Core"), .value = std::to_string(core + 1)};
-            mark.y = {.label = tr("Use"), .value = level};
-            mark.stacking = MarkStackingMethod::Unstacked;
-            mark.width = MarkDimension::ratio(0.62);
-            mark.cornerRadius = 3;
-            mark.foregroundStyle = color;
-            mark.identifier = kind + std::to_string(core);
-            return mark;
-        };
-        // All that it could do is behind.
-        marks.push_back(add("whole", 1, Color::quaternarySystemFill()));
-        marks.back().isAccessibilityHidden = true;
-        marks.push_back(add("use", std::clamp(use_.cores[core], 0.02, 1.0), accentColor()));
-    }
-    const bool isRing = !use_.parts.empty();
-    for (size_t part = 0; part < use_.parts.size(); ++part) {
-        ChartMark mark{.kind = ChartMarkKind::Sector};
-        mark.angle = {.label = use_.parts[part].title, .value = std::max(0.0, use_.parts[part].share)};
-        mark.innerRadius = MarkDimension::ratio(0.72);
-        mark.angularInset = 1;
-        mark.cornerRadius = 3;
-        mark.foregroundStyle = partColor(part, use_.parts.size());
-        mark.identifier = "part" + std::to_string(part);
-        marks.push_back(std::move(mark));
-    }
-    partsTitle_->setText(use_.partsTitle);
-    whole_->setText(use_.whole);
-    for (size_t index = 0; index < legend_.size(); ++index) {
-        const bool isThere = index < use_.parts.size();
-        legend_[index].title->setText(isThere ? use_.parts[index].title : "");
-        legend_[index].value->setText(isThere ? use_.parts[index].value : "");
-        legend_[index].dot->setHidden(!isThere);
-        legend_[index].dot->setBackgroundColor(partColor(index, use_.parts.size()));
-    }
-    const auto change = [&] {
-        parts_->setYScale(isRing ? ChartScale{} : ChartScale{.domain = {0, 1}});
-        parts_->setMarks(std::move(marks));
-    };
-    if (isOther) {
-        View::performWithoutAnimation(change);
-    } else {
-        View::animate(0.4, change);
+void ActivityPanel::showLines(
+    const std::array<Line, most> &lines, const std::vector<ResourceUse::Fact> &facts
+) {
+    for (size_t index = 0; index < lines.size(); ++index) {
+        const Line &line = lines[index];
+        const bool isThere = index < facts.size();
+        line.title->setText(isThere ? facts[index].title + ":" : "");
+        line.value->setText(isThere ? facts[index].value : "");
+        const auto tint = isThere ? facts[index].tint : ResourceUse::Tint::None;
+        line.value->setTextColor(
+            tint == ResourceUse::Tint::First    ? Color::systemCyan()
+            : tint == ResourceUse::Tint::Second ? Color::systemRed()
+                                                : Color::label()
+        );
+        line.line->setHidden(!isThere || index + 1 == lines.size());
     }
 }
 
 void ActivityPanel::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
-    const bool isRing = !use_.parts.empty();
-    const bool hasParts = size.width >= leastWidth && (isRing || !use_.cores.empty());
-    const double inner = std::max(0.0, size.width - 2 * margin);
-    const double width = std::max(0.0, inner - (hasParts ? partsWidth + 2 * gap : 0));
-    const double bottom = size.height - factsHeight - gap;
-
-    const double value = std::ceil(value_->sizeThatFits({}).width);
-    value_->setFrame({margin, 0, value, topHeight});
-    about_->setFrame({margin + value + 10, 3, std::max(0.0, width - value - 10), topHeight - 3});
-    chart_->setFrame({margin, topHeight + 6, width, std::max(0.0, bottom - topHeight - 6)});
-
-    const double side = size.width - margin - partsWidth;
-    partsTitle_->setHidden(!hasParts);
-    parts_->setHidden(!hasParts);
-    whole_->setHidden(!hasParts || !isRing);
-    partsTitle_->setFrame({side, 3, partsWidth, topHeight - 3});
-    const auto parts = static_cast<double>(use_.parts.size());
-    const double room = std::max(0.0, bottom - topHeight - 6);
-    const double ring = std::max(0.0, std::min(mostRing, room - parts * legendHeight - 8));
-    parts_->setFrame(
-        isRing ? lightmorph::Rect{side + (partsWidth - ring) / 2, topHeight + 6, ring, ring}
-               : lightmorph::Rect{side, topHeight + 6, partsWidth, room}
-    );
-    whole_->setFrame(parts_->frame());
-    double top = topHeight + 6 + ring + 8;
-    for (const Fact &part : legend_) {
-        part.dot->setFrame({side, top + (legendHeight - dotSide) / 2, dotSide, dotSide});
-        part.title->setFrame({side + dotSide + 7, top, partsWidth / 2, legendHeight});
-        part.value->setFrame({side + partsWidth / 2, top, partsWidth / 2, legendHeight});
-        for (const std::shared_ptr<View> &view :
-             {std::shared_ptr<View>(part.title), std::shared_ptr<View>(part.value)}) {
-            view->setHidden(!hasParts || !isRing);
+    edge_->setFrame({0, 0, size.width, 1});
+    const double width = std::min(boxWidth, size.width - 2 * sideMargin);
+    const double left = std::round(size.width - width) / 2;
+    box_->setFrame({left, boxTop, width, boxHeight});
+    const bool isFirst = use_.startsWithChart;
+    const auto &parts = isFirst ? atStart : inMiddle;
+    std::array<Rect, 3> rooms;
+    double x = left;
+    for (size_t index = 0; index < rooms.size(); ++index) {
+        const double own = parts[index] * width / boxWidth;
+        rooms[index] = {x, boxTop, own, boxHeight};
+        x += own;
+        if (index < walls_.size()) {
+            walls_[index]->setFrame({x, boxTop, 1, boxHeight});
         }
-        part.dot->setAlpha(hasParts ? 1 : 0);
-        top += legendHeight;
     }
-
-    const double each = inner / static_cast<double>(mostFacts);
-    for (size_t index = 0; index < facts_.size(); ++index) {
-        const double x = margin + each * static_cast<double>(index);
-        facts_[index].title->setFrame({x, size.height - factsHeight, each - 8, 15});
-        facts_[index].value->setFrame({x, size.height - factsHeight + 16, each - 8, 17});
+    const auto place = [](const std::array<Line, most> &lines, Rect room, bool isApart) {
+        // That of what the memory used is made of, beside a list that it comes from.
+        const double step = isApart ? apartStep : lineStep;
+        double middle = room.origin.y + (isApart ? apartFirst : firstLine);
+        for (const Line &line : lines) {
+            const double start = room.origin.x + lineInset;
+            const double own = room.size.width - 2 * lineInset;
+            const double value = std::ceil(line.value->sizeThatFits({}).width);
+            const double top = middle - textHeight / 2;
+            line.value->setFrame({start + own - 1 - value, top, value, textHeight});
+            line.title->setFrame(
+                {start + textInset, top, std::max(0.0, own - value - 2 * textInset), textHeight}
+            );
+            line.line->setFrame({start, middle + step / 2 - 0.5, own, isApart ? 0 : 1.0});
+            middle += step;
+        }
+    };
+    place(facts_, rooms[isFirst ? 1 : 0], false);
+    place(others_, rooms[2], isFirst);
+    const auto placeChart = [](const auto &title, const auto &line, const auto &area, Rect room) {
+        const double x = room.origin.x;
+        const double own = room.size.width;
+        title->setFrame({x, boxTop + 3, own, textHeight});
+        line->setFrame({x + titleInset, boxTop + titleHeight - 0.5, own - 2 * titleInset, 1});
+        area->setFrame(
+            {x + 1, boxTop + titleHeight + 6, own - 1 - chartEdge, boxHeight - chartEdge - titleHeight - 6}
+        );
+    };
+    for (const auto &area : areas_) {
+        placeChart(title_, titleLine_, area, rooms[isFirst ? 0 : 1]);
     }
+    placeChart(pastTitle_, pastLine_, past_, rooms[2]);
 }
 
 } // namespace dewmorph

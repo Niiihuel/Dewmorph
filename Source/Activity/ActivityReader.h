@@ -6,11 +6,13 @@
 #pragma once
 
 #include "Activity/NetworkReader.h"
+#include "Activity/PowerReader.h"
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -28,78 +30,67 @@ struct ProcessUse {
     std::string entry{};
     // Of the user, and not of the system.
     bool isOwn = false;
-    // Of all the cores, from 0 to 1, as those of the computer are.
+    std::string user{};
+    // 1 is the whole of a core, and it can have more than one.
     double processor = 0;
+    // Since it began, in seconds.
+    double processorTime = 0;
+    int threads = 0;
     // In bytes, without what it shares with others.
     uint64_t memory = 0;
     double graphics = 0;
-    // In bytes each second. The kernel only tells of those of the user.
+    double graphicsTime = 0;
+    // What it took of them in the last twelve hours, or since it began: 1 is a core all that time.
+    double power = 0;
+    bool isKeepingAwake = false;
+    // In bytes each second, and since it began. The kernel only tells of those of the user.
     double disk = 0;
-    // Received and sent, in bytes each second.
+    uint64_t diskRead = 0;
+    uint64_t diskWritten = 0;
+    // Received and sent, in bytes each second, and since this looks.
     double network = 0;
+    double received = 0;
+    double sent = 0;
 };
 
 // What the computer does not tell is 0 or empty.
+// What the work of a graphics card takes, by that of a core.
+constexpr double graphicsWeight = 3;
+
 struct ComputerUse {
     double processor = 0;
-    std::vector<double> cores{};
-    std::string processorName{};
-    // In degrees Celsius.
-    double temperature = 0;
-    // The mean of the cores, in Hz.
-    double frequency = 0;
-    // How many programs wanted a core in the last minute.
-    double load = 0;
+    // The part of it that is of the kernel.
+    double system = 0;
+    size_t cores = 0;
     int threads = 0;
-    // In seconds.
-    double uptime = 0;
     uint64_t memory = 0;
     uint64_t memoryTotal = 0;
     // What the system keeps at hand, and gives when it is needed.
     uint64_t memoryCached = 0;
+    // That of the programs, and what the kernel cannot give back.
+    uint64_t memoryOfPrograms = 0;
+    uint64_t memoryWired = 0;
     uint64_t swap = 0;
     uint64_t swapTotal = 0;
     // What the swap takes of the memory, when it is kept there compressed.
     uint64_t compressed = 0;
-    // The part of the last ten seconds in which something waited for memory.
-    double memoryPressure = 0;
 
-    struct Graphics {
-        std::string name;
-        double use = 0;
-        // It is not asked for more, which would wake it.
-        bool isAsleep = false;
-        double temperature = 0;
-        // In watts.
-        double power = 0;
-        double frequency = 0;
-        uint64_t memory = 0;
-        // None in a card that takes that of the computer.
-        uint64_t memoryTotal = 0;
+    // What goes through something in both ways: since the computer started, and each second.
+    struct Passing {
+        uint64_t in = 0;
+        uint64_t out = 0;
+        double inEach = 0;
+        double outEach = 0;
     };
 
-    std::vector<Graphics> graphics{};
-    // In bytes each second, and in bytes since the computer started.
-    double diskRead = 0;
-    double diskWritten = 0;
-    uint64_t diskReadTotal = 0;
-    uint64_t diskWrittenTotal = 0;
-    std::string diskName{};
-    double diskTemperature = 0;
-    // Of the disk with the system.
-    uint64_t space = 0;
-    uint64_t spaceTotal = 0;
-    double received = 0;
-    double sent = 0;
-    uint64_t receivedTotal = 0;
-    uint64_t sentTotal = 0;
-    // The one that most goes through, "wlan0".
-    std::string interface{};
-    // Those of TCP with others.
-    int connections = 0;
-    // The network of each program has all of it, and not only its connections of TCP.
-    bool isNetworkWhole = false;
+    // In bytes, and in times or packets.
+    Passing disk{};
+    Passing diskTimes{};
+    Passing network{};
+    Passing packets{};
     std::vector<ProcessUse> processes{};
+    // None in a computer without a battery.
+    std::optional<PowerUse> power{};
 };
 
 // Reads what the kernel tells of the computer and its programs. The first time there is nothing to compare
@@ -107,7 +98,8 @@ struct ComputerUse {
 class ActivityReader final {
     public:
     // Another root is for the tests, which has no card of NVIDIA.
-    explicit ActivityReader(std::filesystem::path root = "/");
+    // Without what goes through the network it starts no other program.
+    explicit ActivityReader(std::filesystem::path root = "/", bool tellsNetwork = true);
 
     ~ActivityReader();
 
@@ -119,6 +111,7 @@ class ActivityReader final {
 
     struct Ticks {
         uint64_t busy = 0;
+        uint64_t system = 0;
         uint64_t all = 0;
     };
 
@@ -130,17 +123,20 @@ class ActivityReader final {
         std::string name{};
         std::string entry{};
         bool isOwn = false;
+        std::string user{};
         uint64_t ticks = 0;
         uint64_t graphics = 0;
         uint64_t disk = 0;
+        double received = 0;
+        double sent = 0;
     };
 
     // What the open files of a program tell.
     struct Files {
         // The time that its work took in the graphics cards that tell through the kernel, in nanoseconds.
         uint64_t graphics = 0;
-        // Received and sent since the last time.
-        uint64_t network = 0;
+        // Since the last time.
+        Traffic network{};
     };
 
     void readProcessor(ComputerUse &use);
@@ -151,36 +147,39 @@ class ActivityReader final {
 
     void readNetwork(ComputerUse &use, double passed);
 
-    void readGraphics(ComputerUse &use) const;
+    void readThreads(ComputerUse &use) const;
 
-    void readSensors(ComputerUse &use);
+    void readEnergy(ComputerUse &use, double now);
 
     void readProcesses(ComputerUse &use, double passed);
 
     void nameProcess(int id, Known &process) const;
 
     // A connection that several programs have is of the first one, and is taken out of `connections`.
-    Files filesOf(int id, std::map<uint64_t, uint64_t> &connections) const;
+    Files filesOf(int id, std::map<uint64_t, Traffic> &connections) const;
 
     const std::filesystem::path root_;
     std::optional<double> last_;
-    // The computer first, and then each core.
-    std::vector<Ticks> ticks_;
-    uint64_t passedTicks_ = 0;
-    uint64_t diskRead_ = 0;
-    uint64_t diskWritten_ = 0;
-    uint64_t received_ = 0;
-    uint64_t sent_ = 0;
+    Ticks ticks_;
+    // Of each core.
+    double passedTicks_ = 0;
+    // As it was the last time.
+    ComputerUse::Passing disk_;
+    ComputerUse::Passing diskTimes_;
+    ComputerUse::Passing network_;
+    ComputerUse::Passing packets_;
     std::map<int, Known> known_;
-    std::string processorName_;
     std::unique_ptr<Nvidia> nvidia_;
     // What had gone through each one.
-    std::map<uint64_t, uint64_t> connections_;
+    std::map<uint64_t, Traffic> connections_;
     std::unique_ptr<PacketWatcher> watcher_;
+    std::optional<PowerUse> power_;
+    std::set<int> keepingAwake_;
+    double powerRead_ = 0;
 };
 
-// What there is to know of a program that does not change: who started it, when, and from which file. Nothing if
-// it is gone, and without what only its user may see.
+// What there is to know of a program that does not change: who started it, when, and from which file. Nothing
+// if it is gone, and without what only its user may see.
 std::vector<std::pair<std::string, std::string>> describeProcess(int id, int64_t now);
 
 // Asks a program to end, or ends it at once. What went wrong, or nothing: another program that has its number

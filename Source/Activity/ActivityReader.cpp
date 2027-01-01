@@ -6,10 +6,12 @@
 #include "Activity/ActivityReader.h"
 #include "Files/Folder.h"
 #include "Language/Language.h"
+#include <array>
 #include <algorithm>
 #include <cerrno>
 #include <charconv>
 #include <csignal>
+#include <ctime>
 #include <cstring>
 #include <dlfcn.h>
 #include <fstream>
@@ -28,6 +30,8 @@ namespace fs = std::filesystem;
 constexpr uint64_t sectorSize = 512;
 // The kernel's own programs are children of this one.
 constexpr int kernelProcess = 2;
+// Of the battery, and of what does not let the computer sleep, in seconds.
+constexpr double powerInterval = 20;
 
 std::string contents(const fs::path &file) {
     std::ifstream input(file, std::ios::binary);
@@ -59,11 +63,21 @@ uint64_t since(uint64_t before, uint64_t now) {
     return now > before ? now - before : 0;
 }
 
+// How fast it went from what there was before, of which it keeps the new one.
+ComputerUse::Passing passing(ComputerUse::Passing now, ComputerUse::Passing &before, double passed) {
+    if (passed > 0) {
+        now.inEach = static_cast<double>(since(before.in, now.in)) / passed;
+        now.outEach = static_cast<double>(since(before.out, now.out)) / passed;
+    }
+    return before = now;
+}
+
 struct Status {
     std::string command;
     int parent = 0;
     uint64_t ticks = 0;
     uint64_t start = 0;
+    int threads = 0;
 };
 
 std::optional<Status> statusOf(const fs::path &process) {
@@ -84,10 +98,10 @@ std::optional<Status> statusOf(const fs::path &process) {
         rest >> skipped;
     }
     rest >> user >> system;
-    for (int field = 16; field < 22; ++field) {
+    for (int field = 16; field < 20; ++field) {
         rest >> skipped;
     }
-    rest >> status.start;
+    rest >> status.threads >> skipped >> status.start;
     status.ticks = user + system;
     return rest ? std::optional(status) : std::nullopt;
 }
@@ -113,10 +127,6 @@ class ActivityReader::Nvidia {
         find(device_, "nvmlDeviceGetHandleByIndex_v2");
         find(rates_, "nvmlDeviceGetUtilizationRates");
         find(processes_, "nvmlDeviceGetProcessUtilization");
-        find(memory_, "nvmlDeviceGetMemoryInfo");
-        find(temperature_, "nvmlDeviceGetTemperature");
-        find(power_, "nvmlDeviceGetPowerUsage");
-        find(clock_, "nvmlDeviceGetClockInfo");
     }
 
     ~Nvidia() {
@@ -130,29 +140,25 @@ class ActivityReader::Nvidia {
 
     Nvidia &operator=(const Nvidia &) = delete;
 
-    bool isThere() const {
-        return init_ != nullptr;
-    }
-
     // shortcut: only the first card; go through nvmlDeviceGetCount for a computer with more.
-    std::optional<ComputerUse::Graphics> read(double now, std::map<int, double> &programs) {
+    void read(double now, std::map<int, double> &programs) {
         if (!init_ || !shutdown_ || !device_ || !rates_ || now < restsUntil_ || !isAwake()) {
             close();
-            return std::nullopt;
+            return;
         }
         if (!card_) {
             isOpen_ = init_() == 0;
             if (!isOpen_ || device_(0, &card_) != 0) {
                 close();
                 restsUntil_ = now + rest;
-                return std::nullopt;
+                return;
             }
             used_ = now;
         }
         Rates rates{};
         if (rates_(card_, &rates) != 0) {
             close();
-            return std::nullopt;
+            return;
         }
         std::vector<Sample> samples(256);
         auto count = static_cast<unsigned>(samples.size());
@@ -181,39 +187,12 @@ class ActivityReader::Nvidia {
             close();
             restsUntil_ = now + rest;
         }
-        ComputerUse::Graphics card{.name = "NVIDIA", .use = rates.graphics / 100.0};
-        if (!card_) {
-            return card;
-        }
-        Memory memory{};
-        unsigned value = 0;
-        if (memory_ && memory_(card_, &memory) == 0) {
-            card.memory = memory.used;
-            card.memoryTotal = memory.total;
-        }
-        // The first one of each is that of the card itself.
-        if (temperature_ && temperature_(card_, 0, &value) == 0) {
-            card.temperature = value;
-        }
-        if (power_ && power_(card_, &value) == 0) {
-            card.power = value / 1000.0;
-        }
-        if (clock_ && clock_(card_, 0, &value) == 0) {
-            card.frequency = value * 1e6;
-        }
-        return card;
     }
 
     private:
     struct Rates {
         unsigned graphics;
         unsigned memory;
-    };
-
-    struct Memory {
-        unsigned long long total;
-        unsigned long long free;
-        unsigned long long used;
     };
 
     struct Sample {
@@ -256,10 +235,6 @@ class ActivityReader::Nvidia {
     int (*device_)(unsigned, void **) = nullptr;
     int (*rates_)(void *, Rates *) = nullptr;
     int (*processes_)(void *, Sample *, unsigned *, unsigned long long) = nullptr;
-    int (*memory_)(void *, Memory *) = nullptr;
-    int (*temperature_)(void *, int, unsigned *) = nullptr;
-    int (*power_)(void *, unsigned *) = nullptr;
-    int (*clock_)(void *, int, unsigned *) = nullptr;
     bool isOpen_ = false;
     void *card_ = nullptr;
     double used_ = 0;
@@ -267,10 +242,12 @@ class ActivityReader::Nvidia {
     unsigned long long seen_ = 0;
 };
 
-ActivityReader::ActivityReader(fs::path root) : root_(std::move(root)) {
+ActivityReader::ActivityReader(fs::path root, bool tellsNetwork) : root_(std::move(root)) {
     if (root_ == "/") {
         nvidia_ = std::make_unique<Nvidia>();
-        watcher_ = std::make_unique<PacketWatcher>();
+        if (tellsNetwork) {
+            watcher_ = std::make_unique<PacketWatcher>();
+        }
     }
 }
 
@@ -284,16 +261,11 @@ ComputerUse ActivityReader::read(double now) {
     readMemory(use);
     readDisks(use, passed);
     readNetwork(use, passed);
-    readGraphics(use);
-    readSensors(use);
+    readThreads(use);
     readProcesses(use, passed);
     if (nvidia_) {
         std::map<int, double> programs;
-        if (const auto card = nvidia_->read(now, programs)) {
-            use.graphics.push_back(*card);
-        } else if (nvidia_->isThere()) {
-            use.graphics.push_back({.name = "NVIDIA", .isAsleep = true});
-        }
+        nvidia_->read(now, programs);
         for (ProcessUse &process : use.processes) {
             if (const auto found = programs.find(process.id); found != programs.end()) {
                 process.graphics = std::max(process.graphics, found->second);
@@ -302,53 +274,51 @@ ComputerUse ActivityReader::read(double now) {
     }
     if (watcher_) {
         const auto &programs = watcher_->read();
-        use.isNetworkWhole = watcher_->isWorking();
         for (ProcessUse &process : use.processes) {
-            if (use.isNetworkWhole) {
+            if (watcher_->isWorking()) {
                 const auto found = programs.find(process.id);
-                process.network = found == programs.end() ? 0 : found->second;
+                const Flow flow = found == programs.end() ? Flow{} : found->second;
+                Known &known = known_[process.id];
+                const double passed = last_ ? now - *last_ : 0;
+                process.network = flow.received + flow.sent;
+                process.received = known.received += flow.received * passed;
+                process.sent = known.sent += flow.sent * passed;
             }
         }
     }
+    readEnergy(use, now);
     last_ = now;
     return use;
 }
 
 void ActivityReader::readProcessor(ComputerUse &use) {
     std::istringstream lines(contents(root_ / "proc/stat"));
-    std::vector<Ticks> all;
+    Ticks all;
     for (std::string line; std::getline(lines, line) && line.starts_with("cpu");) {
         std::istringstream fields(line);
         std::string name;
         fields >> name;
-        Ticks ticks;
+        // The first one is the whole computer.
+        if (name != "cpu") {
+            ++use.cores;
+            continue;
+        }
         uint64_t value = 0;
         // What a virtual computer takes, after the first eight, is in them already.
         for (int field = 0; field < 8 && fields >> value; ++field) {
-            ticks.all += value;
-            // The fourth is without work, and the fifth waits for a disk.
-            ticks.busy += field == 3 || field == 4 ? 0 : value;
-        }
-        all.push_back(ticks);
-    }
-    const bool isKnown = ticks_.size() == all.size();
-    passedTicks_ = 0;
-    for (size_t index = 0; index < all.size(); ++index) {
-        const uint64_t passed = isKnown ? since(ticks_[index].all, all[index].all) : 0;
-        const double busy = passed ? std::min(
-                                         1.0,
-                                         static_cast<double>(since(ticks_[index].busy, all[index].busy)) /
-                                             static_cast<double>(passed)
-                                     )
-                                   : 0;
-        if (index == 0) {
-            use.processor = busy;
-            passedTicks_ = passed;
-        } else {
-            use.cores.push_back(busy);
+            all.all += value;
+            // The first two are of the programs, the fourth is without work, and the fifth waits for a disk.
+            all.busy += field == 3 || field == 4 ? 0 : value;
+            all.system += field < 2 || field == 3 || field == 4 ? 0 : value;
         }
     }
-    ticks_ = std::move(all);
+    const auto passed = static_cast<double>(ticks_.all ? since(ticks_.all, all.all) : 0);
+    if (passed > 0) {
+        use.processor = std::min(1.0, static_cast<double>(since(ticks_.busy, all.busy)) / passed);
+        use.system = std::min(use.processor, static_cast<double>(since(ticks_.system, all.system)) / passed);
+    }
+    passedTicks_ = passed / static_cast<double>(std::max<size_t>(1, use.cores));
+    ticks_ = all;
 }
 
 void ActivityReader::readMemory(ComputerUse &use) const {
@@ -367,6 +337,8 @@ void ActivityReader::readMemory(ComputerUse &use) const {
     use.swapTotal = values["SwapTotal:"];
     use.swap = since(values["SwapFree:"], use.swapTotal);
     use.memoryCached = since(values["MemFree:"], values["MemAvailable:"]);
+    use.memoryOfPrograms = values["AnonPages:"];
+    use.memoryWired = values["SUnreclaim:"] + values["KernelStack:"] + values["PageTables:"];
     std::error_code error;
     for (const auto &disk : fs::directory_iterator(root_ / "sys/block", error)) {
         if (disk.path().filename().string().starts_with("zram")) {
@@ -379,54 +351,38 @@ void ActivityReader::readMemory(ComputerUse &use) const {
             }
         }
     }
-    const std::string pressure = contents(root_ / "proc/pressure/memory");
-    if (const size_t mean = pressure.find("avg10="); mean != std::string::npos) {
-        use.memoryPressure = std::strtod(pressure.c_str() + mean + 6, nullptr) / 100;
-    }
 }
 
 void ActivityReader::readDisks(ComputerUse &use, double passed) {
     std::istringstream lines(contents(root_ / "proc/diskstats"));
-    uint64_t read = 0;
-    uint64_t written = 0;
+    ComputerUse::Passing bytes;
+    ComputerUse::Passing times;
     std::error_code error;
     for (std::string line; std::getline(lines, line);) {
         std::istringstream fields(line);
         std::string name;
         std::string skipped;
+        uint64_t reads = 0;
+        uint64_t writes = 0;
         uint64_t in = 0;
         uint64_t out = 0;
-        fields >> skipped >> skipped >> name >> skipped >> skipped >> in >> skipped >> skipped >> skipped >>
-            out;
+        fields >> skipped >> skipped >> name >> reads >> skipped >> in >> skipped >> writes >> skipped >> out;
         // Neither the parts of a disk, which are counted in it, nor those that are made of others.
         if (fields && fs::exists(root_ / "sys/block" / name / "device", error)) {
-            if (use.diskName.empty()) {
-                use.diskName = lineIn(root_ / "sys/block" / name / "device/model");
-            }
-            read += in * sectorSize;
-            written += out * sectorSize;
+            bytes.in += in * sectorSize;
+            bytes.out += out * sectorSize;
+            times.in += reads;
+            times.out += writes;
         }
     }
-    if (passed > 0) {
-        use.diskRead = static_cast<double>(since(diskRead_, read)) / passed;
-        use.diskWritten = static_cast<double>(since(diskWritten_, written)) / passed;
-    }
-    use.diskReadTotal = read;
-    use.diskWrittenTotal = written;
-    struct statvfs disk{};
-    if (statvfs(root_.c_str(), &disk) == 0) {
-        use.spaceTotal = static_cast<uint64_t>(disk.f_blocks) * disk.f_frsize;
-        use.space = since(static_cast<uint64_t>(disk.f_bavail) * disk.f_frsize, use.spaceTotal);
-    }
-    diskRead_ = read;
-    diskWritten_ = written;
+    use.disk = passing(bytes, disk_, passed);
+    use.diskTimes = passing(times, diskTimes_, passed);
 }
 
 void ActivityReader::readNetwork(ComputerUse &use, double passed) {
     std::istringstream lines(contents(root_ / "proc/net/dev"));
-    uint64_t received = 0;
-    uint64_t sent = 0;
-    uint64_t most = 0;
+    ComputerUse::Passing bytes;
+    ComputerUse::Passing packets;
     std::error_code error;
     for (std::string line; std::getline(lines, line);) {
         const size_t colon = line.find(':');
@@ -439,124 +395,68 @@ void ActivityReader::readNetwork(ComputerUse &use, double passed) {
             continue;
         }
         std::istringstream fields(line.substr(colon + 1));
-        uint64_t in = 0;
-        uint64_t out = 0;
-        uint64_t skipped = 0;
-        fields >> in;
-        for (int field = 0; field < 7; ++field) {
-            fields >> skipped;
+        std::array<uint64_t, 10> values{};
+        for (uint64_t &value : values) {
+            fields >> value;
         }
-        fields >> out;
-        if (in + out >= most) {
-            most = in + out;
-            use.interface = line.substr(first, colon - first);
-        }
-        received += in;
-        sent += out;
+        bytes.in += values[0];
+        packets.in += values[1];
+        bytes.out += values[8];
+        packets.out += values[9];
     }
-    if (passed > 0) {
-        use.received = static_cast<double>(since(received_, received)) / passed;
-        use.sent = static_cast<double>(since(sent_, sent)) / passed;
-    }
-    use.receivedTotal = received;
-    use.sentTotal = sent;
-    received_ = received;
-    sent_ = sent;
+    use.network = passing(bytes, network_, passed);
+    use.packets = passing(packets, packets_, passed);
 }
 
-void ActivityReader::readGraphics(ComputerUse &use) const {
-    std::error_code error;
-    // shortcut: of those that the kernel tells of, only AMD's say how busy they are as a whole; add up the
-    // programs for an Intel one once the shell is used with it.
-    for (const auto &card : fs::directory_iterator(root_ / "sys/class/drm", error)) {
-        if (const std::string busy = contents(card.path() / "device/gpu_busy_percent");
-            card.path().filename().string().find('-') == std::string::npos && !busy.empty() &&
-            card.path().filename().string().starts_with("card")) {
-            const fs::path device = card.path() / "device";
-            ComputerUse::Graphics graphics{
-                .name = "AMD",
-                .use = std::strtod(busy.c_str(), nullptr) / 100,
-                .memory = static_cast<uint64_t>(
-                    numberIn(device / "mem_info_vram_used") + numberIn(device / "mem_info_gtt_used")
-                )
-            };
-            for (const auto &sensor : fs::directory_iterator(device / "hwmon", error)) {
-                graphics.temperature = numberIn(sensor.path() / "temp1_input") / 1000;
-                graphics.power = numberIn(sensor.path() / "power1_average") / 1e6;
-                graphics.frequency = numberIn(sensor.path() / "freq1_input");
-            }
-            use.graphics.push_back(std::move(graphics));
-        }
-    }
-}
-
-void ActivityReader::readSensors(ComputerUse &use) {
-    std::error_code error;
-    for (const auto &sensor : fs::directory_iterator(root_ / "sys/class/hwmon", error)) {
-        const std::string name = lineIn(sensor.path() / "name");
-        // Those of the processors of AMD and Intel, and of a disk.
-        if (name == "k10temp" || name == "coretemp") {
-            use.temperature = numberIn(sensor.path() / "temp1_input") / 1000;
-        } else if (name == "nvme" && use.diskTemperature == 0) {
-            use.diskTemperature = numberIn(sensor.path() / "temp1_input") / 1000;
-        }
-    }
-    int cores = 0;
-    double sum = 0;
-    for (size_t core = 0; core < use.cores.size(); ++core) {
-        const double each = numberIn(
-            root_ / "sys/devices/system/cpu" / ("cpu" + std::to_string(core)) / "cpufreq/scaling_cur_freq"
-        );
-        cores += each > 0 ? 1 : 0;
-        sum += each * 1000;
-    }
-    use.frequency = cores ? sum / cores : 0;
-    use.uptime = numberIn(root_ / "proc/uptime");
+void ActivityReader::readThreads(ComputerUse &use) const {
     // "1.52 3.84 3.85 1/1211 108965"
     std::istringstream load(contents(root_ / "proc/loadavg"));
     std::string skipped;
     std::string threads;
-    load >> use.load >> skipped >> skipped >> threads;
+    load >> skipped >> skipped >> skipped >> threads;
     use.threads = std::atoi(threads.c_str() + std::min(threads.size(), threads.find('/') + 1));
-    if (processorName_.empty()) {
-        std::istringstream lines(contents(root_ / "proc/cpuinfo"));
-        for (std::string line; processorName_.empty() && std::getline(lines, line);) {
-            if (line.starts_with("model name") && line.find(": ") != std::string::npos) {
-                // "AMD Ryzen 9 270 w/ Radeon 780M Graphics", "Intel(R) Core(TM) i7-8550U CPU @ 1.80GHz"
-                processorName_ = line.substr(line.find(": ") + 2);
-                for (const char *end : {" w/", " with ", " CPU", " @"}) {
-                    processorName_ = processorName_.substr(0, processorName_.find(end));
-                }
-                for (const std::string mark : {"(R)", "(TM)"}) {
-                    if (const size_t place = processorName_.find(mark); place != std::string::npos) {
-                        processorName_.erase(place, mark.size());
-                    }
-                }
-            }
-        }
+}
+
+void ActivityReader::readEnergy(ComputerUse &use, double now) {
+    const double awake = std::strtod(contents(root_ / "proc/uptime").c_str(), nullptr);
+    const auto ticks = static_cast<double>(sysconf(_SC_CLK_TCK));
+    for (ProcessUse &process : use.processes) {
+        // shortcut: one that is older than twelve hours has the mean of all its life; keep what each took
+        // in the shell, which is always open, if that is not near enough.
+        const double age = awake - static_cast<double>(process.start) / ticks;
+        process.power = (process.processorTime + graphicsWeight * process.graphicsTime) /
+                        std::max(static_cast<double>(powerSpan), age);
     }
-    use.processorName = processorName_;
+    // Those of another root are not of this computer.
+    if (!nvidia_) {
+        return;
+    }
+    if (!last_ || now - powerRead_ >= powerInterval) {
+        power_ = readPower(std::time(nullptr));
+        keepingAwake_ = readKeepingAwake();
+        powerRead_ = now;
+    }
+    use.power = power_;
+    for (ProcessUse &process : use.processes) {
+        process.isKeepingAwake = keepingAwake_.contains(process.id);
+    }
 }
 
 void ActivityReader::readProcesses(ComputerUse &use, double passed) {
     std::map<int, Known> known;
     const auto page = static_cast<uint64_t>(sysconf(_SC_PAGESIZE));
     // Those of another root are not of this computer, and another program may tell all of it.
-    std::map<uint64_t, uint64_t> now;
-    if (nvidia_) {
-        for (const auto &[socket, traffic] : readConnections()) {
-            now[socket] = traffic.received + traffic.sent;
-        }
-    }
-    std::map<uint64_t, uint64_t> connections;
-    for (const auto &[socket, bytes] : now) {
+    std::map<uint64_t, Traffic> now = nvidia_ ? readConnections() : std::map<uint64_t, Traffic>{};
+    std::map<uint64_t, Traffic> connections;
+    for (const auto &[socket, traffic] : now) {
         const auto before = connections_.find(socket);
         // A new one began at nothing, but the first time all of them are.
-        const uint64_t old = before != connections_.end() ? before->second : connections_.empty() ? bytes : 0;
-        connections[socket] = since(old, bytes);
+        const Traffic old = before != connections_.end() ? before->second
+                            : connections_.empty()       ? traffic
+                                                         : Traffic{};
+        connections[socket] = {since(old.received, traffic.received), since(old.sent, traffic.sent)};
     }
     connections_ = std::move(now);
-    use.connections = static_cast<int>(connections_.size());
     std::error_code error;
     for (const auto &entry : fs::directory_iterator(root_ / "proc", error)) {
         const auto id = number(entry.path().filename().string());
@@ -573,19 +473,24 @@ void ActivityReader::readProcesses(ComputerUse &use, double passed) {
             nameProcess(*id, process);
         }
         process.ticks = status->ticks;
-        uint64_t network = 0;
+        Traffic network;
+        uint64_t read = 0;
+        uint64_t written = 0;
         const bool isOfKernel = *id == kernelProcess || status->parent == kernelProcess;
         if (!isOfKernel) {
             const Files files = filesOf(*id, connections);
             process.graphics = files.graphics;
             network = files.network;
             std::istringstream lines(contents(entry.path() / "io"));
-            process.disk = 0;
             for (std::string line; std::getline(lines, line);) {
                 if (line.starts_with("read_bytes: ") || line.starts_with("write_bytes: ")) {
-                    process.disk += std::strtoull(line.c_str() + line.find(' '), nullptr, 10);
+                    (line.front() == 'r' ? read : written) =
+                        std::strtoull(line.c_str() + line.find(' '), nullptr, 10);
                 }
             }
+            process.disk = read + written;
+            process.received += static_cast<double>(network.received);
+            process.sent += static_cast<double>(network.sent);
         }
         ProcessUse program{
             .id = *id,
@@ -593,7 +498,15 @@ void ActivityReader::readProcesses(ComputerUse &use, double passed) {
             .start = status->start,
             .name = process.name,
             .entry = process.entry,
-            .isOwn = process.isOwn
+            .isOwn = process.isOwn,
+            .user = process.user,
+            .processorTime = static_cast<double>(process.ticks) / static_cast<double>(sysconf(_SC_CLK_TCK)),
+            .threads = status->threads,
+            .graphicsTime = static_cast<double>(process.graphics) / 1e9,
+            .diskRead = read,
+            .diskWritten = written,
+            .received = process.received,
+            .sent = process.sent
         };
         std::istringstream pages(contents(entry.path() / "statm"));
         uint64_t size = 0;
@@ -603,11 +516,10 @@ void ActivityReader::readProcesses(ComputerUse &use, double passed) {
             program.memory = since(shared, resident) * page;
         }
         if (isOld && passed > 0) {
-            if (passedTicks_) {
+            if (passedTicks_ > 0) {
                 program.processor = std::min(
-                    1.0,
-                    static_cast<double>(since(before->second.ticks, process.ticks)) /
-                        static_cast<double>(passedTicks_)
+                    static_cast<double>(use.cores),
+                    static_cast<double>(since(before->second.ticks, process.ticks)) / passedTicks_
                 );
             }
             program.graphics = std::min(
@@ -616,7 +528,7 @@ void ActivityReader::readProcesses(ComputerUse &use, double passed) {
             program.disk = static_cast<double>(since(before->second.disk, process.disk)) / passed;
         }
         if (passed > 0) {
-            program.network = static_cast<double>(network) / passed;
+            program.network = static_cast<double>(network.received + network.sent) / passed;
         }
         use.processes.push_back(std::move(program));
         known.emplace(*id, std::move(process));
@@ -649,7 +561,10 @@ void ActivityReader::nameProcess(int id, Known &process) const {
     std::istringstream lines(contents(folder / "status"));
     for (std::string line; std::getline(lines, line);) {
         if (line.starts_with("Uid:")) {
-            process.isOwn = std::strtoul(line.c_str() + 4, nullptr, 10) == getuid();
+            const auto user = static_cast<uid_t>(std::strtoul(line.c_str() + 4, nullptr, 10));
+            process.isOwn = user == getuid();
+            const passwd *known = getpwuid(user);
+            process.user = known ? known->pw_name : std::to_string(user);
         }
     }
     process.entry.clear();
@@ -662,7 +577,7 @@ void ActivityReader::nameProcess(int id, Known &process) const {
     }
 }
 
-ActivityReader::Files ActivityReader::filesOf(int id, std::map<uint64_t, uint64_t> &connections) const {
+ActivityReader::Files ActivityReader::filesOf(int id, std::map<uint64_t, Traffic> &connections) const {
     const fs::path folder = root_ / "proc" / std::to_string(id);
     std::error_code error;
     Files files;
@@ -673,7 +588,8 @@ ActivityReader::Files ActivityReader::filesOf(int id, std::map<uint64_t, uint64_
         if (constexpr std::string_view socket = "socket:["; target.starts_with(socket)) {
             const auto found = connections.find(std::strtoull(target.c_str() + socket.size(), nullptr, 10));
             if (found != connections.end()) {
-                files.network += found->second;
+                files.network.received += found->second.received;
+                files.network.sent += found->second.sent;
                 connections.erase(found);
             }
         }

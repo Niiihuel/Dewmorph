@@ -18,6 +18,14 @@ struct Traffic {
     uint64_t sent = 0;
 };
 
+// In bytes each second.
+struct Flow {
+    double received = 0;
+    double sent = 0;
+
+    bool operator==(const Flow &) const = default;
+};
+
 // The connections of TCP by the number of their socket, which the kernel tells to anyone. Those from the
 // computer to itself are only for the tests.
 std::map<uint64_t, Traffic> readConnections(bool hasLocal = false);
@@ -40,11 +48,11 @@ class PacketWatcher final {
     }
 
     // By the number of the program, as it was the last time that it told.
-    const std::map<int, double> &read();
+    const std::map<int, Flow> &read();
 
     // Takes the whole reports out of a text, and leaves the one that is still being written. The programs of
     // the last one replace the others.
-    static void take(std::string &text, std::map<int, double> &programs);
+    static void take(std::string &text, std::map<int, Flow> &programs);
 
     private:
     void stop();
@@ -52,7 +60,7 @@ class PacketWatcher final {
     pid_t process_ = -1;
     int output_ = -1;
     std::string text_;
-    std::map<int, double> programs_;
+    std::map<int, Flow> programs_;
 };
 
 } // namespace dewmorph

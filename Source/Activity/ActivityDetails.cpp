@@ -12,8 +12,6 @@
 namespace dewmorph {
 namespace {
 
-constexpr const char *unknown = "–";
-
 template <typename... Values> std::string written(const char *format, Values... values) {
     std::array<char, 64> text{};
     std::snprintf(text.data(), text.size(), format, values...);
@@ -24,147 +22,92 @@ std::string size(uint64_t bytes) {
     return sizeText(static_cast<double>(bytes));
 }
 
-std::string rate(double bytes) {
-    return sizeText(bytes) + "/s";
+// "2,084"
+std::string count(double number) {
+    std::string text = written("%.0f", number);
+    for (auto place = static_cast<std::ptrdiff_t>(text.size()) - 3; place > 0; place -= 3) {
+        text.insert(static_cast<size_t>(place), ",");
+    }
+    return text;
 }
 
-std::string degrees(double temperature) {
-    return temperature > 0 ? written("%.0f °C", temperature) : unknown;
-}
-
-std::string clockText(double frequency) {
-    return frequency <= 0     ? unknown
-           : frequency >= 1e9 ? written("%.1f GHz", frequency / 1e9)
-                              : written("%.0f MHz", frequency / 1e6);
-}
-
-double share(uint64_t part, uint64_t whole) {
-    return whole ? static_cast<double>(part) / static_cast<double>(whole) : 0;
-}
-
-ResourceUse::Part partOf(const char *title, uint64_t part, uint64_t whole) {
-    return {title, size(part), share(part, whole)};
-}
+using Tint = ResourceUse::Tint;
 
 ResourceUse processorUse(const ComputerUse &use) {
     return {
-        .value = percentText(use.processor),
-        .about = use.processorName,
-        .brief = percentText(use.processor),
-        .levels = {use.processor},
         .facts =
-            {{tr("Temperature"), degrees(use.temperature)},
-             {tr("Speed"), clockText(use.frequency)},
-             {tr("Load"), written("%.2f", use.load)},
-             {tr("Programs"), std::to_string(use.processes.size())},
-             {tr("Threads"), std::to_string(use.threads)},
-             {tr("Uptime"), timeText(use.uptime)}},
-        .partsTitle = std::to_string(use.cores.size()) + tr(" Cores"),
-        .cores = use.cores
+            {{tr("System"), percentText(use.system), Tint::Second},
+             {tr("User"), percentText(use.processor - use.system), Tint::First},
+             {tr("Idle"), percentText(1 - use.processor)}},
+        .others =
+            {{tr("Threads"), count(use.threads)},
+             {tr("Processes"), count(static_cast<double>(use.processes.size()))}},
+        .title = tr("CPU LOAD"),
+        .levels = {use.processor, use.system}
     };
 }
 
 ResourceUse memoryUse(const ComputerUse &use) {
-    const uint64_t rest = use.memoryTotal - std::min(use.memoryTotal, use.memory);
-    const uint64_t cached = std::min(rest, use.memoryCached);
     return {
-        .value = size(use.memory),
-        .about = tr("of ") + size(use.memoryTotal),
-        .brief = percentText(share(use.memory, use.memoryTotal)),
-        .levels = {share(use.memory, use.memoryTotal)},
         .facts =
-            {{tr("Available"), size(rest)},
-             {tr("Cached"), size(use.memoryCached)},
-             {tr("Pressure"), percentText(use.memoryPressure)},
-             {tr("Swap Used"), size(use.swap)},
-             {tr("Compressed"), use.compressed ? size(use.compressed) : unknown},
-             {tr("Swap Size"), use.swapTotal ? size(use.swapTotal) : unknown}},
-        .partsTitle = tr("Memory"),
-        .parts =
-            {partOf(tr("Used"), use.memory, use.memoryTotal),
-             partOf(tr("Cached"), cached, use.memoryTotal),
-             partOf(tr("Free"), rest - cached, use.memoryTotal)},
-        .whole = percentText(share(use.memory, use.memoryTotal))
+            {{tr("Physical Memory"), size(use.memoryTotal)},
+             {tr("Memory Used"), size(use.memory)},
+             {tr("Cached Files"), size(use.memoryCached)},
+             {tr("Swap Used"), size(use.swap)}},
+        .others =
+            {{tr("App Memory"), size(use.memoryOfPrograms)},
+             {tr("Wired Memory"), size(use.memoryWired)},
+             {tr("Compressed"), size(use.compressed)}},
+        .title = tr("MEMORY USED"),
+        .levels =
+            {use.memoryTotal ? static_cast<double>(use.memory) / static_cast<double>(use.memoryTotal) : 0},
+        .startsWithChart = true
     };
 }
 
-ResourceUse graphicsUse(const ComputerUse &use) {
-    // Of two cards, the one that works.
-    const auto busiest = std::ranges::max_element(use.graphics, {}, [](const ComputerUse::Graphics &card) {
-        return card.isAsleep ? -1 : card.use;
-    });
-    if (busiest == use.graphics.end()) {
-        return {.value = unknown, .brief = unknown, .levels = {0}};
+// "4:32"
+std::string hoursText(int64_t seconds) {
+    return written("%d:%02d", static_cast<int>(seconds / 3600), static_cast<int>(seconds / 60 % 60));
+}
+
+ResourceUse energyUse(const ComputerUse &use) {
+    ResourceUse all{.title = tr("ENERGY IMPACT"), .levels = {0}, .isOfAny = true, .startsWithChart = true};
+    for (const ProcessUse &process : use.processes) {
+        all.levels.front() += process.processor + graphicsWeight * process.graphics;
     }
-    ResourceUse all{
-        .value = busiest->isAsleep ? unknown : percentText(busiest->use),
-        .about = busiest->name,
-        .brief = busiest->isAsleep ? unknown : percentText(busiest->use),
-        .levels = {busiest->use},
-        .facts = {
-            {tr("Temperature"), degrees(busiest->temperature)},
-            {tr("Power"), busiest->power > 0 ? written("%.1f W", busiest->power) : unknown},
-            {tr("Speed"), clockText(busiest->frequency)},
-            {tr("Memory"), busiest->memory ? size(busiest->memory) : unknown}
+    if (use.power) {
+        const PowerUse &power = *use.power;
+        all.facts = {{tr("Remaining charge"), written("%.0f%%", power.charge * 100)}};
+        if (power.left > 0) {
+            all.facts.push_back(
+                {power.isPluggedIn ? tr("Time until full") : tr("Time remaining"), hoursText(power.left)}
+            );
         }
-    };
-    if (busiest->memoryTotal) {
-        all.facts.push_back({tr("Memory Total"), size(busiest->memoryTotal)});
-        const uint64_t used = std::min(busiest->memory, busiest->memoryTotal);
-        all.partsTitle = tr("Memory");
-        all.parts = {
-            partOf(tr("Used"), used, busiest->memoryTotal),
-            partOf(tr("Free"), busiest->memoryTotal - used, busiest->memoryTotal)
-        };
-        all.whole = percentText(share(used, busiest->memoryTotal));
-    }
-    for (const ComputerUse::Graphics &card : use.graphics) {
-        if (&card != &*busiest) {
-            all.facts.push_back({card.name, card.isAsleep ? tr("Asleep") : percentText(card.use)});
-        }
+        all.facts.push_back(
+            {power.isPluggedIn ? tr("Time on AC") : tr("Time on battery"), hoursText(power.since)}
+        );
+        all.pastTitle = tr("BATTERY (Last 12 hours)");
+        all.past = power.history;
     }
     return all;
 }
 
-ResourceUse diskUse(const ComputerUse &use) {
+ResourceUse passingUse(
+    const ComputerUse::Passing &times,
+    const std::array<const char *, 4> &names,
+    std::vector<ResourceUse::Fact> others,
+    const char *title
+) {
     return {
-        .value = rate(use.diskRead + use.diskWritten),
-        .about = use.diskName,
-        .brief = rate(use.diskRead + use.diskWritten),
-        .levels = {use.diskRead, use.diskWritten},
         .facts =
-            {{tr("Reading"), rate(use.diskRead)},
-             {tr("Writing"), rate(use.diskWritten)},
-             {tr("Temperature"), degrees(use.diskTemperature)},
-             {tr("Read"), size(use.diskReadTotal)},
-             {tr("Written"), size(use.diskWrittenTotal)},
-             {tr("Free"), use.spaceTotal ? size(use.spaceTotal - use.space) : unknown}},
-        .partsTitle = tr("Space"),
-        .parts =
-            {partOf(tr("Used"), use.space, use.spaceTotal),
-             partOf(tr("Free"), use.spaceTotal - use.space, use.spaceTotal)},
-        .whole = percentText(share(use.space, use.spaceTotal))
-    };
-}
-
-ResourceUse networkUse(const ComputerUse &use) {
-    const uint64_t total = use.receivedTotal + use.sentTotal;
-    return {
-        .value = rate(use.received + use.sent),
-        .about = use.interface,
-        .brief = rate(use.received + use.sent),
-        .levels = {use.received, use.sent},
-        .facts =
-            {{tr("Receiving"), rate(use.received)},
-             {tr("Sending"), rate(use.sent)},
-             {tr("Connections"), std::to_string(use.connections)},
-             {tr("Received"), size(use.receivedTotal)},
-             {tr("Sent"), size(use.sentTotal)},
-             // What each of them has in the table.
-             {tr("By Program"), use.isNetworkWhole ? tr("All") : "TCP only"}},
-        .partsTitle = tr("Since It Started"),
-        .parts = {partOf(tr("Received"), use.receivedTotal, total), partOf(tr("Sent"), use.sentTotal, total)},
-        .whole = size(total)
+            {{names[0], count(static_cast<double>(times.in))},
+             {names[1], count(static_cast<double>(times.out))},
+             {names[2], count(times.inEach), Tint::First},
+             {names[3], count(times.outEach), Tint::Second}},
+        .others = std::move(others),
+        .title = title,
+        .levels = {times.inEach, times.outEach},
+        .isOfBoth = true
     };
 }
 
@@ -174,39 +117,31 @@ ResourceUse resourceUse(Resource resource, const ComputerUse &use) {
     switch (resource) {
         case Resource::Memory:
             return memoryUse(use);
-        case Resource::Graphics:
-            return graphicsUse(use);
+        case Resource::Energy:
+            return energyUse(use);
         case Resource::Disk:
-            return diskUse(use);
+            return passingUse(
+                use.diskTimes,
+                {tr("Reads in"), tr("Writes out"), tr("Reads in/sec"), tr("Writes out/sec")},
+                {{tr("Data read"), size(use.disk.in)},
+                 {tr("Data written"), size(use.disk.out)},
+                 {tr("Data read/sec"), sizeText(use.disk.inEach)},
+                 {tr("Data written/sec"), sizeText(use.disk.outEach)}},
+                "IO"
+            );
         case Resource::Network:
-            return networkUse(use);
+            return passingUse(
+                use.packets,
+                {tr("Packets in"), tr("Packets out"), tr("Packets in/sec"), tr("Packets out/sec")},
+                {{tr("Data received"), size(use.network.in)},
+                 {tr("Data sent"), size(use.network.out)},
+                 {tr("Download"), sizeText(use.network.inEach) + "/s"},
+                 {tr("Upload"), sizeText(use.network.outEach) + "/s"}},
+                tr("PACKETS")
+            );
         default:
             return processorUse(use);
     }
-}
-
-double chartEnd(double most) {
-    // What is hardly anything does not look like a lot.
-    double unit = 1024;
-    double end = 100 * unit;
-    while (end < most) {
-        for (const int step : {2, 4, 10, 20, 40, 100, 200, 400}) {
-            end = step * unit;
-            if (end >= most && end >= 100 * 1024) {
-                return end;
-            }
-        }
-        unit *= 1024;
-    }
-    return end;
-}
-
-std::string timeText(double seconds) {
-    const auto minutes = static_cast<int>(seconds / 60);
-    const int hours = minutes / 60;
-    return hours >= 24 ? written("%d d %d h", hours / 24, hours % 24)
-           : hours     ? written("%d h %d min", hours, minutes % 60)
-                       : written("%d min", minutes);
 }
 
 } // namespace dewmorph

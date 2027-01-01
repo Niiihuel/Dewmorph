@@ -57,7 +57,7 @@ int showActivity() {
     SDL_SetWindowSize(window->window(), static_cast<int>(width), static_cast<int>(height));
 
     std::shared_ptr<morphglass::SDLHost> host;
-    std::shared_ptr<morphglass::SplitViewController> root;
+    std::shared_ptr<morphglass::NavigationController> root;
     std::shared_ptr<ActivityController> activity;
     std::optional<WindowFrame> frame;
     AppearanceService appearance([&](const Appearance &now) {
@@ -119,9 +119,9 @@ int showActivity() {
             ActivityController::leastSize,
             *root->view(),
             MenuController::formBackground(),
-            [&root](auto point) { return isGripOfColumns(*root, point); }
+            [&root](auto point) { return isGripOfBar(*root, point); }
         );
-        showBehindPlaces(*root, frame->isClear());
+        frame->addButtons(*root->view());
         return root;
     });
     if (!host) {

@@ -10,43 +10,35 @@
 
 namespace dewmorph {
 
-// What the window tells of a resource, in words and in numbers for its charts.
+// What the window tells of a resource under its programs: two lists, and a chart.
 struct ResourceUse {
+    // The colors of the chart, for the numbers that it is of.
+    enum class Tint : uint8_t { None, First, Second };
+
     struct Fact {
         std::string title;
         std::string value;
+        Tint tint = Tint::None;
     };
 
-    // A share of what there is, or of what went through.
-    struct Part {
-        std::string title;
-        std::string value;
-        double share = 0;
-    };
-
-    std::string value;
-    // Which one the computer has.
-    std::string about;
-    // At the side of the window, where there is little room.
-    std::string brief;
-    // For the chart. The disk and the network have two: what comes, and what goes.
-    std::vector<double> levels;
-    std::vector<Fact> facts;
-    // Of the second chart: what each core does, or the parts of a ring, with what is in its middle.
-    std::string partsTitle{};
-    std::vector<double> cores{};
-    std::vector<Part> parts{};
-    std::string whole{};
+    std::vector<Fact> facts{};
+    std::vector<Fact> others{};
+    std::string title{};
+    // From 0 to 1, the second one in the first. Or what comes and what goes, as many as they are.
+    std::vector<double> levels{};
+    bool isOfBoth = false;
+    // It has no end: the chart is as high as the most of them.
+    bool isOfAny = false;
+    // Those of the memory and the energy.
+    bool startsWithChart = false;
+    // Another chart at the end, of where and how high each point is, from 0 to 1.
+    std::string pastTitle{};
+    std::vector<std::pair<double, double>> past{};
 };
 
 // Those of the chart, one for each time.
 using Levels = std::deque<std::vector<double>>;
 
 ResourceUse resourceUse(Resource resource, const ComputerUse &use);
-
-// The end of a chart of bytes: the next round number, for its middle to be one too.
-double chartEnd(double most);
-
-std::string timeText(double seconds);
 
 } // namespace dewmorph

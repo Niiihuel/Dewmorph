@@ -7,72 +7,64 @@
 
 #include "Activity/ActivityDetails.h"
 #include "Morphglass/Views/View/View.h"
+#include <array>
 
 namespace morphglass {
-class Chart;
 class Label;
+class ShapeView;
 } // namespace morphglass
 
 namespace dewmorph {
 
-// All that is known of a resource, over the programs that use it: a chart of the last two minutes, which tells
-// what there was under the pointer, another of its parts, and its numbers.
+// What is known of a resource, under the programs that use it, as in the Activity Monitor of a Mac: a box
+// with two lists and a chart of the last two minutes.
 class ActivityPanel final : public morphglass::View {
     public:
     // The times that are kept, of two seconds each.
     static constexpr size_t length = 60;
 
+    static constexpr double height = 116.5;
+
     static std::shared_ptr<ActivityPanel> create();
 
-    // Of what there is for it and the programs.
-    static double heightWithin(double height);
+    void show(ResourceUse use, Levels levels);
 
-    void show(const char *title, ResourceUse use, Levels levels, bool isOfBytes);
-
-    const std::string &title() const {
-        return name_;
+    const ResourceUse &use() const {
+        return use_;
     }
-
-    const std::shared_ptr<morphglass::Chart> &chart() const {
-        return chart_;
-    }
-
-    // Of what is told over the chart.
-    const std::string &value() const;
 
     protected:
     void layoutSubviews() override;
 
     private:
-    struct Fact {
+    struct Line {
         std::shared_ptr<morphglass::Label> title;
         std::shared_ptr<morphglass::Label> value;
-        // What color a part has in the ring.
-        std::shared_ptr<morphglass::View> dot{};
+        // Under it, between it and the next one.
+        std::shared_ptr<morphglass::View> line;
     };
+
+    static constexpr size_t most = 4;
 
     ActivityPanel() = default;
 
-    // The time under the pointer, from 0 at the start of the chart.
-    void point(std::optional<size_t> time);
+    static void showLines(const std::array<Line, most> &lines, const std::vector<ResourceUse::Fact> &facts);
 
-    void showLevels();
-
-    void showParts(bool isOther);
-
-    std::string name_;
     ResourceUse use_;
     Levels levels_;
-    bool isOfBytes_ = false;
-    std::optional<size_t> pointed_;
-    std::shared_ptr<morphglass::Label> value_;
-    std::shared_ptr<morphglass::Label> about_;
-    std::shared_ptr<morphglass::Chart> chart_;
-    std::shared_ptr<morphglass::Label> partsTitle_;
-    std::shared_ptr<morphglass::Chart> parts_;
-    std::shared_ptr<morphglass::Label> whole_;
-    std::vector<Fact> legend_;
-    std::vector<Fact> facts_;
+    std::shared_ptr<morphglass::View> edge_;
+    std::shared_ptr<morphglass::ShapeView> box_;
+    std::array<std::shared_ptr<morphglass::View>, 2> walls_;
+    std::array<Line, most> facts_;
+    std::array<Line, most> others_;
+    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<morphglass::View> titleLine_;
+    // One for each level.
+    std::array<std::shared_ptr<morphglass::ShapeView>, 2> areas_;
+    // That of the battery.
+    std::shared_ptr<morphglass::Label> pastTitle_;
+    std::shared_ptr<morphglass::View> pastLine_;
+    std::shared_ptr<morphglass::ShapeView> past_;
 };
 
 } // namespace dewmorph

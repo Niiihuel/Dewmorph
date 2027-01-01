@@ -20,44 +20,106 @@ std::string folded(const std::string &text) {
     return result;
 }
 
-double valueOf(const ActivityRow &row, Resource resource) {
-    switch (resource) {
-        case Resource::Memory:
-            return static_cast<double>(row.memory);
-        case Resource::Graphics:
-            return row.graphics;
-        case Resource::Disk:
-            return row.disk;
-        case Resource::Network:
-            return row.network;
+double valueOf(const ProcessUse &use, ActivityColumn column) {
+    switch (column) {
+        case ActivityColumn::Processor:
+            return use.processor;
+        case ActivityColumn::ProcessorTime:
+            return use.processorTime;
+        case ActivityColumn::Threads:
+            return use.threads;
+        case ActivityColumn::Memory:
+            return static_cast<double>(use.memory);
+        case ActivityColumn::Graphics:
+            return use.graphics;
+        case ActivityColumn::GraphicsTime:
+            return use.graphicsTime;
+        case ActivityColumn::Energy:
+            return (use.processor + graphicsWeight * use.graphics) * 100;
+        case ActivityColumn::Power:
+            return use.power * 100;
+        case ActivityColumn::Awake:
+            return use.isKeepingAwake;
+        case ActivityColumn::Written:
+            return static_cast<double>(use.diskWritten);
+        case ActivityColumn::Read:
+            return static_cast<double>(use.diskRead);
+        case ActivityColumn::Sent:
+            return use.sent;
+        case ActivityColumn::Received:
+            return use.received;
+        case ActivityColumn::Id:
+            return use.id;
         default:
-            return row.processor;
+            return 0;
     }
 }
 
 void add(ActivityRow &row, const ProcessUse &process) {
-    row.processor += process.processor;
-    row.memory += process.memory;
-    row.graphics = std::min(1.0, row.graphics + process.graphics);
-    row.disk += process.disk;
-    row.network += process.network;
+    ProcessUse &use = row.use;
+    use.processor += process.processor;
+    use.processorTime += process.processorTime;
+    use.threads += process.threads;
+    use.memory += process.memory;
+    use.graphics = std::min(1.0, use.graphics + process.graphics);
+    use.graphicsTime += process.graphicsTime;
+    use.power += process.power;
+    use.isKeepingAwake = use.isKeepingAwake || process.isKeepingAwake;
+    use.disk += process.disk;
+    use.diskRead += process.diskRead;
+    use.diskWritten += process.diskWritten;
+    use.network += process.network;
+    use.received += process.received;
+    use.sent += process.sent;
+    use.user = process.user;
     row.processes.push_back(process);
 }
 
-void sortRows(std::vector<ActivityRow> &rows, const ActivitySort &sort) {
+ActivityRow rowOf(const ActivityGroup &group, const ProcessUse &process) {
+    return {
+        .key = std::to_string(process.id) + " " + std::to_string(process.start),
+        .title = process.name,
+        .kind = group.kind,
+        .application = group.application,
+        .isProgram = true,
+        .use = process,
+        .processes = {process}
+    };
+}
+
+std::string written(const char *format, double value) {
+    std::array<char, 32> text{};
+    std::snprintf(text.data(), text.size(), format, value);
+    return text.data();
+}
+
+// "4.20", "1:03.52", "2:04:10.00"
+std::string timeText(double seconds) {
+    const auto minutes = static_cast<int>(seconds / 60);
+    const std::string rest = written(minutes ? "%05.2f" : "%.2f", seconds - 60.0 * minutes);
+    return minutes >= 60 ? std::to_string(minutes / 60) + ":" + written("%02.0f", minutes % 60) + ":" + rest
+           : minutes     ? std::to_string(minutes) + ":" + rest
+                         : rest;
+}
+
+void sortRows(std::vector<ActivityRow> &rows, const ActivitySort &sort, bool isOfAll = false) {
     std::ranges::stable_sort(rows, [&](const ActivityRow &one, const ActivityRow &other) {
         // What is of no application is always at the end.
-        if (one.kind != other.kind) {
+        if (!isOfAll && one.kind != other.kind) {
             return one.kind < other.kind;
         }
-        const double first = valueOf(one, sort.resource);
-        const double second = valueOf(other, sort.resource);
-        if (sort.resource != Resource::Name && first != second) {
+        const double first = valueOf(one.use, sort.column);
+        const double second = valueOf(other.use, sort.column);
+        if (first != second) {
             return sort.isAscending ? first < second : first > second;
         }
-        const auto name = [](const ActivityRow &row) { return std::pair(folded(row.title), row.key); };
-        return sort.resource == Resource::Name && !sort.isAscending ? name(one) > name(other)
-                                                                    : name(one) < name(other);
+        const bool isOfUser = sort.column == ActivityColumn::User;
+        const auto name = [&](const ActivityRow &row) {
+            return std::tuple(isOfUser ? row.use.user : "", folded(row.title), row.key);
+        };
+        return (sort.column == ActivityColumn::Name || isOfUser) && !sort.isAscending
+                   ? name(one) > name(other)
+                   : name(one) < name(other);
     });
 }
 
@@ -171,15 +233,7 @@ std::vector<ActivityRow> activityRows(
             if (wanted.empty() || !isWhole ? !isFound(process.name) : !row.isExpanded) {
                 continue;
             }
-            ActivityRow program{
-                .key = std::to_string(process.id) + " " + std::to_string(process.start),
-                .title = process.name,
-                .kind = row.kind,
-                .application = row.application,
-                .isProgram = true
-            };
-            add(program, process);
-            programs.push_back(std::move(program));
+            programs.push_back(rowOf({.kind = row.kind, .application = row.application}, process));
         }
         if (!isWhole && programs.empty()) {
             continue;
@@ -196,27 +250,86 @@ std::vector<ActivityRow> activityRows(
     return all;
 }
 
+std::vector<ActivityRow> programRows(
+    const std::vector<ActivityGroup> &groups,
+    const ActivitySort &sort,
+    bool isOfUser,
+    const std::string &text,
+    const std::map<std::string, std::string> &names
+) {
+    const std::string wanted = folded(text);
+    std::vector<ActivityRow> rows;
+    for (const ActivityGroup &group : groups) {
+        for (const ProcessUse &process : group.processes) {
+            if (isOfUser && !process.isOwn) {
+                continue;
+            }
+            ActivityRow row = rowOf(group, process);
+            row.isFirst =
+                group.kind == ActivityGroup::Kind::Application &&
+                std::ranges::find(group.processes, process.parent, &ProcessUse::id) == group.processes.end();
+            if (row.isFirst) {
+                const auto name = names.find(group.application);
+                row.title = name == names.end() ? group.application : name->second;
+            }
+            if (folded(row.title).find(wanted) != std::string::npos ||
+                folded(process.name).find(wanted) != std::string::npos) {
+                rows.push_back(std::move(row));
+            }
+        }
+    }
+    sortRows(rows, sort, true);
+    return rows;
+}
+
+std::string columnText(const ActivityRow &row, ActivityColumn column) {
+    const ProcessUse &use = row.use;
+    switch (column) {
+        case ActivityColumn::Name:
+            return "";
+        case ActivityColumn::Processor:
+        case ActivityColumn::Graphics:
+            return written("%.1f", valueOf(use, column) * 100);
+        case ActivityColumn::Energy:
+            return written("%.1f", valueOf(use, column));
+        case ActivityColumn::Power:
+            return written("%.2f", valueOf(use, column));
+        // Nothing here puts a program to sleep by itself.
+        case ActivityColumn::Nap:
+            return tr("No");
+        case ActivityColumn::Awake:
+            return use.isKeepingAwake ? tr("Yes") : tr("No");
+        case ActivityColumn::ProcessorTime:
+        case ActivityColumn::GraphicsTime:
+            return timeText(valueOf(use, column));
+        case ActivityColumn::Threads:
+            return std::to_string(use.threads);
+        case ActivityColumn::Id:
+            return row.isProgram ? std::to_string(use.id) : "";
+        case ActivityColumn::User:
+            return use.user;
+        default:
+            return sizeText(valueOf(use, column));
+    }
+}
+
 std::string percentText(double part) {
-    std::array<char, 16> text{};
-    // What is not nothing does not say so.
-    const double percent = part > 0 ? std::max(0.1, part * 100) : 0;
-    std::snprintf(text.data(), text.size(), percent > 0 && percent < 99.95 ? "%.1f%%" : "%.0f%%", percent);
-    return text.data();
+    return written("%.2f%%", part * 100);
 }
 
 std::string sizeText(double bytes) {
     constexpr std::array units{"KB", "MB", "GB", "TB"};
+    constexpr std::array formats{"%.0f ", "%.1f ", "%.2f ", "%.2f "};
+    if (bytes < 1) {
+        return "0 bytes";
+    }
     double value = bytes / 1024;
     size_t unit = 0;
     while (value >= 999.5 && unit + 1 < units.size()) {
         value /= 1024;
         ++unit;
     }
-    std::array<char, 32> text{};
-    std::snprintf(
-        text.data(), text.size(), value < 10 && unit > 0 ? "%.1f %s" : "%.0f %s", value, units[unit]
-    );
-    return text.data();
+    return written(formats[unit], value) + units[unit];
 }
 
 } // namespace dewmorph

@@ -7,7 +7,6 @@
 #include "Appearance/Accent.h"
 #include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
-#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
@@ -15,8 +14,10 @@
 #include "Morphglass/Views/ContentConfiguration/HostingConfiguration.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/TableView/TableView.h"
 #include "Morphglass/Views/TableView/TableViewCell.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -27,35 +28,103 @@ using namespace morphglass;
 using lightmorph::Rect;
 using lightmorph::Size;
 
-// As in the list of the files.
-constexpr double headerHeight = 28;
-constexpr double rowHeight = 26;
-constexpr double rowMargin = 22;
+// Those of the Activity Monitor of a Mac.
+constexpr double rowHeight = 24;
+constexpr double rowsTop = 5;
 constexpr double rowInset = 10;
-constexpr double rowRadius = 6;
-// Above and below what is behind a row, for that of the next one not to touch it.
-constexpr double rowGap = 1;
-constexpr double iconSide = 18;
+constexpr double rowRadius = 5;
+constexpr double iconStart = 28;
+constexpr double iconSide = 16;
+constexpr double nameStart = 54;
+constexpr double arrowStart = 10;
 constexpr double arrowSide = 18;
-constexpr double indent = 22;
-constexpr double gap = 8;
-constexpr double columnGap = 14;
+constexpr double indent = 16;
+constexpr double titleStart = 29;
+constexpr double wallHeight = 16;
+constexpr double leastName = 120;
+// After the last column.
+constexpr double endMargin = 45;
+// Of what is in a column, and of its title, which has a sign in the one that the rows are sorted by.
+constexpr double valueInset = 10.5;
+constexpr double titleInset = 12.5;
+constexpr double sortedInset = 26.5;
+constexpr double textSize = 11;
 constexpr const char *cellName = "row";
 
 struct Column {
-    Resource resource;
+    ActivityColumn column;
     const char *title;
     double width;
 };
 
-// After the name, which has the rest.
-constexpr std::array columns{
-    Column{Resource::Processor, "CPU", 66},
-    Column{Resource::Memory, "Memory", 78},
-    Column{Resource::Graphics, "GPU", 66},
-    Column{Resource::Disk, "Disk", 78},
-    Column{Resource::Network, "Network", 78}
-};
+constexpr Column idColumn{ActivityColumn::Id, "PID", 57};
+constexpr Column userColumn{ActivityColumn::User, "User", 94};
+constexpr Column threadsColumn{ActivityColumn::Threads, "Threads", 77};
+
+std::vector<Column> columnsOf(Resource resource) {
+    switch (resource) {
+        case Resource::Memory:
+            return {{ActivityColumn::Memory, "Memory", 81}, threadsColumn, idColumn, userColumn};
+        case Resource::Energy:
+            return {
+                {ActivityColumn::Energy, "Energy Impact", 117},
+                {ActivityColumn::Power, "12 hr Power", 97},
+                {ActivityColumn::Nap, "App Nap", 87},
+                {ActivityColumn::Awake, "Preventing Sleep", 113},
+                userColumn
+            };
+        case Resource::Disk:
+            return {
+                {ActivityColumn::Written, "Bytes Written", 109},
+                {ActivityColumn::Read, "Bytes Read", 109},
+                idColumn,
+                userColumn
+            };
+        case Resource::Network:
+            return {
+                {ActivityColumn::Sent, "Sent Bytes", 97},
+                {ActivityColumn::Received, "Rcvd Bytes", 97},
+                idColumn,
+                userColumn
+            };
+        default:
+            return {
+                {ActivityColumn::Processor, "% CPU", 92},
+                {ActivityColumn::ProcessorTime, "CPU Time", 87},
+                threadsColumn,
+                {ActivityColumn::Graphics, "% GPU", 92},
+                {ActivityColumn::GraphicsTime, "GPU Time", 92},
+                idColumn,
+                userColumn
+            };
+    }
+}
+
+// Those of the rows that are not there, as a list of a Mac has them to its end.
+Shape stripesFrom(size_t row) {
+    return Shape::custom(
+        "stripes",
+        [row](Rect rect, const std::vector<double> &) {
+            lightmorph::Path path;
+            for (size_t each = row | 1;; each += 2) {
+                const double top = rowsTop + static_cast<double>(each) * rowHeight;
+                if (top >= rect.size.height) {
+                    return path;
+                }
+                path.appendPath(
+                    lightmorph::Path::roundedRectangle(
+                        {rowInset, top, std::max(0.0, rect.size.width - 2 * rowInset), rowHeight}, rowRadius
+                    )
+                );
+            }
+        },
+        {static_cast<double>(row)}
+    );
+}
+
+bool isCentered(ActivityColumn column) {
+    return column == ActivityColumn::Nap || column == ActivityColumn::Awake;
+}
 
 std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
     const auto label = std::make_shared<Label>();
@@ -68,34 +137,6 @@ std::shared_ptr<const Image> symbol(const std::string &name, double size, ImageS
     return Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, weight));
 }
 
-// The places of the columns, from the first to the last. Those that are not there have no width.
-std::vector<Rect> columnFrames(double width, double height, const std::vector<Resource> &shown) {
-    std::vector<Rect> frames(columns.size());
-    double end = width - rowMargin;
-    for (size_t index = columns.size(); index-- > 0;) {
-        const bool isShown = std::ranges::find(shown, columns[index].resource) != shown.end();
-        const double own = isShown ? columns[index].width : 0;
-        frames[index] = {end - own, 0, own, height};
-        end -= isShown ? own + columnGap : 0;
-    }
-    return frames;
-}
-
-std::string textOf(const ActivityRow &row, Resource resource) {
-    switch (resource) {
-        case Resource::Processor:
-            return percentText(row.processor);
-        case Resource::Memory:
-            return row.memory ? sizeText(static_cast<double>(row.memory)) : "–";
-        case Resource::Graphics:
-            return row.graphics > 0 ? percentText(row.graphics) : "–";
-        case Resource::Network:
-            return row.network > 0 ? sizeText(row.network) + "/s" : "–";
-        default:
-            return row.disk > 0 ? sizeText(row.disk) + "/s" : "–";
-    }
-}
-
 } // namespace
 
 class ActivityTable::Row final : public View {
@@ -106,7 +147,6 @@ class ActivityTable::Row final : public View {
         arrow_ = std::make_shared<Control>();
         arrowImage_ = std::make_shared<ImageView>();
         arrowImage_->setContentGravity(lightmorph::ContentGravity::Center);
-        arrowImage_->setTintColor(Color::secondaryLabel());
         arrow_->addSubview(arrowImage_);
         arrow_->addAction(
             [this](const auto &) { table_.handlers_.expand(std::string(key_)); }, ControlEvent::TouchUpInside
@@ -114,30 +154,16 @@ class ActivityTable::Row final : public View {
         addSubview(arrow_);
         icon_ = std::make_shared<ImageView>();
         icon_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
-        icon_->setTintColor(Color::secondaryLabel());
         addSubview(icon_);
-        name_ = makeLabel(13, FontWeight::Regular, Color::label());
+        name_ = makeLabel(textSize, FontWeight::Regular, Color::label());
         addSubview(name_);
-        count_ = makeLabel(11, FontWeight::Regular, Color::tertiaryLabel());
-        addSubview(count_);
-        for (size_t index = 0; index < columns.size(); ++index) {
-            values_.push_back(makeLabel(12, FontWeight::Regular, Color::secondaryLabel()));
-            values_.back()->setTextAlignment(TextAlignment::Right);
-            addSubview(values_.back());
-        }
     }
 
     void show(const ActivityRow &row) {
         key_ = row.key;
-        isProgram_ = row.isProgram;
+        isInside_ = row.isProgram && !row.isFirst && table_.isOfApplications_;
         name_->setText(row.title);
-        name_->setTextColor(row.isProgram ? Color::secondaryLabel() : Color::label());
-        count_->setText(
-            row.isProgram              ? std::to_string(row.processes.front().id)
-            : row.processes.size() > 1 ? std::to_string(row.processes.size())
-                                       : ""
-        );
-        icon_->setImage(row.isProgram ? nullptr : table_.handlers_.icon(row));
+        icon_->setImage(row.isProgram && !row.isFirst ? nullptr : table_.handlers_.icon(row));
         arrow_->setHidden(row.isProgram);
         arrow_->setAccessibilityLabel(
             (row.isExpanded ? tr("Hide the programs of ") : tr("Show the programs of ")) + row.title
@@ -145,17 +171,31 @@ class ActivityTable::Row final : public View {
         arrowImage_->setImage(
             symbol(row.isExpanded ? "chevron.down" : "chevron.forward", 9, ImageSymbolWeight::Semibold)
         );
-        for (size_t index = 0; index < columns.size(); ++index) {
-            const Resource resource = columns[index].resource;
-            const std::string text = textOf(row, resource);
-            values_[index]->setText(text);
-            values_[index]->setTextColor(
-                text == "–"                         ? Color::tertiaryLabel()
-                : resource == table_.sort_.resource ? Color::label()
-                                                    : Color::secondaryLabel()
+        const size_t count = table_.titles_.size() - 1;
+        while (values_.size() > count) {
+            values_.back()->removeFromSuperview();
+            values_.pop_back();
+        }
+        while (values_.size() < count) {
+            values_.push_back(makeLabel(textSize, FontWeight::Regular, Color::label()));
+            addSubview(values_.back());
+        }
+        for (size_t index = 0; index < count; ++index) {
+            const ActivityColumn column = table_.titles_[index + 1].column;
+            values_[index]->setText(columnText(row, column));
+            values_[index]->setTextAlignment(
+                column == ActivityColumn::User ? TextAlignment::Left
+                : isCentered(column)           ? TextAlignment::Center
+                                               : TextAlignment::Right
             );
         }
+        paint();
         setNeedsLayout();
+    }
+
+    void setSelected(bool isSelected) {
+        isSelected_ = isSelected;
+        paint();
     }
 
     Size sizeThatFits(Size size) const override {
@@ -166,66 +206,49 @@ class ActivityTable::Row final : public View {
     void layoutSubviews() override {
         View::layoutSubviews();
         const auto size = bounds().size;
-        const auto frames = columnFrames(size.width, size.height, table_.resources_);
-        const double start = rowMargin - 4;
-        arrow_->setFrame({start, (size.height - arrowSide) / 2, arrowSide, arrowSide});
+        const auto frames = table_.columnFrames(size.width, size.height);
+        arrow_->setFrame({arrowStart, (size.height - arrowSide) / 2, arrowSide, arrowSide});
         arrowImage_->setFrame(arrow_->bounds());
-        const double icon = start + arrowSide + 4;
-        icon_->setFrame({icon, (size.height - iconSide) / 2, iconSide, iconSide});
-        const double name = icon + iconSide + gap + (isProgram_ ? indent - iconSide + 8 : 0);
-        const double room = std::max(0.0, frames.front().origin.x - columnGap - name);
-        const double count = std::ceil(count_->sizeThatFits({}).width);
-        const double text = std::min(room, std::ceil(name_->sizeThatFits({}).width));
-        // The name goes first.
-        count_->setHidden(text + gap + count > room);
-        name_->setFrame({name, 0, text, size.height});
-        count_->setFrame({name + text + gap, 0, count, size.height});
+        icon_->setFrame({iconStart, (size.height - iconSide) / 2, iconSide, iconSide});
+        const double name = nameStart + (isInside_ ? indent : 0);
+        name_->setFrame({name, 0, std::max(0.0, frames.front().size.width - valueInset - name), size.height});
         for (size_t index = 0; index < values_.size(); ++index) {
-            values_[index]->setFrame(frames[index]);
-            values_[index]->setHidden(frames[index].size.width == 0);
+            const Rect frame = frames[index + 1];
+            values_[index]->setFrame(
+                {frame.origin.x + valueInset,
+                 0,
+                 std::max(0.0, frame.size.width - 2 * valueInset),
+                 size.height}
+            );
         }
     }
 
     private:
+    void paint() {
+        const Color color = isSelected_ ? Color::white() : Color::label();
+        name_->setTextColor(color);
+        icon_->setTintColor(isSelected_ ? color : Color::secondaryLabel());
+        arrowImage_->setTintColor(isSelected_ ? color : Color::secondaryLabel());
+        for (const auto &value : values_) {
+            value->setTextColor(color);
+        }
+    }
+
     ActivityTable &table_;
     std::string key_;
-    bool isProgram_ = false;
+    bool isInside_ = false;
+    bool isSelected_ = false;
     std::shared_ptr<Control> arrow_;
     std::shared_ptr<ImageView> arrowImage_;
     std::shared_ptr<ImageView> icon_;
     std::shared_ptr<Label> name_;
-    // How many programs it has, or the number of the one that it is.
-    std::shared_ptr<Label> count_;
     std::vector<std::shared_ptr<Label>> values_;
 };
 
 class ActivityTable::Cell final : public TableViewCell {
     public:
     std::shared_ptr<Row> row;
-
-    // It comes and goes softly under the pointer, and at once in a row that takes the place of another.
-    void setHovered(bool isHovered, bool isAnimated) {
-        isHovered_ = isHovered;
-        const auto apply = [this] { plate_->setAlpha(isHovered_ && !isSelected() ? 1 : 0); };
-        if (isAnimated) {
-            View::animate(isHovered ? 0.08 : 0.18, apply);
-        } else {
-            View::performWithoutAnimation(apply);
-        }
-    }
-
-    double hover() const {
-        return plate_->alpha();
-    }
-
-    void install() {
-        plate_ = std::make_shared<View>();
-        plate_->setUserInteractionEnabled(false);
-        plate_->layer()->setCornerRadius(rowRadius);
-        plate_->setBackgroundColor(Color::quaternarySystemFill());
-        plate_->setAlpha(0);
-        insertSubview(plate_, 0);
-    }
+    bool isStriped = false;
 
     // What is selected shows where the keyboard is.
     std::optional<FocusEffect> focusEffect() const override {
@@ -237,23 +260,15 @@ class ActivityTable::Cell final : public TableViewCell {
         TableViewCell::updateConfiguration(state);
         auto background = BackgroundConfiguration::clear();
         background.cornerRadius = rowRadius;
-        background.backgroundInsets = {rowGap, rowInset, rowGap, rowInset};
-        background.backgroundColor = state.isSelected      ? accentColor().withAlphaComponent(0.3)
-                                     : state.isHighlighted ? Color::tertiarySystemFill()
-                                                           : Color::clear();
+        background.backgroundInsets = {0, rowInset, 0, rowInset};
+        background.backgroundColor = state.isSelected ? accentColor()
+                                     : isStriped      ? windowStripe()
+                                                      : Color::clear();
         setBackgroundConfiguration(background);
-        plate_->setAlpha(isHovered_ && !state.isSelected ? 1 : 0);
+        if (row) {
+            row->setSelected(state.isSelected);
+        }
     }
-
-    void layoutSubviews() override {
-        TableViewCell::layoutSubviews();
-        const auto size = bounds().size;
-        plate_->setFrame({rowInset, rowGap, size.width - 2 * rowInset, size.height - 2 * rowGap});
-    }
-
-    private:
-    std::shared_ptr<View> plate_;
-    bool isHovered_ = false;
 };
 
 // The arrows select, as in a Mac, and those to the sides open and close a row.
@@ -287,23 +302,6 @@ class ActivityTable::List final : public TableView {
         return true;
     }
 
-    void hover(HoverGestureRecognizer &gesture) {
-        const bool isOver =
-            gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
-        const auto point = isOver ? gesture.locationInView(shared_from_this()) : std::nullopt;
-        const auto place = point ? indexPathForRowAtPoint(*point) : std::nullopt;
-        const auto row = place ? std::optional(place->item) : std::nullopt;
-        if (row == table_.hovered_) {
-            return;
-        }
-        table_.hovered_ = row;
-        for (const IndexPath &path : indexPathsForVisibleRows()) {
-            if (const auto cell = std::static_pointer_cast<Cell>(cellForRowAtIndexPath(path))) {
-                cell->setHovered(path.item == row, true);
-            }
-        }
-    }
-
     private:
     ActivityTable &table_;
 };
@@ -327,8 +325,7 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
             hosting->minimumHeight = rowHeight;
             cell->setContentConfiguration(hosting);
         }
-        // The pointer stays where it is when the rows are others.
-        cell->setHovered(indexPath.item == table_.hovered_, false);
+        cell->isStriped = indexPath.item % 2 != 0;
         cell->setNeedsUpdateConfiguration();
         show(*cell, table_.rows_[indexPath.item]);
         return cell;
@@ -338,7 +335,8 @@ class ActivityTable::Content final : public TableViewDataSource, public TableVie
         cell.row->show(row);
         cell.setAccessibilityLabel(row.title);
         cell.setAccessibilityValue(
-            "CPU " + percentText(row.processor) + tr(", memory ") + sizeText(static_cast<double>(row.memory))
+            "CPU " + percentText(row.use.processor) + tr(", memory ") +
+            sizeText(static_cast<double>(row.use.memory))
         );
     }
 
@@ -384,53 +382,67 @@ std::shared_ptr<ActivityTable> ActivityTable::create(Handlers handlers) {
     table->handlers_ = std::move(handlers);
     table->content_ = std::make_shared<Content>(*table);
     const auto list = std::make_shared<List>(*table);
-    const auto hover = std::make_shared<HoverGestureRecognizer>();
-    hover->addTarget(list, &List::hover);
-    list->addGestureRecognizer(hover);
     table->list_ = list;
-    table->list_->registerCell(cellName, [] {
-        const auto cell = std::make_shared<Cell>();
-        cell->install();
-        return cell;
-    });
+    table->list_->registerCell(cellName, [] { return std::make_shared<Cell>(); });
     table->list_->setRowHeight(rowHeight);
     table->list_->setSeparatorStyle(TableViewCellSeparatorStyle::None);
     // The kit gives its own background to a list that has none, which `clear` is.
     table->list_->setBackgroundColor(Color::white().withAlphaComponent(0));
+    table->list_->setContentInset({rowsTop, 0, rowsTop, 0});
     table->list_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
     table->list_->setDataSource(table->content_);
     table->list_->setDelegate(table->content_);
+    table->blanks_ = ShapeView::create(Shape::rectangle());
+    table->blanks_->setFill(windowStripe());
+    table->blanks_->setClipsToBounds(true);
+    table->addSubview(table->blanks_);
     table->addSubview(table->list_);
     table->line_ = std::make_shared<View>();
-    table->line_->setBackgroundColor(Color::separator());
+    table->line_->setBackgroundColor(windowLine());
     table->addSubview(table->line_);
-    const auto addTitle = [&](Resource resource, const char *text) {
-        Title title{.resource = resource};
-        title.control = std::make_shared<Control>();
-        title.control->setAccessibilityLabel(std::string(tr("Sort by ")) + text);
-        title.label = makeLabel(11, FontWeight::Semibold, Color::secondaryLabel());
-        title.label->setText(text);
-        title.arrow = std::make_shared<ImageView>();
-        title.arrow->setContentGravity(lightmorph::ContentGravity::Center);
-        title.arrow->setTintColor(Color::label());
-        title.control->addSubview(title.label);
-        title.control->addSubview(title.arrow);
-        title.control->addAction(
-            [self = table.get(), resource](const auto &) { self->handlers_.sort(resource); },
-            ControlEvent::TouchUpInside
-        );
-        table->addSubview(title.control);
-        table->titles_.push_back(std::move(title));
-    };
-    addTitle(Resource::Name, tr("Name"));
-    for (const Column &column : columns) {
-        addTitle(column.resource, tr(column.title));
-    }
+    table->setResource(Resource::Processor);
     return table;
 }
 
-std::shared_ptr<Control> ActivityTable::title(Resource resource) const {
-    return std::ranges::find(titles_, resource, &Title::resource)->control;
+void ActivityTable::addTitle(ActivityColumn column, const char *text, double width) {
+    Title title{.column = column, .width = width};
+    title.control = std::make_shared<Control>();
+    title.control->setAccessibilityLabel(std::string(tr("Sort by ")) + text);
+    title.label = makeLabel(textSize, FontWeight::Regular, Color::label());
+    title.label->setText(text);
+    title.arrow = std::make_shared<ImageView>();
+    title.arrow->setContentGravity(lightmorph::ContentGravity::Center);
+    title.arrow->setTintColor(Color::secondaryLabel());
+    title.control->addSubview(title.label);
+    title.control->addSubview(title.arrow);
+    title.control->addAction(
+        [this, column](const auto &) { handlers_.sort(column); }, ControlEvent::TouchUpInside
+    );
+    addSubview(title.control);
+    title.wall = std::make_shared<View>();
+    title.wall->setBackgroundColor(windowLine());
+    addSubview(title.wall);
+    titles_.push_back(std::move(title));
+}
+
+std::shared_ptr<Control> ActivityTable::title(ActivityColumn column) const {
+    const auto found = std::ranges::find(titles_, column, &Title::column);
+    return found == titles_.end() ? nullptr : found->control;
+}
+
+std::vector<Rect> ActivityTable::columnFrames(double width, double height) const {
+    double all = endMargin;
+    for (const Title &title : titles_) {
+        all += title.width;
+    }
+    // In a narrow window the last ones are not seen, and the names are.
+    double x = std::max(leastName, width - all);
+    std::vector<Rect> frames{{0, 0, x, height}};
+    for (size_t index = 1; index < titles_.size(); ++index) {
+        frames.push_back({x, 0, titles_[index].width, height});
+        x += titles_[index].width;
+    }
+    return frames;
 }
 
 const ActivityRow *ActivityTable::selected() const {
@@ -438,8 +450,16 @@ const ActivityRow *ActivityTable::selected() const {
     return found == rows_.end() ? nullptr : &*found;
 }
 
-void ActivityTable::setResources(std::vector<Resource> resources) {
-    resources_ = std::move(resources);
+void ActivityTable::setResource(Resource resource) {
+    for (const Title &title : titles_) {
+        title.control->removeFromSuperview();
+        title.wall->removeFromSuperview();
+    }
+    titles_.clear();
+    addTitle(ActivityColumn::Name, resource == Resource::Energy ? tr("App Name") : tr("Process Name"), 0);
+    for (const Column &column : columnsOf(resource)) {
+        addTitle(column.column, tr(column.title), column.width);
+    }
     setNeedsLayout();
 }
 
@@ -449,18 +469,21 @@ void ActivityTable::select(const std::string &key) {
     handlers_.select();
 }
 
-void ActivityTable::setRows(std::vector<ActivityRow> rows, const ActivitySort &sort) {
+void ActivityTable::setRows(std::vector<ActivityRow> rows, const ActivitySort &sort, bool isOfApplications) {
     const bool isAsLong = rows.size() == rows_.size();
     const auto focused = window() ? window()->focusSystem().focusedView() : nullptr;
     const bool hadFocus = focused && focused->isDescendantOfView(list_);
     rows_ = std::move(rows);
+    blanks_->setShape(stripesFrom(rows_.size()));
     sort_ = sort;
+    isOfApplications_ = isOfApplications;
     for (const Title &title : titles_) {
-        const bool isSorted = title.resource == sort.resource;
-        title.label->setTextColor(isSorted ? Color::label() : Color::secondaryLabel());
+        const bool isSorted = title.column == sort.column;
+        title.label->setFont(Font::systemFont(textSize, isSorted ? FontWeight::Bold : FontWeight::Medium));
         title.arrow->setImage(
-            isSorted ? symbol(sort.isAscending ? "chevron.up" : "chevron.down", 8, ImageSymbolWeight::Bold)
-                     : nullptr
+            isSorted
+                ? symbol(sort.isAscending ? "chevron.up" : "chevron.down", 8, ImageSymbolWeight::Semibold)
+                : nullptr
         );
     }
     setNeedsLayout();
@@ -499,33 +522,35 @@ void ActivityTable::showSelection() {
     }
 }
 
-double ActivityTable::hover(size_t row) const {
-    const auto cell =
-        std::static_pointer_cast<Cell>(list_->cellForRowAtIndexPath(IndexPath::forItem(row, 0)));
-    return cell ? cell->hover() : 0;
-}
-
 void ActivityTable::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
-    const auto frames = columnFrames(size.width, headerHeight, resources_);
+    const auto frames = columnFrames(size.width, headerHeight);
     for (size_t index = 0; index < titles_.size(); ++index) {
         const Title &title = titles_[index];
-        const double start = rowMargin + arrowSide;
-        const Rect frame =
-            index ? frames[index - 1]
-                  : Rect{start, 0, std::max(0.0, frames.front().origin.x - columnGap - start), headerHeight};
+        const Rect frame = frames[index];
         title.control->setFrame(frame);
-        title.control->setHidden(frame.size.width == 0);
-        const double text = std::ceil(title.label->sizeThatFits({}).width);
-        const double arrow = title.arrow->image() ? 12 : 0;
-        const double x = index ? frame.size.width - text : 0;
-        title.label->setFrame({x, 0, text, headerHeight});
-        title.arrow->setFrame({index ? x - arrow - 2 : text + 2, 0, arrow, headerHeight});
+        title.wall->setHidden(index == 0);
+        title.wall->setFrame({frame.origin.x, (headerHeight - wallHeight) / 2, 1, wallHeight});
+        const bool isSorted = title.arrow->image() != nullptr;
+        const bool isAtStart = index == 0 || title.column == ActivityColumn::User;
+        const double start = index ? titleInset : titleStart;
+        const double end = frame.size.width - (isSorted ? sortedInset : titleInset);
+        const double text =
+            std::min(std::ceil(title.label->sizeThatFits({}).width), std::max(0.0, end - start / 2));
+        title.label->setFrame(
+            {isAtStart                               ? start
+             : isCentered(title.column) && !isSorted ? (frame.size.width - text) / 2
+                                                     : end - text,
+             0,
+             text,
+             headerHeight}
+        );
+        title.arrow->setFrame({frame.size.width - 18, 0, 12, headerHeight});
     }
-    const double hairline = 1 / std::max(1.0, traitCollection().displayScale);
-    line_->setFrame({0, headerHeight - hairline, size.width, hairline});
+    line_->setFrame({0, headerHeight - 1, size.width, 1});
     list_->setFrame({0, headerHeight, size.width, std::max(0.0, size.height - headerHeight)});
+    blanks_->setFrame(list_->frame());
 }
 
 } // namespace dewmorph

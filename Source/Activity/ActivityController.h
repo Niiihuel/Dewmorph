@@ -9,7 +9,7 @@
 #include "Activity/ActivityViews.h"
 #include "Files/FilesParts.h"
 #include "Morphglass/Controllers/SearchController/SearchController.h"
-#include "Morphglass/Controllers/SplitViewController/SplitViewController.h"
+#include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 
 namespace dewmorph {
@@ -20,19 +20,20 @@ struct ActivityActions {
     // Of an application that was not seen before, for `setLook`.
     std::function<void(const std::string &application)> findLook;
     // What `describeProcess` tells.
-    std::function<void(int id, std::function<void(std::vector<std::pair<std::string, std::string>>)> done)> describe;
+    std::function<void(int id, std::function<void(std::vector<std::pair<std::string, std::string>>)> done)>
+        describe;
     std::function<void()> close;
 };
 
-// What uses the computer, in a window as that of the files: the resources at its side, and of one of them all that
-// is known, over the applications that use it.
+// What uses the computer, in a window as the Activity Monitor of a Mac: the programs, and under them all that
+// is known of the resource that is chosen.
 class ActivityController final : public morphglass::ViewController, public morphglass::SearchResultsUpdating {
     public:
-    static constexpr lightmorph::Size usualSize{980, 700};
-    static constexpr lightmorph::Size leastSize{700, 500};
+    static constexpr lightmorph::Size usualSize{960, 700};
+    static constexpr lightmorph::Size leastSize{700, 400};
 
-    // The window, which has it beside the resources.
-    static std::shared_ptr<morphglass::SplitViewController>
+    // The window.
+    static std::shared_ptr<morphglass::NavigationController>
     create(const std::shared_ptr<ActivityController> &activity);
 
     explicit ActivityController(ActivityActions actions);
@@ -54,9 +55,14 @@ class ActivityController final : public morphglass::ViewController, public morph
     // Of the one that is selected.
     void showInfo();
 
-    // The resources, in their order.
-    const std::shared_ptr<PlacesView> &places() const {
-        return places_;
+    // The one that the window is of.
+    void open(Resource resource);
+
+    // Which programs are there.
+    void choose(ActivityChoice choice);
+
+    const std::shared_ptr<ViewSwitch> &tabs() const {
+        return tabs_;
     }
 
     const std::shared_ptr<ActivityPanel> &panel() const {
@@ -81,10 +87,9 @@ class ActivityController final : public morphglass::ViewController, public morph
     private:
     static bool canQuit(const ActivityRow &row);
 
-    // The one that the window is of.
-    void open(Resource resource);
+    void sortBy(ActivityColumn column);
 
-    void sortBy(Resource resource);
+    void showTitle();
 
     void showPanel();
 
@@ -101,6 +106,7 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::vector<ActivityGroup> groups_;
     ActivitySort sort_;
     Resource shown_ = Resource::Processor;
+    ActivityChoice choice_ = ActivityChoice::Own;
     std::map<Resource, ResourceUse> uses_;
     std::map<Resource, Levels> levels_;
     std::set<std::string> expanded_;
@@ -108,10 +114,8 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::map<std::string, std::shared_ptr<const morphglass::Image>> icons_;
     // Those that were asked for.
     std::set<std::string> known_;
-    std::shared_ptr<PlacesView> places_;
-    std::weak_ptr<morphglass::SplitViewController> window_;
     std::weak_ptr<morphglass::ViewController> sheet_;
-    std::shared_ptr<morphglass::View> ground_;
+    std::shared_ptr<ContentSheet> ground_;
     std::shared_ptr<ActivityPanel> panel_;
     std::shared_ptr<ActivityTable> table_;
     std::shared_ptr<morphglass::Label> nothing_;
@@ -119,6 +123,8 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::BarButtonItem> info_;
     std::shared_ptr<morphglass::BarButtonItem> quit_;
+    std::shared_ptr<morphglass::BarButtonItem> more_;
+    std::shared_ptr<ViewSwitch> tabs_;
 };
 
 } // namespace dewmorph

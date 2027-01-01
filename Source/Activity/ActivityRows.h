@@ -10,7 +10,31 @@
 
 namespace dewmorph {
 
-enum class Resource : uint8_t { Name, Processor, Memory, Graphics, Disk, Network };
+enum class Resource : uint8_t { Processor, Memory, Energy, Disk, Network };
+
+// Of the table.
+enum class ActivityColumn : uint8_t {
+    Name,
+    Processor,
+    ProcessorTime,
+    Threads,
+    Memory,
+    Graphics,
+    GraphicsTime,
+    Energy,
+    Power,
+    Nap,
+    Awake,
+    Written,
+    Read,
+    Sent,
+    Received,
+    Id,
+    User
+};
+
+// Those of the user, or all of them, one by one, or under their applications.
+enum class ActivityChoice : uint8_t { Own, All, Applications };
 
 // An application with its programs, or those that are of none.
 struct ActivityGroup {
@@ -29,7 +53,7 @@ std::vector<ActivityGroup>
 groupProcesses(const std::vector<ProcessUse> &processes, const std::map<uint32_t, std::string> &windows);
 
 struct ActivitySort {
-    Resource resource = Resource::Processor;
+    ActivityColumn column = ActivityColumn::Processor;
     bool isAscending = false;
 
     bool operator==(const ActivitySort &) const = default;
@@ -44,12 +68,11 @@ struct ActivityRow {
     std::string application{};
     bool hasWindows = false;
     bool isProgram = false;
+    // The one that started the others of its application, which has its name and its icon.
+    bool isFirst = false;
     bool isExpanded = false;
-    double processor = 0;
-    uint64_t memory = 0;
-    double graphics = 0;
-    double disk = 0;
-    double network = 0;
+    // All that they use together. What only a program has is of a program only.
+    ProcessUse use{};
     // Those that end with it.
     std::vector<ProcessUse> processes{};
 };
@@ -63,6 +86,18 @@ std::vector<ActivityRow> activityRows(
     const std::string &text,
     const std::map<std::string, std::string> &names
 );
+
+// Each program by itself, in the order of them all.
+std::vector<ActivityRow> programRows(
+    const std::vector<ActivityGroup> &groups,
+    const ActivitySort &sort,
+    bool isOfUser,
+    const std::string &text,
+    const std::map<std::string, std::string> &names
+);
+
+// What is written of it in a column, and nothing in that of the names.
+std::string columnText(const ActivityRow &row, ActivityColumn column);
 
 std::string percentText(double part);
 

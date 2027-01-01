@@ -156,7 +156,7 @@ void PacketWatcher::stop() {
     programs_.clear();
 }
 
-const std::map<int, double> &PacketWatcher::read() {
+const std::map<int, Flow> &PacketWatcher::read() {
     std::array<char, 8192> part{};
     while (output_ >= 0) {
         const ssize_t length = ::read(output_, part.data(), part.size());
@@ -174,7 +174,7 @@ const std::map<int, double> &PacketWatcher::read() {
     return programs_;
 }
 
-void PacketWatcher::take(std::string &text, std::map<int, double> &programs) {
+void PacketWatcher::take(std::string &text, std::map<int, Flow> &programs) {
     // One is whole once the next one begins.
     const size_t next = text.rfind(reportStart);
     if (next == std::string::npos || next == 0) {
@@ -197,9 +197,9 @@ void PacketWatcher::take(std::string &text, std::map<int, double> &programs) {
             int process = 0;
             std::from_chars(line.data() + id + 1, line.data() + user, process);
             if (process > 0) {
-                programs[process] += (std::strtod(line.c_str() + sent, nullptr) +
-                                      std::strtod(line.c_str() + received, nullptr)) *
-                                     1024;
+                Flow &flow = programs[process];
+                flow.sent += std::strtod(line.c_str() + sent, nullptr) * 1024;
+                flow.received += std::strtod(line.c_str() + received, nullptr) * 1024;
             }
         }
     }
