@@ -140,6 +140,7 @@ std::shared_ptr<IslandView> IslandView::create(
     notice->setFrame({0, 0, openWidth, rowHeight});
     island->notice_->setFrame({0, margin, openWidth, rowHeight});
     island->notice_->setUserInteractionEnabled(false);
+    island->noticeBattery_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
     island->volumes_->addSubview(island->notice_);
     island->players_ = std::make_shared<View>();
     island->addSubview(island->players_);

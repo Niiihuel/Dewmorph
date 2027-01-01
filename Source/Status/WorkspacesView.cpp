@@ -4,6 +4,7 @@
 //
 
 #include "Status/WorkspacesView.h"
+#include "Status/StatusIcons.h"
 #include "Language/Language.h"
 #include "Status/HeaderButton.h"
 #include <algorithm>
@@ -38,7 +39,7 @@ void WorkspacesView::setWorkspaces(const std::vector<Workspace> &workspaces) {
             dots.back().workspace = each;
         } else {
             const auto mark = std::make_shared<View>();
-            mark->setBackgroundColor(Color::white());
+            mark->setBackgroundColor(inkColor());
             mark->layer()->setCornerRadius(side / 2);
             mark->setUserInteractionEnabled(false);
             const auto button = std::make_shared<HeaderButton>();

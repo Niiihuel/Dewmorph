@@ -95,6 +95,8 @@ SDL_Rect pixels(const lightmorph::Rect &rect) {
 }
 
 // Larger than any screen, for all of it.
+// From where on black is seen better than white, as the kit takes it for its home indicator.
+constexpr double lightWallpaper = 0.5;
 constexpr SDL_Rect wholeScreen{0, 0, 1 << 16, 1 << 16};
 
 dewmorph::PictureSubject subjectOf(const dewmorph::CaptureTarget &target, bool showsPointer) {
@@ -254,10 +256,31 @@ int runShell(const std::string &screen, bool isMain) {
         compositor->focus(dewmorph::settingsIdentifier);
         dewmorph::openOwnWindow("settings", part.empty() ? nullptr : part.c_str());
     };
-    dewmorph::AppearanceService appearance([&bar, &wallpapers](const dewmorph::Appearance &now) {
-        bar->setAppearance(now);
-        wallpapers.follow(now.wallpaper);
-    });
+    // shortcut: one ink for all of the header, from the wallpaper that the shell draws and the screen as it
+    // was then; ask the compositor for what is behind it when another program draws the desktop.
+    const auto measure = [&](const std::filesystem::path &wallpaper) {
+        SDL_Rect screen{};
+        if (!SDL_GetDisplayBounds(SDL_GetDisplayForWindow(panel->window()), &screen)) {
+            return;
+        }
+        pictures.perform([&bar, wallpaper, width = screen.w, height = screen.h] {
+            const auto picture = wallpaper.empty() ? nullptr : dewmorph::loadImage(wallpaper);
+            const bool isLight =
+                picture &&
+                dewmorph::lightnessAbove(*picture, {double(width), double(height)}, BarController::height) >
+                    lightWallpaper;
+            dewmorph::performOnMainThread([&bar, isLight] { bar->setOverLight(isLight); });
+        });
+    };
+    dewmorph::AppearanceService appearance(
+        [&, measured = std::filesystem::path()](const dewmorph::Appearance &now) mutable {
+            bar->setAppearance(now);
+            wallpapers.follow(now.wallpaper);
+            if (std::exchange(measured, now.wallpaper) != now.wallpaper) {
+                measure(now.wallpaper);
+            }
+        }
+    );
     dewmorph::UpdateService updates(
         [&notifications, openSettings, isChecking = false](const dewmorph::UpdatesState &now) mutable {
             if (std::exchange(isChecking, now.isChecking) && !now.isChecking && !now.found.empty() &&

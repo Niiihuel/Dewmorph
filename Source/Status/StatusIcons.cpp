@@ -72,7 +72,7 @@ std::shared_ptr<ImageView> makeSymbol(const char *name, double pointSize, ImageS
 
 void drawBattery(GraphicsContext &context, const BatteryState &state) {
     const Color color = batteryColor(state);
-    const Color rest = Color::white().withAlphaComponent(dim);
+    const Color rest = inkColor().withAlphaComponent(dim);
     // Something is always seen of it.
     const double end = std::max(2.0, body.size.width * state.level);
     const auto part = [&](double from, double to, const Color &paint) {
@@ -104,8 +104,8 @@ void drawBattery(GraphicsContext &context, const BatteryState &state) {
         StrokeStyle style;
         style.lineWidth = line;
         style.lineJoin = lightmorph::path::LineJoin::Round;
-        one.stroke(bolt, Color::white(), style);
-        one.fill(bolt, Color::white());
+        one.stroke(bolt, inkColor(), style);
+        one.fill(bolt, inkColor());
     };
     // What is behind the icon is seen around it.
     auto cut = context;
@@ -116,14 +116,20 @@ void drawBattery(GraphicsContext &context, const BatteryState &state) {
 
 } // namespace
 
+Color inkColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Light ? Color::black() : Color::white();
+    });
+}
+
 Color batteryColor(const BatteryState &state) {
     if (state.mode == "power-saver") {
         return Color::systemYellow();
     }
     if (state.isPluggedIn) {
-        return state.isCharging || state.isFull ? Color::systemGreen() : Color::white();
+        return state.isCharging || state.isFull ? Color::systemGreen() : inkColor();
     }
-    return state.level <= lowLevel ? Color::systemRed() : Color::white();
+    return state.level <= lowLevel ? Color::systemRed() : inkColor();
 }
 
 std::shared_ptr<WiFiIcon> WiFiIcon::create(double pointSize) {
@@ -260,7 +266,7 @@ std::shared_ptr<BatteryIcon> BatteryIcon::create() {
     icon->setUserInteractionEnabled(false);
     icon->level_ = std::make_shared<Label>();
     icon->level_->setFont(Font::systemFont(levelSize, FontWeight::Medium));
-    icon->level_->setTextColor(Color::white());
+    icon->level_->setTextColor(inkColor());
     icon->level_->setHidden(true);
     icon->addSubview(icon->level_);
     icon->battery_ = Canvas::create([self = icon.get()](GraphicsContext &context, lightmorph::Size) {
@@ -297,14 +303,14 @@ void BatteryIcon::layoutSubviews() {
 
 std::shared_ptr<View> makeStopIcon(double side) {
     const auto icon = ShapeView::create(Shape::circle(), std::nullopt);
-    icon->setStroke(Color::white());
+    icon->setStroke(inkColor());
     StrokeStyle line;
     line.lineWidth = 1.5;
     line.isInside = true;
     icon->setStrokeStyle(line);
     icon->setBounds({0, 0, side, side});
     const auto square = std::make_shared<View>();
-    square->setBackgroundColor(Color::white());
+    square->setBackgroundColor(inkColor());
     square->layer()->setCornerRadius(1);
     const double inner = side * 0.4;
     square->setFrame({(side - inner) / 2, (side - inner) / 2, inner, inner});
@@ -334,7 +340,7 @@ std::shared_ptr<View> makeHyprlandLogo(double height) {
                 return path;
             }
         ),
-        Color::white()
+        inkColor()
     );
     logo->setUserInteractionEnabled(false);
     logo->setBounds({0, 0, height * logoBox.size.width / logoBox.size.height, height});

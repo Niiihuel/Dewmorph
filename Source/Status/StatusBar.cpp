@@ -128,7 +128,7 @@ std::optional<lightmorph::Rect> shownFrame(const View &view) {
 std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
     const auto title = std::make_shared<Label>();
     title->setFont(Font::systemFont(titleSize, weight));
-    title->setTextColor(Color::white());
+    title->setTextColor(inkColor());
     title->setText(std::move(text));
     return title;
 }
@@ -168,9 +168,8 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     bar->actions_ = std::move(actions);
     bar->room_ = std::move(room);
     bar->presenter_ = presenter;
-    // shortcut: white over any wallpaper, as the island; choose by what is behind when the shell draws the
-    // wallpaper too.
-    bar->setTintColor(Color::white());
+    bar->setTintColor(inkColor());
+    bar->setOverLight(false);
     bar->bluetoothIcon_ = makeSymbol("bluetooth", bluetoothSize);
     bar->batteryIcon_ = BatteryIcon::create();
     bar->wifiIcon_ = WiFiIcon::create(symbolSize);
@@ -250,10 +249,9 @@ void StatusBar::addItem(Menu menu, std::string name, const char *title, std::sha
     button->setConfigurationUpdateHandler([this, menu](const std::shared_ptr<Button> &button) {
         auto configuration = *button->configuration();
         // Those that can be dragged are seen to be so.
-        configuration.backgroundColor = button->isSelected() ? Color::white().withAlphaComponent(0.22)
-                                        : isEditing_ && !isLeading(menu)
-                                            ? Color::white().withAlphaComponent(0.12)
-                                            : Color::clear();
+        configuration.backgroundColor = button->isSelected()             ? inkColor().withAlphaComponent(0.22)
+                                        : isEditing_ && !isLeading(menu) ? inkColor().withAlphaComponent(0.12)
+                                                                         : Color::clear();
         button->setConfiguration(configuration);
     });
     icon->setUserInteractionEnabled(false);
@@ -409,6 +407,10 @@ void StatusBar::setNetwork(NetworkState state) {
     if (controls_) {
         controls_->setNetwork(network_);
     }
+}
+
+void StatusBar::setOverLight(bool isLight) {
+    setOverrideUserInterfaceStyle(isLight ? UserInterfaceStyle::Light : UserInterfaceStyle::Dark);
 }
 
 void StatusBar::setAppearance(const Appearance &appearance) {

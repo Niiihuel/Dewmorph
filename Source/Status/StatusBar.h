@@ -133,6 +133,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // Nothing for what the desktop cannot change.
     void setDark(std::optional<bool> isDark);
 
+    // Whether what is behind it is light, for its icons to be seen.
+    void setOverLight(bool isLight);
+
     // What the desktop is set to look like, with the dark mode.
     void setAppearance(const Appearance &appearance);
 

@@ -144,6 +144,31 @@ void loadSmall(std::vector<Wallpaper> &wallpapers, const std::filesystem::path &
     }
 }
 
+double lightnessAbove(const Image &picture, lightmorph::Size screen, double height) {
+    const auto whole = picture.pixelSize();
+    const auto width = static_cast<size_t>(whole.width);
+    const auto rows = static_cast<size_t>(whole.height);
+    std::vector<uint8_t> bytes;
+    // Those of a file are only read at their own size.
+    if (!picture.source()->rasterize(width, rows, whole, bytes)) {
+        return 0;
+    }
+    const double scale = std::max(screen.width / whole.width, screen.height / whole.height);
+    // Its middle is what is seen, as the desktop draws it.
+    const auto left = static_cast<size_t>((whole.width - screen.width / scale) / 2);
+    const auto top = static_cast<size_t>((whole.height - screen.height / scale) / 2);
+    const size_t bottom = std::min(top + static_cast<size_t>(std::ceil(height / scale)), rows);
+    double sum = 0;
+    size_t count = 0;
+    for (size_t y = top; y < bottom; ++y) {
+        for (size_t x = left; x < width - left; ++x, ++count) {
+            const uint8_t *pixel = bytes.data() + (y * width + x) * 4;
+            sum += 0.0722 * pixel[0] + 0.7152 * pixel[1] + 0.2126 * pixel[2];
+        }
+    }
+    return count ? sum / 255 / static_cast<double>(count) : 0;
+}
+
 std::shared_ptr<const Image> blurred(const Image &picture) {
     const auto whole = picture.pixelSize();
     const double ratio = std::min(blurredSide / std::max(whole.width, whole.height), 1.0);

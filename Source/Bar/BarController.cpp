@@ -229,6 +229,11 @@ void BarController::hover(morphglass::HoverGestureRecognizer &recognizer) {
         isHeaderInUse_ = isIn;
         updateHeader();
     } else if (!headerTimer_) {
+void BarController::setOverLight(bool isLight) {
+    isOverLight_ = isLight;
+    updateHeader();
+}
+
         headerTimer_ = morphglass::Timer::create(headerDelay, false, [this](auto &) {
             headerTimer_.reset();
             isHeaderInUse_ = false;
@@ -259,6 +264,8 @@ void BarController::updateHeader() {
                 strip_->setAlpha(0);
             }
         },
+    // What it has over a window is dark.
+    status_->setOverLight(isOverLight_ && (!hidesHeader_ || wallpapers_));
         [this] {
             if (strip_ && (!isHeaderShown_ || !hidesHeader_ || wallpapers_)) {
                 strip_->removeFromSuperview();
@@ -277,7 +284,7 @@ void BarController::updateHeader() {
 // for its blur when niri has one for the panels.
 void BarController::showStrip() {
     using namespace morphglass;
-    // Its icons are white.
+    // Its icons are white then, whatever the wallpaper is.
     const auto effect = BlurEffect::effectWithStyle(BlurEffectStyle::SystemThinMaterialDark);
     if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, height})) {
         stripDesktop_ = makeBackdrop(stripGroup, picture);

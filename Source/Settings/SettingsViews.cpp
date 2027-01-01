@@ -407,6 +407,7 @@ std::shared_ptr<ScreenPreview> ScreenPreview::create(Shows shows) {
     view->screen_->addSubview(view->clock_);
     if (!isLock) {
         view->battery_ = BatteryIcon::create();
+        view->battery_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
         view->battery_->setTransform(lightmorph::Transform3D::scale(batteryScale, batteryScale));
         view->screen_->addSubview(view->battery_);
         view->application_ = makeLabel(barText, FontWeight::Bold, Color::white());

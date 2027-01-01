@@ -62,6 +62,9 @@ std::filesystem::path videoOf(const std::filesystem::path &picture);
 // is left out.
 void loadSmall(std::vector<Wallpaper> &wallpapers, const std::filesystem::path &folder);
 
+// How light it is, from 0 to 1, along the first `height` points of a screen that it fills.
+double lightnessAbove(const morphglass::Image &picture, lightmorph::Size screen, double height);
+
 // Its colors without its shapes and darker, for what is over it to be seen.
 std::shared_ptr<const morphglass::Image> blurred(const morphglass::Image &picture);
 

@@ -6127,6 +6127,21 @@ struct TestFolder {
 
     ~TestFolder() {
         std::filesystem::remove_all(path);
+    // White above, where only a part of it is seen: a wide screen does not see it, and a tall one does.
+    std::vector<uint32_t> snow(1600 * 1000, 0xff000000);
+    std::fill_n(snow.begin(), 1600 * 100, 0xffffffff);
+    std::filesystem::create_directories(folder / "all");
+    write(
+        "peak.png", encode(*morphglass::Image::fromSource(std::make_shared<Pixels>(1600, 1000, snow, true)))
+    );
+    const auto peak = loadImage(folder / "all" / "peak.png");
+    std::filesystem::remove_all(folder);
+    require(
+        lightnessAbove(*peak, {1600, 1000}, 32) > 0.99 && lightnessAbove(*peak, {800, 1000}, 32) > 0.99 &&
+            lightnessAbove(*peak, {1600, 800}, 32) < 0.01,
+        "What is behind the header is not what is measured"
+    );
+
     }
 
     std::string uri(const std::string &name = "") const {

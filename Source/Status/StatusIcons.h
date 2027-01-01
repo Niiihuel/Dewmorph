@@ -51,8 +51,12 @@ class WiFiIcon final : public morphglass::View {
     std::shared_ptr<morphglass::ImageView> reached_;
 };
 
+// Of what stands on the wallpaper: white, or black where the wallpaper is light, which the style of where it
+// is tells.
+morphglass::Color inkColor();
+
 // What the charge of a battery is painted with, wherever it is drawn. Green while it charges or is full, and
-// white while the power is there and it is on hold.
+// of the ink while the power is there and it is on hold.
 morphglass::Color batteryColor(const BatteryState &state);
 
 // A battery that is filled up to its level, as in iOS 27: one solid piece without an outline, of which what

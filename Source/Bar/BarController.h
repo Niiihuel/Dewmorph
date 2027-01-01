@@ -55,6 +55,9 @@ class BarController final : public morphglass::ViewController {
     // view is loaded.
     void setHidesHeader(bool hides);
 
+    // Whether the wallpaper is light where the header is.
+    void setOverLight(bool isLight);
+
     bool isHeaderShown() const {
         return isHeaderShown_;
     }
@@ -224,6 +227,7 @@ class BarController final : public morphglass::ViewController {
     // The pointer is in it.
     bool isHeaderInUse_ = false;
     // The search is out of the island.
+    bool isOverLight_ = false;
     bool isIslandInUse_ = false;
     std::shared_ptr<morphglass::Timer> headerTimer_;
     // What the header has behind it when it is over the windows, and what its blur is made of, which can be
