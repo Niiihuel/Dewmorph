@@ -9,7 +9,7 @@ arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
 makedepends=(git cmake ninja python wayland-protocols vulkan-headers
-    cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire librsvg libwebp libwireplumber
+    cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire libpng librsvg libwebp libwireplumber
     libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
 _morphglass=4d0374fc4e63529860277527122229c3b89ff710
 _lightmorph=7588f79b34ddb3a8c4daaa55726e172b8188bcd6
@@ -25,7 +25,7 @@ build() {
 
 package_dewmorph() {
     pkgdesc='A desktop shell for Wayland'
-    depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire librsvg libwebp libwireplumber
+    depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire libpng librsvg libwebp libwireplumber
         libxkbcommon pacman-contrib pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
     optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
         'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
@@ -35,6 +35,9 @@ package_dewmorph() {
     cmake --install build --prefix "$pkgdir/usr"
     install -d "$pkgdir/usr/bin"
     ln -s ../lib/dewmorph/dewmorph "$pkgdir/usr/bin/dewmorph"
+    install -Dm644 -t "$pkgdir/usr/share/applications" "$startdir/../io.github.niiihuel.Dewmorph."{Settings,Activity}.desktop
+    # Those of all the programs, and the ones that only the Dock shows.
+    install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" "$startdir/../icons/"*.svg
     install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" "$startdir/../../LICENSE" "$startdir/../../Licenses/"*
 }
 

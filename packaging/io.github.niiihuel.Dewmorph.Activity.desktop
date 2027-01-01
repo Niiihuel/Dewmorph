@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Activity
+Name[es]=Actividad
+Comment=See what the programs use, and quit them
+Comment[es]=Ver lo que usan los programas, y cerrarlos
+Icon=io.github.niiihuel.Dewmorph.Activity
+Exec=dewmorph activity
+Categories=System;Monitor;
+Keywords=task manager;processor;memory;procesos;memoria;administrador de tareas;
+StartupNotify=false

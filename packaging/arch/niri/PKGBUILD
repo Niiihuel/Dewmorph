@@ -1,10 +1,11 @@
-# niri with the edge of glass of Morphglass on its windows, in place of the niri of the repositories: makepkg -si
-# The patch is under the license of niri, GPL-3.0-or-later. It draws when the border and the focus ring are off, and adds no option,
+# niri with the edge of glass of Morphglass on its windows, and with windows that are put away in the Dock of Dewmorph, in place of the
+# niri of the repositories: makepkg -si
+# The patches are under the license of niri, GPL-3.0-or-later. The edge is drawn when the border and the focus ring are off, and adds no option,
 # so the same configuration goes for both.
 pkgname=dewmorph-niri
 pkgver=26.12
-pkgrel=2
-pkgdesc='niri with the light of glass on the edge of its windows'
+pkgrel=3
+pkgdesc='niri with the light of glass on the edge of its windows, and with windows that go into a Dock'
 arch=(x86_64)
 url=https://github.com/niri-wm/niri
 license=(GPL-3.0-or-later)
@@ -15,12 +16,13 @@ optdepends=('xwayland-satellite: for running X11 apps' 'xdg-desktop-portal-gnome
     'org.freedesktop.secrets: for apps that keep secrets')
 provides=("niri=$pkgver" wayland-compositor)
 conflicts=(niri)
-source=("niri::git+$url.git#tag=v$pkgver" glass-edge.patch)
-sha256sums=(SKIP f08c27fbdbcf30dbbd031ae3b7ec90e5720f351d9f4449b82bcbad0d9c89df0f)
+source=("niri::git+$url.git#tag=v$pkgver" glass-edge.patch dock.patch)
+sha256sums=(SKIP f08c27fbdbcf30dbbd031ae3b7ec90e5720f351d9f4449b82bcbad0d9c89df0f
+    a9056e56cb1e79a21419fe003fa544173ba30bc68a8f47aeabc6ee7a32d49da9)
 
 prepare() {
     cd niri
-    git apply "$srcdir/glass-edge.patch"
+    git apply "$srcdir/glass-edge.patch" "$srcdir/dock.patch"
     cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 

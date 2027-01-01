@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Settings
+Name[es]=Ajustes
+Comment=Set up the computer and its desktop
+Comment[es]=Configurar la computadora y su escritorio
+Icon=io.github.niiihuel.Dewmorph.Settings
+Exec=dewmorph settings
+Categories=Settings;DesktopSettings;
+Keywords=preferences;wifi;sound;display;ajustes;preferencias;sonido;pantalla;
+StartupNotify=false
