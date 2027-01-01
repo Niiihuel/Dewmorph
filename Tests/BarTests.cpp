@@ -1776,7 +1776,38 @@ void menuMotion() {
     );
     desktop.scene.advance(0.08);
     desktop.requireMenu(Menu::Battery, "after the pointer goes to it");
-    require(near(scale(panel()), 1, 0.001) && panel()->alpha() == 1, "Another one is not there at once");
+    requireWhole("on its way");
+    const double between = left();
+    const double betweenHeight = height();
+    desktop.scene.advance(0.8);
+    const double batteryLeft = left();
+    const double batteryHeight = height();
+    const auto isBetween = [](double value, double one, double other) {
+        return value > std::min(one, other) + 1 && value < std::max(one, other) - 1;
+    };
+    require(isBetween(between, wifiLeft, batteryLeft), "It does not slide to its place");
+    require(isBetween(betweenHeight, wifiHeight, batteryHeight), "It does not slide to its size");
+    point(Menu::WiFi);
+    desktop.scene.advance(0.08);
+    const double turned = left();
+    point(Menu::Battery);
+    desktop.scene.advance(1.0 / 60);
+    require(
+        std::abs(left() - turned) < std::abs(wifiLeft - batteryLeft) / 3,
+        "It jumps when the pointer goes back"
+    );
+    desktop.scene.advance(0.8);
+    desktop.requireMenu(Menu::Battery, "after the pointer goes back");
+    require(near(left(), batteryLeft, 0.5) && near(height(), batteryHeight, 0.5), "It is not in its place");
+    requireWhole("in its place");
+    require(
+        near(
+            panel()->bounds().size.height,
+            status.menu()->navigationController()->view()->bounds().size.height,
+            0.5
+        ),
+        "Its rows are not of its size"
+    );
 
     const auto leaving = panel();
     desktop.scene.tap(desktop.scene.centerOf(status.icon(Menu::Battery)));

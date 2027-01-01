@@ -58,6 +58,10 @@ constexpr double openingDuration = 0.3;
 constexpr double openingBounce = 0.15;
 // The kit's, which fades it meanwhile.
 constexpr double closingDuration = 0.21;
+// Of a menu that goes to its place from another's.
+constexpr double slidingDuration = 0.3;
+// Short, for its glass not to be seen empty.
+constexpr double slidingFade = 0.12;
 // Of the icon of what is off.
 constexpr double offAlpha = 0.4;
 
@@ -108,6 +112,17 @@ lightmorph::Transform3D atIcon(const PopoverPresentationController &popover) {
             (from->x - center.x) * (1 - smallScale), (from->y - center.y) * (1 - smallScale)
         )
     );
+}
+
+// In its superview, also while it moves.
+std::optional<lightmorph::Rect> shownFrame(const View &view) {
+    const auto size = view.bounds().size;
+    const auto start = view.convertPointToView({}, view.superview());
+    const auto end = view.convertPointToView({size.width, size.height}, view.superview());
+    if (!start || !end) {
+        return {};
+    }
+    return lightmorph::Rect{start->x, start->y, end->x - start->x, end->y - start->y};
 }
 
 std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
@@ -898,6 +913,11 @@ void StatusBar::follow() {
             const bool isSlow = !wanted_ || grows_;
             navigation_->dismiss(isSlow, [self](bool completed) {
                 if (const auto bar = self(); bar && completed) {
+            if (isSlow || wanted_ == Menu::Notifications) {
+                left_.reset();
+            } else if (!left_ && !navigation_->isBeingDismissed()) {
+                left_ = shownFrame(*navigation_->popoverPresentationController()->presentedView());
+            }
                     bar->navigation_.reset();
                     bar->menu_.reset();
                     bar->controls_.reset();
@@ -1002,6 +1022,7 @@ void StatusBar::follow() {
             bar->grow();
             bar->follow();
         }
+            bar->slide();
     });
     refresh();
 }
@@ -1077,6 +1098,33 @@ void StatusBar::grow() {
 
 void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
     center_ = NotificationCenter::create(
+void StatusBar::slide() {
+    // One that is on its way out leaves it to the next.
+    if (!left_ || shown_ != wanted_) {
+        return;
+    }
+    const auto from = *std::exchange(left_, std::nullopt);
+    const auto panel = navigation_->popoverPresentationController()->presentedView();
+    const auto to = shownFrame(*panel);
+    if (!to || panel->traitCollection().accessibilityReduceMotion) {
+        return;
+    }
+    const auto content = navigation_->view();
+    const auto place = [&](const lightmorph::Rect &frame) {
+        panel->setFrame(frame);
+        panel->layoutIfNeeded();
+    };
+    View::performWithoutAnimation([&] {
+        place(from);
+        // It has its own size all the way, and only the glass changes.
+        content->setFrame({0, 0, to->size.width, to->size.height});
+        content->layoutIfNeeded();
+        content->setAlpha(0);
+    });
+    View::animateSpring(slidingDuration, 0, 0, 0, {}, [&] { place(*to); });
+    View::animate(slidingFade, [&] { content->setAlpha(1); });
+}
+
         actions_.notifications,
         desktop_ ? std::optional<std::string>(desktopGroup) : std::nullopt,
         bounds().size.height,

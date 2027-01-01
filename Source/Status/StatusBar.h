@@ -178,8 +178,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         return wanted_;
     }
 
-    // One that takes the place of another grows from its icon too, unless it is there `atOnce`, for who goes
-    // through them.
+    // One that takes the place of another grows from its icon too, unless it comes `atOnce`, for who goes
+    // through them: it slides from where that one was.
     void open(std::optional<Menu> menu, bool atOnce = false);
 
     // While a menu is open, the arrows go into it, and to the ones beside it from what has nothing at its
@@ -342,6 +342,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // A press elsewhere, or Escape. The icons are pressed to edit them too.
     bool popoverPresentationControllerShouldDismiss(morphglass::PopoverPresentationController &) override {
         if (!isEditing_ || !hovered_) {
+    // Brings the menu that has just taken another's place from there to its own.
+    void slide();
+
             open({});
         }
         return false;
@@ -434,6 +437,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // What the popover shows: the menu, and over it the pages that are open, or the controls.
     std::shared_ptr<morphglass::NavigationController> navigation_;
     std::shared_ptr<MenuController> menu_;
+    // Where the one whose place it takes was, as it was seen.
+    std::optional<lightmorph::Rect> left_;
     // Whose rows the menu has: the one that is shown, or what was opened from the controls.
     std::optional<Menu> listed_;
     std::vector<Page> pages_;
