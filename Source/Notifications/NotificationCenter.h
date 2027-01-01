@@ -5,102 +5,90 @@
 
 #pragma once
 
-#include "Menus/EdgeFade.h"
-#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
-#include "Notifications/NotificationCard.h"
-#include <map>
+#include "Morphglass/Views/NotificationList/NotificationList.h"
+#include "Morphglass/Views/Widget/WidgetBoard.h"
+#include "Notifications/CenterWidgets.h"
+#include "Notifications/NotificationService.h"
+#include <chrono>
+#include <optional>
 #include <set>
-
-namespace morphglass {
-class TapGestureRecognizer;
-}
 
 namespace dewmorph {
 
-// The notifications that are kept, in a column at the right of the screen without a panel behind it, as on a
-// Mac. Those of a program are in a pile, which a press opens. It covers the screen while it is there, and a
-// press beside the cards closes it.
-class NotificationCenter final : public morphglass::View, public morphglass::ScrollViewDelegate {
+// What was told, in a column at the right of the screen: that of a Mac. The notifications of each program are
+// in a pile, and the widgets that the user chose are under them. A press beside it closes it. Its glass is
+// over the backdrop group of its window.
+class NotificationCenter final : public morphglass::View,
+                                 public morphglass::WidgetBoardDelegate,
+                                 public morphglass::NotificationListDelegate {
     public:
-    // Its glass is over the picture of the screen of this group. It begins under `top`.
+    struct Handlers {
+        NotificationActions notifications;
+        std::function<std::vector<Charge>()> charges;
+        // The user changed it: the time to keep it.
+        std::function<void(const CenterLayout &layout)> arranged;
+        // The user is done with it: whoever has it takes it away with `leave`.
+        std::function<void()> close;
+    };
+
+    // It begins under `top`. Those that came until `seen` go below the others.
     static std::shared_ptr<NotificationCenter> create(
-        NotificationActions actions, std::optional<std::string> group, double top, std::function<void()> close
+        Handlers handlers,
+        CenterLayout layout,
+        double top,
+        std::optional<std::chrono::system_clock::time_point> seen
     );
 
     // All there are, the newest first.
-    void setNotifications(std::vector<Notification> notifications);
+    void setNotifications(const std::vector<Notification> &notifications);
 
-    // Once it is in its view: from beyond the edge of the screen, or where it is going to be, when some of
-    // them are there already.
-    void enter(bool isInPlace);
+    void setLayout(CenterLayout layout);
 
-    void leave(bool animated, const std::function<void()> &completion);
+    void reloadBatteries();
 
-    // From the top, those that are not behind another.
-    std::vector<std::shared_ptr<NotificationCard>> cards() const;
+    // Once it is in its window, from beyond the edge of the screen.
+    void enter();
 
-    // Of the programs whose piles are open, and of all.
-    std::vector<std::shared_ptr<morphglass::View>> buttons() const;
+    // `completion` is called once, also when it is asked to leave again.
+    void leave(bool animated, std::function<void()> completion);
+
+    // Whether its widgets were being edited.
+    bool endEditing();
+
+    const std::shared_ptr<morphglass::WidgetBoard> &board() const {
+        return board_;
+    }
 
     protected:
     void layoutSubviews() override;
 
     private:
-    // Over the cards of an open pile.
-    struct Header {
-        std::shared_ptr<morphglass::View> name;
-        std::shared_ptr<morphglass::View> less;
-        std::shared_ptr<morphglass::View> clear;
-    };
-
     NotificationCenter() = default;
 
-    void scrollViewDidScroll(morphglass::ScrollView &) override {
-        updateEdges();
-    }
+    void widgetBoardDidChange(morphglass::WidgetBoard &) override;
 
-    // Puts all of them where they go now.
-    void update();
+    void widgetBoardWillDismissCenter(morphglass::WidgetBoard &) override;
 
-    std::shared_ptr<NotificationCard> makeCard();
+    void widgetBoardDidDismissCenter(morphglass::WidgetBoard &) override;
 
-    // What the press of a card does: it opens its pile, or itself.
-    void press(const NotificationCard &card);
+    void notificationListDidSelect(
+        morphglass::NotificationList &, const morphglass::NotificationItem &item
+    ) override;
 
-    void clear(const std::string &program);
+    void notificationListDidRemove(
+        morphglass::NotificationList &, const std::vector<morphglass::NotificationItem> &items
+    ) override;
 
-    void setOpen(const std::string &program, bool isOpen);
+    void finish();
 
-    std::shared_ptr<morphglass::View> makeButton(const std::string &title, std::function<void()> action);
-
-    Header makeHeader(const Notification &notification);
-
-    void layoutColumn();
-
-    // The fade, and what is out of sight, which is not drawn.
-    void updateEdges();
-
-    void tapped(morphglass::TapGestureRecognizer &gesture);
-
-    NotificationActions actions_;
-    std::optional<std::string> group_;
+    Handlers handlers_;
+    CenterLayout layout_;
     double top_ = 0;
-    std::function<void()> close_;
-    morphglass::CalendarLocale dates_;
     std::vector<Notification> notifications_;
-    // The programs whose piles are open.
-    std::set<std::string> open_;
-    std::map<uint32_t, std::shared_ptr<NotificationCard>> cards_;
-    std::map<std::string, Header> headers_;
-    std::shared_ptr<morphglass::View> clearAll_;
-    std::shared_ptr<morphglass::View> nothing_;
-    // Under the notifications, as the widgets of a Mac.
-    std::shared_ptr<morphglass::View> calendar_;
-    // It has the list and nothing else, for its mask.
-    std::shared_ptr<morphglass::View> column_;
-    std::shared_ptr<morphglass::ScrollView> list_;
-    EdgeFade fade_;
-    bool isIn_ = false;
+    // The arrivals of those that were cleared here, which are still told of until each one is taken away.
+    std::set<uint64_t> cleared_;
+    std::shared_ptr<morphglass::WidgetBoard> board_;
+    std::function<void()> left_;
 };
 
 } // namespace dewmorph

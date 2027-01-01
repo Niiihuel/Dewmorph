@@ -52,24 +52,14 @@ class NotificationCard final : public morphglass::VisualEffectView {
     public:
     // A little wider than the menus, as on a Mac.
     static constexpr double width = 344;
-    static constexpr double cornerRadius = 24;
-    // Between them, and to the edge of the screen, as the menus.
-    static constexpr double gap = 8;
+    static constexpr double cornerRadius = 20;
+    static constexpr double gap = 6;
+    // To the edge of the screen and to the header, as the notification center has.
+    static constexpr double edge = 16;
     // What is seen of a pile: the first one and the edges of the next.
     static constexpr size_t mostInPile = 3;
     // How much lower each one is than the one before it.
     static constexpr double pileStep = 7;
-
-    struct Look {
-        // Has all of its text and its buttons, and not the first ones.
-        bool isWhole = false;
-        // How many there are behind it that it stands for: a press is for all of them, and it has no buttons.
-        size_t others = 0;
-        // When it came.
-        std::string time{};
-
-        bool operator==(const Look &) const = default;
-    };
 
     using VisualEffectView::VisualEffectView;
 
@@ -79,14 +69,10 @@ class NotificationCard final : public morphglass::VisualEffectView {
     // After its time, if it has any.
     std::function<void()> end;
 
-    void show(const Notification &notification, Look look);
+    void show(const Notification &notification);
 
     const Notification &notification() const {
         return notification_;
-    }
-
-    const Look &look() const {
-        return look_;
     }
 
     double height() const;
@@ -94,9 +80,6 @@ class NotificationCard final : public morphglass::VisualEffectView {
     // Puts those of a program, the newest first, behind each other from this point on, once they are settled.
     // Returns where they end.
     static double pile(std::span<const std::shared_ptr<NotificationCard>> cards, lightmorph::Point origin);
-
-    // In a place of its own.
-    void place(lightmorph::Point origin);
 
     // Where it is, or is going to be.
     const lightmorph::Rect &goal() const {
@@ -134,7 +117,6 @@ class NotificationCard final : public morphglass::VisualEffectView {
     double contentHeight() const;
 
     Notification notification_;
-    Look look_;
     lightmorph::Rect goal_{};
     size_t depth_ = 0;
     double textHeight_ = 0;
@@ -144,7 +126,6 @@ class NotificationCard final : public morphglass::VisualEffectView {
     std::shared_ptr<morphglass::ImageView> image_;
     std::shared_ptr<morphglass::Label> title_;
     std::shared_ptr<morphglass::Label> text_;
-    std::shared_ptr<morphglass::Label> time_;
     std::shared_ptr<morphglass::Button> close_;
     std::vector<std::shared_ptr<morphglass::Button>> buttons_;
     std::shared_ptr<morphglass::Timer> timer_;

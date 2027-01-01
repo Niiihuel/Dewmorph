@@ -7,6 +7,7 @@
 
 #include "ControlCenter/ControlLayout.h"
 #include "Morphglass/Views/Dock/Dock.h"
+#include "Notifications/CenterWidgets.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Status/StatusMenus.h"
 #include <map>
@@ -19,8 +20,8 @@ namespace dewmorph {
 
 // How the user has the Dock.
 struct DockSettings {
-    // As in a Mac.
-    static constexpr int usualSize = 64;
+    // Less than the 64 of a Mac, which has larger screens.
+    static constexpr int usualSize = 48;
     static constexpr int leastSize = 16;
     static constexpr int mostSize = 128;
 
@@ -67,6 +68,7 @@ struct ShellSettings {
     // them.
     std::string wantedPackages{};
     ControlLayout layout{};
+    CenterLayout center{};
     CaptureOptions capture{};
     // Without the user, until the screen is locked and goes off.
     int idleMinutes = usualIdleMinutes;

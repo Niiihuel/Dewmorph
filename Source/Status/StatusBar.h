@@ -10,6 +10,7 @@
 #include "ControlCenter/ControlLayout.h"
 #include "Morphglass/Controllers/Presentation/PopoverPresentationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "Notifications/NotificationCenter.h"
 #include "Status/StatusMenus.h"
 
@@ -83,8 +84,6 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         std::function<void(int reserved, int taken)> edge;
         // Say what the screen shows in a part of it, or null when it cannot be known.
         std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
-        // Say whether there are notifications on the screen.
-        std::function<bool()> showsNotifications{};
         // Know that the ones there are were seen.
         std::function<void()> seen{};
     };
@@ -165,6 +164,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // Where the user has the controls and the icons.
     void setControlLayout(ControlLayout layout);
+
+    // What the user has in the notification center.
+    void setCenterLayout(CenterLayout layout);
 
     // The icons that the programs add, the newest at the left. Those that would go under the island are not
     // there.
@@ -403,7 +405,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     std::shared_ptr<ControlCenterController> makeControls(size_t panel);
 
-    void showCenter(const std::shared_ptr<morphglass::View> &root, bool isInPlace);
+    void showCenter(const std::shared_ptr<morphglass::View> &root);
+
+    // What has a battery, for the widget that shows it.
+    std::vector<Charge> charges() const;
 
     // Puts what the screen shows now behind the glass of the menus.
     void takeDesktop();
@@ -469,6 +474,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::vector<Page> pages_;
     std::shared_ptr<ControlCenterController> controls_;
     std::shared_ptr<NotificationCenter> center_;
+    CenterLayout centerLayout_;
+    // When it was last closed.
+    std::optional<std::chrono::system_clock::time_point> centerSeen_;
     // While the menu is that of the sound or of the screen.
     std::shared_ptr<SliderRow> slider_;
     // What holds it in its menu.

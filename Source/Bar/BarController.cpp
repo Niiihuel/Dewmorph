@@ -137,7 +137,6 @@ void BarController::viewDidLoad() {
             }
         }
     };
-    room.showsNotifications = [this] { return banners_->takenRect().size.width > 0; };
     room.seen = [this] { banners_->skip(); };
     statusActions_.setDoNotDisturb = [this, keep = statusActions_.setDoNotDisturb](Quiet quiet) {
         setDoNotDisturb(quiet);
@@ -163,7 +162,7 @@ void BarController::viewDidLoad() {
             overlay_->cancel();
         } else if (island_->isSummoned()) {
             island_->setSummoned(false);
-        } else {
+        } else if (!status_->notificationCenter() || !status_->notificationCenter()->endEditing()) {
             status_->open({});
         }
     });

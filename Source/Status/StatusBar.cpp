@@ -17,6 +17,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/TimelineView/TimelineView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
+#include "Notifications/NotificationCard.h"
 #include "Status/Clock.h"
 #include "Status/HeaderButton.h"
 #include "Status/StatusIcons.h"
@@ -400,6 +401,9 @@ void StatusBar::setBattery(BatteryState state) {
     if (controls_) {
         controls_->setBattery(battery_);
     }
+    if (center_) {
+        center_->reloadBatteries();
+    }
     setItem(Menu::Battery, battery_.isPresent, std::to_string(std::lround(battery_.level * 100)) + "%");
 }
 
@@ -456,6 +460,9 @@ void StatusBar::setBluetooth(BluetoothState state) {
     setItem(Menu::Bluetooth, bluetooth_.isPresent, bluetooth_.isOn ? tr("On") : tr("Off"));
     if (controls_) {
         controls_->setBluetooth(bluetooth_);
+    }
+    if (center_) {
+        center_->reloadBatteries();
     }
     const auto awaited = std::ranges::find(bluetooth_.devices, awaited_, &BluetoothDevice::address);
     if (awaited != bluetooth_.devices.end() && awaited->hasFailed) {
@@ -1057,6 +1064,7 @@ void StatusBar::follow() {
             return;
         }
         const auto leaving = center_;
+        centerSeen_ = std::chrono::system_clock::now();
         // It may be on its way out already, and then the first of these is the one that is called.
         leaving->leave(!wanted_ || grows_, [self, weak = std::weak_ptr(leaving)] {
             const auto bar = self();
@@ -1066,6 +1074,9 @@ void StatusBar::follow() {
             }
             bar->room_.seen();
             view->removeFromSuperview();
+            if (!bar->center_ || bar->center_ == view) {
+                bar->window()->setBackdropGroupName(std::nullopt);
+            }
             if (bar->center_ == view) {
                 bar->center_.reset();
                 bar->follow();
@@ -1087,13 +1098,12 @@ void StatusBar::follow() {
         return;
     }
     // The picture is taken without them.
-    const bool hasNotifications = room_.showsNotifications();
     // A menu that takes another's place has that one's, or none as it: the screen shows the menus too.
     if (!std::exchange(hasAskedForDesktop_, true)) {
         takeDesktop();
     }
     if (wanted_ == Menu::Clock) {
-        showCenter(presenter->view(), hasNotifications);
+        showCenter(presenter->view());
         return;
     }
     shown_ = wanted_;
@@ -1237,19 +1247,50 @@ void StatusBar::slide() {
     View::animate(slidingFade, [&] { content->setAlpha(1); });
 }
 
-void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
+void StatusBar::showCenter(const std::shared_ptr<View> &root) {
     center_ = NotificationCenter::create(
-        actions_.notifications,
-        desktop_ ? std::optional<std::string>(desktopGroup) : std::nullopt,
+        {.notifications = actions_.notifications,
+         .charges = [this] { return charges(); },
+         .arranged =
+             [this](const CenterLayout &layout) {
+                 centerLayout_ = layout;
+                 actions_.arrangeCenter(layout);
+             },
+         .close = [this] { open({}); }},
+        centerLayout_,
         bounds().size.height,
-        [this] { open({}); }
+        centerSeen_
     );
     center_->setFrame(root->bounds());
+    // All the glass that it has, its menus too, is over the picture.
+    if (desktop_) {
+        window()->setBackdropGroupName(desktopGroup);
+    }
     // Under the header, whose icons open the others, and the island, but over the notifications that leave:
     // the picture behind their glass would hide it.
     root->insertSubview(center_, desktop_ ? 2 : 1);
     center_->setNotifications(notifications_);
-    center_->enter(isInPlace);
+    center_->enter();
+}
+
+void StatusBar::setCenterLayout(CenterLayout layout) {
+    centerLayout_ = std::move(layout);
+    if (center_) {
+        center_->setLayout(centerLayout_);
+    }
+}
+
+std::vector<Charge> StatusBar::charges() const {
+    std::vector<Charge> result;
+    if (battery_.isPresent) {
+        result.push_back({"laptopcomputer", tr("This Computer"), battery_.level, battery_.isPluggedIn});
+    }
+    for (const BluetoothDevice &device : bluetooth_.devices) {
+        if (device.isConnected && device.battery) {
+            result.push_back({deviceSymbol(device.iconName), device.name, *device.battery / 100.0});
+        }
+    }
+    return result;
 }
 
 std::shared_ptr<ControlCenterController> StatusBar::makeControls(size_t panel) {

@@ -490,9 +490,7 @@ int showSettings(const std::string &part) {
         auto wallpapers = allWallpapers();
         loadSmall(wallpapers, std::filesystem::path(g_get_user_cache_dir()) / "dewmorph" / "wallpapers");
         performOnMainThread([&settings, wallpapers] {
-            settings->change([&](SettingsState &state) {
-                state.wallpapers = wallpapers;
-            });
+            settings->change([&](SettingsState &state) { state.wallpapers = wallpapers; });
         });
     });
     host->run();

@@ -22,36 +22,28 @@ using namespace morphglass;
 
 constexpr double ringInset = 3;
 
-constexpr double margin = 12;
-constexpr double imageSide = 36;
+constexpr double margin = 10;
+constexpr double imageSide = 38;
 constexpr double imageRadius = 8;
 constexpr double fallbackSymbol = 20;
 constexpr double textStart = margin + imageSide + margin;
 constexpr double textWidth = NotificationCard::width - textStart - margin;
 constexpr double textSize = 13;
-constexpr double timeSize = 11;
 constexpr size_t mostLines = 4;
 constexpr double buttonHeight = 28;
-constexpr size_t buttonsInRow = 3;
-// shortcut: no program is known to send more; put the others in a menu of the last button when one does.
-constexpr size_t mostButtons = 9;
+// The others are in the notification center.
+constexpr size_t mostButtons = 3;
 constexpr double closeSide = 20;
 constexpr double closeSymbol = 9;
 constexpr double closeInset = 5;
-constexpr double clearInset = 9;
 // How much narrower each one of a pile is than the one before it, at each side.
-constexpr double pileInset = 10;
+constexpr double pileInset = 14;
 
 std::shared_ptr<Label> makeLabel(double size, FontWeight weight, Color color) {
     const auto label = std::make_shared<Label>();
     label->setFont(Font::systemFont(size, weight));
     label->setTextColor(color);
     return label;
-}
-
-double rowsHeight(size_t buttons) {
-    const auto rows = static_cast<double>((buttons + buttonsInRow - 1) / buttonsInRow);
-    return buttons ? rows * buttonHeight + (rows - 1) * NotificationCard::gap + margin : 0;
 }
 
 auto filled(Color color) {
@@ -118,17 +110,15 @@ void animateCards(
     });
 }
 
-void NotificationCard::show(const Notification &notification, Look look) {
+void NotificationCard::show(const Notification &notification) {
     notification_ = notification;
-    look_ = std::move(look);
     if (!body_) {
         build();
     }
     title_->setText(notification.title);
     text_->setText(notification.text);
-    text_->setNumberOfLines(look_.isWhole ? 0 : mostLines);
+    text_->setNumberOfLines(mostLines);
     textHeight_ = notification.text.empty() ? 0 : std::ceil(text_->sizeThatFits({textWidth, 0}).height);
-    time_->setText(look_.time);
     image_->setImage(
         notification.image
             ? notification.image
@@ -137,31 +127,15 @@ void NotificationCard::show(const Notification &notification, Look look) {
     image_->setContentGravity(
         notification.image ? lightmorph::ContentGravity::ResizeAspectFill : lightmorph::ContentGravity::Center
     );
-    auto closing = *close_->configuration();
-    closing.title = look_.others ? std::optional<std::string>(tr("Clear All")) : std::nullopt;
-    closing.image =
-        look_.others
-            ? nullptr
-            : Image::systemNamed(
-                  "xmark", ImageSymbolConfiguration::withPointSize(closeSymbol, ImageSymbolWeight::Bold)
-              );
-    close_->setConfiguration(closing);
-    // The cross is on the picture, which must not be seen through it.
-    close_->setConfigurationUpdateHandler(
-        filled(look_.others ? Color::secondarySystemFill() : Color::systemGray3())
-    );
-    close_->setAccessibilityLabel(look_.others ? tr("Clear All") : tr("Close"));
     press_->setAccessibilityLabel(
-        notification.application + ", " + notification.title + ", " + notification.text +
-        (look_.others ? ", " + std::to_string(look_.others) + tr(" more") : "")
+        notification.application + ", " + notification.title + ", " + notification.text
     );
     for (const auto &button : buttons_) {
         button->removeFromSuperview();
     }
     buttons_.clear();
-    const size_t most = look_.others ? 0 : look_.isWhole ? mostButtons : buttonsInRow;
     for (const auto &action : notification.actions) {
-        if (buttons_.size() == most) {
+        if (buttons_.size() == mostButtons) {
             break;
         }
         const auto button =
@@ -177,10 +151,7 @@ void NotificationCard::show(const Notification &notification, Look look) {
         body_->addSubview(button);
         buttons_.push_back(button);
     }
-    View::performWithoutAnimation([this] {
-        layoutContent();
-        time_->setAlpha(isHovered_ && look_.others ? 0 : 1);
-    });
+    View::performWithoutAnimation([this] { layoutContent(); });
     endLater();
 }
 
@@ -204,13 +175,17 @@ void NotificationCard::build() {
     image_->layer()->setCornerRadius(imageRadius);
     title_ = makeLabel(textSize, FontWeight::Semibold, Color::label());
     text_ = makeLabel(textSize, FontWeight::Regular, Color::label());
-    time_ = makeLabel(timeSize, FontWeight::Regular, Color::secondaryLabel());
     // Only under the pointer.
     close_ = makeCapsule({}, ButtonConfiguration::capsule, Color::clear());
     auto closing = *close_->configuration();
     closing.contentInsets = {};
-    closing.titleFont = Font::systemFont(timeSize, FontWeight::Medium);
+    closing.image = Image::systemNamed(
+        "xmark", ImageSymbolConfiguration::withPointSize(closeSymbol, ImageSymbolWeight::Bold)
+    );
     close_->setConfiguration(closing);
+    // The cross is on the picture, which must not be seen through it.
+    close_->setConfigurationUpdateHandler(filled(Color::systemGray3()));
+    close_->setAccessibilityLabel(tr("Close"));
     close_->setAlpha(0);
     close_->addAction(
         [this](const auto &) {
@@ -220,11 +195,11 @@ void NotificationCard::build() {
         ControlEvent::TouchUpInside
     );
     for (const std::shared_ptr<View> &each :
-         std::initializer_list<std::shared_ptr<View>>{press_, image_, title_, text_, time_, close_}) {
+         std::initializer_list<std::shared_ptr<View>>{press_, image_, title_, text_, close_}) {
         body_->addSubview(each);
     }
     for (const std::shared_ptr<View> &each :
-         std::initializer_list<std::shared_ptr<View>>{image_, title_, text_, time_}) {
+         std::initializer_list<std::shared_ptr<View>>{image_, title_, text_}) {
         each->setUserInteractionEnabled(false);
     }
     const auto hover = std::make_shared<HoverGestureRecognizer>();
@@ -240,7 +215,7 @@ double NotificationCard::contentHeight() const {
 }
 
 double NotificationCard::height() const {
-    return contentHeight() + rowsHeight(buttons_.size());
+    return contentHeight() + (buttons_.empty() ? 0 : buttonHeight + margin);
 }
 
 double
@@ -258,11 +233,6 @@ NotificationCard::pile(std::span<const std::shared_ptr<NotificationCard>> cards,
         };
     }
     return origin.y + height + deepest * pileStep;
-}
-
-void NotificationCard::place(lightmorph::Point origin) {
-    depth_ = 0;
-    goal_ = {origin.x, origin.y, width, height()};
 }
 
 void NotificationCard::settle() {
@@ -330,13 +300,7 @@ void NotificationCard::stop() {
 void NotificationCard::hover(HoverGestureRecognizer &gesture) {
     const bool isOver = gesture.state() == GestureState::Began || gesture.state() == GestureState::Changed;
     if (std::exchange(isHovered_, isOver) != isOver) {
-        View::animate(0.15, [&] {
-            close_->setAlpha(isOver ? 1 : 0);
-            // That of a pile takes its place.
-            time_->setAlpha(isOver && look_.others ? 0 : 1);
-        });
-        // The title leaves room for it.
-        layoutContent();
+        View::animate(0.15, [&] { close_->setAlpha(isOver ? 1 : 0); });
         endLater();
     }
 }
@@ -350,28 +314,14 @@ void NotificationCard::layoutContent() {
     image_->setFrame({margin, std::min((content - imageSide) / 2, 2 * margin), imageSide, imageSide});
     const double line = std::ceil(title_->font().lineHeight());
     const double top = (content - line - textHeight_) / 2;
-    const double time = look_.time.empty() ? 0 : std::ceil(time_->sizeThatFits({textWidth, line}).width);
-    time_->setFrame({width - margin - time, top, time, line});
     text_->setFrame({textStart, top + line, textWidth, textHeight_});
-    double beside = time;
-    if (look_.others) {
-        // On the line of the title, in the place of the time.
-        const double fitting = std::ceil(close_->sizeThatFits({textWidth, closeSide}).width) + 2 * clearInset;
-        close_->setFrame({width - margin - fitting, top + (line - closeSide) / 2, fitting, closeSide});
-        beside = isHovered_ ? fitting : time;
-    } else {
-        close_->setFrame({closeInset, closeInset, closeSide, closeSide});
-    }
-    title_->setFrame({textStart, top, textWidth - (beside > 0 ? beside + margin : 0), line});
+    close_->setFrame({closeInset, closeInset, closeSide, closeSide});
+    title_->setFrame({textStart, top, textWidth, line});
+    const auto count = static_cast<double>(buttons_.size());
+    const double each = (width - 2 * margin - gap * (count - 1)) / count;
     for (size_t index = 0; index < buttons_.size(); ++index) {
-        const size_t row = index / buttonsInRow;
-        const auto count = static_cast<double>(std::min(buttonsInRow, buttons_.size() - row * buttonsInRow));
-        const double each = (width - 2 * margin - gap * (count - 1)) / count;
         buttons_[index]->setFrame(
-            {margin + static_cast<double>(index % buttonsInRow) * (each + gap),
-             content + static_cast<double>(row) * (buttonHeight + gap),
-             each,
-             buttonHeight}
+            {margin + static_cast<double>(index) * (each + gap), content, each, buttonHeight}
         );
     }
 }

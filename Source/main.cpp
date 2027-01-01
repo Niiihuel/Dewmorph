@@ -490,6 +490,9 @@ int runShell(const std::string &screen, bool isMain) {
             .placeControls = [keep](
                                  const dewmorph::ControlLayout &layout
                              ) { keep([&](auto &now) { now.layout = layout; }); },
+            .arrangeCenter = [keep](
+                                 const dewmorph::CenterLayout &layout
+                             ) { keep([&](auto &now) { now.center = layout; }); },
             .openApplication = [&applications](const auto &id) { applications->open(id); },
             .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); },
             .authorize = [&authorization](
@@ -663,6 +666,7 @@ int runShell(const std::string &screen, bool isMain) {
         std::make_unique<dewmorph::ClipboardService>([&bar](const auto &one) { bar->addClipping(one); });
     bar->setDoNotDisturb(settings.quiet);
     bar->status()->setControlLayout(settings.layout);
+    bar->status()->setCenterLayout(settings.center);
     bar->setCaptureOptions(settings.capture);
     bar->banners()->setSilent(settings.silent);
     bar->status()->setUpdates(settings.updates);
@@ -768,6 +772,9 @@ int runShell(const std::string &screen, bool isMain) {
         bar->status()->setControlsBackground(settings.hasControlsBackground);
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);
+        }
+        if (settings.center != before.center) {
+            bar->status()->setCenterLayout(settings.center);
         }
         if (settings.capture != before.capture) {
             bar->setCaptureOptions(settings.capture);

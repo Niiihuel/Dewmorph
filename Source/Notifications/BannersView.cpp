@@ -18,6 +18,7 @@ using namespace morphglass;
 
 constexpr double width = NotificationCard::width;
 constexpr double gap = NotificationCard::gap;
+constexpr double edge = NotificationCard::edge;
 constexpr const char *desktopGroup = "Banners";
 // Around them, for the glass to bend what is beside it.
 constexpr double desktopMargin = 64;
@@ -61,7 +62,7 @@ void BannersView::skip() {
 void BannersView::update() {
     const auto old = std::exchange(banners_, {});
     std::map<std::string, size_t> piles;
-    double bottom = top_;
+    double bottom = top_ + edge - gap;
     bool hasNew = false;
     for (const Notification &each : notifications_) {
         const auto known = std::ranges::find_if(old, [&](const auto &banner) {
@@ -78,7 +79,7 @@ void BannersView::update() {
         }
         const auto banner = isKnown ? *known : makeBanner();
         if (isNew) {
-            banner->show(each, {});
+            banner->show(each);
             hasNew = true;
         }
         bottom += before ? NotificationCard::pileStep : gap + banner->height();
@@ -147,9 +148,9 @@ std::shared_ptr<NotificationCard> BannersView::makeBanner() {
 }
 
 void BannersView::place() {
-    const double x = bounds().size.width - gap - width;
+    const double x = bounds().size.width - edge - width;
     placedWidth_ = bounds().size.width;
-    bottom_ = top_;
+    bottom_ = top_ + edge - gap;
     std::vector<std::vector<std::shared_ptr<NotificationCard>>> piles;
     for (const auto &banner : banners_) {
         const auto pile = std::ranges::find_if(piles, [&](const auto &each) {
@@ -208,7 +209,7 @@ void BannersView::finish(const std::shared_ptr<NotificationCard> &banner) {
 
 // shortcut: it stays as it was when the first one came, as with the menus.
 void BannersView::takeDesktop() {
-    const double x = std::max(bounds().size.width - width - gap - desktopMargin, 0.0);
+    const double x = std::max(bounds().size.width - width - edge - desktopMargin, 0.0);
     const auto picture = picture_({x, 0, bounds().size.width - x, bounds().size.height});
     if (!picture) {
         return;
@@ -265,7 +266,7 @@ lightmorph::Rect BannersView::takenRect() const {
     if (banners_.empty()) {
         return {};
     }
-    return {bounds().size.width - gap - width, top_ + gap, width, bottom_ - top_ - gap};
+    return {bounds().size.width - edge - width, top_ + edge, width, bottom_ - top_ - edge};
 }
 
 std::vector<std::shared_ptr<View>> BannersView::banners() const {

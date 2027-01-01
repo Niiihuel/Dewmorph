@@ -105,6 +105,7 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
         .isWelcomed = kept(welcomedName, folder) != 0,
         .wantedPackages = keptText(packagesName, folder),
         .layout = keptControlLayout(folder),
+        .center = keptCenterLayout(folder),
         .capture = keptCaptureOptions(folder),
         .checksUpdates = kept(noUpdatesName, folder) == 0,
         .updates = static_cast<size_t>(std::max<int64_t>(kept(updatesFoundName, folder), 0)),
@@ -158,6 +159,9 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     }
     if (now.wantedPackages != before.wantedPackages) {
         keep({}, folder, {{packagesName, now.wantedPackages}});
+    }
+    if (now.center != before.center) {
+        keep(now.center, folder);
     }
     if (now.layout != before.layout) {
         keep(now.layout, folder);

@@ -194,6 +194,7 @@ add_library(DewmorphShell STATIC
     Source/Network/Addresses.cpp
     Source/Network/NetworkService.cpp
     Source/Notifications/BannersView.cpp
+    Source/Notifications/CenterWidgets.cpp
     Source/Notifications/NotificationCard.cpp
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationHistory.cpp

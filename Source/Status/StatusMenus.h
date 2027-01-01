@@ -19,6 +19,7 @@
 #include "Media/ItemPlayer.h"
 #include "Menus/MenuController.h"
 #include "Network/NetworkService.h"
+#include "Notifications/CenterWidgets.h"
 #include "Notifications/NotificationService.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Session/SessionService.h"
@@ -83,6 +84,8 @@ struct StatusActions {
     CaptureActions capture{};
     // Where the user has put the controls and the icons, to keep it. The header does this one itself too.
     std::function<void(const ControlLayout &layout)> placeControls{};
+    // The same with what the notification center has.
+    std::function<void(const CenterLayout &layout)> arrangeCenter{};
     // Opens the panel with the applications. The header does this one too.
     std::function<void()> showApplications{};
     std::function<void(const std::string &id)> openApplication{};
