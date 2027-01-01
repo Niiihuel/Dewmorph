@@ -9,8 +9,10 @@
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/Menu/Menu.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
 #include "Morphglass/Application/Window.h"
 #include "Services/ServiceLoop.h"
@@ -34,9 +36,12 @@ constexpr double longestOpening = 15;
 // What the menus and the stacks take to go.
 constexpr double closingTime = 0.5;
 // What the compositor takes at most to give it another size.
-constexpr double resizingTime = 0.15;
+constexpr double resizingTime = 0.3;
 // Of the edge of the screen, which brings back a Dock that is hidden.
 constexpr double revealStrip = 2;
+// What the names take over the Dock, and at its side.
+constexpr double namesHeight = 48;
+constexpr double namesWidth = 260;
 // Between the Dock and the windows.
 constexpr int windowGap = 4;
 
@@ -66,6 +71,9 @@ void DockController::viewDidLoad() {
     dock_ = Dock::create();
     dock_->setDelegate(std::static_pointer_cast<DockController>(shared_from_this()));
     view()->addSubview(dock_);
+    const auto hover = std::make_shared<HoverGestureRecognizer>();
+    hover->addTarget(std::static_pointer_cast<DockController>(shared_from_this()), &DockController::hover);
+    view()->addGestureRecognizer(hover);
     setSettings(settings_);
 }
 
@@ -84,9 +92,15 @@ void DockController::viewDidLayoutSubviews() {
 }
 
 void DockController::openPending() {
-    const auto size = view()->bounds().size;
-    if (pending_ && (settings_.edge == DockEdge::Bottom ? size.height : size.width) > depth) {
+    if (pending_ && given_ == view()->bounds().size) {
         std::exchange(pending_, nullptr)();
+    }
+}
+
+void DockController::setGiven(lightmorph::Size size) {
+    if ((settings_.edge == DockEdge::Bottom ? size.height : size.width) > depth) {
+        given_ = size;
+        after(0, [this] { openPending(); });
     }
 }
 
@@ -187,13 +201,15 @@ void DockController::setWallpaper(const std::shared_ptr<const Image> &picture) {
     if (desktop_) {
         desktop_->removeFromSuperview();
         desktop_ = nullptr;
+        behind_ = behindNames_ = nullptr;
     }
     view()->window()->setBackdropGroupName(picture ? std::optional<std::string>(desktopGroup) : std::nullopt);
     if (!picture) {
         return;
     }
     // shortcut: a window under the Dock, as one that floats, is not seen through its glass, which has the
-    // wallpaper; give it the picture of what is behind when the compositor can say it.
+    // wallpaper; give it the picture of what is behind when the compositor can say it. Its names and its
+    // menus have a still one of what is beside it.
     desktop_ = BackdropSourceView::create(desktopGroup);
     wallpaper_ = WallpaperView::create(picture, {});
     desktop_->contentView()->addSubview(wallpaper_);
@@ -331,7 +347,50 @@ std::shared_ptr<Menu> DockController::dockMenuForItem(Dock &, const DockItem &it
     return nullptr;
 }
 
+void DockController::hover(HoverGestureRecognizer &gesture) {
+    if (gesture.state() == GestureState::Began && !isPresenting_) {
+        see(behindNames_, settings_.edge == DockEdge::Bottom ? namesHeight : namesWidth);
+    }
+}
+
+void DockController::see(std::shared_ptr<ImageView> &view, double length) {
+    if (!desktop_) {
+        return;
+    }
+    const auto size = this->view()->bounds().size;
+    const auto glass = dock_->glassFrame();
+    lightmorph::Rect part{0, 0, screen_.width, screen_.height};
+    if (settings_.edge == DockEdge::Bottom) {
+        const double end = screen_.height - size.height + glass.origin.y;
+        part.size.height = std::floor(std::min(end, length));
+        part.origin.y = std::floor(end) - part.size.height;
+    } else if (settings_.edge == DockEdge::Left) {
+        part.origin.x = std::ceil(glass.origin.x + glass.size.width);
+        part.size.width = std::min(screen_.width - part.origin.x, length);
+    } else {
+        const double end = std::floor(screen_.width - size.width + glass.origin.x);
+        part.size.width = std::min(end, length);
+        part.origin.x = end - part.size.width;
+    }
+    const auto picture = part.size.width > 0 && part.size.height > 0 ? actions_.picture(part) : nullptr;
+    if (!view) {
+        view = std::make_shared<ImageView>();
+        view->setContentGravity(lightmorph::ContentGravity::Resize);
+    }
+    view->setImage(picture);
+    view->setFrame(part);
+    // The one of the names is over the other, which may have a name in it.
+    for (const auto &each : {behind_, behindNames_}) {
+        if (each) {
+            desktop_->contentView()->addSubview(each);
+        }
+    }
+}
+
 void DockController::present(std::function<void()> open) {
+    if (!isTall_) {
+        see(behind_, std::max(screen_.width, screen_.height));
+    }
     isPresenting_ = true;
     ++presented_;
     actions_.capture(true);
@@ -348,9 +407,13 @@ void DockController::present(std::function<void()> open) {
     }
     isTall_ = true;
     pending_ = show;
+    given_.reset();
     actions_.grow(true);
     // One that was about to shrink stays as it is, and is not laid out again.
-    after(resizingTime, [this] { openPending(); });
+    after(resizingTime, [this] {
+        given_ = view()->bounds().size;
+        openPending();
+    });
 }
 
 void DockController::dockDidDismiss(Dock &) {
@@ -363,6 +426,10 @@ void DockController::shrinkLater() {
     after(closingTime, [this, presented = presented_] {
         if (!isPresenting_ && presented == presented_ && std::exchange(isTall_, false)) {
             actions_.grow(false);
+            if (behind_) {
+                behind_->removeFromSuperview();
+                behind_ = nullptr;
+            }
         }
     });
 }

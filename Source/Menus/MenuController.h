@@ -112,6 +112,8 @@ struct MenuRow {
     bool isWrong = false;
     std::vector<std::string> options{};
     std::function<void(size_t option)> choose{};
+    // Of a button in a form: others before it on its line.
+    std::vector<MenuRow> beside{};
     // The first one of its row stays while the menu is open.
     std::shared_ptr<morphglass::View> view{};
     // Of a view in a form: whether it is on no card.
@@ -209,7 +211,8 @@ class MenuController final : public morphglass::ViewController, public morphglas
     std::shared_ptr<morphglass::Button> makePopUp(const MenuRow &row);
 
     // Of a form: a button at the end of its row.
-    std::shared_ptr<morphglass::Button> makePush(const MenuRow &row);
+    std::shared_ptr<morphglass::Button>
+    makePush(const MenuRow &row, std::function<MenuRow(const MenuController &)> now);
 
     void press(const MenuRow &row);
 

@@ -205,6 +205,18 @@ int showDock(const std::string &screen) {
                     layer->setInputRects(std::move(rects));
                 },
             .reserve = [&](int depth) { layer->setEdge(depth, 0); },
+            .picture =
+                [&](lightmorph::Rect part) {
+                    return pictureOf(
+                        layer->window(),
+                        {.part = {
+                             static_cast<int>(part.origin.x),
+                             static_cast<int>(part.origin.y),
+                             static_cast<int>(part.size.width),
+                             static_cast<int>(part.size.height)
+                         }}
+                    );
+                },
             .place = [&](
                          const std::vector<DockPlace> &places
                      ) { compositor->placeDock(requestForDock(name, settings.dock.edge, places)); }
@@ -212,6 +224,9 @@ int showDock(const std::string &screen) {
         settings.dock,
         lightmorph::Size{static_cast<double>(whole.w), static_cast<double>(whole.h)}
     );
+    layer->setAnswered([&dock](int width, int height) {
+        dock->setGiven({static_cast<double>(width), static_cast<double>(height)});
+    });
     // Before the views, which tell where they are as soon as they are there.
     compositor = std::make_unique<CompositorService>(
         [](const ApplicationState &, const std::vector<Workspace> &) {},

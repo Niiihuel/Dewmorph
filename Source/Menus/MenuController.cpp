@@ -150,7 +150,8 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.kind != Kind::Title && row.kind != Kind::Switch && row.kind != Kind::Check && row.isOn,
             row.isEnabled,
             row.image,
-            row.options
+            row.options,
+            row.beside.size()
         );
     };
     return look(one) == look(other);
@@ -833,7 +834,15 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     }
     if (isForm() && row.kind == Kind::Button) {
         cell.setAccessories({});
-        std::vector<std::shared_ptr<View>> views{makePush(row)};
+        std::vector<std::shared_ptr<View>> views;
+        for (size_t index = 0; index < row.beside.size(); ++index) {
+            views.push_back(makePush(row.beside[index], [index, id = row.id](const MenuController &menu) {
+                return menu.rows_.at(id).beside.at(index);
+            }));
+        }
+        views.push_back(makePush(row, [id = row.id](const MenuController &menu) {
+            return menu.rows_.at(id);
+        }));
         if (row.mark == Mark::Progress) {
             const auto progress = std::make_shared<ActivityIndicatorView>();
             progress->startAnimating();
@@ -1054,7 +1063,8 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         add(wifi, CellAccessoryPlacement::Trailing);
     }
     if (!row.button.empty()) {
-        const auto button = makePush(row);
+        const auto button =
+            makePush(row, [id = row.id](const MenuController &menu) { return menu.rows_.at(id); });
         add(button, CellAccessoryPlacement::Trailing).reservedLayoutWidth = button->sizeThatFits({}).width;
     }
     if (row.kind == Kind::Disclosure) {
@@ -1154,14 +1164,15 @@ ButtonConfiguration MenuController::pushConfiguration(const std::string &title, 
     return configuration;
 }
 
-std::shared_ptr<Button> MenuController::makePush(const MenuRow &row) {
+std::shared_ptr<Button>
+MenuController::makePush(const MenuRow &row, std::function<MenuRow(const MenuController &)> now) {
     const auto button = std::make_shared<Button>();
     button->setConfiguration(pushConfiguration(row.button.empty() ? row.title : row.button, row.isEnabled));
     button->setEnabled(row.isEnabled);
     button->addAction(
-        [weak = weak_from_this(), id = row.id](const auto &) {
+        [weak = weak_from_this(), now = std::move(now)](const auto &) {
             if (const auto menu = std::static_pointer_cast<MenuController>(weak.lock())) {
-                menu->press(menu->rows_.at(id));
+                menu->press(now(*menu));
             }
         },
         ControlEvent::TouchUpInside

@@ -196,6 +196,12 @@ void LayerWindow::setCapturing(bool capturing) {
         capturing ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE
                   : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE
     );
+    // What it opens is over the Dock, which is a panel too.
+    if (place_ == Place::Panel && zwlr_layer_surface_v1_get_version(surface_) >= 2) {
+        zwlr_layer_surface_v1_set_layer(
+            surface_, capturing ? ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY : ZWLR_LAYER_SHELL_V1_LAYER_TOP
+        );
+    }
     updateInput();
 }
 
@@ -218,12 +224,14 @@ void LayerWindow::setTall(bool tall) {
     int width = 0;
     int height = 0;
     SDL_GetWindowSize(window(), &width, &height);
-    (isUpright ? width : height) = static_cast<int>(size);
+    isTall_ = tall;
+    (isUpright ? width : height) = tall && tallest_ ? tallest_ : static_cast<int>(size);
     SDL_SetWindowSize(window(), width, height);
 }
 
 void LayerWindow::move(Place place) {
     place_ = place;
+    tallest_ = 0;
     constexpr uint32_t sides = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
     constexpr uint32_t ends = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
     zwlr_layer_surface_v1_set_anchor(
@@ -272,6 +280,14 @@ void LayerWindow::configure(
     zwlr_layer_surface_v1_ack_configure(surface, serial);
     SDL_SetWindowSize(self.window(), static_cast<int>(width), static_cast<int>(height));
     self.configured_ = true;
+    const bool isUpright = self.place_ == Place::Left || self.place_ == Place::Right;
+    const auto size = static_cast<int>(isUpright ? width : height);
+    if (self.isTall_ && size > self.height_) {
+        self.tallest_ = size;
+    }
+    if (self.answered_) {
+        self.answered_(static_cast<int>(width), static_cast<int>(height));
+    }
 }
 
 // The screen is gone, and this program is only for it.

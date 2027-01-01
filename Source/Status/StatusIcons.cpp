@@ -126,10 +126,7 @@ Color batteryColor(const BatteryState &state) {
     if (state.mode == "power-saver") {
         return Color::systemYellow();
     }
-    if (state.isPluggedIn) {
-        return state.isCharging || state.isFull ? Color::systemGreen() : inkColor();
-    }
-    return state.level <= lowLevel ? Color::systemRed() : inkColor();
+    return state.level <= lowLevel && !state.isPluggedIn ? Color::systemRed() : inkColor();
 }
 
 std::shared_ptr<WiFiIcon> WiFiIcon::create(double pointSize) {

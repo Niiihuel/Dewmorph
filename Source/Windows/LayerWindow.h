@@ -7,6 +7,7 @@
 
 #include "Windows/BareWindow.h"
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -69,6 +70,11 @@ class LayerWindow final {
     // Whether it is as tall as the screen, from the compositor's answer on. What it reserves stays.
     void setTall(bool tall);
 
+    // Told the size that the compositor gives it, which is less than what was asked for where a header is.
+    void setAnswered(std::function<void(int width, int height)> answered) {
+        answered_ = std::move(answered);
+    }
+
     // Another one of the last three, on the same surface.
     void move(Place place);
 
@@ -87,6 +93,10 @@ class LayerWindow final {
     std::unique_ptr<BareWindow> bare_;
     Place place_ = Place::Panel;
     int height_ = 0;
+    bool isTall_ = false;
+    // What it got the last time that it was tall.
+    int tallest_ = 0;
+    std::function<void(int width, int height)> answered_;
     // Where it always takes the pointer.
     int taken_ = 0;
     std::vector<SDL_FRect> inputRects_;

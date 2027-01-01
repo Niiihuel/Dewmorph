@@ -1230,11 +1230,6 @@ std::vector<MenuSection> packagePage(
     if (state.refused == name) {
         can.rows.push_back(problemRow(state.problem));
     }
-    if (package->isInstalled) {
-        can.rows.push_back(buttonRow(
-            tr("Open"), [open = actions.openApplication, id = package->application.id] { open(id); }
-        ));
-    }
     if (change && !change->neededBy.empty()) {
         can.rows.push_back(
             {.id = "needed",
@@ -1254,6 +1249,17 @@ std::vector<MenuSection> packagePage(
         );
         // Not before what it does is known, and one at a time.
         can.rows.back().isEnabled = change && state.changing.empty();
+    }
+    if (package->isInstalled) {
+        MenuRow open = buttonRow(tr("Open"), [open = actions.openApplication, id = package->application.id] {
+            open(id);
+        });
+        // On one line, as the buttons of a Mac.
+        if (!can.rows.empty() && can.rows.back().kind == Kind::Button) {
+            can.rows.back().beside.push_back(std::move(open));
+        } else {
+            can.rows.push_back(std::move(open));
+        }
     }
     return {backSection(package->application.name, std::move(back)), std::move(what), std::move(can)};
 }

@@ -11,6 +11,8 @@
 
 namespace morphglass {
 class BackdropSourceView;
+class HoverGestureRecognizer;
+class ImageView;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -41,6 +43,8 @@ struct DockActions {
     std::function<void(bool)> capture;
     std::function<void(const std::vector<lightmorph::Rect> &)> take;
     std::function<void(int)> reserve;
+    // Of a part of the screen, in its points, as it is now. Null when it cannot be seen.
+    std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
     // Where its icons are in the screen.
     std::function<void(const std::vector<DockPlace> &)> place;
 };
@@ -57,6 +61,9 @@ class DockController final : public morphglass::ViewController, public morphglas
     void setApplications(std::vector<Application> applications);
 
     void setWindows(std::vector<OpenWindow> windows);
+
+    // The size that the compositor gives its window, which a menu is placed in.
+    void setGiven(lightmorph::Size size);
 
     void setSettings(const DockSettings &settings);
 
@@ -108,6 +115,11 @@ class DockController final : public morphglass::ViewController, public morphglas
     // Once its window has room for what is opened.
     void openPending();
 
+    void hover(morphglass::HoverGestureRecognizer &gesture);
+
+    // What is in the screen beside the Dock, this far from it, for the glass that opens there.
+    void see(std::shared_ptr<morphglass::ImageView> &view, double length);
+
     void present(std::function<void()> open);
 
     void shrinkLater();
@@ -127,6 +139,9 @@ class DockController final : public morphglass::ViewController, public morphglas
     std::shared_ptr<morphglass::Dock> dock_;
     std::shared_ptr<morphglass::BackdropSourceView> desktop_;
     std::shared_ptr<WallpaperView> wallpaper_;
+    // The windows behind a menu and, over it, behind the names, from before there was one.
+    std::shared_ptr<morphglass::ImageView> behind_;
+    std::shared_ptr<morphglass::ImageView> behindNames_;
     std::map<std::string, std::shared_ptr<const morphglass::Image>> icons_;
     // By their numbers, the last one in use first.
     std::vector<std::string> used_;
@@ -135,6 +150,8 @@ class DockController final : public morphglass::ViewController, public morphglas
     bool isReady_ = false;
     bool isTall_ = false;
     bool isPresenting_ = false;
+    // Nothing until the compositor answers.
+    std::optional<lightmorph::Size> given_;
     // What waits for the window to be as large as the screen.
     std::function<void()> pending_;
     // Counts what was opened, for what is closed later not to close the next one.
