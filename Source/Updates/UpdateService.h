@@ -23,6 +23,10 @@ struct Update {
     std::string name;
     std::string before;
     std::string after;
+    // What its maker says of it: what it is, where its page is, and the bytes to download.
+    std::string summary{};
+    std::string website{};
+    uint64_t size = 0;
 
     bool operator==(const Update &) const = default;
 };
@@ -35,6 +39,8 @@ struct UpdatesState {
     // Since this began, or before it was asked to.
     bool wasChecked = false;
     std::vector<Update> found{};
+    // Dewmorph as it is installed, or without a version where it is not a package.
+    Update own{};
     // What there is to download, in bytes.
     uint64_t size = 0;
     // While they are installed: what is being done, and how much of all of it is.
@@ -51,6 +57,10 @@ struct UpdatesState {
 
 // What `checkupdates` writes: a line for each, "name before -> after".
 std::vector<Update> readUpdates(std::string_view text);
+
+// Tells the rest of each, from what `pacman -Si` or `-Qi` writes. Of two with a name, the first one is
+// installed.
+void readDetails(std::vector<Update> &updates, std::string_view text);
 
 // What `dewmorph-update` has written since the computer began: the last time that it ran is the one that
 // counts, but for whether to restart.
@@ -86,6 +96,10 @@ class UpdateService final : public SystemService {
     void checkNow();
 
     void checkSize();
+
+    void checkDetails();
+
+    void checkOwn();
 
     void checkLater();
 

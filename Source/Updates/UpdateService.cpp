@@ -128,6 +128,38 @@ std::vector<Update> readUpdates(std::string_view text) {
     return updates;
 }
 
+void readDetails(std::vector<Update> &updates, std::string_view text) {
+    Update *one = nullptr;
+    forEachLine(text, [&](std::string_view line) {
+        // "Name            : glibc", and what goes on in the next line begins with a space.
+        const size_t colon = line.find(" : ");
+        if (colon == std::string_view::npos || line.starts_with(' ')) {
+            return;
+        }
+        const std::string_view key = line.substr(0, line.find_last_not_of(' ', colon) + 1);
+        const std::string value(line.substr(colon + 3));
+        if (key == "Name") {
+            const auto found = std::ranges::find(updates, value, &Update::name);
+            one = found != updates.end() && found->summary.empty() ? &*found : nullptr;
+        } else if (!one) {
+            return;
+        } else if (key == "Description") {
+            one->summary = value;
+        } else if (key == "URL") {
+            one->website = value;
+        } else if (key == "Download Size") {
+            // As "20.79 MiB".
+            constexpr std::array<std::string_view, 4> units{"B", "KiB", "MiB", "GiB"};
+            const auto unit = std::ranges::find(units, std::string_view(value).substr(value.find(' ') + 1));
+            one->size = unit == units.end() ? 0
+                                            : static_cast<uint64_t>(std::ldexp(
+                                                  g_ascii_strtod(value.c_str(), nullptr),
+                                                  static_cast<int>(10 * (unit - units.begin()))
+                                              ));
+        }
+    });
+}
+
 UpdatesState readUpdateLog(std::string_view text) {
     UpdatesState state{.step = tr("Preparing")};
     int all = 0;
@@ -186,6 +218,7 @@ void UpdateService::open(GDBusConnection *bus) {
     g_autofree char *checker = g_find_program_in_path("checkupdates");
     state_.isPresent = checker != nullptr;
     follow();
+    checkOwn();
     if (!isWaiting_) {
         isWaiting_ = true;
         perform([this] { checkLater(); }, firstDelay);
@@ -239,6 +272,7 @@ void UpdateService::checkNow() {
         publish();
         if (!state_.found.empty()) {
             checkSize();
+            checkDetails();
         }
     });
 }
@@ -255,6 +289,34 @@ void UpdateService::checkSize() {
                 size += one;
             });
             state_.size = size;
+            publish();
+        });
+}
+
+void UpdateService::checkDetails() {
+    const std::string database = cachedDatabase();
+    std::vector<const char *> words{"pacman", "-Si", "--dbpath", database.c_str(), "--"};
+    std::ranges::transform(state_.found, std::back_inserter(words), [](const Update &each) {
+        return each.name.c_str();
+    });
+    run(std::move(words), ending(), [this](std::optional<int>, const std::string &text) {
+        readDetails(state_.found, text);
+        publish();
+    });
+}
+
+void UpdateService::checkOwn() {
+    run({"pacman", "-Qi", "--", "dewmorph"},
+        ending(),
+        [this](std::optional<int> status, const std::string &text) {
+            std::vector<Update> own{{.name = "dewmorph", .before = "", .after = ""}};
+            readDetails(own, text);
+            forEachLine(text, [&](std::string_view line) {
+                if (line.starts_with("Version ") && status == 0) {
+                    own.front().after = line.substr(line.find(" : ") + 3);
+                }
+            });
+            state_.own = own.front();
             publish();
         });
 }
@@ -359,6 +421,9 @@ void UpdateService::read(const std::string &state) {
             std::filesystem::read_symlink("/proc/self/exe", problem).string().ends_with(" (deleted)");
     }
     publish();
+    if (wasInstalling && !state_.isInstalling) {
+        checkOwn();
+    }
     if (wasInstalling && !state_.isInstalling && state_.problem.empty()) {
         checkNow();
     }

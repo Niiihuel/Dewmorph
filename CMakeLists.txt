@@ -208,6 +208,7 @@ add_library(DewmorphShell STATIC
     Source/Services/CapsLock.cpp
     Source/Services/DBus.cpp
     Source/Services/Kept.cpp
+    Source/Services/Download.cpp
     Source/Services/ProcessFamily.cpp
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp
@@ -232,6 +233,8 @@ add_library(DewmorphShell STATIC
     Source/Storage/StorageViews.cpp
     Source/Storage/StorageWindow.cpp
     Source/Tray/TrayService.cpp
+    Source/Updates/NotesView.cpp
+    Source/Updates/ReleaseNotes.cpp
     Source/Updates/UpdateService.cpp
     Source/Wallpaper/DesktopWallpaper.cpp
     Source/Wallpaper/Wallpaper.cpp

@@ -3,6 +3,7 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Files/Folder.h"
 #include "Settings/SettingsWindow.h"
 #include "Appearance/Accent.h"
 #include "Applications/ApplicationIcon.h"
@@ -142,6 +143,7 @@ int showSettings(const std::string &part) {
         change([&](auto &state) { state.appearance = now; });
     });
     UpdateService updates([&](const auto &now) { change([&](auto &state) { state.updates = now; }); });
+    NotesService notes([&](const auto &now) { change([&](auto &state) { state.notes = now; }); });
     const std::string language = userLanguage();
     KeptWatch keptWatch([&] {
         if (userLanguage() != language) {
@@ -277,7 +279,8 @@ int showSettings(const std::string &part) {
                               ) { changeShell([&](ShellSettings &now) { now.isNightShift = isOn; }); },
              .setDoNotDisturb = [changeShell](
                                     const Quiet &quiet
-                                ) { changeShell([&](ShellSettings &now) { now.quiet = quiet; }); }},
+                                ) { changeShell([&](ShellSettings &now) { now.quiet = quiet; }); },
+             .openUri = [](const std::string &uri) { openFile(uri); }},
         .changeAppearance =
             [&](const auto &edit) {
                 Appearance wanted = settings->state().appearance;
@@ -291,6 +294,7 @@ int showSettings(const std::string &part) {
         .typeShortcut = typeShortcut,
         .checkUpdates = [&] { updates.check(); },
         .installUpdates = [&] { updates.install(); },
+        .askNotes = [&](const auto &update) { notes.ask(update); },
         .changeKeyboard = changeKeyboard,
         .setScale = setScale,
         .setDefaultProgram =

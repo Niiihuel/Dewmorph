@@ -6,6 +6,7 @@
 #include "Settings/SettingsPanes.h"
 #include "Language/Language.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
+#include "Updates/NotesView.h"
 #include <algorithm>
 #include <cmath>
 #include <glib.h>
@@ -274,10 +275,49 @@ std::vector<MenuSection> shortcutSections(const SettingsState &state, const Sett
     return {std::move(keys)};
 }
 
-MenuRow updateRow(const Update &update) {
-    return {
-        .kind = Kind::Property, .id = "update " + update.name, .title = update.name, .value = update.after
+// As in the launcher.
+constexpr const char *withoutIcon = "square.grid.2x2.fill";
+constexpr const char *ownPackage = "dewmorph";
+constexpr const char *ownRepository = "Niiihuel/Dewmorph";
+constexpr const char *ownIcon = "drop.halffull";
+
+// It comes in several packages, which are always of one version. The compositor that is packed with it is
+// not.
+bool isOwn(const Update &update) {
+    return update.name.starts_with(ownPackage) &&
+           (update.website.empty() || repositoryOf(update.website) == ownRepository);
+}
+
+// The application that an update is of, or null.
+const Package *applicationOf(const SettingsState &state, const Update &update) {
+    const auto &all = state.packages.installed;
+    const auto found = std::ranges::find_if(all, [&](const Package &each) {
+        return each.source == Package::Source::System && each.name == update.name;
+    });
+    return found == all.end() ? nullptr : &*found;
+}
+
+// One that is pressed to know what it brings.
+MenuRow updateRow(const SettingsState &state, const Update &update, const SettingsActions &actions) {
+    MenuRow row{
+        .id = "update " + update.name,
+        .title = update.name,
+        .detail = update.summary,
+        .isPlain = true,
+        .isPage = true,
+        .action = [open = actions.openUpdate, name = update.name] { open(name); }
     };
+    if (isOwn(update)) {
+        row.title = "Dewmorph";
+        row.detail = tr("See what is new");
+        row.value = update.after;
+        row.icon = ownIcon;
+    } else if (const Package *application = applicationOf(state, update)) {
+        row.title = application->application.name;
+        row.image = application->application.icon;
+        row.icon = row.image ? "" : withoutIcon;
+    }
+    return row;
 }
 
 std::string countText(size_t count) {
@@ -288,79 +328,101 @@ std::vector<MenuSection>
 updateSections(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
     const UpdatesState &updates = state.updates;
     const auto say = [&](const char *word) { return [say = actions.say, word] { say(word); }; };
-    MenuSection now{.title = ""};
-    const auto tell = [&](const char *id, std::string title, std::string detail) {
-        now.rows.push_back(
-            {.id = id, .title = std::move(title), .detail = std::move(detail), .isPlain = true}
-        );
+    std::vector<MenuSection> sections;
+    const auto add = [&](std::string title, std::vector<MenuRow> rows) {
+        if (!rows.empty()) {
+            sections.push_back({.title = std::move(title), .rows = std::move(rows)});
+        }
     };
+    const auto tell = [](const char *id, std::string title, std::string detail) {
+        return MenuRow{.id = id, .title = std::move(title), .detail = std::move(detail), .isPlain = true};
+    };
+    if (!updates.isInstalling && (updates.needsRestart || updates.needsLogOut)) {
+        // What is open is lost with either.
+        const std::string warning = tr(" Save your work first: the programs will close.");
+        add("",
+            {tell(
+                 "restart",
+                 tr("Almost Done"),
+                 (updates.needsRestart ? tr("The computer has to restart.")
+                                       : tr("Log out to use the new version.")) +
+                     warning
+             ),
+             updates.needsRestart ? buttonRow(tr("Restart"), say("restart"))
+                                  : buttonRow(tr("Log Out"), say("log-out"))});
+    }
+    std::vector<MenuRow> now;
     if (updates.isInstalling) {
-        now.rows.push_back(sliderRow(updates.step, views.progress));
-        now.rows.back().id = "progress";
-        now.rows.back().detail = tr("This window can be closed");
-    } else if (updates.needsRestart || updates.needsLogOut) {
-        tell(
-            "restart",
-            tr("Almost Done"),
-            updates.needsRestart ? tr("The computer has to restart") : tr("Log out to use the new version")
-        );
-        now.rows.push_back(
-            updates.needsRestart ? buttonRow(tr("Restart"), say("restart"))
-                                 : buttonRow(tr("Log Out"), say("log-out"))
-        );
+        now.push_back(sliderRow(updates.step, views.progress));
+        now.back().id = "progress";
+        now.back().detail = tr("This window can be closed");
     } else if (updates.isChecking) {
-        tell("checking", tr("Looking for Updates…"), "");
-        now.rows.back().mark = MenuRow::Mark::Progress;
+        now.push_back(tell("checking", tr("Looking for Updates…"), ""));
+        now.back().mark = MenuRow::Mark::Progress;
     }
     if (!updates.problem.empty()) {
-        tell("problem", tr("It could not be done"), updates.problem);
+        now.push_back(tell("problem", tr("It could not be done"), updates.problem));
     }
-    if (!updates.isInstalling && !updates.isChecking) {
-        if (!updates.found.empty()) {
-            // Without power in the middle, the computer may not start again.
-            const bool hasPower =
-                !state.battery.isPresent || state.battery.isPluggedIn || state.battery.level >= 0.3;
-            tell(
-                "found",
-                countText(updates.found.size()) + tr(" Available"),
-                !hasPower          ? tr("Plug in the computer to install them")
-                : updates.size > 0 ? downloadText(updates.size)
-                                   : ""
-            );
-            now.rows.push_back(buttonRow(tr("Update Now"), actions.installUpdates));
-            now.rows.back().isEnabled = hasPower;
-        } else if (updates.wasChecked) {
-            tell("found", tr("The Computer Is Up to Date"), state.computer.system);
-        }
-        now.rows.push_back(buttonRow(tr("Check Now"), actions.checkUpdates));
+    const bool isStill = !updates.isInstalling && !updates.isChecking;
+    if (isStill && !updates.found.empty()) {
+        // Without power in the middle, the computer may not start again.
+        const bool hasPower =
+            !state.battery.isPresent || state.battery.isPluggedIn || state.battery.level >= 0.3;
+        now.push_back(tell(
+            "found",
+            countText(updates.found.size()) + tr(" Available"),
+            !hasPower          ? tr("Plug in the computer to install them")
+            : updates.size > 0 ? downloadText(updates.size)
+                               : ""
+        ));
+        now.push_back(buttonRow(tr("Update Now"), actions.installUpdates));
+        now.back().isEnabled = hasPower;
+    } else if (isStill && updates.wasChecked) {
+        now.push_back(tell("found", tr("The Computer Is Up to Date"), state.computer.system));
+        now.back().icon = "checkmark";
     }
-    std::vector<MenuSection> sections{std::move(now)};
-    if (!updates.found.empty() && !updates.isInstalling) {
-        MenuSection found{.title = tr("Updates")};
+    add("", std::move(now));
+    if (!updates.isInstalling) {
+        std::vector<MenuRow> own;
+        std::vector<MenuRow> applications;
+        size_t others = 0;
         for (const Update &each : updates.found) {
-            if (each.name.starts_with("dewmorph")) {
-                found.rows.push_back(updateRow(each));
+            if (isOwn(each)) {
+                if (own.empty()) {
+                    own.push_back(updateRow(state, each, actions));
+                }
+            } else if (applicationOf(state, each)) {
+                applications.push_back(updateRow(state, each, actions));
+            } else {
+                ++others;
             }
         }
-        found.rows.push_back(
-            {.id = "all",
-             .title = tr("Show All"),
-             .value = std::to_string(updates.found.size()),
-             .isPlain = true,
-             .isPage = true,
-             .action = actions.openUpdates}
-        );
-        sections.push_back(std::move(found));
+        if (own.empty() && !updates.own.after.empty()) {
+            own.push_back(updateRow(state, updates.own, actions));
+        }
+        add(tr("Desktop"), std::move(own));
+        add(tr("Applications"), std::move(applications));
+        if (others > 0) {
+            add(tr("System"),
+                {{.id = "all",
+                  .title = tr("System Components"),
+                  .detail = tr("What the computer and the applications need to work"),
+                  .value = std::to_string(others),
+                  .isPlain = true,
+                  .isPage = true,
+                  .action = actions.openUpdates}});
+        }
     }
-    sections.push_back(
-        {.title = tr("Automatic"),
-         .rows = {switchRow(
-             tr("Check for Updates"), state.shell.checksUpdates, [change = actions.changeShell](bool isOn) {
-                 change([isOn](ShellSettings &shell) { shell.checksUpdates = isOn; });
-             }
-         )}}
+    MenuRow daily = switchRow(
+        tr("Check for Updates"), state.shell.checksUpdates, [change = actions.changeShell](bool isOn) {
+            change([isOn](ShellSettings &shell) { shell.checksUpdates = isOn; });
+        }
     );
-    sections.back().rows.back().detail = tr("Once a day. They are only installed when it is asked for");
+    daily.detail = tr("Once a day. They are only installed when it is asked for");
+    add(tr("Automatic"), {std::move(daily)});
+    if (isStill) {
+        sections.back().rows.push_back(buttonRow(tr("Check Now"), actions.checkUpdates));
+    }
     return sections;
 }
 
@@ -727,9 +789,6 @@ std::string sizeText(uint64_t bytes) {
     return text;
 }
 
-// As in the launcher.
-constexpr const char *withoutIcon = "square.grid.2x2.fill";
-
 const Package *packageOf(const PackagesState &state, const std::string &name) {
     for (const auto *all : {&state.installed, &state.found}) {
         if (const auto found = std::ranges::find(*all, name, &Package::name); found != all->end()) {
@@ -971,21 +1030,98 @@ removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function
     );
 }
 
-std::vector<MenuSection> updatesPage(const std::vector<Update> &updates, std::function<void()> back) {
-    if (updates.empty()) {
+std::vector<MenuSection>
+updatesPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back) {
+    MenuSection all{.title = " "};
+    for (const Update &each : state.updates.found) {
+        if (!isOwn(each) && !applicationOf(state, each)) {
+            all.rows.push_back(updateRow(state, each, actions));
+        }
+    }
+    if (all.rows.empty()) {
         return {};
     }
-    MenuSection all{.title = " "};
-    std::ranges::transform(updates, std::back_inserter(all.rows), updateRow);
-    return {
-        {.title = "",
-         .rows =
-             {{.kind = Kind::Back,
-               .id = "back",
-               .title = countText(updates.size()),
-               .action = std::move(back)}}},
-        std::move(all)
+    return {backSection(tr("System Components"), std::move(back)), std::move(all)};
+}
+
+std::optional<Update> updateOf(const SettingsState &state, const std::string &name) {
+    const auto &[found, own] = std::tie(state.updates.found, state.updates.own);
+    const auto update = std::ranges::find(found, name, &Update::name);
+    if (update == found.end()) {
+        return own.name == name && !own.after.empty() ? std::optional(own) : std::nullopt;
+    }
+    Update whole = *update;
+    if (isOwn(whole)) {
+        // All of its packages.
+        whole.size = 0;
+        for (const Update &each : found) {
+            whole.size += isOwn(each) ? each.size : 0;
+        }
+    }
+    return whole;
+}
+
+std::vector<MenuSection> updatePage(
+    const SettingsState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    const std::shared_ptr<NotesView> &notes,
+    std::function<void()> back
+) {
+    const auto update = updateOf(state, name);
+    if (!update) {
+        return {};
+    }
+    MenuRow about = updateRow(state, *update, actions);
+    about.detail = update->summary;
+    about.value.clear();
+    about.isPage = false;
+    about.action = nullptr;
+    MenuSection what{.title = "", .rows = {about}};
+    const auto tell = [&](const char *title, std::string value) {
+        what.rows.push_back({.kind = Kind::Property, .id = title, .title = title, .value = std::move(value)});
     };
+    tell(tr("Version"), (update->before.empty() ? "" : update->before + " → ") + update->after);
+    if (update->size > 0) {
+        tell(tr("Download"), sizeText(update->size));
+    }
+    const auto say = [](std::string title, std::string detail) {
+        return MenuRow{
+            .id = "notes", .title = std::move(title), .detail = std::move(detail), .isPlain = true
+        };
+    };
+    const UpdateNotes &read = state.notes;
+    MenuRow told = say(tr("Looking for What Changes…"), "");
+    if (read.update.name != name || read.isLoading) {
+        told.mark = MenuRow::Mark::Progress;
+    } else if (!read.releases.empty()) {
+        told = viewRow(tr("What Is New"), notes);
+        // It is measured again when this changes.
+        told.value = std::to_string(notes->revision());
+    } else if (read.hasFailed) {
+        told = say(tr("It Cannot Be Known Now"), tr("Look at the connection and come back."));
+    } else if (!isOwn(*update) && !update->before.empty() && isBuiltAgain(*update)) {
+        told =
+            say(tr("The Same Version, Prepared Again"), tr("It works better with the rest of the system."));
+    } else {
+        told = say(tr("Its Project Does Not Tell It Here"), tr("Its page may have more."));
+    }
+    std::vector<MenuSection> page{
+        backSection(about.title, std::move(back)),
+        std::move(what),
+        {.title = tr("What Is New"), .rows = {std::move(told)}}
+    };
+    const std::string &website = update->website;
+    if (website.starts_with("https://") || website.starts_with("http://")) {
+        page.push_back(
+            {.title = " ",
+             .rows = {buttonRow(
+                 repositoryOf(website).empty() ? tr("Open Its Website") : tr("Open on GitHub"),
+                 [open = actions.status.openUri, website] { open(website); }
+             )}}
+        );
+    }
+    return page;
 }
 
 const std::vector<PaneLook> &allPanes() {

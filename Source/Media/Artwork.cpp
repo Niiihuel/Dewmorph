@@ -6,9 +6,9 @@
 #include "Media/Artwork.h"
 #include "Images/ImageFile.h"
 #include "Scene/ImageContent.h"
+#include "Services/Download.h"
 #include <algorithm>
 #include <array>
-#include <curl/curl.h>
 #include <filesystem>
 #include <glib.h>
 #include <vector>
@@ -17,50 +17,6 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-constexpr size_t mostBytes = 8 * 1024 * 1024;
-
-std::vector<uint8_t> download(const std::string &address, const std::stop_token &stop) {
-    std::vector<uint8_t> bytes;
-    const std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> transfer(curl_easy_init(), curl_easy_cleanup);
-    if (!transfer) {
-        return bytes;
-    }
-    const auto set = [&](CURLoption option, auto value) { curl_easy_setopt(transfer.get(), option, value); };
-    set(CURLOPT_URL, address.c_str());
-    // The address is the player's word: it does not reach files or other services with it.
-    set(CURLOPT_PROTOCOLS_STR, "https,http");
-    set(CURLOPT_REDIR_PROTOCOLS_STR, "https,http");
-    set(CURLOPT_FOLLOWLOCATION, 1L);
-    set(CURLOPT_MAXREDIRS, 3L);
-    set(CURLOPT_CONNECTTIMEOUT, 5L);
-    set(CURLOPT_TIMEOUT, 15L);
-    set(CURLOPT_FAILONERROR, 1L);
-    set(CURLOPT_NOSIGNAL, 1L);
-    set(CURLOPT_WRITEDATA, &bytes);
-    set(
-        CURLOPT_WRITEFUNCTION, +[](char *data, size_t, size_t count, void *to) -> size_t {
-            auto &bytes = *static_cast<std::vector<uint8_t> *>(to);
-            if (bytes.size() + count > mostBytes) {
-                return 0;
-            }
-            bytes.insert(bytes.end(), data, data + count);
-            return count;
-        }
-    );
-    set(CURLOPT_NOPROGRESS, 0L);
-    set(CURLOPT_XFERINFODATA, &stop);
-    set(
-        CURLOPT_XFERINFOFUNCTION, +[](void *stop, curl_off_t, curl_off_t, curl_off_t, curl_off_t) -> int {
-            return static_cast<const std::stop_token *>(stop)->stop_requested();
-        }
-    );
-    if (curl_easy_perform(transfer.get()) != CURLE_OK) {
-        bytes.clear();
-    }
-    return bytes;
-}
-
-// shortcut: no `data:` addresses, which no player here uses; decode them when one does.
 std::shared_ptr<const Image> load(const std::string &address, const std::stop_token &stop) {
     if (address.starts_with("https://") || address.starts_with("http://")) {
         return Image::fromData(download(address, stop));

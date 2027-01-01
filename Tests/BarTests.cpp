@@ -3,6 +3,8 @@
 //  Copyright (c) 2026 niihuel. All rights reserved.
 //
 
+#include "Updates/NotesView.h"
+#include "Updates/ReleaseNotes.h"
 #include "Applications/PackageService.h"
 #include "Language/Language.h"
 #include "Welcome/WelcomeAssistant.h"
@@ -755,9 +757,16 @@ void keysWithSymbols() {
     charges.isCharging = true;
     BatteryState saves = charges;
     saves.mode = "power-saver";
+    using morphglass::UserInterfaceStyle;
+    const auto colorOver = [&](UserInterfaceStyle style) {
+        morphglass::TraitCollection traits;
+        traits.userInterfaceStyle = style;
+        return batteryColor(held).resolvedColor(traits);
+    };
     require(
         batteryColor(low) == morphglass::Color::systemRed() &&
-            batteryColor(held) == morphglass::Color::white() &&
+            colorOver(UserInterfaceStyle::Dark) == morphglass::Color::white() &&
+            colorOver(UserInterfaceStyle::Light) == morphglass::Color::black() &&
             batteryColor(charges) == morphglass::Color::systemGreen() &&
             batteryColor(saves) == morphglass::Color::systemYellow(),
         "The battery has the color of something else"
@@ -9069,6 +9078,152 @@ void updates() {
     );
 }
 
+// What an update brings, as its project tells it.
+void releaseNotes() {
+    require(
+        repositoryOf("https://github.com/one/two.git") == "one/two" &&
+            repositoryOf("https://github.com/one/two/wiki?a") == "one/two" &&
+            repositoryOf("https://github.com/one").empty() && repositoryOf("https://llvm.org/").empty() &&
+            repositoryOf("https://github.com/one/two%2e").empty(),
+        "The repository is another"
+    );
+    using Kind = NoteBlock::Kind;
+    const std::string markdown =
+        "## **New** things\r\n\r\n- A [link](https://x.org) and `code` by @who in "
+        "https://github.com/a/b/pull/1\n"
+        "* [x] Snake_case_stays & &lt;b&gt;\nSee ![it](https://github.com/a/b/releases/download/v1/it.png) "
+        "here\n"
+        "![badge](https://img.shields.io/one.svg)\n<img width=\"3\" "
+        "src='https://raw.githubusercontent.com/a.png'>\n"
+        "https://github.com/user-attachments/assets/1-2\n![x](https://github.com.evil.org/a.png)\n"
+        "```sh\nsudo rm\n```\n| a | b |\n---\n**Full Changelog**: https://github.com/a/b/compare/1...2\n# "
+        "Nothing\n"
+        "<!-- es -->\n- Hola\n<!-- a comment -->\n<!-- fr -->\n- Salut\n";
+    const std::vector<NoteBlock> blocks{
+        {Kind::Heading, "New things"},
+        {Kind::Item, "A link and code"},
+        {Kind::Item, "Snake_case_stays & <b>"},
+        {Kind::Media, "https://github.com/a/b/releases/download/v1/it.png"},
+        {Kind::Text, "See  here"},
+        {Kind::Media, "https://raw.githubusercontent.com/a.png"},
+        {Kind::Media, "https://github.com/user-attachments/assets/1-2"}
+    };
+    const auto read = readNotes(markdown, "en");
+    std::string all;
+    for (const NoteBlock &each : read) {
+        all += std::to_string(static_cast<int>(each.kind)) + each.text + "\n";
+    }
+    require(read == blocks, "The notes are others: " + all);
+    require(
+        readNotes(markdown, "es") == std::vector<NoteBlock>{{Kind::Item, "Hola"}}, "It is not in Spanish"
+    );
+    require(readNotes("\xff\xfe", "en").empty(), "What is not text is read");
+
+    const auto release = [](const std::string &tag, const std::string &body, bool isEarly = false) {
+        return "{\"tag_name\": \"" + tag + "\", \"prerelease\": " + (isEarly ? "true" : "false") +
+               ", \"author\": {\"login\": \"a\"}, \"body\": \"" + body + "\"}";
+    };
+    const std::string answer = "[" + release("v1.4", "- Later") + "," +
+                               release("v1.3", "- Three \\u00e1\\n- \\\"b\\\"") + "," +
+                               release("v1.3-rc", "- Early", true) + "," + release("v1.2", "- Two") + "," +
+                               release("v1.1", "- One") + "]";
+    const auto versions = [&](const Update &update) {
+        std::string found;
+        for (const ReleaseNotes &each : readReleases(answer, update, "en")) {
+            found += each.version + ":" + each.blocks.front().text + " ";
+        }
+        return found;
+    };
+    require(
+        versions({"one", "1.1-1", "1:1.3-2"}) == "v1.3:Three á v1.2:Two ",
+        versions({"one", "1.1-1", "1:1.3-2"})
+    );
+    require(versions({"one", "0.9-1", "1.3-2"}) == "v1.3:Three á ", "It tells what was there before");
+    require(versions({"one", "1.3-1", "1.3-2"}).empty(), "The same version brings something");
+    require(readReleases("<html>", {"one", "1", "2"}, "en").empty(), "What is not an answer is read");
+
+    std::vector<Update> updates{{"one", "1-1", "2-1"}, {"two", "1-1", "2-1"}};
+    readDetails(
+        updates,
+        "Repository      : best\nName            : two\nDescription     : It : is\nURL             : "
+        "https://two.org\n"
+        "Depends On      : a\n                  b : c\nDownload Size   : 1.50 MiB\n\nName            : two\n"
+        "Description     : Another\n"
+    );
+    require(
+        updates[0].summary.empty() && updates[1].summary == "It : is" &&
+            updates[1].website == "https://two.org" && updates[1].size == 1572864,
+        "What is told of them is another"
+    );
+
+    // Its page, from the list: an application, the system, and Dewmorph in one.
+    std::string asked;
+    std::string opened;
+    const SettingsActions actions{
+        .status = {.openUri = [&](const std::string &uri) { opened = uri; }},
+        .openUpdates = [&] { asked = "all"; },
+        .openUpdate = [&](const std::string &name) { asked = name; }
+    };
+    SettingsState settings{
+        .updates =
+            {.isPresent = true,
+             .wasChecked = true,
+             .found =
+                 {{"dewmorph", "1-1", "1-2", "A shell", "https://github.com/Niiihuel/Dewmorph", 10},
+                  {"dewmorph-files", "1-1", "1-2", "", "", 5},
+                  {"dewmorph-niri", "1-1", "2-1", "", "https://github.com/niri-wm/niri"},
+                  {"fire", "1-1", "2-1"},
+                  {"glibc", "1-1", "1-2"}}},
+        .packages = {.installed = {{.name = "fire", .application = {.id = "fire", .name = "Fire"}}}}
+    };
+    std::string list;
+    for (const MenuSection &section : paneSections(Pane::Updates, settings, actions)) {
+        for (const MenuRow &row : section.rows) {
+            if (row.isPage) {
+                list += row.title + " " + row.value + ",";
+                row.action();
+                list += asked + ";";
+            }
+        }
+    }
+    require(list == "Dewmorph 1-2,dewmorph;Fire ,fire;System Components 2,all;", list);
+    require(updateOf(settings, "dewmorph")->size == 15, "Its packages are not all of it");
+    const auto notes = NotesView::create();
+    const auto page = [&](const std::string &name) {
+        std::string rows;
+        for (const MenuSection &section : updatePage(settings, name, actions, notes, [] {})) {
+            for (const MenuRow &row : section.rows) {
+                rows += row.title + ",";
+                if (row.kind == MenuRow::Kind::Button) {
+                    row.action();
+                }
+            }
+        }
+        return rows;
+    };
+    require(page("dewmorph").find("Looking for What Changes…") != std::string::npos, page("dewmorph"));
+    require(opened == "https://github.com/Niiihuel/Dewmorph", "Its repository does not open");
+    settings.notes = {.update = settings.updates.found[4]};
+    require(page("glibc").find("Prepared Again") != std::string::npos, page("glibc"));
+    settings.notes = {
+        .update = settings.updates.found[0],
+        .releases = {{"v1-2", {{Kind::Text, "A text"}, {Kind::Media, "picture"}, {Kind::Media, "gone"}}}}
+    };
+    notes->setNotes(settings.notes);
+    const double waiting = notes->sizeThatFits({600, 0}).height;
+    const int before = notes->revision();
+    settings.notes.media = {{"picture", {.picture = plain(200, 100, 0xff0000ff)}}, {"gone", {}}};
+    notes->setNotes(settings.notes);
+    const double loaded = notes->sizeThatFits({600, 0}).height;
+    require(
+        loaded > 100 && loaded < 200 && waiting > 2 * 300 && notes->revision() > before,
+        "It is not its height"
+    );
+    require(
+        page("dewmorph").find("What Is New") != std::string::npos && page("none").empty(), page("dewmorph")
+    );
+}
+
 void keyboards() {
     const Keyboard read = readKeyboard(
         "input {\n keyboard {\n  xkb {\n   layout \"de\"\n   variant \"nodeadkeys\"\n  }\n }\n}\n"
@@ -10278,6 +10433,7 @@ int main(int count, char **words) {
         }
         if (count > 1 && std::string(words[1]) == "updates") {
             updates();
+            releaseNotes();
             keyboards();
             loginPrograms();
             tunnels();
@@ -10347,6 +10503,7 @@ int main(int count, char **words) {
         usageDetails();
         usageWindow();
         updates();
+        releaseNotes();
         keyboards();
         loginPrograms();
         tunnels();

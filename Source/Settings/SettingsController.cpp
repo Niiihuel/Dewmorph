@@ -19,6 +19,7 @@
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Morphglass/Views/SearchTextField/SearchTextField.h"
 #include "Windows/WindowFrame.h"
+#include "Updates/NotesView.h"
 #include <algorithm>
 #include <cmath>
 
@@ -115,7 +116,24 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
         openPage([this] { return batteryPage(state_.battery, [this] { closePage(1); }); });
     };
     actions_.openUpdates = [this] {
-        openPage([this] { return updatesPage(state_.updates.found, [this] { closePage(1); }); });
+        openPage([this] { return updatesPage(state_, actions_, [this] { closePage(1); }); });
+    };
+    actions_.openUpdate = [this](const std::string &name) {
+        const auto update = updateOf(state_, name);
+        if (!update) {
+            return;
+        }
+        // What is known of it stays, unless it was not for the lack of a connection.
+        const Update &known = state_.notes.update;
+        if (known.name != name || known.after != update->after || state_.notes.hasFailed) {
+            actions_.askNotes(*update);
+        }
+        openPage([this, name, notes = NotesView::create(), index = pages_.size()] {
+            if (state_.notes.update.name == name) {
+                notes->setNotes(state_.notes);
+            }
+            return updatePage(state_, name, actions_, notes, [this, index] { closePage(index); });
+        });
     };
     actions_.openLayout = [this](const KeyboardLayout &layout) {
         openPage([this, layout] { return layoutPage(state_, layout, actions_, [this] { closePage(1); }); });
@@ -271,7 +289,8 @@ void SettingsController::open(Pane pane, const std::string &row) {
     if (pane == Pane::Bluetooth) {
         actions_.status.search(true);
     }
-    if (pane == Pane::Applications) {
+    // Those of the updates have their name and their icon.
+    if (pane == Pane::Applications || pane == Pane::Updates) {
         actions_.readPackages();
     }
     if (pane == Pane::Updates && !state_.updates.wasChecked) {

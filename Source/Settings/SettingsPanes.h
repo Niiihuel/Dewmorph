@@ -13,6 +13,7 @@
 #include "Settings/Programs.h"
 #include "Settings/ShellSettings.h"
 #include "Status/StatusMenus.h"
+#include "Updates/ReleaseNotes.h"
 #include "Updates/UpdateService.h"
 #include <array>
 #include <map>
@@ -20,6 +21,8 @@
 #include <vector>
 
 namespace dewmorph {
+
+class NotesView;
 
 // What the settings are divided in, in the order of their tiles.
 enum class Pane : uint8_t {
@@ -79,6 +82,8 @@ struct SettingsState {
     std::pair<std::string, std::string> refused{};
     Computer computer{};
     UpdatesState updates{};
+    // Of the last update that the user wanted to know of.
+    UpdateNotes notes{};
     // None where it cannot be changed from here.
     std::optional<Keyboard> keyboard{};
     std::vector<LayoutName> layoutNames{};
@@ -113,8 +118,10 @@ struct SettingsActions {
     std::function<void()> openHealth{};
     std::function<void()> checkUpdates{};
     std::function<void()> installUpdates{};
-    // All that there are.
+    // Those of the system.
     std::function<void()> openUpdates{};
+    std::function<void(const std::string &name)> openUpdate{};
+    std::function<void(const Update &update)> askNotes{};
     std::function<void(const std::function<void(Keyboard &)> &edit)> changeKeyboard{};
     std::function<void(const KeyboardLayout &layout)> openLayout{};
     // Of all that is on the screen.
@@ -211,7 +218,21 @@ std::vector<MenuSection> tunnelPage(
 std::vector<MenuSection>
 removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function<void()> back);
 
-std::vector<MenuSection> updatesPage(const std::vector<Update> &updates, std::function<void()> back);
+// Of what neither is an application nor comes from Dewmorph.
+std::vector<MenuSection>
+updatesPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back);
+
+// The one of this name, or Dewmorph as it is installed when there is none of it. None for any other.
+std::optional<Update> updateOf(const SettingsState &state, const std::string &name);
+
+// What an update is and what changes with it, which `notes` shows.
+std::vector<MenuSection> updatePage(
+    const SettingsState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    const std::shared_ptr<NotesView> &notes,
+    std::function<void()> back
+);
 
 // A row that has what is looked for.
 struct SettingsHit {
