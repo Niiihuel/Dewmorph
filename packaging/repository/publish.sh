@@ -1,18 +1,20 @@
 #!/bin/bash
 # publish.sh <folder>: makes in it the repository of pacman with the packages that `makepkg` left in packaging/arch, those of the
 # version that the PKGBUILD has, signed. With --upload, it is published after that, for the computers that have it to find it in
-# "Software Update". It needs the secret key DEWMORPH_KEY, by its whole fingerprint, and `gh` to publish.
+# "Software Update", which shows what is in packaging/notes/<version>, if there is something: `notes.md`, with its pictures and
+# its videos, as a release of Dewmorph. It needs the secret key DEWMORPH_KEY, by its whole fingerprint, and `gh` to publish.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # A release that is always the same one, whose files are the repository.
 home=${DEWMORPH_REPOSITORY:-Niiihuel/dewmorph-packages}
 release=x86_64
+project=Niiihuel/Dewmorph
 uploads=false
 if [ "${1:-}" = --upload ]; then
     uploads=true
     shift
 fi
-[ $# -eq 1 ] || { sed -n '2,4s/^# //p' "$0"; exit 1; }
+[ $# -eq 1 ] || { sed -n '2,6s/^# //p' "$0"; exit 1; }
 key=${DEWMORPH_KEY:?It is the fingerprint of the key that signs the packages}
 [[ $key =~ ^[0-9A-F]{40}$ ]] || { echo 'DEWMORPH_KEY has to be the whole fingerprint' >&2; exit 1; }
 
@@ -42,6 +44,13 @@ sed "s/@FINGERPRINT@/$key/; s|@SERVER@|https://github.com/$home/releases/downloa
 
 if $uploads; then
     gh release view "$release" --repo "$home" > /dev/null
+    # Before the packages, for whoever finds them to find what they bring.
+    notes="$here/../notes/$version"
+    if [ -d "$notes" ] && ! gh release view "v$version" --repo "$project" > /dev/null 2>&1; then
+        mapfile -t media < <(find "$notes" -type f ! -name notes.md)
+        gh release create "v$version" --repo "$project" --target "$(git -C "$here" rev-parse HEAD)" \
+            --title "Dewmorph $version" --notes-file "$notes/notes.md" -- "${media[@]}"
+    fi
     # The list goes last, for it not to name what is not there yet.
     gh release upload "$release" --repo "$home" --clobber -- *.pkg.tar.zst *.pkg.tar.zst.sig dewmorph.gpg install.sh
     gh release upload "$release" --repo "$home" --clobber -- dewmorph.files dewmorph.files.sig dewmorph.db.sig dewmorph.db
