@@ -146,6 +146,11 @@ void BluetoothService::read() {
             device.iconName = dbus::text(dbus::property(proxy, "Icon").get());
             device.isConnected = dbus::isTrue(dbus::property(proxy, "Connected").get());
             device.address = dbus::text(dbus::property(proxy, "Address").get());
+            // Such as `bluetooth:v004Cp201Bd242F`, where the last one is its version.
+            const std::string model = dbus::text(dbus::property(proxy, "Modalias").get());
+            if (const size_t start = model.find(':'); start != std::string::npos) {
+                device.model = model.substr(start + 1, model.find('d', start) - start - 1);
+            }
             device.isConnecting = !device.isConnected && connecting_.contains(device.path);
             device.hasFailed = !device.isConnected && !device.isConnecting && failed_.contains(device.path);
             if (const auto battery = objects.find(device.path, batteryInterface);

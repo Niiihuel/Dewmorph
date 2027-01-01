@@ -7,6 +7,7 @@
 #include "Language/Language.h"
 #include "Welcome/WelcomeAssistant.h"
 #include "Bluetooth/BluetoothMemory.h"
+#include "Bluetooth/DevicePicture.h"
 #include "Activity/ActivityController.h"
 #include "Activity/NetworkReader.h"
 #include "Appearance/AppearanceService.h"
@@ -382,7 +383,8 @@ struct Desktop : Hands {
                         item.picture = item.isPicture() ? plain(32, 18, 0xff0000ff) : nullptr;
                         loaded(std::move(item));
                     },
-                .openUri = [this](const auto &uri) { asked = "open " + uri; }
+                .openUri = [this](const auto &uri) { asked = "open " + uri; },
+                .showCall = [this](const Call &call) { asked = "call " + call.program; }
             },
             [this](const std::vector<lightmorph::Rect> &parts) {
                 input = parts[0];
@@ -738,10 +740,10 @@ void keysWithSymbols() {
         desktop.bar->setBattery({.isPresent = true, .level = level, .isPluggedIn = isPluggedIn});
         return desktop.island().notice();
     };
-    require(lowers(0.21) == "Before" && lowers(0.2) == "20% of Battery", "It does not tell of the battery");
-    require(lowers(0.19) == "Before" && lowers(0.04) == "4% of Battery", "It tells too much of the battery");
+    require(lowers(0.21) == "Before" && lowers(0.2) == "Low Battery 20%", "It does not tell of the battery");
+    require(lowers(0.19) == "Before" && lowers(0.04) == "Low Battery 4%", "It tells too much of the battery");
     require(
-        lowers(0.05) == "Before" && lowers(0.05, true) == "Plugged In, 5%", "It does not tell that it charges"
+        lowers(0.05) == "Before" && lowers(0.05, true) == "Plugged In 5%", "It does not tell that it charges"
     );
     require(lowers(0.06, true) == "Before", "It tells again of one that charges");
 
@@ -760,7 +762,7 @@ void keysWithSymbols() {
             batteryColor(saves) == morphglass::Color::systemYellow(),
         "The battery has the color of something else"
     );
-    require(lowers(0.09) == "9% of Battery", "It does not tell again");
+    require(lowers(0.09) == "Low Battery 9%", "It does not tell again");
 
     desktop.bar->status()->setMedia({song("music")});
     hear("play");
@@ -784,7 +786,7 @@ void notices() {
     };
     require(plug(true) == "Before", "It tells of a charger that was there");
     require(plug(false) == "Before", "It tells of one that is taken out");
-    require(plug(true) == "Plugged In, 50%", "It does not tell of the charger");
+    require(plug(true) == "Plugged In 50%", "It does not tell of the charger");
 
     const auto quiet = [&](const Quiet &value) {
         return after([&] { desktop.bar->setDoNotDisturb(value); });
@@ -794,32 +796,6 @@ void notices() {
     require(quiet(until) == "Do Not Disturb On" && quiet(until) == "Before", "It does not tell of the quiet");
     require(quiet({}) == "Do Not Disturb Off", "It does not tell that the quiet is over");
 
-    BluetoothState bluetooth{.isPresent = true, .isOn = true};
-    bluetooth.devices = {
-        {.path = "/1", .name = "Headphones", .iconName = "audio-headset", .isConnected = true},
-        {.path = "/2", .name = "Earbuds", .iconName = "audio-headphones"},
-        {.path = "/3", .name = "Mouse", .iconName = "input-mouse"}
-    };
-    const auto connect = [&](size_t index, bool isConnected, std::optional<int> battery = {}) {
-        return after([&] {
-            bluetooth.devices[index].isConnected = isConnected;
-            bluetooth.devices[index].battery = battery;
-            desktop.bar->setBluetooth(bluetooth);
-        });
-    };
-    require(connect(0, true) == "Before", "It tells of headphones that were there");
-    require(connect(2, true) == "Before", "It tells of a mouse");
-    require(connect(1, true) == "Earbuds", "It does not tell of the headphones");
-    // Their battery comes a moment later, while their name is still there, and not after that.
-    bluetooth.devices[1].battery = 70;
-    desktop.bar->setBluetooth(bluetooth);
-    require(!connect(1, false).starts_with("Earbuds"), "It tells of headphones that go away");
-    connect(1, true);
-    desktop.island().showNotice("headphones", "Earbuds");
-    bluetooth.devices[1].battery = 70;
-    desktop.bar->setBluetooth(bluetooth);
-    require(desktop.island().notice() == "Earbuds, 70%", "It does not say how much they have left");
-    require(connect(1, true, 60) == "Before", "It tells each time that their battery changes");
     desktop.scene.advance(2.5);
     desktop.requireIsland(Stage::Rest, 124, 30, "after the notices");
 }
@@ -1248,6 +1224,245 @@ void shelf() {
     require(view->size().height <= IslandView::largestSize.height, "Full, it does not fit");
 }
 
+// What is connected, with its picture, and what has little left.
+void connectedDevices() {
+    Desktop desktop;
+    const IslandView &island = desktop.island();
+    BluetoothState bluetooth{.isPresent = true, .isOn = true};
+    bluetooth.devices = {
+        {.path = "/1", .name = "Headphones", .iconName = "audio-headset", .isConnected = true},
+        {.path = "/2", .name = "Earbuds", .iconName = "audio-headphones", .model = "v004Cp201B"},
+        {.path = "/3", .name = "Mouse", .iconName = "input-mouse"}
+    };
+    const auto told = [&](size_t index, bool isConnected, std::optional<int> battery = {}) -> const News * {
+        desktop.scene.advance(4.5);
+        desktop.requireIsland(Stage::Rest, 124, 30, "before a device");
+        bluetooth.devices[index].isConnected = isConnected;
+        bluetooth.devices[index].battery = battery;
+        desktop.bar->setBluetooth(bluetooth);
+        return island.news();
+    };
+    require(!told(0, true), "It tells of headphones that were there");
+    const News *news = told(1, true);
+    require(news && news->title == "Earbuds" && news->line == "Connected" && !news->part, "It does not tell");
+    desktop.scene.advance(0.8);
+    desktop.requireIsland(Stage::News, 326, 76, "with a device");
+    // Their battery comes a moment later, and its changes are not told.
+    bluetooth.devices[1].battery = 70;
+    desktop.bar->setBluetooth(bluetooth);
+    news = island.news();
+    require(news && news->line == "Connected" && near(news->part.value_or(0), 0.7), "It has no battery");
+    require(!told(1, true, 60) && !told(1, true, 21), "It tells each time that their battery changes");
+    news = told(1, true, 20);
+    require(news && news->line == "Low Battery" && news->color, "It does not say that there is little left");
+    require(
+        !told(1, true, 15) && told(1, true, 9) && !told(1, true, 8), "It does not tell once at each level"
+    );
+    require(!told(1, false), "It tells of headphones that go away");
+    require(told(2, true) && island.news()->title == "Mouse", "It does not tell of a mouse");
+
+    // The model first, and then its kind, in the folder of the user before the one of the shell.
+    const auto &earbuds = bluetooth.devices[1];
+    require(
+        deviceKind(earbuds) == "airpods" && deviceKind(bluetooth.devices[0]) == "headphones" &&
+            deviceKind({.name = "Galaxy Buds2", .iconName = "audio-headset"}) == "earbuds" &&
+            deviceKind({.iconName = "input-gaming", .model = "v054Cp09CC"}) == "dualshock" &&
+            deviceKind({.iconName = "input-gaming", .model = "v045Ep0B13"}) == "gamepad" &&
+            deviceKind({.iconName = "printer"}).empty(),
+        "A device is taken for another"
+    );
+    const auto root =
+        std::filesystem::temp_directory_path() / ("dewmorph-devices-" + std::to_string(getpid()));
+    std::filesystem::create_directories(root / "own");
+    std::filesystem::create_directories(root / "user");
+    const std::vector folders{root / "user", root / "own"};
+    const auto found = [&] { return devicePictureFile(earbuds, folders); };
+    const bool hasNone = found().empty();
+    std::ofstream(root / "own" / "airpods.svg") << "x";
+    const bool hasKind = found() == root / "own" / "airpods.svg";
+    std::ofstream(root / "user" / "v004Cp201B.png") << "x";
+    const bool hasModel = found() == root / "user" / "v004Cp201B.png";
+    std::filesystem::remove_all(root);
+    require(hasNone && hasKind && hasModel, "The picture of a device is another one");
+}
+
+// From what sounds and who hears the microphone.
+void soundsOfCalls() {
+    const AudioPlayback voice{
+        .node = 7, .processes = {50}, .names = {"discord"}, .program = "Discord", .isRunning = true
+    };
+    const AudioPlayback microphone{.node = 8, .processes = {50}, .names = {"discord"}, .program = "Discord"};
+    AudioState audio{.playbacks = {voice}};
+    require(!callOf(audio, {}), "What sounds is taken for a call");
+    audio.captures = {microphone};
+    const auto call = callOf(audio, {});
+    require(call && call->program == "Discord" && call->node == 7, "It does not know a call");
+    audio.captures.clear();
+    require(callOf(audio, call) == call, "It is over once it is muted");
+    audio.playbacks.clear();
+    require(!callOf(audio, call), "It never ends");
+    audio.captures = {microphone};
+    require(!callOf(audio, {}), "A program that only hears is in a call");
+
+    AudioPlayback page{.node = 9, .processes = {60}, .names = {"firefox"}, .program = "Firefox"};
+    AudioPlayback sound = page;
+    sound.node = 10;
+    sound.isRunning = true;
+    audio = {.playbacks = {voice, sound}, .captures = {page}};
+    const auto meeting = callOf(audio, {});
+    require(meeting && meeting->node == 10, "It does not know a call of a browser");
+    audio.captures.clear();
+    require(!callOf(audio, meeting), "A video goes on as a call");
+    // One that records a voice is none.
+    page.names = sound.names = {"audacity"};
+    page.program = sound.program = "Audacity";
+    require(!callOf({.playbacks = {sound}, .captures = {page}}, {}), "A recorder is in a call");
+}
+
+// The notifications that are of a call, and those that only speak of one.
+void wordsOfCalls() {
+    const Notification ring{
+        .id = 3,
+        .application = "Discord",
+        .entry = "discord",
+        .title = "Ana",
+        .text = "Incoming Call",
+        .actions = {{"default", "Open"}, {"no", "Decline"}, {"yes", "Accept"}}
+    };
+    const auto call = incomingCallOf(ring);
+    require(
+        call && call->caller == "Ana" && call->accept == "yes" && call->decline == "no",
+        "It does not know who calls"
+    );
+    Notification other = ring;
+    other.text = "Llamada entrante";
+    other.actions.clear();
+    const auto plain = incomingCallOf(other);
+    require(plain && plain->accept.empty() && plain->decline.empty(), "A call without buttons is none");
+    other.text = "<a href=\"https://discord.com/\">discord.com</a>\n\nIncoming call";
+    other.application = "Chromium";
+    require(incomingCallOf(other).has_value(), "It does not know a call of a page");
+    other.application = ring.application;
+    other.text = "I was in the middle of an incoming call when you wrote, can we talk tomorrow?";
+    require(!incomingCallOf(other), "A message is taken for a call");
+    other.text = "Hello";
+    require(!incomingCallOf(other), "Any message is a call");
+    other = ring;
+    other.application = other.entry = "Mail";
+    require(!incomingCallOf(other), "Another program calls");
+    other.category = "call.incoming";
+    require(incomingCallOf(other).has_value(), "It does not hear what a notification says that it is");
+    other.category = "call.unanswered";
+    require(!incomingCallOf(other), "It rings for a call that is over");
+}
+
+// It rings until it is answered, and then it has the pill.
+void calls() {
+    using State = ActivityView::State;
+    Desktop desktop;
+    const IslandView &island = desktop.island();
+    Notification ring{
+        .id = 3,
+        .arrival = 1,
+        .application = "Discord",
+        .entry = "discord",
+        .title = "Ana",
+        .text = "Incoming Call",
+        .actions = {{"no", "Decline"}, {"yes", "Accept"}}
+    };
+    const auto tell = [&](const std::vector<Notification> &all) {
+        desktop.bar->setNotifications(all);
+        desktop.scene.advance(0.8);
+    };
+    const auto press = [&](size_t index) {
+        const auto buttons = island.call()->buttons();
+        require(buttons.size() == 2, "A call has other buttons: " + std::to_string(buttons.size()));
+        desktop.tap(buttons[index]);
+    };
+    tell({ring});
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "when somebody calls");
+    require(desktop.bar->banners()->banners().empty(), "It is told twice");
+    desktop.scene.advance(5);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "while it rings");
+    desktop.island().showNotice("textformat", "Caps Lock On");
+    desktop.scene.advance(3);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "after a notice");
+    press(1);
+    require(desktop.asked == "invoke 3 yes", "It is not answered: " + desktop.asked);
+    tell({});
+
+    // Its name stays, and its time begins.
+    const AudioPlayback voice{
+        .node = 7, .processes = {50}, .names = {"discord"}, .program = "Discord", .isRunning = true
+    };
+    desktop.audio.playbacks = desktop.audio.captures = {voice};
+    desktop.audio.input = AudioStream{.nodes = {30}, .name = "Microphone", .volume = 1};
+    desktop.show();
+    desktop.requireIsland(Stage::Activity, 168, 30, "in a call");
+    desktop.scene.advance(4);
+    require(island.call()->state() == State::Running && island.call()->time().ends_with("0:04"), "No time");
+    require(island.call()->call().name == "Ana", "It forgets who it is with: " + island.call()->call().name);
+    desktop.hover({756, 19});
+    desktop.scene.tap({756, 19});
+    desktop.scene.advance(0.8);
+    press(0);
+    require(desktop.asked == "mute 30", "It is not muted: " + desktop.asked);
+    desktop.audio.input->muted = true;
+    desktop.show(0.3);
+    desktop.requireIsland(Stage::ActivityCard, 326, 84, "once it is muted");
+    press(0);
+    require(desktop.asked == "unmute 30", "It stays muted: " + desktop.asked);
+    press(1);
+    require(desktop.asked == "call Discord", "Its window is not shown: " + desktop.asked);
+    desktop.hover({}, true);
+    desktop.scene.advance(0.8);
+
+    // A song has the pill, and the call the circle.
+    desktop.island().setMedia({song("music")});
+    desktop.scene.advance(0.8);
+    require(
+        island.stage() == Stage::Media && island.bubbleActivity() == island.call(), "The song loses its pill"
+    );
+    desktop.island().setMedia({});
+
+    // Not for a moment without sound.
+    const auto sounds = std::exchange(desktop.audio.playbacks, {});
+    desktop.audio.captures.clear();
+    desktop.show(2);
+    require(island.call()->state() == State::Running, "It is over too soon");
+    desktop.audio.playbacks = desktop.audio.captures = sounds;
+    desktop.show(6);
+    require(island.call()->state() == State::Running, "It is over when it sounds again");
+    desktop.audio.playbacks.clear();
+    desktop.audio.captures.clear();
+    desktop.show(6);
+    require(island.call()->state() == State::Idle, "It is never over");
+    desktop.requireIsland(Stage::Rest, 124, 30, "after a call");
+
+    // Refused, without an answer, and while nothing is to be heard.
+    ring.arrival = 2;
+    tell({ring});
+    press(0);
+    require(desktop.asked == "invoke 3 no", "It is not refused: " + desktop.asked);
+    tell({ring});
+    desktop.requireIsland(Stage::Rest, 124, 30, "once it is refused");
+    ring.arrival = 3;
+    ring.actions.clear();
+    tell({ring});
+    press(0);
+    require(desktop.asked == "remove 3", "It is not silenced: " + desktop.asked);
+    ring.arrival = 4;
+    tell({ring});
+    desktop.scene.advance(46);
+    desktop.requireIsland(Stage::Rest, 124, 30, "when nobody answers");
+    tell({});
+    desktop.bar->setDoNotDisturb(Quiet(std::chrono::local_seconds::max()));
+    desktop.scene.advance(3);
+    ring.arrival = 5;
+    tell({ring});
+    desktop.requireIsland(Stage::Rest, 124, 30, "while nothing is to be heard");
+}
+
 // The video of the screen, and the circle that has what is not in the pill.
 void activities() {
     Desktop desktop(1512, 900);
@@ -1304,7 +1519,9 @@ void activities() {
     desktop.tap(island.recording()->buttons().front());
     require(desktop.asked == "stop", "The video does not end: " + desktop.asked);
     desktop.saved("one.mov", desktop.picture);
-    desktop.scene.advance(3);
+    desktop.scene.advance(0.8);
+    require(island.news() && island.news()->line.starts_with("● 0:0"), "It does not tell that it was kept");
+    desktop.scene.advance(4);
     require(island.recording()->state() == ActivityView::State::Idle, "The video is still there");
     require(island.stage() == Stage::Activity, "The timer does not come back");
     requireBubble(nullptr, "after the video");
@@ -1747,7 +1964,7 @@ void icons() {
     require(!status.hitTest({1300, 100}), "What is under the bar cannot be pressed after a menu");
 }
 
-// A menu grows out of its icon and goes back into it, but for one that takes another's place.
+// A menu grows out of its icon and goes back into it, but for one that takes another's place, which slides.
 void menuMotion() {
     using Menu = StatusBar::Menu;
     Desktop desktop;
@@ -1771,9 +1988,20 @@ void menuMotion() {
     desktop.scene.advance(0.5);
     require(near(scale(panel()), 1, 0.001) && panel()->alpha() == 1, "It is not whole");
 
-    desktop.scene.scene->dispatchHover(
-        {desktop.scene.centerOf(status.icon(Menu::Battery)), false, 0, desktop.scene.time}
-    );
+    // From one to another, and back before it is there: what is seen goes on from where it is.
+    const auto point = [&](Menu menu) {
+        desktop.scene.scene->dispatchHover(
+            {desktop.scene.centerOf(status.icon(menu)), false, 0, desktop.scene.time}
+        );
+    };
+    const auto left = [&] { return panel()->convertPointToView({}, desktop.bar->view())->x; };
+    const auto height = [&] { return panel()->bounds().size.height; };
+    const auto requireWhole = [&](const std::string &when) {
+        require(near(scale(panel()), 1, 0.001) && panel()->alpha() == 1, "It is not whole " + when);
+    };
+    const double wifiLeft = left();
+    const double wifiHeight = height();
+    point(Menu::Battery);
     desktop.scene.advance(0.08);
     desktop.requireMenu(Menu::Battery, "after the pointer goes to it");
     requireWhole("on its way");
@@ -2432,6 +2660,24 @@ void niri() {
             list.requestsToQuit("").empty(),
         "niri is asked for something else"
     );
+    // Each terminal is a process of its own, and the one that told of something is not any of them.
+    WindowList terminals(Compositor::Niri);
+    for (const char *window :
+         {R"("id":2,"app_id":"kitty","pid":1501)",
+          R"("id":5,"app_id":"kitty","pid":3949)",
+          R"("id":7,"app_id":"rustcord","pid":4000)"}) {
+        terminals.read((std::string(R"({"WindowOpenedOrChanged":{"window":{)") + window + "}}}").c_str());
+    }
+    const auto goes =
+        [&](const std::string &application, const std::vector<uint32_t> &processes, int window) {
+            return terminals.requestsToFocus(application, processes) ==
+                   Requests{R"({"Action":{"FocusWindow":{"id":)" + std::to_string(window) + "}}}"};
+        };
+    require(goes("kitty", {3949, 1}, 5) && goes("kitty", {1501, 1}, 2), "It goes to another terminal");
+    require(goes("notify-send", {5000, 4990, 3949, 1}, 5), "It does not go where a command runs");
+    require(goes("RustCord", {4000, 3949, 1}, 7), "It goes to the terminal that started a program");
+    require(goes("RustCord", {900}, 7), "It needs to know the process");
+
     // As it tells while a menu of the header has the keyboard.
     list.read(R"({"WindowFocusChanged":{"id":null}})");
     require(list.focused(), "The application goes when its menu opens");
@@ -5881,6 +6127,21 @@ void wallpapers() {
     require(findWallpapers(folder / "all").empty(), "There are some without a folder");
     std::filesystem::remove_all(folder);
 
+    // White above, where only a part of it is seen: a wide screen does not see it, and a tall one does.
+    std::vector<uint32_t> snow(1600 * 1000, 0xff000000);
+    std::fill_n(snow.begin(), 1600 * 100, 0xffffffff);
+    std::filesystem::create_directories(folder / "all");
+    write(
+        "peak.png", encode(*morphglass::Image::fromSource(std::make_shared<Pixels>(1600, 1000, snow, true)))
+    );
+    const auto peak = loadImage(folder / "all" / "peak.png");
+    std::filesystem::remove_all(folder);
+    require(
+        lightnessAbove(*peak, {1600, 1000}, 32) > 0.99 && lightnessAbove(*peak, {800, 1000}, 32) > 0.99 &&
+            lightnessAbove(*peak, {1600, 800}, 32) < 0.01,
+        "What is behind the header is not what is measured"
+    );
+
     // Half red and half blue: it is dark, and what is between them is of both.
     std::vector<uint32_t> values(200 * 100, 0xffff0000);
     for (size_t at = 0; at < values.size(); ++at) {
@@ -6127,21 +6388,6 @@ struct TestFolder {
 
     ~TestFolder() {
         std::filesystem::remove_all(path);
-    // White above, where only a part of it is seen: a wide screen does not see it, and a tall one does.
-    std::vector<uint32_t> snow(1600 * 1000, 0xff000000);
-    std::fill_n(snow.begin(), 1600 * 100, 0xffffffff);
-    std::filesystem::create_directories(folder / "all");
-    write(
-        "peak.png", encode(*morphglass::Image::fromSource(std::make_shared<Pixels>(1600, 1000, snow, true)))
-    );
-    const auto peak = loadImage(folder / "all" / "peak.png");
-    std::filesystem::remove_all(folder);
-    require(
-        lightnessAbove(*peak, {1600, 1000}, 32) > 0.99 && lightnessAbove(*peak, {800, 1000}, 32) > 0.99 &&
-            lightnessAbove(*peak, {1600, 800}, 32) < 0.01,
-        "What is behind the header is not what is measured"
-    );
-
     }
 
     std::string uri(const std::string &name = "") const {
@@ -10061,6 +10307,10 @@ int main(int count, char **words) {
         keysWithSymbols();
         capitals();
         notices();
+        connectedDevices();
+        soundsOfCalls();
+        wordsOfCalls();
+        calls();
         timer();
         searchInIsland();
         hidingHeader();

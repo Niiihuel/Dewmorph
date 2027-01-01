@@ -30,6 +30,8 @@ struct BluetoothDevice {
     std::optional<int> battery{};
     // The others are only near, and are paired when they are connected.
     bool isPaired = true;
+    // Who made it and which one it is, such as `v004Cp201B`, when it says so.
+    std::string model{};
 
     bool operator==(const BluetoothDevice &) const = default;
 };

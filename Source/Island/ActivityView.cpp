@@ -14,6 +14,7 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
+#include "Morphglass/Views/WaveformView/WaveformView.h"
 #include <algorithm>
 #include <cmath>
 #include <numbers>
@@ -45,24 +46,32 @@ constexpr double tileRadius = 12;
 constexpr size_t tileColumns = 3;
 constexpr double checkSide = 16;
 constexpr double checkDuration = 1.2;
+// Of a call: where the pill of a song has its waveform, and the order of its buttons.
+constexpr double waveformSide = 17;
+constexpr double waveformInset = 8;
+constexpr double timeAfterMark = 4;
+
+enum CallButton : size_t { Decline, Ignore, Accept, Mute, Unmute };
 
 lightmorph::Rect rect(lightmorph::Point origin, lightmorph::Size size) {
     return {origin.x, origin.y, size.width, size.height};
 }
 
 Color colorOf(ActivityKind kind) {
-    return kind == ActivityKind::Timer       ? Color::systemOrange()
+    return kind == ActivityKind::Call        ? Color::systemGreen()
+           : kind == ActivityKind::Timer     ? Color::systemOrange()
            : kind == ActivityKind::Recording ? Color::systemRed()
                                              : Color::white();
 }
 
 } // namespace
 
-std::shared_ptr<ActivityMark> ActivityMark::create(ActivityKind kind, double side) {
+std::shared_ptr<ActivityMark>
+ActivityMark::create(ActivityKind kind, double side, const std::optional<Color> &wanted) {
     const auto mark = std::make_shared<ActivityMark>();
     mark->setBounds({0, 0, side, side});
     mark->setUserInteractionEnabled(false);
-    const auto color = colorOf(kind);
+    const auto color = wanted.value_or(colorOf(kind));
     if (kind == ActivityKind::Recording) {
         const auto dot = ShapeView::create(Shape::circle(), color);
         const double inner = side * 0.6;
@@ -70,8 +79,10 @@ std::shared_ptr<ActivityMark> ActivityMark::create(ActivityKind kind, double sid
         mark->addSubview(dot);
         return mark;
     }
-    if (kind == ActivityKind::Drive) {
-        const auto symbol = std::make_shared<ImageView>(Image::systemNamed("internaldrive"));
+    if (kind == ActivityKind::Drive || kind == ActivityKind::Call) {
+        const auto symbol = std::make_shared<ImageView>(
+            Image::systemNamed(kind == ActivityKind::Call ? "phone.fill" : "internaldrive")
+        );
         symbol->setTintColor(color);
         symbol->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
         symbol->setFrame(mark->bounds());
@@ -159,7 +170,8 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         : kind == ActivityKind::Recording ? shortTimeSize
                                           : driveText,
         kind == ActivityKind::Timer ? FontWeight::Light : FontWeight::Medium,
-        kind == ActivityKind::Drive || kind == ActivityKind::Install || kind == ActivityKind::Shelf
+        kind == ActivityKind::Drive || kind == ActivityKind::Install || kind == ActivityKind::Shelf ||
+                kind == ActivityKind::Call
             ? color.withAlphaComponent(0.6F)
             : color
     );
@@ -174,10 +186,67 @@ std::shared_ptr<ActivityView> ActivityView::create(ActivityKind kind, Handlers h
         view->card_->addSubview(view->cardMark_);
     }
     view->shelf_ = handlers;
-    const auto [start, pause, stop, open, drag, look] = std::move(handlers);
+    const auto [start, pause, stop, open, drag, look, answer, mute, levels] = std::move(handlers);
     const lightmorph::Rect first{inset, inset, roundSide, roundSide};
     const lightmorph::Rect second{inset + roundSide + gap, inset, roundSide, roundSide};
-    if (kind == ActivityKind::Timer) {
+    if (kind == ActivityKind::Call) {
+        view->name_->setTextColor(Color::white());
+        view->time_->setTextColor(Color::white().withAlphaComponent(0.55F));
+        view->face_ = std::make_shared<ImageView>();
+        view->face_->setTintColor(Color::white());
+        view->face_->setContentGravity(lightmorph::ContentGravity::ResizeAspectFill);
+        view->face_->setClipsToBounds(true);
+        view->face_->layer()->setCornerRadius(roundSide / 2);
+        view->face_->setFrame(first);
+        view->card_->addSubview(view->face_);
+        view->waveform_ = WaveformView::create();
+        view->waveform_->setColor(color);
+        view->waveform_->setPlaying(true);
+        if (levels) {
+            view->waveform_->setLevelSource(levels);
+        }
+        const double scale = waveformSide / WaveformView::size.width;
+        view->waveform_->setBounds(rect({}, WaveformView::size));
+        view->waveform_->setTransform(lightmorph::Transform3D::scale(scale, scale));
+        view->waveform_->setCenter(
+            {MediaView::pillSize.width - waveformInset - waveformSide / 2, MediaView::pillSize.height / 2}
+        );
+        pill->addSubview(view->waveform_);
+        view->pillTime_->setTextAlignment(TextAlignment::Left);
+        const double left = pillMark.origin.x + pillMark.size.width + timeAfterMark;
+        view->pillTime_->setFrame({left, 0, MediaView::pillSize.width - left, MediaView::pillSize.height});
+
+        const lightmorph::Rect last{cardSize.width - inset - roundSide, inset, roundSide, roundSide};
+        const lightmorph::Rect before{last.origin.x - gap - roundSide, inset, roundSide, roundSide};
+        const auto add = [&](const char *symbol,
+                             const char *name,
+                             lightmorph::Rect frame,
+                             State state,
+                             std::optional<Color> fill,
+                             std::function<void()> action) {
+            view->addButton(nullptr, symbol, name, false, frame, {state}, std::move(action));
+            if (fill) {
+                view->items_.back().button->setConfigurationUpdateHandler(
+                    [fill](const std::shared_ptr<Button> &button) {
+                        auto configuration = *button->configuration();
+                        configuration.backgroundColor =
+                            fill->withAlphaComponent(button->isHighlighted() ? 0.7F : 1);
+                        button->setConfiguration(configuration);
+                    }
+                );
+            }
+        };
+        // In the order of CallButton.
+        const auto refuse = [answer] { answer(false); };
+        add("phone.down.fill", tr("Decline"), before, State::Ringing, Color::systemRed(), refuse);
+        add("xmark", tr("Ignore"), before, State::Ringing, {}, refuse);
+        add("phone.fill", tr("Answer"), last, State::Ringing, color, [answer] { answer(true); });
+        add("mic.fill", tr("Mute Microphone"), before, State::Running, {}, [mute] { mute(true); });
+        add("mic.fill", tr("Unmute Microphone"), before, State::Running, Color::systemRed(), [mute] {
+            mute(false);
+        });
+        add("arrow.up.left.and.arrow.down.right", tr("Show Call"), last, State::Running, {}, open);
+    } else if (kind == ActivityKind::Timer) {
         double left = cardSize.width - inset - 3 * choice.width - 2 * gap;
         for (const auto &[title, name, minutes] :
              {std::tuple("5 min", tr("5 Minutes"), 5),
@@ -284,8 +353,18 @@ void ActivityView::setState(State state) {
     for (const Item &item : items_) {
         item.button->setHidden(std::ranges::find(item.states, state) == item.states.end());
     }
+    if (kind_ == ActivityKind::Call) {
+        const bool rings = state == State::Ringing;
+        items_[Decline].button->setHidden(!rings || !call_.canDecline);
+        items_[Ignore].button->setHidden(!rings || call_.canDecline);
+        items_[Mute].button->setHidden(state != State::Running || call_.isMuted);
+        items_[Unmute].button->setHidden(state != State::Running || !call_.isMuted);
+        pillTime_->setHidden(rings);
+        waveform_->setHidden(rings);
+    }
     name_->setText(
-        kind_ == ActivityKind::Drive       ? drive_.name
+        kind_ == ActivityKind::Call        ? call_.name
+        : kind_ == ActivityKind::Drive     ? drive_.name
         : kind_ == ActivityKind::Install   ? title_
         : kind_ == ActivityKind::Shelf     ? title_
         : kind_ == ActivityKind::Recording ? tr("Screen Recording")
@@ -306,9 +385,21 @@ void ActivityView::setState(State state) {
 void ActivityView::show(double seconds, double part) {
     const auto text = passingText(seconds);
     pillTime_->setText(text);
-    time_->setText(text);
+    time_->setText(call_.program.empty() ? text : call_.program + " · " + text);
     pillMark_->setPart(part);
     setNeedsLayout();
+}
+
+void ActivityView::setCall(const CallDetails &call, State state) {
+    call_ = call;
+    if (call_.program == call_.name) {
+        call_.program.clear();
+    }
+    face_->setImage(call_.picture ? call_.picture : Image::systemNamed("person.crop.circle.fill"));
+    if (state == State::Ringing) {
+        time_->setText(call_.program.empty() ? tr("Incoming Call") : call_.program);
+    }
+    setState(state);
 }
 
 void ActivityView::setDrive(Drive drive) {
@@ -450,6 +541,15 @@ void ActivityView::layoutSubviews() {
 
     const auto name = name_->sizeThatFits({cardSize.width, 0});
     const auto time = time_->sizeThatFits({cardSize.width, 0});
+    if (kind_ == ActivityKind::Call) {
+        // What tells who it is goes last, as in a phone.
+        const double left = inset + roundSide + 12;
+        const double room = cardSize.width - left - inset - 2 * (roundSide + gap);
+        const double top = (cardSize.height - name.height - time.height) / 2;
+        time_->setFrame({left, top, room, time.height});
+        name_->setFrame({left, top + time.height, room, name.height});
+        return;
+    }
     if (kind_ == ActivityKind::Drive || kind_ == ActivityKind::Install || kind_ == ActivityKind::Shelf) {
         const bool isShelf = kind_ == ActivityKind::Shelf;
         const double left = isShelf ? tileInset + tileSide + 12 : textInset + driveSymbol + 10;

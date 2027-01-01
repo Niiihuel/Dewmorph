@@ -128,6 +128,8 @@ add_library(DewmorphShell STATIC
     Source/Bar/BarController.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
+    Source/Bluetooth/DevicePicture.cpp
+    Source/Calls/Calls.cpp
     Source/Calculator/Calculation.cpp
     Source/Calculator/CalculatorController.cpp
     Source/Calculator/CalculatorViews.cpp
@@ -165,6 +167,7 @@ add_library(DewmorphShell STATIC
     Source/Island/ActivityView.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
+    Source/Island/NewsView.cpp
     Source/Island/RevealView.cpp
     Source/Island/VolumeRow.cpp
     Source/Launcher/LauncherView.cpp
@@ -205,6 +208,7 @@ add_library(DewmorphShell STATIC
     Source/Services/CapsLock.cpp
     Source/Services/DBus.cpp
     Source/Services/Kept.cpp
+    Source/Services/ProcessFamily.cpp
     Source/Services/ServiceLoop.cpp
     Source/Services/SystemBus.cpp
     Source/Session/SessionService.cpp
@@ -341,3 +345,6 @@ install(FILES packaging/updates/dewmorph-update.service packaging/updates/dewmor
 # The wallpapers, beside the program too, wherever it is built.
 install(DIRECTORY Wallpapers/ DESTINATION lib/dewmorph/wallpapers)
 file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/Wallpapers" "${CMAKE_CURRENT_BINARY_DIR}/wallpapers" SYMBOLIC)
+# The drawings of the devices, in the same way.
+install(DIRECTORY Devices/ DESTINATION lib/dewmorph/devices)
+file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/Devices" "${CMAKE_CURRENT_BINARY_DIR}/devices" SYMBOLIC)

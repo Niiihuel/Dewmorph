@@ -8,6 +8,7 @@
 
 #include "Audio/AudioService.h"
 #include "Applications/ApplicationIcon.h"
+#include "Services/ProcessFamily.h"
 #include "Language/Language.h"
 #include "Services/ServiceLoop.h"
 #include <algorithm>
@@ -59,24 +60,6 @@ AudioStream describe(WpPipewireObject *node) {
         }
     }
     return stream;
-}
-
-// A process and those that started it, up to that of the system.
-std::vector<uint32_t> family(uint32_t process) {
-    std::vector<uint32_t> all;
-    while (process > 1 && all.size() < 16) {
-        all.push_back(process);
-        std::string line;
-        std::getline(std::ifstream("/proc/" + std::to_string(process) + "/stat"), line);
-        // The name goes before it, in parentheses and with anything in it.
-        const size_t name = line.rfind(')');
-        char state = 0;
-        process = 0;
-        if (name != std::string::npos) {
-            std::sscanf(line.c_str() + name + 1, " %c %u", &state, &process);
-        }
-    }
-    return all;
 }
 
 uint64_t numberOf(const std::string &text) {
@@ -493,10 +476,11 @@ class AudioService::Connection {
             .isRunning = wp_node_get_state(WP_NODE(node), nullptr) == WP_NODE_STATE_RUNNING
         };
         AudioStream stream = describe(node);
+        playback.program = programName(node);
         playback.names = std::move(stream.iconNames);
         playback.names.push_back(std::move(stream.name));
         if (const uint64_t process = numberOf(property(node, "application.process.id"))) {
-            playback.processes = family(static_cast<uint32_t>(process));
+            playback.processes = processFamily(static_cast<uint32_t>(process));
         }
         return playback;
     }
@@ -542,6 +526,10 @@ class AudioService::Connection {
             const std::string kind = property(stream, "media.class");
             if (kind == "Stream/Input/Audio") {
                 listeners.insert(programName(stream));
+                // It has a link for each channel.
+                if (std::ranges::find(state.captures, ids[2], &AudioPlayback::node) == state.captures.end()) {
+                    state.captures.push_back(playbackOf(ids[2], stream));
+                }
             } else if (kind == "Stream/Input/Video" && property(source, "media.role") == "Camera") {
                 // The others are of screens.
                 watchers.insert(programName(stream));

@@ -141,8 +141,12 @@ class WindowList final {
     // To close the windows of an application that is not the one in use.
     std::vector<std::string> requestsToQuit(const std::string &application) const;
 
-    // To go to a window of the application, known by its identifier in any case. None when it has no window.
-    std::vector<std::string> requestsToFocus(const std::string &application) const;
+    // To go to a window of the application, known by its identifier in any case: the one of the first of these
+    // processes that has one, when there are more. Without any, to that of one of the processes, as the
+    // terminal where a command runs.
+    // shortcut: any of those that a single process has; ask for an activation token when that is missed.
+    std::vector<std::string>
+    requestsToFocus(const std::string &application, const std::vector<uint32_t> &processes = {}) const;
 
     private:
     std::string requestToClose(const std::string &window) const;
@@ -190,7 +194,8 @@ class CompositorService final {
 
     void perform(WindowAction action);
 
-    void focus(std::string application);
+    // As `WindowList::requestsToFocus`.
+    void focus(std::string application, std::vector<uint32_t> processes = {});
 
     // Closes its windows, as the user would.
     void quit(std::string application);

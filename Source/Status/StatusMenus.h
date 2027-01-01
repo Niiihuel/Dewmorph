@@ -12,6 +12,7 @@
 #include "Battery/BatteryService.h"
 #include "Audio/ReceiverService.h"
 #include "Bluetooth/BluetoothService.h"
+#include "Calls/Calls.h"
 #include "Clipboard/ClipboardService.h"
 #include "ControlCenter/ControlLayout.h"
 #include "Media/ItemPlayer.h"
@@ -110,6 +111,7 @@ struct StatusActions {
     // With its picture, if it is one.
     std::function<void(ShelfItem item, std::function<void(ShelfItem item)> loaded)> load{};
     std::function<void(const std::string &uri)> openUri{};
+    std::function<void(const Call &call)> showCall{};
 };
 
 // Of the names that BlueZ gives to the kinds of devices.

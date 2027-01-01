@@ -21,6 +21,8 @@ struct MediaActions {
     std::function<void(double volume)> setVolume;
     // The one whose sound is seen, or none, and how strong that is now, for the waveforms.
     std::function<void(const std::string &player)> listen{};
+    // That of a call in place of them, or none.
+    std::function<void(std::optional<uint32_t> node)> hearCall{};
     std::function<SoundLevels::Levels()> levels{};
 };
 

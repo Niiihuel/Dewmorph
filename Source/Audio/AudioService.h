@@ -57,7 +57,7 @@ struct AudioInput {
     bool operator==(const AudioInput &) const = default;
 };
 
-// One of the sounds that programs play.
+// One of the sounds that programs play, or hear.
 struct AudioPlayback {
     uint32_t node = 0;
     // Greater in those that began later.
@@ -65,6 +65,8 @@ struct AudioPlayback {
     // The program, and those that started it.
     std::vector<uint32_t> processes{};
     std::vector<std::string> names{};
+    // As the menus have it.
+    std::string program{};
     // What it is of, such as that of a tab, and what for, such as `Music`. Many do not say it.
     std::string title{};
     std::string role{};
@@ -86,6 +88,8 @@ struct AudioState {
     std::vector<std::string> watchers{};
     std::vector<AudioInput> inputs{};
     std::vector<AudioPlayback> playbacks{};
+    // Of those that hear a microphone now.
+    std::vector<AudioPlayback> captures{};
 
     bool operator==(const AudioState &) const = default;
 };

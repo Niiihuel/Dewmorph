@@ -913,13 +913,13 @@ void StatusBar::follow() {
     if (navigation_) {
         if (shown_ != wanted_) {
             const bool isSlow = !wanted_ || grows_;
-            navigation_->dismiss(isSlow, [self](bool completed) {
-                if (const auto bar = self(); bar && completed) {
             if (isSlow || wanted_ == Menu::Notifications) {
                 left_.reset();
             } else if (!left_ && !navigation_->isBeingDismissed()) {
                 left_ = shownFrame(*navigation_->popoverPresentationController()->presentedView());
             }
+            navigation_->dismiss(isSlow, [self](bool completed) {
+                if (const auto bar = self(); bar && completed) {
                     bar->navigation_.reset();
                     bar->menu_.reset();
                     bar->controls_.reset();
@@ -1022,9 +1022,9 @@ void StatusBar::follow() {
     presenter->present(navigation_, true, [self](bool) {
         if (const auto bar = self()) {
             bar->grow();
+            bar->slide();
             bar->follow();
         }
-            bar->slide();
     });
     refresh();
 }
@@ -1098,8 +1098,6 @@ void StatusBar::grow() {
     });
 }
 
-void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
-    center_ = NotificationCenter::create(
 void StatusBar::slide() {
     // One that is on its way out leaves it to the next.
     if (!left_ || shown_ != wanted_) {
@@ -1127,6 +1125,8 @@ void StatusBar::slide() {
     View::animate(slidingFade, [&] { content->setAlpha(1); });
 }
 
+void StatusBar::showCenter(const std::shared_ptr<View> &root, bool isInPlace) {
+    center_ = NotificationCenter::create(
         actions_.notifications,
         desktop_ ? std::optional<std::string>(desktopGroup) : std::nullopt,
         bounds().size.height,

@@ -248,10 +248,7 @@ int runShell(const std::string &screen, bool isMain) {
             "textformat", isOn ? dewmorph::tr("Caps Lock On") : dewmorph::tr("Caps Lock Off")
         );
     });
-    dewmorph::NotificationService notifications([&bar](const auto &all) {
-        bar->status()->setNotifications(all);
-        bar->banners()->setNotifications(all);
-    });
+    dewmorph::NotificationService notifications([&bar](const auto &all) { bar->setNotifications(all); });
     const auto openSettings = [&compositor](const std::string &part) {
         compositor->focus(dewmorph::settingsIdentifier);
         dewmorph::openOwnWindow("settings", part.empty() ? nullptr : part.c_str());
@@ -322,12 +319,17 @@ int runShell(const std::string &screen, bool isMain) {
     };
     // The waveform is of what the island shows, and of nothing else that sounds.
     std::string heardPlayer;
+    std::optional<uint32_t> heardCall;
     std::vector<dewmorph::MediaItem> players;
     std::vector<dewmorph::AudioPlayback> playbacks;
     const auto listen = [&] {
         const auto item = std::ranges::find(players, heardPlayer, &dewmorph::MediaItem::player);
         if (audio) {
-            audio->listen(item == players.end() ? std::nullopt : dewmorph::soundOf(*item, playbacks));
+            audio->listen(
+                heardCall               ? heardCall
+                : item == players.end() ? std::nullopt
+                                        : dewmorph::soundOf(*item, playbacks)
+            );
         }
     };
     const dewmorph::MediaActions mediaActions{
@@ -338,6 +340,11 @@ int runShell(const std::string &screen, bool isMain) {
         .listen =
             [&](const std::string &player) {
                 heardPlayer = player;
+                listen();
+            },
+        .hearCall =
+            [&](std::optional<uint32_t> node) {
+                heardCall = node;
                 listen();
             },
         .levels = [&audio] { return audio ? audio->levels() : dewmorph::SoundLevels::Levels{}; }
@@ -439,7 +446,7 @@ int runShell(const std::string &screen, bool isMain) {
                 {.open =
                      [&notifications, &compositor](const dewmorph::Notification &one) {
                          notifications.invoke(one.id, dewmorph::NotificationService::defaultAction);
-                         compositor->focus(one.entry);
+                         compositor->focus(one.entry, one.processes);
                      },
                  .invoke =
                      [&notifications](uint32_t id, const auto &action) { notifications.invoke(id, action); },
@@ -515,7 +522,27 @@ int runShell(const std::string &screen, bool isMain) {
                         dewmorph::performOnMainThread([item, loaded] { loaded(item); });
                     });
                 },
-            .openUri = [](const std::string &uri) { dewmorph::openFile(uri); }
+            .openUri = [](const std::string &uri) { dewmorph::openFile(uri); },
+            .showCall =
+                [&compositor](const dewmorph::Call &call) {
+                    compositor->findApplications([&compositor, call](const auto &windows) {
+                        // By its process, or by the first of its names that has a window.
+                        for (const uint32_t process : call.processes) {
+                            if (const auto own = windows.find(process); own != windows.end()) {
+                                compositor->focus(own->second);
+                                return;
+                            }
+                        }
+                        for (const std::string &name : call.names) {
+                            for (const auto &[process, window] : windows) {
+                                if (g_ascii_strcasecmp(window.c_str(), name.c_str()) == 0) {
+                                    compositor->focus(window);
+                                    return;
+                                }
+                            }
+                        }
+                    });
+                }
         },
         [&panel](const std::vector<lightmorph::Rect> &taken) {
             std::vector<SDL_FRect> rects;

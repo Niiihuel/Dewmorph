@@ -78,7 +78,11 @@ class BarController final : public morphglass::ViewController {
     // It says so when there is little left of it. Once its view is loaded.
     void setBattery(const BatteryState &state);
 
-    // It says so when something to hear with is connected. Once its view is loaded.
+    // All there are, the newest first. A call rings in the island, and has no banner. Once its view is
+    // loaded.
+    void setNotifications(const std::vector<Notification> &all);
+
+    // It says so when a device is connected, and when one has little left. Once its view is loaded.
     void setBluetooth(const BluetoothState &state);
 
     // In the program in use. Once its view is loaded.
@@ -223,11 +227,11 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<StatusBar> status_;
     std::shared_ptr<BannersView> banners_;
     bool hidesHeader_ = false;
+    bool isOverLight_ = false;
     bool isHeaderShown_ = true;
     // The pointer is in it.
     bool isHeaderInUse_ = false;
     // The search is out of the island.
-    bool isOverLight_ = false;
     bool isIslandInUse_ = false;
     std::shared_ptr<morphglass::Timer> headerTimer_;
     // What the header has behind it when it is over the windows, and what its blur is made of, which can be
@@ -249,7 +253,12 @@ class BarController final : public morphglass::ViewController {
     // Nothing until it is known.
     std::optional<bool> isPluggedIn_;
     std::optional<bool> isQuiet_;
-    std::optional<std::vector<BluetoothDevice>> heard_;
+    std::optional<std::vector<BluetoothDevice>> connected_;
+    // The percentage that it has last told of, by their paths.
+    std::map<std::string, int> toldDevices_;
+    // The notifications of calls that it has told of, while they are there.
+    std::set<uint32_t> calling_;
+    uint64_t lastArrival_ = 0;
     std::optional<AuthorizationRequest> request_;
     // What is done if that is a question of the header's own.
     std::optional<SessionAction> leaving_;

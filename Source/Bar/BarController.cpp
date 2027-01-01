@@ -4,6 +4,7 @@
 //
 
 #include "Bar/BarController.h"
+#include "Bluetooth/DevicePicture.h"
 #include "Appearance/Accent.h"
 #include "Audio/AudioService.h"
 #include "Language/Language.h"
@@ -82,7 +83,23 @@ void BarController::viewDidLoad() {
                      statusActions_.copy(*copied);
                      island_->showNotice("doc.on.clipboard.fill", tr("Copied"));
                  }
-             }}
+             },
+         .answer =
+             [this](const IncomingCall &call, bool isTaken) {
+                 const auto &actions = statusActions_.notifications;
+                 const std::string &action = isTaken ? call.accept : call.decline;
+                 if (!action.empty()) {
+                     actions.invoke(call.notification, action);
+                 } else if (isTaken) {
+                     actions.open(
+                         {.id = call.notification, .entry = call.entry, .processes = call.processes}
+                     );
+                 } else {
+                     actions.remove(call.notification);
+                 }
+             },
+         .showCall = statusActions_.showCall,
+         .setMuted = statusActions_.setMuted}
     );
     view()->addSubview(island_->bubble());
     view()->addSubview(island_);
@@ -212,6 +229,11 @@ void BarController::setHidesHeader(bool hides) {
     }
 }
 
+void BarController::setOverLight(bool isLight) {
+    isOverLight_ = isLight;
+    updateHeader();
+}
+
 void BarController::hover(morphglass::HoverGestureRecognizer &recognizer) {
     using morphglass::GestureState;
     const auto state = recognizer.state();
@@ -229,11 +251,6 @@ void BarController::hover(morphglass::HoverGestureRecognizer &recognizer) {
         isHeaderInUse_ = isIn;
         updateHeader();
     } else if (!headerTimer_) {
-void BarController::setOverLight(bool isLight) {
-    isOverLight_ = isLight;
-    updateHeader();
-}
-
         headerTimer_ = morphglass::Timer::create(headerDelay, false, [this](auto &) {
             headerTimer_.reset();
             isHeaderInUse_ = false;
@@ -247,6 +264,8 @@ void BarController::updateHeader() {
     const bool isShown = !hidesHeader_ || isHeaderInUse_ || hasMenu_ || wallpapers_;
     // The desktop is behind it, and no window, while there is one to choose.
     const bool hasStrip = isShown && hidesHeader_ && !wallpapers_;
+    // What it has over a window is dark.
+    status_->setOverLight(isOverLight_ && (!hidesHeader_ || wallpapers_));
     if (hasStrip && !strip_) {
         showStrip();
     }
@@ -264,8 +283,6 @@ void BarController::updateHeader() {
                 strip_->setAlpha(0);
             }
         },
-    // What it has over a window is dark.
-    status_->setOverLight(isOverLight_ && (!hidesHeader_ || wallpapers_));
         [this] {
             if (strip_ && (!isHeaderShown_ || !hidesHeader_ || wallpapers_)) {
                 strip_->removeFromSuperview();
@@ -594,14 +611,13 @@ void BarController::openKeys() {
 
 void BarController::setBattery(const BatteryState &state) {
     status_->setBattery(state);
-    const std::string percent = std::to_string(std::lround(state.level * 100)) + "%";
     if (state.isPresent) {
         const bool wasPluggedIn = std::exchange(isPluggedIn_, state.isPluggedIn).value_or(true);
         if (state.isPluggedIn && !wasPluggedIn) {
             // Whether it charges is known a moment later.
             BatteryState shown = state;
             shown.isCharging = true;
-            island_->showBattery(shown, tr("Plugged In, ") + percent);
+            island_->showBattery(shown, tr("Plugged In"));
         }
     }
     if (!state.isPresent || state.isPluggedIn) {
@@ -611,7 +627,7 @@ void BarController::setBattery(const BatteryState &state) {
     for (const double level : {0.05, 0.1, 0.2}) {
         if (state.level <= level && level < toldBattery_) {
             toldBattery_ = level;
-            island_->showBattery(state, percent + tr(" of Battery"));
+            island_->showBattery(state, tr("Low Battery"));
             return;
         }
     }
@@ -620,29 +636,73 @@ void BarController::setBattery(const BatteryState &state) {
 void BarController::setBluetooth(const BluetoothState &state) {
     status_->setBluetooth(state);
     if (!state.isPresent) {
-        heard_.reset();
+        connected_.reset();
         return;
     }
     std::vector<BluetoothDevice> now;
-    std::ranges::copy_if(state.devices, std::back_inserter(now), [](const BluetoothDevice &each) {
-        return each.isConnected && isHeard(each);
+    std::ranges::copy_if(state.devices, std::back_inserter(now), &BluetoothDevice::isConnected);
+    const auto before = std::exchange(connected_, now);
+    std::erase_if(toldDevices_, [&](const auto &told) {
+        return std::ranges::find(now, told.first, &BluetoothDevice::path) == now.end();
     });
-    const auto before = std::exchange(heard_, now);
     for (const BluetoothDevice &device : now) {
-        const auto known = before ? std::ranges::find(*before, device.path, &BluetoothDevice::path)
-                                  : std::vector<BluetoothDevice>::const_iterator();
-        const bool isNew = before && known == before->end();
+        const bool isNew =
+            before && std::ranges::find(*before, device.path, &BluetoothDevice::path) == before->end();
+        const int level = device.battery.value_or(100);
+        bool isLow = false;
+        int &told = toldDevices_.try_emplace(device.path, 100).first->second;
+        if (level > 20) {
+            told = 100;
+        }
+        for (const int each : {10, 20}) {
+            if (level <= each && each < told) {
+                told = each;
+                isLow = true;
+                break;
+            }
+        }
         // They say how much they have left a moment after they are connected.
-        const bool saysMore = before && !isNew && device.battery && !known->battery &&
-                              island_->stage() == IslandView::Stage::Notice &&
-                              island_->notice() == device.name;
-        if (isNew || saysMore) {
-            island_->showNotice(
-                deviceSymbol(device.iconName),
-                device.name + (device.battery ? ", " + std::to_string(*device.battery) + "%" : "")
-            );
+        const News *shown = island_->news();
+        const bool saysMore = shown && shown->subject == device.path && !shown->part && device.battery;
+        if (!isNew && !isLow && !saysMore) {
+            continue;
+        }
+        News news{
+            .subject = device.path,
+            .picture = devicePicture(device),
+            .symbol = deviceSymbol(device.iconName),
+            .line = isNew || saysMore ? tr("Connected") : tr("Low Battery"),
+            .title = device.name
+        };
+        if (device.battery) {
+            news.part = *device.battery / 100.0;
+        }
+        if (level <= 20) {
+            news.color = morphglass::Color::systemRed();
+        }
+        island_->showNews(std::move(news));
+    }
+}
+
+void BarController::setNotifications(const std::vector<Notification> &all) {
+    status_->setNotifications(all);
+    std::optional<IncomingCall> ringing;
+    std::vector<Notification> others;
+    std::set<uint32_t> calling;
+    const uint64_t last = lastArrival_;
+    for (const Notification &each : all) {
+        lastArrival_ = std::max<uint64_t>(lastArrival_, each.arrival);
+        const auto call = incomingCallOf(each);
+        if (call && (calling_.contains(each.id) || (each.arrival > last && banners_->tells(each)))) {
+            calling.insert(each.id);
+            ringing = ringing ? ringing : call;
+        } else {
+            others.push_back(each);
         }
     }
+    calling_ = std::move(calling);
+    island_->setIncoming(std::move(ringing));
+    banners_->setNotifications(std::move(others));
 }
 
 void BarController::addClipping(Clipping one) {
@@ -855,6 +915,9 @@ void BarController::take(const CaptureTarget &target, bool records) {
             setRecording(true);
             actions.record(target, captureOptions_, [this](const auto &file, const auto &thumbnail) {
                 setRecording(false);
+                if (thumbnail) {
+                    island_->showRecorded(thumbnail);
+                }
                 showThumbnail(file, thumbnail);
             });
             return;
@@ -1020,8 +1083,9 @@ void BarController::setDoNotDisturb(const Quiet &quiet) {
     if (std::exchange(isQuiet_, isQuiet).value_or(isQuiet) != isQuiet) {
         island_->showNotice(
             "moon.fill",
-            isQuiet ? tr("Do Not Disturb On") : tr("Do Not Disturb Off"),
-            isQuiet ? std::optional(morphglass::Color::systemIndigo()) : std::nullopt
+            tr("Do Not Disturb"),
+            isQuiet ? std::optional(morphglass::Color::systemIndigo()) : std::nullopt,
+            isQuiet ? tr("On") : tr("Off")
         );
     }
 }

@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Drives/DriveService.h"
+#include "Audio/SoundLevels.h"
 #include "Island/RevealView.h"
 #include "Island/ShelfItem.h"
 
@@ -16,17 +17,32 @@ class Label;
 class PanGestureRecognizer;
 class ShapeView;
 class Timer;
+class WaveformView;
 } // namespace morphglass
 
 namespace dewmorph {
 
-enum class ActivityKind : uint8_t { Timer, Recording, Drive, Install, Shelf };
+enum class ActivityKind : uint8_t { Call, Timer, Recording, Drive, Install, Shelf };
 
-// What it is, in a square: the ring of what is left of a timer, the red dot of a video, a disk, or the
-// ring of what is installed, or the last thing of the shelf.
+// Who is at the other end of a call, and what can be done about it.
+struct CallDetails {
+    std::string name;
+    // Smaller, when it is not the same.
+    std::string program{};
+    // Of that person, or of the program.
+    std::shared_ptr<const morphglass::Image> picture{};
+    // Whether its program can be told that it is not taken. It is only silenced otherwise.
+    bool canDecline = false;
+    bool isMuted = false;
+};
+
+// What it is, in a square: the receiver of a call, the ring of what is left of a timer, the red dot of a
+// video, a disk, or the ring of what is installed, or the last thing of the shelf.
 class ActivityMark final : public morphglass::View {
     public:
-    static std::shared_ptr<ActivityMark> create(ActivityKind kind, double side);
+    // Without a color it has that of its kind.
+    static std::shared_ptr<ActivityMark>
+    create(ActivityKind kind, double side, const std::optional<morphglass::Color> &color = {});
 
     // From 0 to 1.
     void setPart(double part);
@@ -41,13 +57,14 @@ class ActivityMark final : public morphglass::View {
 // "4:59", or "1:04:59".
 std::string passingText(double seconds);
 
-// What lasts a while and is seen meanwhile, as in a phone's island: a timer, a video of the screen, a disk
-// that is plugged in, applications that are installed, or what was dropped on it. Its mark and its time are
-// at the ends of the pill, and its card has the buttons. It fills the island.
+// What lasts a while and is seen meanwhile, as in a phone's island: a call, a timer, a video of the screen, a
+// disk that is plugged in, applications that are installed, or what was dropped on it. Its mark and its time
+// are at the ends of the pill, and its card has the buttons. It fills the island.
 class ActivityView final : public morphglass::View {
     public:
     // Idle when there is none: the card of the timer has the ones that can begin then.
-    enum class State : uint8_t { Idle, Running, Paused, Done };
+    // A call rings until it is answered.
+    enum class State : uint8_t { Idle, Running, Paused, Done, Ringing };
     enum class Mode : uint8_t { Hidden, Pill, Card };
 
     struct Handlers {
@@ -61,6 +78,12 @@ class ActivityView final : public morphglass::View {
         // One of the shelf, with a press that goes on, or without it.
         std::function<void(size_t index)> drag{};
         std::function<void(size_t index)> look{};
+        // A call that rings.
+        std::function<void(bool isTaken)> answer{};
+        // The microphone, for everybody.
+        std::function<void(bool isMuted)> mute{};
+        // Of a call, for its waveform.
+        std::function<SoundLevels::Levels()> levels{};
     };
 
     static constexpr size_t mostItems = 12;
@@ -90,6 +113,12 @@ class ActivityView final : public morphglass::View {
 
     // What is being done, and how much of it is, from 0 to 1.
     void setStep(const std::string &title, const std::string &step, double progress);
+
+    void setCall(const CallDetails &call, State state);
+
+    const CallDetails &call() const {
+        return call_;
+    }
 
     // The last ones are seen in the pill, which says so for a moment when there is a new one.
     void setItems(const std::vector<ShelfItem> &items);
@@ -147,6 +176,9 @@ class ActivityView final : public morphglass::View {
     std::shared_ptr<morphglass::Label> time_;
     std::shared_ptr<RevealView> cardHolder_;
     std::vector<Item> items_;
+    CallDetails call_;
+    std::shared_ptr<morphglass::ImageView> face_;
+    std::shared_ptr<morphglass::WaveformView> waveform_;
     Handlers shelf_;
     std::vector<std::shared_ptr<morphglass::Button>> tiles_;
     std::shared_ptr<morphglass::ImageView> check_;

@@ -656,19 +656,32 @@ std::vector<std::string> WindowList::requestsToQuit(const std::string &applicati
     return all;
 }
 
-std::vector<std::string> WindowList::requestsToFocus(const std::string &application) const {
+std::vector<std::string>
+WindowList::requestsToFocus(const std::string &application, const std::vector<uint32_t> &processes) const {
+    const std::string *best = nullptr;
+    std::pair<bool, size_t> bestPlace;
     for (const auto &[id, window] : windows_) {
-        if (!application.empty() &&
-            g_ascii_strcasecmp(window.application.c_str(), application.c_str()) == 0) {
-            return {
-                compositor_ == Compositor::Hyprland
-                    ? "dispatch hl.dsp.focus({ window = \"address:" + id + "\" })"
-                : compositor_ == Compositor::Niri ? askNiri("FocusWindow", id)
-                                                  : R"({"action":{"focus-window":{"window-id":)" + id + "}}}"
-            };
+        const bool isOther =
+            application.empty() || g_ascii_strcasecmp(window.application.c_str(), application.c_str()) != 0;
+        const auto process = std::ranges::find(processes, window.process);
+        if (isOther && process == processes.end()) {
+            continue;
+        }
+        // The name first, and then how near the process is.
+        const std::pair place(isOther, static_cast<size_t>(process - processes.begin()));
+        if (!best || place < bestPlace) {
+            best = &id;
+            bestPlace = place;
         }
     }
-    return {};
+    if (!best) {
+        return {};
+    }
+    return {
+        compositor_ == Compositor::Hyprland ? "dispatch hl.dsp.focus({ window = \"address:" + *best + "\" })"
+        : compositor_ == Compositor::Niri   ? askNiri("FocusWindow", *best)
+                                            : R"({"action":{"focus-window":{"window-id":)" + *best + "}}}"
+    };
 }
 
 class CompositorService::Connection {
@@ -701,10 +714,10 @@ class CompositorService::Connection {
         });
     }
 
-    void focus(std::string application) {
+    void focus(std::string application, std::vector<uint32_t> processes) {
         loop_.perform(
-            [this, application = std::move(application)] {
-                for (const std::string &request : windows_.requestsToFocus(application)) {
+            [this, application = std::move(application), processes = std::move(processes)] {
+                for (const std::string &request : windows_.requestsToFocus(application, processes)) {
                     command(request);
                 }
             },
@@ -1003,9 +1016,9 @@ void CompositorService::perform(WindowAction action) {
     }
 }
 
-void CompositorService::focus(std::string application) {
+void CompositorService::focus(std::string application, std::vector<uint32_t> processes) {
     if (connection_) {
-        connection_->focus(std::move(application));
+        connection_->focus(std::move(application), std::move(processes));
     }
 }
 

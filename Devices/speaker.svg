@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160">
+<defs>
+<linearGradient id="white" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff"/><stop offset=".55" stop-color="#eceef1"/><stop offset="1" stop-color="#b4b8bf"/></linearGradient>
+<linearGradient id="stem" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#c3c7cd"/><stop offset=".3" stop-color="#fff"/><stop offset=".7" stop-color="#f1f2f4"/><stop offset="1" stop-color="#a9aeb6"/></linearGradient>
+<linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6b7078"/><stop offset=".45" stop-color="#3c4047"/><stop offset="1" stop-color="#24272c"/></linearGradient>
+<linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#8d929a"/><stop offset=".4" stop-color="#f4f5f7"/><stop offset="1" stop-color="#878c94"/></linearGradient>
+<radialGradient id="ball" cx=".36" cy=".3" r=".8"><stop offset="0" stop-color="#fff"/><stop offset=".6" stop-color="#e6e8eb"/><stop offset="1" stop-color="#a5aab2"/></radialGradient>
+</defs>
+<rect x="42" y="14" width="76" height="132" rx="22" fill="url(#dark)"/><rect x="42.750" y="14.750" width="74.500" height="130.500" rx="21.250" fill="none" stroke="#7f858f" stroke-width="1.500"/>
+<circle cx="80" cy="50" r="15" fill="#1b1d21" stroke="#717781" stroke-width="2"/><circle cx="80" cy="50" r="5" fill="#5b6069"/>
+<circle cx="80" cy="102" r="28" fill="#1b1d21" stroke="#717781" stroke-width="2.500"/><circle cx="80" cy="102" r="19" fill="#33373d"/><circle cx="80" cy="102" r="8" fill="#666c76"/>
+</svg>

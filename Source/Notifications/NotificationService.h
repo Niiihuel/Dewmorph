@@ -46,6 +46,10 @@ struct Notification {
     bool isTransient = false;
     // Whether it comes even when one is not to be disturbed.
     bool isUrgent = false;
+    // Of the specification, such as `call.incoming`. Most say none.
+    std::string category{};
+    // The program that sent it and those that started it, to know its window from others of the same kind.
+    std::vector<uint32_t> processes{};
 };
 
 struct NotificationActions {

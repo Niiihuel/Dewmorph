@@ -351,6 +351,11 @@ def listen(_channel, _condition):
         elif what == "plugged":
             change("/org/freedesktop/UPower", UPOWER, OnBattery=V("b", value == "0"))
             change(DISPLAY, f"{UPOWER}.Device", State=V("u", 2 if value == "0" else 1))
+        elif what in ("connect", "disconnect"):
+            # By its place in the list.
+            change(f"{ADAPTER}/dev_{value}", "org.bluez.Device1", Connected=V("b", what == "connect"))
+        elif what == "drain":
+            change(f"{ADAPTER}/dev_0", "org.bluez.Battery1", Percentage=V("y", int(value)))
         elif what == "disk":
             plug(value)
     return bool(lines)
@@ -375,6 +380,7 @@ add("/org/freedesktop/UPower/PowerProfiles", **{PROFILES: {
     "ActiveProfile": V("s", "balanced"),
     "Profiles": V("aa{sv}", [{"Profile": V("s", name)} for name in ("power-saver", "balanced", "performance")])}})
 
+MODELS = {"Auriculares": "bluetooth:v004Cp201Bd1000", "Control": "usb:v054Cp09CCd0100"}
 points = []
 for index, (network, strength, flags) in enumerate([
         ("Casa", 82, 0x100), ("Casa", 40, 0x100), ("Oficina", 58, 0x400), ("Café de la esquina", 71, 0),
@@ -419,9 +425,10 @@ add(ADAPTER, org_bluez_Adapter1={"Powered": V("b", True), "PowerState": V("s", "
 for index, (alias, icon, connected, battery, paired) in enumerate([
         ("Auriculares", "audio-headset", True, 80, True), ("Mouse", "input-mouse", False, 0, True),
         ("Teclado", "input-keyboard", False, 45, True), ("Desconocido", "phone", False, 0, False),
-        ("Parlante", "audio-card", False, 0, False)]):
+        ("Parlante", "audio-card", False, 0, False), ("Control", "input-gaming", False, 55, True)]):
     device = {"Adapter": V("o", ADAPTER), "Alias": V("s", alias), "Name": V("s", alias), "Icon": V("s", icon),
-              "Connected": V("b", connected), "Paired": V("b", paired), "Address": V("s", f"38:18:4C:00:00:0{index}")}
+              "Connected": V("b", connected), "Paired": V("b", paired), "Modalias": V("s", MODELS.get(alias, "")),
+              "Address": V("s", f"38:18:4C:00:00:0{index}")}
     interfaces = {"org_bluez_Device1": device}
     if battery:
         interfaces["org_bluez_Battery1"] = {"Percentage": V("y", battery)}

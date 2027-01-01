@@ -4,6 +4,7 @@
 //
 
 #include "Notifications/NotificationService.h"
+#include "Services/ProcessFamily.h"
 #include "Notifications/NotificationHistory.h"
 #include "Applications/ApplicationIcon.h"
 #include "Images/ImageFile.h"
@@ -272,6 +273,7 @@ uint32_t NotificationService::add(GVariant *arguments, const char *sender) {
             notification.actions.push_back({key, dbus::cut(name, longestTitle)});
         }
     }
+    notification.category = dbus::text(hint("category").get());
     notification.isUrgent = dbus::number(hint("urgency").get()) == critical;
     notification.duration = timeout == 0 || notification.isUrgent ? 0
                             : timeout < 0                         ? usualDuration
@@ -279,6 +281,24 @@ uint32_t NotificationService::add(GVariant *arguments, const char *sender) {
     notification.isTransient = dbus::isTrue(hint("transient").get());
     entry.isResident = dbus::isTrue(hint("resident").get());
     entry.sender = sender;
+    // Now, since some end as soon as they have told.
+    if (const dbus::Value process{g_dbus_connection_call_sync(
+            bus_,
+            "org.freedesktop.DBus",
+            "/org/freedesktop/DBus",
+            "org.freedesktop.DBus",
+            "GetConnectionUnixProcessID",
+            g_variant_new("(s)", sender),
+            G_VARIANT_TYPE("(u)"),
+            G_DBUS_CALL_FLAGS_NONE,
+            500,
+            nullptr,
+            nullptr
+        )}) {
+        uint32_t number = 0;
+        g_variant_get(process.get(), "(u)", &number);
+        notification.processes = processFamily(number);
+    }
 
     entries_.insert(entries_.begin(), std::move(entry));
     if (entries_.size() > mostNotifications) {

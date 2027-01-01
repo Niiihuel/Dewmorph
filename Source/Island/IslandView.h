@@ -5,9 +5,10 @@
 
 #pragma once
 
-#include "Audio/AudioService.h"
+#include "Calls/Calls.h"
 #include "Island/ActivityView.h"
 #include "Island/MediaView.h"
+#include "Island/NewsView.h"
 #include "Island/VolumeRow.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
@@ -30,6 +31,8 @@ struct BatteryState;
 // through both, the other players and the volume of each application. When the volume changes it shows that,
 // and it closes a moment after the pointer leaves. When a song follows another it says which one it is,
 // for a moment too, and so it does with the light of the screen and with what a key turns on or off.
+// A call that rings opens it until it is answered, and one that goes on is in the pill, before a song that
+// does not play. A device that is connected, and a video that was kept, are told with their picture.
 // A timer and a video of the screen are in the pill while they last, or beside it in a circle of their own
 // when something is there before them. A disk that is plugged in opens it for a moment, and is in the circle
 // from then on. What is dropped on it stays there, seen in the pill or in the circle, until it is dragged to
@@ -44,6 +47,7 @@ class IslandView final : public morphglass::View {
         Volume,
         Light,
         Notice,
+        News,
         Applications,
         Card,
         ActivityCard
@@ -73,6 +77,10 @@ class IslandView final : public morphglass::View {
         // One of the shelf, from here to where the user lets go of it.
         std::function<void(const ShelfItem &item)> drag{};
         std::function<void(const ShelfItem &item)> look{};
+        std::function<void(const IncomingCall &call, bool isTaken)> answer{};
+        // Its window.
+        std::function<void(const Call &call)> showCall{};
+        std::function<void(const std::vector<uint32_t> &nodes, bool isMuted)> setMuted{};
     };
 
     // `resize` gives it the frame for its new size(), and runs inside the animation.
@@ -102,19 +110,38 @@ class IslandView final : public morphglass::View {
     // Of the screen, from 0 to 1.
     void showLight(double level);
 
-    // A symbol and a few words. What should be noticed has a color.
-    void showNotice(const char *symbol, std::string text, std::optional<morphglass::Color> color = {});
+    // A symbol and a few words. What should be noticed has a color, which only the value has when there is
+    // one, at the other end.
+    void showNotice(
+        const char *symbol,
+        std::string text,
+        std::optional<morphglass::Color> color = {},
+        std::string value = {}
+    );
 
-    // The same with the battery of the header.
+    // The same with the battery of the header, and how much it has.
     void showBattery(const BatteryState &state, std::string text);
 
-    // The words of the last one.
-    const std::string &notice() const;
+    // The words of the last one, with its value.
+    std::string notice() const;
+
+    void showNews(News news);
+
+    // The last one, while it is seen.
+    const News *news() const {
+        return stage_ == Stage::News ? &news_->news() : nullptr;
+    }
+
+    // The one that rings now, or none.
+    void setIncoming(std::optional<IncomingCall> call);
 
     // One at a time, which rings for a minute when it ends.
     void startTimer(double seconds);
 
     void setRecording(bool isRecording);
+
+    // How the last video begins, once it was kept.
+    void showRecorded(std::shared_ptr<const morphglass::Image> picture);
 
     // The first ones were already there.
     void setDrives(const std::vector<Drive> &drives);
@@ -153,20 +180,24 @@ class IslandView final : public morphglass::View {
         now_ = std::move(now);
     }
 
+    const std::shared_ptr<ActivityView> &call() const {
+        return activities_[callPlace];
+    }
+
     const std::shared_ptr<ActivityView> &timer() const {
-        return activities_[0];
+        return activities_[timerPlace];
     }
 
     const std::shared_ptr<ActivityView> &recording() const {
-        return activities_[1];
+        return activities_[recordingPlace];
     }
 
     const std::shared_ptr<ActivityView> &installation() const {
-        return activities_[2];
+        return activities_[installationPlace];
     }
 
     const std::shared_ptr<ActivityView> &shelf() const {
-        return activities_[3];
+        return activities_[shelfPlace];
     }
 
     // From the last one that was plugged in.
@@ -206,7 +237,13 @@ class IslandView final : public morphglass::View {
     void layoutSubviews() override;
 
     private:
-    static constexpr std::ptrdiff_t firstDrive = 4;
+    // In the order in which they have the pill.
+    static constexpr size_t callPlace = 0;
+    static constexpr size_t timerPlace = 1;
+    static constexpr size_t recordingPlace = 2;
+    static constexpr size_t installationPlace = 3;
+    static constexpr size_t shelfPlace = 4;
+    static constexpr std::ptrdiff_t firstDrive = 5;
 
     IslandView() = default;
 
@@ -227,6 +264,17 @@ class IslandView final : public morphglass::View {
     void open(const std::shared_ptr<ActivityView> &activity);
 
     void updateShelf();
+
+    // From what sounds now.
+    void updateCall();
+
+    // After a change of any of the two.
+    void showCall();
+
+    void answer(bool isTaken);
+
+    // It does not ring any longer.
+    void endRinging(bool isTaken);
 
     void pauseTimer();
 
@@ -271,7 +319,9 @@ class IslandView final : public morphglass::View {
     std::shared_ptr<RevealView> notice_;
     std::shared_ptr<morphglass::ImageView> noticeIcon_;
     std::shared_ptr<morphglass::Label> noticeText_;
+    std::shared_ptr<morphglass::Label> noticeValue_;
     std::shared_ptr<BatteryIcon> noticeBattery_;
+    std::shared_ptr<NewsView> news_;
 
     std::shared_ptr<MediaActions> actions_;
     // As the service orders them.
@@ -281,7 +331,7 @@ class IslandView final : public morphglass::View {
     bool isAnnouncing_ = false;
     bool turned_ = false;
 
-    // The timer, the video, what is installed, the shelf and the disks.
+    // The call, the timer, the video, what is installed, the shelf and the disks.
     std::vector<std::shared_ptr<ActivityView>> activities_;
     bool knowsDrives_ = false;
     // shortcut: of this screen, and lost when the shell starts again. Keep it in a file if that is missed.
@@ -302,6 +352,17 @@ class IslandView final : public morphglass::View {
     double timerLeft_ = 0;
     double lastRing_ = 0;
     double recordingStart_ = 0;
+    double recorded_ = 0;
+    std::optional<Call> heardCall_;
+    std::optional<IncomingCall> incoming_;
+    // The last one that rang and was not refused, for its name to stay while that call lasts.
+    std::optional<IncomingCall> taken_;
+    uint64_t lastRingArrival_ = 0;
+    double callStart_ = 0;
+    // Since when it does not sound, for one that changes its microphone not to be another one.
+    std::optional<double> callLost_;
+    double ringStart_ = 0;
+    double ringEnd_ = 0;
     bool isSummoned_ = false;
 };
 

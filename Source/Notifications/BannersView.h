@@ -39,6 +39,11 @@ class BannersView final : public morphglass::View {
         silent_ = std::move(programs);
     }
 
+    // Whether one that arrives is told of now.
+    bool tells(const Notification &one) const {
+        return one.isUrgent || (!isQuiet_ && !silent_.contains(one.application));
+    }
+
     // Those that wait were seen elsewhere, and do not come.
     void skip();
 

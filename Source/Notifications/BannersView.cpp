@@ -68,8 +68,7 @@ void BannersView::update() {
             return banner->notification().id == each.id;
         });
         const bool isKnown = known != old.end();
-        const bool isNew =
-            each.arrival > last_ && (each.isUrgent || (!isQuiet_ && !silent_.contains(each.application)));
+        const bool isNew = each.arrival > last_ && tells(each);
         if (isHeld_ || (!isKnown && !isNew)) {
             continue;
         }
