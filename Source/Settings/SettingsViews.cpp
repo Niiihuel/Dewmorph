@@ -5,19 +5,21 @@
 
 #include "Settings/SettingsViews.h"
 #include "Appearance/Accent.h"
+#include "ControlCenter/SliderRow.h"
 #include "Language/Language.h"
-#include "Morphglass/Views/ControlTile/ControlTile.h"
+#include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/GradientView/GradientView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ProgressView/ProgressView.h"
+#include "Morphglass/Views/ScrollView/ScrollView.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
-#include "Morphglass/Views/TimelineView/TimelineView.h"
-#include "Status/Clock.h"
-#include "Status/StatusIcons.h"
+#include "Morphglass/Views/TextField/TextField.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <ranges>
+#include <utility>
 
 namespace dewmorph {
 namespace {
@@ -25,28 +27,38 @@ using namespace morphglass;
 using lightmorph::Rect;
 using lightmorph::Size;
 
-// Of the kit's tile.
-constexpr double tileRadius = 32;
+// Of the list of panes of a Mac.
+constexpr double listTop = 98;
+constexpr double rowInset = 10;
+constexpr double fieldHeight = 28;
+constexpr double rowHeight = 32;
+constexpr double rowRadius = 8;
+constexpr double rowTile = 20;
+constexpr double rowText = 36;
+constexpr double groupGap = 13;
+constexpr double badgeSide = 18;
+constexpr double headerTile = 48;
+constexpr double headerText = 112;
+constexpr double headerInset = 10;
+constexpr double tallInset = 10;
 constexpr double ringWidth = 2.5;
-constexpr double nameHeight = 22;
+constexpr double nameHeight = 16;
 constexpr double nameSize = 11;
 constexpr Size buttonSize{62, 28};
 constexpr double buttonText = 13;
-constexpr double gridMargin = 8;
-// Of the small screen, which is a tenth of a usual one.
-constexpr Size screenSize{288, 180};
-constexpr double screenRadius = 12;
-constexpr double screenMargin = 10;
-constexpr double barHeight = 12;
-constexpr double barMargin = 6;
-constexpr double barText = 6.5;
-constexpr double barSymbol = 7.5;
-constexpr double barGap = 5;
-constexpr double batteryScale = 0.5;
-constexpr Size bannerSize{96, 26};
-constexpr double bannerRadius = 8;
-constexpr double lockTimeSize = 34;
-constexpr double lockDateSize = 8;
+// Of two sliders in a row.
+constexpr double pairHeight = 75;
+constexpr double pairGap = 20;
+constexpr double pairSlider = 42;
+constexpr double pairNames = 51;
+constexpr double lowPair = 6;
+constexpr double lowPairGap = 28;
+constexpr double lowPairPart = 0.476;
+constexpr double pairThumb = 20;
+constexpr double endNameSize = 11;
+constexpr double pickHeight = 24;
+constexpr Size computerSize{120, 76};
+constexpr double drawingWidth = 188;
 
 std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
     const auto label = std::make_shared<Label>();
@@ -64,76 +76,271 @@ std::shared_ptr<ImageView> makePicture() {
     return picture;
 }
 
+std::shared_ptr<Button> makePushButton(const std::string &title, std::function<void()> act) {
+    const auto button = std::make_shared<Button>();
+    button->setConfiguration(MenuController::pushConfiguration(title));
+    button->addAction([act = std::move(act)](const auto &) { act(); }, ControlEvent::TouchUpInside);
+    return button;
+}
+
+// The one that is chosen is a little darker than what is on, as in a Mac.
+Color chosenColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        const auto own = accentColor().components(traits);
+        const float less = traits.userInterfaceStyle == UserInterfaceStyle::Dark ? 0.94F : 0.86F;
+        return Color(own.red * less, own.green * less, std::min(1.0F, own.blue * 0.96F));
+    });
+}
+
 } // namespace
 
-std::shared_ptr<PaneTile> PaneTile::create(const PaneLook &look, std::function<void()> open) {
-    std::shared_ptr<PaneTile> view(new PaneTile(look));
-    if (look.pane == Pane::Wallpaper) {
-        view->picture_ = makePicture();
-        view->picture_->layer()->setCornerRadius(tileRadius);
-        view->addSubview(view->picture_);
-        // For the words to be read over any picture.
-        view->shade_ = GradientView::create(
-            Gradient::linear(
-                {{Color::black().withAlphaComponent(0.6), 0}, {Color::clear(), 0.8}}, {0, 0.5}, {1, 0.5}
-            )
-        );
-        view->shade_->setClipsToBounds(true);
-        view->shade_->layer()->setCornerRadius(tileRadius);
-        view->shade_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-        view->addSubview(view->shade_);
+class PaneList::RowView final : public morphglass::Control {
+    public:
+    explicit RowView(const Row &row) {
+        setAccessibilityLabel(row.title);
+        layer()->setCornerRadius(rowRadius);
+        layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+        if (!row.isHit && !row.count) {
+            const PaneLook &look = lookOf(row.pane);
+            tile_ = makeTile(look.symbol, look.color, rowTile);
+        }
+        name_ = makeLabel(13, FontWeight::Regular, Color::label());
+        name_->setText(row.title);
+        if (row.count) {
+            name_->setNumberOfLines(2);
+            badge_ = makeLabel(11, FontWeight::Semibold, Color::white());
+            badge_->setText(std::to_string(row.count));
+            badge_->setTextAlignment(TextAlignment::Center);
+            badge_->setBackgroundColor(Color::systemRed());
+            badge_->setClipsToBounds(true);
+            badge_->layer()->setCornerRadius(badgeSide / 2);
+        }
     }
-    const auto tile = ControlTile::create(look.symbol, look.title, ControlTileSize::Large);
-    tile->setShowsGlass(false);
-    if (look.pane == Pane::Wallpaper) {
-        tile->setFillColor(Color::clear(), Color::white().withAlphaComponent(0.08));
-    } else {
-        tile->setFillColor(MenuController::formCardColor(false), MenuController::formCardColor(true));
-        tile->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
-    }
-    tile->setOnTintColor(look.color);
-    tile->setOn(true);
-    // It is colored as one that is on, and a press only opens it.
-    tile->addAction(
-        [weak = std::weak_ptr(tile), open = std::move(open)](const auto &) {
-            if (const auto tile = weak.lock()) {
-                tile->setOn(!tile->isOn());
+
+    void build() {
+        for (const auto &view :
+             {tile_, std::static_pointer_cast<View>(name_), std::static_pointer_cast<View>(badge_)}) {
+            if (view) {
+                view->setUserInteractionEnabled(false);
+                addSubview(view);
             }
-            open();
-        },
-        ControlEvent::ValueChanged
+        }
+    }
+
+    void setChosen(bool isChosen) {
+        setBackgroundColor(isChosen ? chosenColor() : Color::clear());
+        name_->setTextColor(isChosen ? Color::white() : Color::label());
+        name_->setFont(Font::systemFont(13, isChosen ? FontWeight::Semibold : FontWeight::Regular));
+        setAccessibilityTraits(
+            isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
+                     : AccessibilityTraits::Button
+        );
+    }
+
+    protected:
+    void layoutSubviews() override {
+        morphglass::Control::layoutSubviews();
+        const auto size = bounds().size;
+        double end = size.width - 8;
+        if (badge_) {
+            const double width = std::max(badgeSide, std::ceil(badge_->sizeThatFits({}).width) + 10);
+            end -= width;
+            badge_->setFrame({end, (size.height - badgeSide) / 2, width, badgeSide});
+            name_->setFrame({6, 0, std::min(130.0, std::max(0.0, end - 12)), size.height});
+            return;
+        }
+        if (tile_) {
+            tile_->setFrame({9, (size.height - rowTile) / 2, rowTile, rowTile});
+        }
+        name_->setFrame({rowText, 0, std::max(0.0, end - rowText), size.height});
+    }
+
+    private:
+    std::shared_ptr<View> tile_;
+    std::shared_ptr<Label> name_;
+    std::shared_ptr<Label> badge_;
+};
+
+std::shared_ptr<PaneList>
+PaneList::create(std::function<void(const Row &row)> open, std::function<void()> search) {
+    std::shared_ptr<PaneList> list(new PaneList);
+    list->open_ = std::move(open);
+    list->scroll_ = std::make_shared<ScrollView>();
+    list->scroll_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
+    list->scroll_->setAlwaysBounceVertical(true);
+    list->addSubview(list->scroll_);
+    list->capsule_ = std::make_shared<View>();
+    list->capsule_->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark
+                   ? Color::white().withAlphaComponent(0.22F)
+                   : Color::white().withAlphaComponent(0.25F);
+    }));
+    list->capsule_->layer()->setCornerRadius(fieldHeight / 2);
+    list->addSubview(list->capsule_);
+    for (const auto &[edge, isInside] :
+         {std::pair(Color::black().withAlphaComponent(0.09F), false),
+          std::pair(Color::white().withAlphaComponent(0.8F), true)}) {
+        const double radius = fieldHeight / 2 - (isInside ? 0.5 : 0);
+        const auto line = ShapeView::create(Shape::roundedRectangle(radius), std::nullopt);
+        StrokeStyle style;
+        style.lineWidth = 0.5;
+        style.isInside = true;
+        line->setStrokeStyle(style);
+        // The light one is fainter in the dark.
+        line->setStroke(Color::dynamic([edge, isInside](const TraitCollection &traits) {
+            return traits.userInterfaceStyle == UserInterfaceStyle::Dark && isInside
+                       ? edge.withAlphaComponent(0.16F)
+                       : edge;
+        }));
+        line->setUserInteractionEnabled(false);
+        list->capsule_->addSubview(line);
+    }
+    list->field_ = std::make_shared<TextField>();
+    list->field_->setBorderStyle(TextFieldBorderStyle::None);
+    list->field_->setClearButtonMode(TextFieldViewMode::WhileEditing);
+    list->field_->setFont(Font::systemFont(13));
+    list->field_->setPlaceholder(tr("Search"));
+    list->glass_ = std::make_shared<ImageView>(
+        Image::systemNamed("magnifyingglass", ImageSymbolConfiguration::withPointSize(12.5))
     );
-    tile->setAccessibilityTraits(AccessibilityTraits::Button);
-    view->tile_ = tile;
-    view->addSubview(tile);
+    list->glass_->setContentGravity(lightmorph::ContentGravity::Center);
+    list->glass_->setTintColor(Color::secondaryLabel());
+    list->capsule_->addSubview(list->glass_);
+    list->field_->addAction(
+        [search = std::move(search)](const auto &) { search(); }, ControlEvent::EditingChanged
+    );
+    list->addSubview(list->field_);
+    return list;
+}
+
+std::shared_ptr<morphglass::Control> PaneList::row(Pane pane) const {
+    const auto found =
+        std::ranges::find_if(rows_, [&](const Row &row) { return row.pane == pane && !row.count; });
+    return found == rows_.end() ? nullptr : views_[static_cast<size_t>(found - rows_.begin())];
+}
+
+void PaneList::setRows(std::vector<Row> rows) {
+    if (rows == rows_) {
+        // The accent may be another.
+        for (size_t index = 0; index < rows_.size(); ++index) {
+            views_[index]->setChosen(rows_[index].isSelected);
+        }
+        return;
+    }
+    // The one that has the keyboard stays while only what is chosen changes.
+    const bool areSame = std::ranges::equal(rows, rows_, [](Row one, const Row &other) {
+        one.isSelected = other.isSelected;
+        return one == other;
+    });
+    rows_ = std::move(rows);
+    if (!areSame) {
+        for (const auto &view : std::exchange(views_, {})) {
+            view->removeFromSuperview();
+        }
+        for (size_t index = 0; index < rows_.size(); ++index) {
+            const auto view = std::make_shared<RowView>(rows_[index]);
+            view->build();
+            view->addAction(
+                [this, index](const auto &) {
+                    const Row row = rows_[index];
+                    open_(row);
+                },
+                ControlEvent::TouchUpInside
+            );
+            scroll_->addSubview(view);
+            views_.push_back(view);
+        }
+        setNeedsLayout();
+    }
+    for (size_t index = 0; index < rows_.size(); ++index) {
+        views_[index]->setChosen(rows_[index].isSelected);
+    }
+}
+
+void PaneList::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    const double width = std::max(0.0, size.width - 2 * rowInset);
+    const Rect capsule{rowInset, 61, width, fieldHeight};
+    capsule_->setFrame(capsule);
+    capsule_->subviews()[0]->setFrame(capsule_->bounds());
+    capsule_->subviews()[1]->setFrame({0.5, 0.5, std::max(0.0, width - 1), fieldHeight - 1});
+    glass_->setFrame({8, 0, 16, fieldHeight});
+    field_->setFrame({rowInset + 27, 61, std::max(0.0, width - 27 - 8), fieldHeight});
+    scroll_->setFrame({0, listTop, size.width, std::max(0.0, size.height - listTop)});
+    double top = 0;
+    for (size_t index = 0; index < views_.size(); ++index) {
+        top += index > 0 && rows_[index].startsGroup ? groupGap : 0;
+        const double height = rows_[index].count ? 40 : rows_[index].isHit ? 26 : rowHeight;
+        views_[index]->setFrame({rowInset, top, width, height});
+        top += height;
+    }
+    scroll_->setContentSize({size.width, top + rowInset});
+}
+
+std::shared_ptr<PaneHeader> PaneHeader::create(const PaneLook &look, const std::string &text) {
+    std::shared_ptr<PaneHeader> view(new PaneHeader);
+    view->icon_ = makeTile(look.symbol, look.color, headerTile);
+    view->title_ = makeLabel(22, FontWeight::Bold, Color::label());
+    view->title_->setText(look.title);
+    view->title_->setTextAlignment(TextAlignment::Center);
+    view->text_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+    view->text_->setText(text);
+    view->text_->setNumberOfLines(0);
+    view->text_->setTextAlignment(TextAlignment::Center);
+    for (const auto &each :
+         {view->icon_,
+          std::static_pointer_cast<View>(view->title_),
+          std::static_pointer_cast<View>(view->text_)}) {
+        view->addSubview(each);
+    }
     return view;
 }
 
-void PaneTile::update(const SettingsState &state) {
-    const std::string text = stateText(look_.pane, state);
-    if (tile_->subtitle() != text) {
-        tile_->setSubtitle(text);
-        tile_->setAccessibilityValue(text);
-    }
-    tile_->setOn(
-        look_.pane == Pane::WiFi        ? state.network.isOn
-        : look_.pane == Pane::Bluetooth ? state.bluetooth.isOn
-                                        : true,
-        true
-    );
-    if (picture_) {
-        const auto *wallpaper = state.wallpaper();
-        picture_->setImage(wallpaper ? wallpaper->small : nullptr);
-    }
+Size PaneHeader::sizeThatFits(Size available) const {
+    const double text = text_->sizeThatFits({std::max(0.0, available.width - 2 * headerInset), 0}).height;
+    return {available.width, headerText + std::ceil(text) + 20};
 }
 
-void PaneTile::layoutSubviews() {
+void PaneHeader::layoutSubviews() {
     View::layoutSubviews();
-    tile_->setFrame(bounds());
-    if (picture_) {
-        picture_->setFrame(bounds());
-        shade_->setFrame(bounds());
-    }
+    const auto size = bounds().size;
+    icon_->setFrame({(size.width - headerTile) / 2, 26, headerTile, headerTile});
+    title_->setFrame({0, 85, size.width, 28});
+    text_->setFrame(
+        {headerInset,
+         headerText,
+         std::max(0.0, size.width - 2 * headerInset),
+         std::max(0.0, size.height - headerText - 20)}
+    );
+}
+
+std::shared_ptr<TallRow> TallRow::create(const std::string &title, const std::shared_ptr<View> &view) {
+    std::shared_ptr<TallRow> row(new TallRow);
+    row->title_ = makeLabel(13, FontWeight::Regular, Color::label());
+    row->title_->setText(title);
+    row->view_ = view;
+    row->addSubview(row->title_);
+    row->addSubview(view);
+    return row;
+}
+
+Size TallRow::sizeThatFits(Size available) const {
+    return {
+        available.width, view_->sizeThatFits({available.width - 2 * tallInset, 0}).height + 2 * tallInset
+    };
+}
+
+void TallRow::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    const double name = std::ceil(title_->sizeThatFits({}).width);
+    title_->setFrame({tallInset, tallInset, name, 16});
+    const double room = std::max(0.0, size.width - 2 * tallInset - name - tallInset);
+    const double width = std::min(room, view_->sizeThatFits({room, 0}).width);
+    view_->setFrame(
+        {size.width - tallInset - width, tallInset, width, std::max(0.0, size.height - 2 * tallInset)}
+    );
 }
 
 ProgressBar::ProgressBar() : bar_(std::make_shared<ProgressView>()) {}
@@ -154,23 +361,6 @@ void ProgressBar::layoutSubviews() {
     const double height = bar_->sizeThatFits(bounds().size).height;
     // It ends where the lines between the rows do.
     bar_->setFrame({0, (bounds().size.height - height) / 2, bounds().size.width - 16, height});
-}
-
-std::vector<TilePlace> placeTiles(const std::vector<bool> &areWide, size_t columns) {
-    std::vector<bool> taken;
-    const auto isFree = [&](size_t cell) { return cell >= taken.size() || !taken[cell]; };
-    std::vector<TilePlace> places;
-    for (const bool isWide : areWide) {
-        const size_t width = isWide && columns > 1 ? 2 : 1;
-        size_t cell = 0;
-        while (!isFree(cell) || (width == 2 && (cell % columns == columns - 1 || !isFree(cell + 1)))) {
-            ++cell;
-        }
-        taken.resize(std::max(taken.size(), cell + width));
-        std::fill_n(taken.begin() + static_cast<std::ptrdiff_t>(cell), width, true);
-        places.push_back({.column = cell % columns, .row = cell / columns, .width = width});
-    }
-    return places;
 }
 
 std::shared_ptr<ChoiceView> ChoiceView::create(const std::string &name, double radius, bool showsName) {
@@ -205,41 +395,88 @@ void ChoiceView::setPicture(const std::shared_ptr<const Image> &picture) {
     picture_->setImage(picture);
 }
 
+void ChoiceView::setNamesOnlyChosen() {
+    namesOnlyChosen_ = true;
+    stateDidChange();
+}
+
 void ChoiceView::setColor(const Color &color) {
     picture_->setBackgroundColor(color);
 }
 
 namespace {
 
-std::shared_ptr<View> makeWindow(UserInterfaceStyle style, double radius) {
-    const auto window = std::make_shared<View>();
-    window->setUserInteractionEnabled(false);
-    window->setOverrideUserInterfaceStyle(style);
-    window->setBackgroundColor(Color::systemBackground().withAlphaComponent(0.85));
-    window->layer()->setCornerRadius(radius);
-    const auto card = std::make_shared<View>();
-    card->setBackgroundColor(Color::label().withAlphaComponent(0.18));
-    card->layer()->setCornerRadius(2);
-    card->setFrame({8, 8, 30, 5});
-    window->addSubview(card);
-    return window;
+// What is on a desktop: a menu with a row chosen, and a window with its three buttons. It is as large as it
+// has room.
+class Desk final : public View {
+    public:
+    explicit Desk(UserInterfaceStyle style) {
+        const bool isDark = style == UserInterfaceStyle::Dark;
+        put({1.5, 7.5, 38, 12.5}, 2.5, isDark ? Color(0.05F, 0.05F, 0.3F, 0.8F) : Color(1, 1, 1, 0.6F));
+        put({3.5, 9.5, 34, 5}, 1.5, accentColor());
+        put({16, 23.5, 80, 40}, 6, isDark ? Color(0.03F, 0.03F, 0.06F) : Color(0.96F, 0.96F, 0.97F));
+        put({25, 32.5, 6, 6}, 3, Color(0.97F, 0.46F, 0.43F));
+        put({35, 32.5, 6, 6}, 3, Color(0.98F, 0.8F, 0.08F));
+        put({45, 32.5, 6, 6}, 3, Color(0.15F, 0.81F, 0.25F));
+    }
+
+    void build() {
+        for (const Part &part : parts_) {
+            addSubview(part.view);
+        }
+    }
+
+    protected:
+    void layoutSubviews() override {
+        View::layoutSubviews();
+        const double one = bounds().size.height / usualHeight;
+        for (const auto &[view, frame, radius] : parts_) {
+            view->setFrame(
+                {frame.origin.x * one, frame.origin.y * one, frame.size.width * one, frame.size.height * one}
+            );
+            view->layer()->setCornerRadius(radius * one);
+        }
+    }
+
+    private:
+    struct Part {
+        std::shared_ptr<View> view;
+        Rect frame;
+        double radius;
+    };
+
+    static constexpr double usualHeight = 44;
+
+    void put(const Rect &frame, double radius, const Color &color) {
+        const auto view = std::make_shared<View>();
+        view->setBackgroundColor(color);
+        parts_.push_back({view, frame, radius});
+    }
+
+    std::vector<Part> parts_;
+};
+
+std::shared_ptr<View> makeDesk(UserInterfaceStyle style) {
+    const auto desk = std::make_shared<Desk>(style);
+    desk->setUserInteractionEnabled(false);
+    desk->setClipsToBounds(true);
+    desk->setBackgroundColor(
+        Color::black().withAlphaComponent(style == UserInterfaceStyle::Dark ? 0.35F : 0)
+    );
+    desk->build();
+    return desk;
 }
 
 } // namespace
 
 void ChoiceView::setWindow(UserInterfaceStyle style) {
-    window_ = makeWindow(style, radius_ / 2);
+    window_ = makeDesk(style);
     picture_->addSubview(window_);
 }
 
 void ChoiceView::setBothWindows() {
     setWindow(UserInterfaceStyle::Light);
-    night_ = std::make_shared<View>();
-    night_->setUserInteractionEnabled(false);
-    night_->setClipsToBounds(true);
-    night_->setBackgroundColor(Color::black().withAlphaComponent(0.35));
-    nightWindow_ = makeWindow(UserInterfaceStyle::Dark, radius_ / 2);
-    night_->addSubview(nightWindow_);
+    night_ = makeDesk(UserInterfaceStyle::Dark);
     picture_->addSubview(night_);
 }
 
@@ -259,12 +496,23 @@ void ChoiceView::setButton(double scale) {
     setNeedsLayout();
 }
 
+void ChoiceView::setQuiet() {
+    isQuiet_ = true;
+    stateDidChange();
+}
+
 void ChoiceView::stateDidChange() {
     Control::stateDidChange();
     if (ring_) {
         ring_->setHidden(!isSelected());
-        ring_->setStroke(accentColor());
+        ring_->setStroke(isQuiet_ ? Color::label().withAlphaComponent(0.2F) : accentColor());
         picture_->setAlpha(isHighlighted() ? 0.7F : 1);
+        if (name_) {
+            const bool isBold = isSelected() && !namesOnlyChosen_ && !isQuiet_;
+            name_->setHidden(namesOnlyChosen_ && !isSelected());
+            name_->setFont(Font::systemFont(nameSize, isBold ? FontWeight::Semibold : FontWeight::Regular));
+            name_->setTextColor(isBold || isQuiet_ ? Color::label() : Color::secondaryLabel());
+        }
         setAccessibilityValue(isSelected() ? std::optional<std::string>(tr("Selected")) : std::nullopt);
     }
 }
@@ -275,23 +523,15 @@ void ChoiceView::layoutSubviews() {
     const double height = size.height - (name_ ? nameHeight : 0);
     // The ring has its room around the picture.
     ring_->setFrame({0, 0, size.width, height});
-    const Rect inside{
-        2 * ringWidth, 2 * ringWidth, size.width - 4 * ringWidth, std::max(0.0, height - 4 * ringWidth)
-    };
+    // A dot has a little room before it.
+    const double inset = ringWidth + (namesOnlyChosen_ ? 1.5 : 0.5);
+    const Rect inside{inset, inset, size.width - 2 * inset, std::max(0.0, height - 2 * inset)};
     picture_->setFrame(inside);
     if (window_) {
-        Rect frame{
-            inside.size.width * 0.22,
-            inside.size.height * 0.3,
-            inside.size.width * 0.78,
-            inside.size.height * 0.8
-        };
-        window_->setFrame(frame);
+        const double half = inside.size.width / 2;
+        window_->setFrame({0, 0, inside.size.width, inside.size.height});
         if (night_) {
-            const double half = inside.size.width * 0.61;
-            night_->setFrame({half, 0, inside.size.width - half, inside.size.height});
-            frame.origin.x -= half;
-            nightWindow_->setFrame(frame);
+            night_->setFrame({half, 0, half, inside.size.height});
         }
     }
     if (button_) {
@@ -304,7 +544,8 @@ void ChoiceView::layoutSubviews() {
         );
     }
     if (name_) {
-        name_->setFrame({0, height, size.width, nameHeight});
+        const double beyond = namesOnlyChosen_ ? size.width : 0;
+        name_->setFrame({-beyond, height, size.width + 2 * beyond, nameHeight});
     }
 }
 
@@ -337,8 +578,8 @@ void ChoiceGrid::setChosen(std::optional<size_t> index) {
 }
 
 ChoiceGrid::Cells ChoiceGrid::cells(double width) const {
-    const double room = std::max(1.0, width - 2 * gridMargin);
-    const auto &[least, gap, grows] = layout_;
+    const auto &[least, gap, grows, isTight, margin] = layout_;
+    const double room = std::max(1.0, width - (isTight ? 0 : 2 * margin));
     const auto fitting = static_cast<size_t>(std::max(1.0, std::floor((room + gap) / (least.width + gap))));
     const size_t columns = grows ? fitting : std::min(fitting, std::max<size_t>(choices_.size(), 1));
     const double wide =
@@ -349,9 +590,11 @@ ChoiceGrid::Cells ChoiceGrid::cells(double width) const {
 Size ChoiceGrid::sizeThatFits(Size available) const {
     const auto [columns, size] = cells(available.width);
     const auto rows = static_cast<double>((choices_.size() + columns - 1) / columns);
-    return {
-        available.width, 2 * gridMargin + std::max(0.0, rows * (size.height + layout_.gap) - layout_.gap)
-    };
+    const double height = std::max(0.0, rows * (size.height + layout_.gap) - layout_.gap);
+    if (layout_.isTight) {
+        return {static_cast<double>(columns) * (size.width + layout_.gap) - layout_.gap, height};
+    }
+    return {available.width, 2 * layout_.margin + height};
 }
 
 void ChoiceGrid::layoutSubviews() {
@@ -362,189 +605,449 @@ void ChoiceGrid::layoutSubviews() {
     for (size_t index = 0; index < choices_.size(); ++index) {
         choices_[index]->setFrame(
             {left + static_cast<double>(index % columns) * (size.width + layout_.gap),
-             gridMargin + static_cast<double>(index / columns) * (size.height + layout_.gap),
+             (layout_.isTight ? 0 : layout_.margin) +
+                 static_cast<double>(index / columns) * (size.height + layout_.gap),
              size.width,
              size.height}
         );
     }
 }
 
-std::shared_ptr<ScreenPreview> ScreenPreview::create(Shows shows) {
-    std::shared_ptr<ScreenPreview> view(new ScreenPreview(shows));
-    view->setUserInteractionEnabled(false);
-    view->setAccessibilityElementsHidden(true);
-    view->screen_ = std::make_shared<View>();
-    view->screen_->setClipsToBounds(true);
-    view->screen_->layer()->setCornerRadius(screenRadius);
-    view->screen_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-    view->addSubview(view->screen_);
-    view->picture_ = makePicture();
-    view->screen_->addSubview(view->picture_);
-    const bool isLock = shows == Shows::Lock;
-    view->time_ = isLock
-                      ? makeLabel(lockTimeSize, FontWeight::Semibold, Color::white().withAlphaComponent(0.85))
-                      : makeLabel(barText, FontWeight::Medium, Color::white());
-    view->time_->setTextAlignment(isLock ? TextAlignment::Center : TextAlignment::Right);
-    view->clock_ = TimelineView::create(
-        TimelineSchedule::everyMinute(), view->time_, [self = view.get(), isLock](TimelineView::Date) {
-            const auto now = currentCalendarDate();
-            const Appearance &looks = self->appearance_;
-            self->time_->setText(
-                isLock ? faceText(now, self->dates_)
-                       : clockText(now, self->dates_, looks.showsDate, looks.showsSeconds)
-            );
-            if (self->date_) {
-                self->date_->setText(dateText(now, self->dates_));
-            }
-            self->setNeedsLayout();
+std::shared_ptr<SliderPair> SliderPair::create(Half first, Half second, bool isLow) {
+    std::shared_ptr<SliderPair> pair(new SliderPair);
+    pair->isLow_ = isLow;
+    for (Half *half : {&first, &second}) {
+        Column column{makeLabel(13, FontWeight::Regular, Color::label())};
+        column.title->setText(half->title);
+        column.slider = SliderRow::plain(half->title, std::move(half->changed));
+        column.slider->setForForm(half->marks, half->stopsAtMarks);
+        pair->addSubview(column.title);
+        pair->addSubview(column.slider);
+        for (const auto &[name, part] : half->names) {
+            const auto label = makeLabel(endNameSize, FontWeight::Regular, Color::label());
+            label->setText(name);
+            pair->addSubview(label);
+            column.names.emplace_back(label, part);
         }
+        pair->columns_.push_back(std::move(column));
+    }
+    return pair;
+}
+
+void SliderPair::setValues(double first, double second) {
+    columns_[0].slider->setValue(first);
+    columns_[1].slider->setValue(second);
+}
+
+Size SliderPair::sizeThatFits(Size available) const {
+    return {available.width, pairHeight - (isLow_ ? lowPair : 0)};
+}
+
+void SliderPair::layoutSubviews() {
+    View::layoutSubviews();
+    const double gap = isLow_ ? lowPairGap : pairGap;
+    const double up = isLow_ ? lowPair : 0;
+    const double room = std::max(0.0, bounds().size.width - 2 * tallInset - gap);
+    double width = room * (isLow_ ? lowPairPart : 0.5);
+    double left = tallInset;
+    for (const Column &column : columns_) {
+        column.title->setFrame({left, tallInset, width, 16});
+        column.slider->setFrame({left, pairSlider - 12 - up, width, 24});
+        // A name that is long in another language moves the next one.
+        double taken = 0;
+        for (const auto &[label, part] : column.names) {
+            const double wide = std::ceil(label->sizeThatFits({}).width);
+            // Under the thumb, and no further than the track.
+            const double middle = pairThumb / 2 + part * (width - pairThumb);
+            const double start =
+                std::max(taken, std::clamp(middle - wide / 2, 0.0, std::max(0.0, width - wide)));
+            label->setFrame({left + (part > 0 ? start : 0), pairNames - up, wide, 13});
+            taken = start + wide + 8;
+        }
+        left += width + gap;
+        width = room - width;
+    }
+}
+
+class PickList::RowView final : public morphglass::Control {
+    public:
+    explicit RowView(const Row &row, double size) : hasKind_(!row.kind.empty()) {
+        title_->setFont(Font::systemFont(size));
+        kind_->setFont(Font::systemFont(size));
+        title_->setText(row.title);
+        kind_->setText(row.kind);
+        setIsAccessibilityElement(true);
+        setAccessibilityLabel(row.kind.empty() ? row.title : row.title + ", " + row.kind);
+    }
+
+    void build() {
+        line_->setBackgroundColor(Color::label().withAlphaComponent(0.06F));
+        for (const auto &view :
+             {std::static_pointer_cast<View>(title_), std::static_pointer_cast<View>(kind_), line_}) {
+            view->setUserInteractionEnabled(false);
+            addSubview(view);
+        }
+    }
+
+    void show(const Color &ground, bool isChosen, bool hasLine) {
+        setBackgroundColor(ground);
+        line_->setHidden(!hasLine);
+        setAccessibilityTraits(
+            isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
+                     : AccessibilityTraits::Button
+        );
+    }
+
+    protected:
+    void layoutSubviews() override {
+        morphglass::Control::layoutSubviews();
+        const auto size = bounds().size;
+        const double second = hasKind_ ? size.width * 0.655 : size.width;
+        title_->setFrame({tallInset, 0, std::max(0.0, second - 2 * tallInset), size.height});
+        kind_->setFrame({second, 0, std::max(0.0, size.width - second - tallInset), size.height});
+        line_->setFrame({tallInset, size.height - 0.5, std::max(0.0, size.width - 2 * tallInset), 0.5});
+    }
+
+    private:
+    const bool hasKind_;
+    const std::shared_ptr<Label> title_ = makeLabel(13, FontWeight::Regular, Color::label());
+    const std::shared_ptr<Label> kind_ = makeLabel(13, FontWeight::Regular, Color::label());
+    const std::shared_ptr<View> line_ = std::make_shared<View>();
+};
+
+std::shared_ptr<PickList>
+PickList::create(std::optional<Row> head, std::function<void(size_t index)> choose) {
+    std::shared_ptr<PickList> list(new PickList);
+    list->choose_ = std::move(choose);
+    if (head) {
+        list->head_ = std::make_shared<RowView>(*head, 11);
+        list->head_->build();
+        list->head_->show(Color::label().withAlphaComponent(0.05F), false, false);
+        list->head_->setUserInteractionEnabled(false);
+        list->addSubview(list->head_);
+    }
+    return list;
+}
+
+namespace {
+Color chosenRowColor() {
+    return Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark
+                   ? Color::white().withAlphaComponent(0.25F)
+                   : Color::black().withAlphaComponent(0.1F);
+    });
+}
+} // namespace
+
+void PickList::setRows(std::vector<Row> rows, std::optional<size_t> chosen) {
+    if (rows != rows_) {
+        rows_ = std::move(rows);
+        for (const auto &view : std::exchange(views_, {})) {
+            view->removeFromSuperview();
+        }
+        for (size_t index = 0; index < rows_.size(); ++index) {
+            const auto view = std::make_shared<RowView>(rows_[index], 13);
+            view->build();
+            view->addAction([this, index](const auto &) { choose_(index); }, ControlEvent::TouchUpInside);
+            addSubview(view);
+            views_.push_back(view);
+        }
+        invalidateIntrinsicContentSize();
+        setNeedsLayout();
+    }
+    chosen_ = chosen;
+    for (size_t index = 0; index < views_.size(); ++index) {
+        const bool isStripe = head_ && index % 2 == 0;
+        views_[index]->show(
+            index == chosen_ ? chosenRowColor()
+            : isStripe       ? Color::label().withAlphaComponent(0.03F)
+                             : Color::clear(),
+            index == chosen_,
+            // Not beside the one that is filled.
+            !head_ && index + 1 < views_.size() && index != chosen_ && index + 1 != chosen_
+        );
+    }
+}
+
+Size PickList::sizeThatFits(Size available) const {
+    const double rows = static_cast<double>(rows_.size() + (head_ ? 1 : 0)) * pickHeight;
+    return {available.width, rows + (head_ ? 0 : 2 * tallInset)};
+}
+
+void PickList::layoutSubviews() {
+    View::layoutSubviews();
+    const double inset = head_ ? 0 : tallInset;
+    const double width = std::max(0.0, bounds().size.width - 2 * inset);
+    double top = inset;
+    if (head_) {
+        head_->setFrame({0, 0, width, pickHeight});
+        top += pickHeight;
+    }
+    for (const auto &view : views_) {
+        view->setFrame({inset, top, width, pickHeight});
+        top += pickHeight;
+    }
+}
+
+std::shared_ptr<ComputerView> ComputerView::create() {
+    std::shared_ptr<ComputerView> view(new ComputerView);
+    view->setUserInteractionEnabled(false);
+    view->foot_ = ShapeView::create(Shape::ellipse(), Color(0.86F, 0.86F, 0.87F));
+    view->foot_->setStroke(Color(0.35F, 0.35F, 0.36F));
+    view->base_ = GradientView::create(
+        Gradient::linear(
+            {{Color(0.84F, 0.84F, 0.86F), 0}, {Color(0.55F, 0.55F, 0.58F), 1}}, {0.5, 0}, {0.5, 1}
+        )
     );
-    if (isLock) {
-        view->date_ = makeLabel(lockDateSize, FontWeight::Medium, Color::white());
-        view->date_->setTextAlignment(TextAlignment::Center);
-        view->screen_->addSubview(view->date_);
+    view->base_->setClipsToBounds(true);
+    view->frame_ = std::make_shared<View>();
+    view->frame_->setBackgroundColor(Color(0.06F, 0.06F, 0.06F));
+    view->picture_ = makePicture();
+    view->picture_->setBackgroundColor(Color::black());
+    for (const auto &each : {std::static_pointer_cast<View>(view->foot_), view->base_, view->frame_}) {
+        view->addSubview(each);
     }
-    view->screen_->addSubview(view->clock_);
-    if (!isLock) {
-        view->battery_ = BatteryIcon::create();
-        view->battery_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Dark);
-        view->battery_->setTransform(lightmorph::Transform3D::scale(batteryScale, batteryScale));
-        view->screen_->addSubview(view->battery_);
-        view->application_ = makeLabel(barText, FontWeight::Bold, Color::white());
-        view->application_->setText(tr("Settings"));
-        view->screen_->addSubview(view->application_);
-    }
-    if (shows == Shows::Notification) {
-        view->banner_ = std::make_shared<View>();
-        view->banner_->setBackgroundColor(Color::systemBackground().withAlphaComponent(0.8));
-        view->banner_->layer()->setCornerRadius(bannerRadius);
-        view->banner_->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-        const auto icon = std::make_shared<View>();
-        icon->setBackgroundColor(accentColor());
-        icon->layer()->setCornerRadius(4);
-        icon->setFrame({6, 6, 14, 14});
-        view->banner_->addSubview(icon);
-        const auto title = makeLabel(6.5, FontWeight::Semibold, Color::label());
-        title->setText(tr("Messages"));
-        title->setFrame({25, 4, 66, 9});
-        view->banner_->addSubview(title);
-        const auto text = makeLabel(6.5, FontWeight::Regular, Color::secondaryLabel());
-        text->setText(tr("See you at eight"));
-        text->setFrame({25, 13, 66, 9});
-        view->banner_->addSubview(text);
-        view->screen_->addSubview(view->banner_);
-    }
-    for (auto *shade : {&view->warmth_, &view->darkness_}) {
-        *shade = std::make_shared<View>();
-        view->screen_->addSubview(*shade);
-    }
-    view->warmth_->setBackgroundColor(Color::systemOrange().withAlphaComponent(0.3));
-    view->darkness_->setBackgroundColor(Color::black());
+    view->frame_->addSubview(view->picture_);
     return view;
 }
 
-void ScreenPreview::update(const SettingsState &state) {
+void ComputerView::update(const SettingsState &state) {
     const auto *wallpaper = state.wallpaper();
     picture_->setImage(wallpaper ? wallpaper->small : nullptr);
-    warmth_->setHidden(!state.shell.isNightShift);
-    // Dimmer, and never black.
-    darkness_->setAlpha(static_cast<float>(0.5 * (1 - state.brightness.value_or(1))));
-    if (appearance_ != state.appearance || dates_.uses24HourClock != state.appearance.uses24HourClock) {
-        appearance_ = state.appearance;
-        dates_ = regionalDates();
-        clock_->setSchedule(
-            appearance_.showsSeconds && shows_ != Shows::Lock
-                ? TimelineSchedule::periodic(
-                      std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now()), 1
-                  )
-                : TimelineSchedule::everyMinute()
-        );
-    }
-    if (banner_) {
-        banner_->setAlpha(state.shell.quiet ? 0 : 1);
-    }
-    if (shows_ != Shows::Lock) {
-        const BatteryState &battery = state.battery;
-        battery_->setHidden(!battery.isPresent);
-        battery_->setState(battery);
-        battery_->setShowsLevel(state.appearance.showsBatteryLevel);
-        for (const auto &icon : std::exchange(icons_, {})) {
-            icon->removeFromSuperview();
-        }
-        static const std::map<std::string, const char *> symbols{
-            {"media", "music.note"},
-            {"screenshot", "camera.fill"},
-            {"display", "sun.max.fill"},
-            {"sound", "speaker.wave.3.fill"},
-            {"focus", "moon.fill"},
-            {"night-shift", "sun.horizon.fill"},
-            {"dark-mode", "circle.righthalf.filled"},
-            {"bluetooth", "bluetooth"},
-            {"wifi", "wifi"}
-        };
-        for (const HeaderPlace &place : wholeHeader(state.shell.layout.header)) {
-            const auto symbol = symbols.find(place.name);
-            if (!place.isIn || symbol == symbols.end()) {
-                continue;
-            }
-            const auto icon = std::make_shared<ImageView>(
-                Image::systemNamed(symbol->second, ImageSymbolConfiguration::withPointSize(barSymbol))
-            );
-            icon->setTintColor(Color::white());
-            // Under the shades.
-            screen_->insertSubview(icon, 1);
-            icons_.push_back(icon);
-        }
-    }
+    // shortcut: a computer with a battery is a laptop; ask the system for its kind when one is not.
+    isLaptop_ = state.battery.isPresent;
+    foot_->setHidden(isLaptop_);
+    base_->setHidden(!isLaptop_);
     setNeedsLayout();
 }
 
-Size ScreenPreview::sizeThatFits(Size available) const {
-    return {available.width, screenSize.height + 2 * screenMargin};
+Size ComputerView::sizeThatFits(Size) const {
+    return computerSize;
 }
 
-void ScreenPreview::layoutSubviews() {
+void ComputerView::layoutSubviews() {
     View::layoutSubviews();
-    screen_->setFrame(
-        {(bounds().size.width - screenSize.width) / 2, screenMargin, screenSize.width, screenSize.height}
+    const auto size = bounds().size;
+    // All of it grows with the room that it has.
+    const double one = size.width / computerSize.width;
+    const double bottom = size.height - 4 * one;
+    const double side = isLaptop_ ? 9 * one : 0;
+    frame_->setFrame({side, 0, size.width - 2 * side, bottom});
+    frame_->layer()->setCornerRadius((isLaptop_ ? 4 : 2) * one);
+    const double edge = (isLaptop_ ? 2.5 : 3.5) * one;
+    picture_->setFrame({edge, edge, size.width - 2 * side - 2 * edge, bottom - 2 * edge});
+    foot_->setFrame({size.width / 2 - 20 * one, bottom - 3 * one, 40 * one, 7 * one});
+    base_->setFrame({0, bottom - one, size.width, 4 * one});
+    base_->layer()->setCornerRadius(2 * one);
+}
+
+std::shared_ptr<ScreenTop> ScreenTop::create() {
+    std::shared_ptr<ScreenTop> view(new ScreenTop);
+    view->ground_ = GradientView::create(
+        Gradient::linear(
+            {{Color::label().withAlphaComponent(0), 0}, {Color::label().withAlphaComponent(0.045F), 1}},
+            {0.5, 0},
+            {0.5, 1}
+        )
     );
-    for (const auto &whole : {std::static_pointer_cast<View>(picture_), warmth_, darkness_}) {
-        whole->setFrame({0, 0, screenSize.width, screenSize.height});
+    view->line_ = std::make_shared<View>();
+    view->line_->setBackgroundColor(Color::label().withAlphaComponent(0.1F));
+    view->computer_ = ComputerView::create();
+    view->name_ = makeLabel(13, FontWeight::Bold, Color::label());
+    view->name_->setTextAlignment(TextAlignment::Center);
+    for (const auto &each :
+         {std::static_pointer_cast<View>(view->ground_),
+          view->line_,
+          std::static_pointer_cast<View>(view->computer_),
+          std::static_pointer_cast<View>(view->name_)}) {
+        view->addSubview(each);
     }
-    if (shows_ == Shows::Lock) {
-        date_->setFrame({0, 24, screenSize.width, 12});
-        clock_->setFrame({0, 34, screenSize.width, 42});
-        return;
+    return view;
+}
+
+void ScreenTop::update(const SettingsState &state) {
+    computer_->update(state);
+    // "eDP-1" is the one that is a part of the computer.
+    const std::string name = state.screen ? state.screen->name : "";
+    name_->setText(name.empty() || name.starts_with("eDP") ? tr("Built-in Display") : name);
+}
+
+Size ScreenTop::sizeThatFits(Size available) const {
+    return {available.width, 158};
+}
+
+void ScreenTop::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    ground_->setFrame({0, 0, size.width, size.height});
+    line_->setFrame({0, size.height - 0.5, size.width, 0.5});
+    computer_->setFrame({(size.width - computerSize.width) / 2, 39, computerSize.width, computerSize.height});
+    name_->setFrame({0, 124, size.width, 17});
+}
+
+std::shared_ptr<WallpaperTop> WallpaperTop::create(std::function<void()> openFolder) {
+    std::shared_ptr<WallpaperTop> view(new WallpaperTop);
+    view->picture_ = makePicture();
+    view->picture_->layer()->setCornerRadius(5);
+    view->card_ = std::make_shared<View>();
+    view->card_->setBackgroundColor(MenuController::formCardColor(false));
+    view->card_->layer()->setCornerRadius(10);
+    view->cardLine_ = std::make_shared<View>();
+    view->line_ = std::make_shared<View>();
+    for (const auto &line : {view->cardLine_, view->line_}) {
+        line->setBackgroundColor(Color::label().withAlphaComponent(0.1F));
     }
-    double right = screenSize.width - barMargin;
-    const auto place = [&](View &view) {
-        const auto fitting = view.sizeThatFits(screenSize);
-        right -= fitting.width;
-        view.setFrame({right, (barHeight - fitting.height) / 2, fitting.width, fitting.height});
-        right -= barGap;
+    view->name_ = makeLabel(13, FontWeight::Regular, Color::label());
+    view->folder_ = makeLabel(13, FontWeight::Regular, Color::label());
+    view->folder_->setText(tr("Folder"));
+    view->kind_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+    view->path_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
+    view->path_->setLineBreakMode(LineBreakMode::TruncatingMiddle);
+    for (const auto &label : {view->kind_, view->path_}) {
+        label->setTextAlignment(TextAlignment::Right);
+    }
+    view->button_ = makePushButton(tr("Open Folder…"), std::move(openFolder));
+    view->addSubview(view->picture_);
+    view->addSubview(view->card_);
+    for (const auto &each : {view->name_, view->kind_, view->folder_, view->path_}) {
+        view->card_->addSubview(each);
+    }
+    view->card_->addSubview(view->cardLine_);
+    view->addSubview(view->button_);
+    view->addSubview(view->line_);
+    return view;
+}
+
+void WallpaperTop::update(const SettingsState &state) {
+    const auto *wallpaper = state.wallpaper();
+    picture_->setImage(wallpaper ? wallpaper->small : nullptr);
+    name_->setText(wallpaper ? wallpaper->name : tr("None"));
+    kind_->setText(!wallpaper ? "" : wallpaper->video.empty() ? tr("Fill Screen") : tr("Dynamic"));
+    std::string path = wallpaperFolder().string();
+    if (const char *home = std::getenv("HOME"); home && *home && path.starts_with(home)) {
+        path.replace(0, std::string_view(home).size(), "~");
+    }
+    path_->setText(path);
+    setNeedsLayout();
+}
+
+Size WallpaperTop::sizeThatFits(Size available) const {
+    return {available.width, 165};
+}
+
+void WallpaperTop::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    picture_->setFrame({16, 16, 160, 100});
+    const double width = std::max(0.0, size.width - 186 - 16);
+    card_->setFrame({186, 16, width, 75});
+    cardLine_->setFrame({tallInset, 37, std::max(0.0, width - 2 * tallInset), 0.5});
+    double top = 10;
+    for (const auto &[name, value] : {std::pair(name_, kind_), std::pair(folder_, path_)}) {
+        const double wide =
+            std::min(std::ceil(name->sizeThatFits({}).width), std::max(0.0, width - 2 * tallInset));
+        name->setFrame({tallInset, top, wide, 17});
+        value->setFrame({tallInset + wide + 8, top, std::max(0.0, width - 2 * tallInset - wide - 8), 17});
+        top += 37.5;
+    }
+    const double button = std::ceil(button_->sizeThatFits({}).width);
+    button_->setFrame({size.width - 16 - button, 124, button, 24});
+    line_->setFrame({0, size.height - 0.5, size.width, 0.5});
+}
+
+std::shared_ptr<ControlsCard> ControlsCard::create(std::function<void()> edit) {
+    std::shared_ptr<ControlsCard> card(new ControlsCard);
+    card->setClipsToBounds(true);
+    card->layer()->setCornerRadius(13);
+    card->drawing_ = std::make_shared<View>();
+    card->drawing_->setUserInteractionEnabled(false);
+    card->drawing_->setAccessibilityElementsHidden(true);
+    const Color solid = Color::label().withAlphaComponent(0.1F);
+    const Color light = Color::dynamic([](const TraitCollection &traits) {
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark
+                   ? Color::black().withAlphaComponent(0.3F)
+                   : Color::white().withAlphaComponent(0.75F);
+    });
+    const auto put = [&](const Rect &frame, double radius, const Color &color) {
+        const auto view = std::make_shared<View>();
+        view->setBackgroundColor(color);
+        view->layer()->setCornerRadius(radius);
+        view->setFrame(frame);
+        card->drawing_->addSubview(view);
     };
-    place(*clock_);
-    // As in the header, it is before the Wi-Fi, and here after all of them for the others to move less.
-    if (!battery_->isHidden()) {
-        const auto whole = battery_->sizeThatFits(screenSize);
-        const double width = whole.width * batteryScale;
-        battery_->setBounds({0, 0, whole.width, whole.height});
-        battery_->setCenter({right - width / 2, barHeight / 2});
-        right -= width + barGap;
+    // From the left of the drawing: a header that comes out of nothing, and under it the controls.
+    const auto header = GradientView::create(
+        Gradient::linear(
+            {{Color::label().withAlphaComponent(0), 0}, {solid, 0.25}, {solid, 1}}, {0, 0.5}, {1, 0.5}
+        )
+    );
+    header->setFrame({0, 0, drawingWidth, 9.5});
+    card->drawing_->addSubview(header);
+    for (int dot = 0; dot < 7; ++dot) {
+        put({88.5 + dot * 9.5, 2.25, 5, 5}, 2.5, light);
     }
-    const auto name = application_->sizeThatFits(screenSize);
-    application_->setFrame({barMargin, (barHeight - name.height) / 2, name.width, name.height});
-    for (const auto &icon : icons_ | std::views::reverse) {
-        place(*icon);
+    put({155.5, 3.25, 27, 3}, 1.5, light);
+    for (const double top : {12.5, 52.5}) {
+        put({107, top, 37.7, 18}, 9, solid);
+        put({110.5, top + 3.75, 10.5, 10.5}, 5.25, light);
+        put({124, top + 6, 9.5, 2}, 1, light);
+        put({124, top + 10, 14.5, 2}, 1, light);
     }
-    if (banner_) {
-        banner_->setFrame(
-            {screenSize.width - bannerSize.width - barMargin,
-             barHeight + 4,
-             bannerSize.width,
-             bannerSize.height}
-        );
+    for (const auto &[left, top] : {std::pair(107.0, 32.5), {127.0, 32.5}, {147.0, 52.5}, {167.0, 52.5}}) {
+        put({left, top, 17.7, 18}, 8.85, solid);
     }
+    put({147, 12.5, 37.7, 38}, 8, solid);
+    put({150.5, 16.5, 13.2, 13.2}, 3.5, light);
+    for (const auto &[top, width] : {std::pair(18.5, 10.0), {22.3, 12.5}, {26.1, 10.0}}) {
+        put({166.5, top, width, 2}, 1, light);
+    }
+    put({107, 72.5, 77.7, 18}, 8, solid);
+    card->text_ = makeLabel(11, FontWeight::Regular, Color::secondaryLabel());
+    card->text_->setNumberOfLines(2);
+    card->text_->setText(tr("The controls can be in the Control Center and in the menu bar."));
+    card->button_ = makePushButton(tr("Edit Controls…"), std::move(edit));
+    card->addSubview(card->drawing_);
+    card->addSubview(card->text_);
+    card->addSubview(card->button_);
+    return card;
+}
+
+Size ControlsCard::sizeThatFits(Size available) const {
+    return {available.width, 79};
+}
+
+void ControlsCard::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    drawing_->setFrame({size.width - drawingWidth, 0, drawingWidth, size.height});
+    text_->setFrame({tallInset, 10, std::max(0.0, std::min(255.0, size.width - 110)), 28});
+    button_->setFrame({tallInset, 45, std::ceil(button_->sizeThatFits({}).width), 24});
+}
+
+std::shared_ptr<ComputerHeader> ComputerHeader::create() {
+    std::shared_ptr<ComputerHeader> view(new ComputerHeader);
+    view->computer_ = ComputerView::create();
+    view->name_ = makeLabel(26, FontWeight::Bold, Color::label());
+    view->name_->setTextAlignment(TextAlignment::Center);
+    view->addSubview(view->computer_);
+    view->addSubview(view->name_);
+    return view;
+}
+
+void ComputerHeader::update(const SettingsState &state) {
+    computer_->update(state);
+    name_->setText(state.computer.name);
+}
+
+Size ComputerHeader::sizeThatFits(Size available) const {
+    return {available.width, 181};
+}
+
+void ComputerHeader::layoutSubviews() {
+    View::layoutSubviews();
+    const double width = bounds().size.width;
+    computer_->setFrame({(width - 138) / 2, 42, 138, 138 * computerSize.height / computerSize.width});
+    name_->setFrame({0, 140, width, 32});
 }
 
 } // namespace dewmorph

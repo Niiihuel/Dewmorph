@@ -16,6 +16,9 @@ constexpr const char *quietName = "DoNotDisturbUntil";
 constexpr const char *nightShiftName = "NightShift";
 constexpr const char *bluetoothName = "BluetoothOff";
 constexpr const char *headerName = "HidesHeader";
+constexpr const char *headerBackgroundName = "HeaderBackground";
+constexpr const char *controlsBackgroundName = "ControlCenterBackground";
+constexpr const char *noTintName = "NoWindowTint";
 constexpr const char *automaticName = "AutomaticAppearance";
 constexpr const char *languageName = "Language";
 constexpr const char *welcomedName = "Welcomed";
@@ -23,6 +26,69 @@ constexpr const char *packagesName = "WantedPackages";
 constexpr const char *idleName = "IdleMinutes";
 constexpr const char *silentName = "SilentPrograms";
 constexpr const char *noUpdatesName = "UpdatesByHand";
+constexpr const char *noDockName = "NoDock";
+constexpr const char *dockApplicationsName = "DockApplications";
+constexpr const char *dockSizeName = "DockSize";
+constexpr const char *dockMagnifiedSizeName = "DockMagnifiedSize";
+constexpr const char *dockMagnifiesName = "DockMagnifies";
+constexpr const char *dockHidesName = "DockHides";
+constexpr const char *dockEdgeName = "DockEdge";
+
+DockSettings keptDock(const std::filesystem::path &folder) {
+    const auto side = [&](const char *name, int otherwise) {
+        const int64_t size = kept(name, folder);
+        return size ? static_cast<int>(
+                          std::clamp<int64_t>(size, DockSettings::leastSize, DockSettings::mostSize)
+                      )
+                    : otherwise;
+    };
+    DockSettings dock{
+        .isShown = kept(noDockName, folder) == 0,
+        .size = side(dockSizeName, DockSettings::usualSize),
+        .magnifiedSize = side(dockMagnifiedSizeName, DockSettings::mostSize),
+        .isMagnified = kept(dockMagnifiesName, folder) != 0,
+        .hides = kept(dockHidesName, folder) != 0,
+        .edge = static_cast<morphglass::DockEdge>(std::clamp<int64_t>(kept(dockEdgeName, folder), 0, 2))
+    };
+    // There is always one of these after each, to tell a Dock without any from none yet.
+    if (std::istringstream names(keptText(dockApplicationsName, folder)); names.peek() != EOF) {
+        dock.applications.emplace();
+        for (std::string name; std::getline(names, name, ';');) {
+            if (!name.empty()) {
+                dock.applications->push_back(name);
+            }
+        }
+    }
+    return dock;
+}
+
+void keepDock(const DockSettings &now, const DockSettings &before, const std::filesystem::path &folder) {
+    if (now.isShown != before.isShown) {
+        keep(noDockName, !now.isShown, folder);
+    }
+    if (now.applications != before.applications) {
+        std::string names = ";";
+        for (const std::string &name : now.applications.value_or(std::vector<std::string>())) {
+            names += name + ";";
+        }
+        keep({}, folder, {{dockApplicationsName, names}});
+    }
+    if (now.size != before.size) {
+        keep(dockSizeName, now.size, folder);
+    }
+    if (now.magnifiedSize != before.magnifiedSize) {
+        keep(dockMagnifiedSizeName, now.magnifiedSize, folder);
+    }
+    if (now.isMagnified != before.isMagnified) {
+        keep(dockMagnifiesName, now.isMagnified, folder);
+    }
+    if (now.hides != before.hides) {
+        keep(dockHidesName, now.hides, folder);
+    }
+    if (now.edge != before.edge) {
+        keep(dockEdgeName, static_cast<int64_t>(now.edge), folder);
+    }
+}
 
 } // namespace
 
@@ -31,14 +97,18 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
         .isNightShift = kept(nightShiftName, folder) != 0,
         .isBluetoothOff = kept(bluetoothName, folder) != 0,
         .hidesHeader = kept(headerName, folder) != 0,
+        .hasHeaderBackground = kept(headerBackgroundName, folder) != 0,
+        .hasControlsBackground = kept(controlsBackgroundName, folder) != 0,
         .isAutomatic = kept(automaticName, folder) != 0,
+        .tintsWindows = kept(noTintName, folder) == 0,
         .language = keptText(languageName, folder),
         .isWelcomed = kept(welcomedName, folder) != 0,
         .wantedPackages = keptText(packagesName, folder),
         .layout = keptControlLayout(folder),
         .capture = keptCaptureOptions(folder),
         .checksUpdates = kept(noUpdatesName, folder) == 0,
-        .updates = static_cast<size_t>(std::max<int64_t>(kept(updatesFoundName, folder), 0))
+        .updates = static_cast<size_t>(std::max<int64_t>(kept(updatesFoundName, folder), 0)),
+        .dock = keptDock(folder)
     };
     const std::chrono::local_seconds quiet{std::chrono::seconds(kept(quietName, folder))};
     if (quiet > morphglass::currentCalendarDate()) {
@@ -68,6 +138,15 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     if (now.hidesHeader != before.hidesHeader) {
         keep(headerName, now.hidesHeader, folder);
     }
+    if (now.hasHeaderBackground != before.hasHeaderBackground) {
+        keep(headerBackgroundName, now.hasHeaderBackground, folder);
+    }
+    if (now.hasControlsBackground != before.hasControlsBackground) {
+        keep(controlsBackgroundName, now.hasControlsBackground, folder);
+    }
+    if (now.tintsWindows != before.tintsWindows) {
+        keep(noTintName, !now.tintsWindows, folder);
+    }
     if (now.isAutomatic != before.isAutomatic) {
         keep(automaticName, now.isAutomatic, folder);
     }
@@ -92,6 +171,7 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     if (now.checksUpdates != before.checksUpdates) {
         keep(noUpdatesName, !now.checksUpdates, folder);
     }
+    keepDock(now.dock, before.dock, folder);
     if (now.silent != before.silent) {
         std::string names;
         for (const std::string &name : now.silent) {

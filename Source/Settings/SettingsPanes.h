@@ -17,6 +17,7 @@
 #include "Updates/UpdateService.h"
 #include <array>
 #include <map>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -24,28 +25,35 @@ namespace dewmorph {
 
 class NotesView;
 
-// What the settings are divided in, in the order of their tiles.
+// What the settings are divided in, as those of a Mac.
 enum class Pane : uint8_t {
     WiFi,
     Bluetooth,
     Network,
-    Appearance,
-    Sound,
-    Display,
-    Notifications,
-    Wallpaper,
-    Bar,
-    LockScreen,
+    VPN,
     Battery,
-    Screenshots,
-    Language,
+    General,
+    Appearance,
+    Dock,
+    Display,
+    Bar,
+    Wallpaper,
+    Notifications,
+    Sound,
+    Focus,
+    LockScreen,
     Keyboard,
-    Shortcuts,
+    // In General.
+    About,
+    Updates,
+    Storage,
     Applications,
     DefaultPrograms,
+    Screenshots,
+    Language,
     LoginItems,
-    Updates,
-    About
+    // In the keyboard.
+    Shortcuts
 };
 
 struct PaneLook {
@@ -53,11 +61,16 @@ struct PaneLook {
     const char *title;
     const char *symbol;
     morphglass::Color color;
-    // As two tiles.
-    bool isWide = false;
+    // Those of a group are together, in the list or in the pane that they are in.
+    int group = 0;
+    // The one that it opens from, if it is not in the list.
+    std::optional<Pane> parent{};
 };
 
+// In the order of the list.
 const std::vector<PaneLook> &allPanes();
+
+const PaneLook &lookOf(Pane pane);
 
 // A program that has told something.
 struct NotifyingProgram {
@@ -81,6 +94,8 @@ struct SettingsState {
     std::string typed{};
     std::pair<std::string, std::string> refused{};
     Computer computer{};
+    // Whether the program that tells what takes room in the disk is installed.
+    bool hasStorage = false;
     UpdatesState updates{};
     // Of the last update that the user wanted to know of.
     UpdateNotes notes{};
@@ -110,6 +125,9 @@ struct SettingsActions {
     // A word for the shell, as those of the keys.
     std::function<void(const std::string &word)> say{};
     std::function<void()> openWelcome{};
+    // One of those that are in another.
+    std::function<void(Pane pane)> openPane{};
+    std::function<void()> openStorage{};
     std::function<void(std::function<void(const std::filesystem::path &folder)> chosen)> chooseFolder{};
     // The next keys are for this word, or for none.
     std::function<void(const std::string &word)> typeShortcut{};
@@ -149,15 +167,27 @@ struct SettingsActions {
     std::function<void(const std::string &path)> openTunnel{};
     // How the network with those settings gets its address.
     std::function<void(const std::string &settings)> openAddresses{};
+    std::function<void(const std::string &name)> openWired{};
+    std::function<void()> openClock{};
+    std::function<void()> openFocus{};
+    std::function<void()> openInputs{};
+    std::function<void(const std::string &name)> openProgram{};
 };
 
 // What a pane has besides its rows, while it is open.
 struct PaneViews {
-    std::shared_ptr<morphglass::View> preview{};
+    // Its icon, its name and what it is for.
+    std::shared_ptr<morphglass::View> header{};
     std::shared_ptr<morphglass::View> slider{};
+    // Two of them in a row.
+    std::shared_ptr<morphglass::View> sliders{};
     std::shared_ptr<morphglass::View> choices{};
+    // The wallpapers that move.
+    std::shared_ptr<morphglass::View> moving{};
     std::shared_ptr<morphglass::View> accents{};
-    std::shared_ptr<morphglass::View> sizes{};
+    // The sizes of the screen, or where the sound can go.
+    std::shared_ptr<morphglass::View> list{};
+    std::shared_ptr<morphglass::View> controls{};
     std::shared_ptr<morphglass::View> progress{};
     std::shared_ptr<morphglass::View> search{};
 };
@@ -165,11 +195,46 @@ struct PaneViews {
 // Whether the computer has what it is about.
 bool isThere(Pane pane, const SettingsState &state);
 
-// What its tile says that it is at, or nothing.
-std::string stateText(Pane pane, const SettingsState &state);
+// What it is for, of those that tell it over their rows, or nothing.
+const char *paneText(Pane pane);
+
+// How often a key repeats and how long until it does, of those that the settings have: the slowest first, and
+// the first rate is none.
+inline constexpr std::array keyRates{0, 12, 18, 25, 33, 40, 50, 60};
+inline constexpr std::array keyDelays{900, 750, 600, 450, 350, 200};
+
+// From 0 to 1, where the nearest one is among them.
+double partOf(std::span<const int> values, int value);
+
+int valueAt(std::span<const int> values, double part);
+
+// Of the slider of the Dock: nothing when it is not magnified.
+double magnifiedPart(const DockSettings &dock);
+
+void magnify(DockSettings &dock, double part);
 
 std::vector<MenuSection> paneSections(
     Pane pane, const SettingsState &state, const SettingsActions &actions, const PaneViews &views = {}
+);
+
+std::vector<MenuSection>
+wiredPage(const WiredLink &link, const SettingsActions &actions, std::function<void()> back);
+
+std::vector<MenuSection>
+clockPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back);
+
+std::vector<MenuSection>
+focusPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back);
+
+std::vector<MenuSection>
+inputsPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back);
+
+// How the notifications of a program are seen.
+std::vector<MenuSection> programPage(
+    const SettingsState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    std::function<void()> back
 );
 
 // Of one that the user has, while there are others.

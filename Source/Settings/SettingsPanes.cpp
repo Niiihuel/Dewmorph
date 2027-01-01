@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <glib.h>
+#include <ranges>
+#include <utility>
 
 namespace dewmorph {
 namespace {
@@ -18,6 +20,8 @@ using Kind = MenuRow::Kind;
 
 // Never without an end, which marks an OLED screen.
 constexpr std::array idleChoices{1, 2, 5, 10};
+// Before it on the slider, the Dock is not magnified.
+constexpr double leastMagnified = 0.12;
 
 std::string percent(double part) {
     return std::to_string(std::lround(part * 100)) + "%";
@@ -69,7 +73,7 @@ MenuRow popUpRow(const MenuSection &menu) {
     for (const MenuRow &each : menu.rows) {
         row.options.push_back(each.title);
         actions.push_back(each.action);
-        if (!each.hidesIcon) {
+        if (each.mark == MenuRow::Mark::Check || (!each.icon.empty() && !each.hidesIcon)) {
             row.value = each.title;
         }
     }
@@ -81,7 +85,7 @@ MenuRow idleRow(const SettingsState &state, const SettingsActions &actions) {
     MenuRow row{
         .kind = Kind::PopUp,
         .id = "idle",
-        .title = tr("Turn Off the Screen After"),
+        .title = tr("Turn display off when inactive"),
         .detail = tr("It is not locked, nor does the computer sleep"),
         .value = minutesText(state.shell.idleMinutes),
         .choose = [change = actions.changeShell](size_t option) {
@@ -99,77 +103,128 @@ std::function<void(bool)> setter(const SettingsActions &actions, Field Appearanc
     };
 }
 
-std::vector<MenuSection> barSections(const SettingsState &state, const SettingsActions &actions) {
-    const Appearance &now = state.appearance;
-    MenuSection clock{
-        .title = tr("Clock"),
-        .rows = {
-            switchRow(tr("24-Hour Time"), now.uses24HourClock, setter(actions, &Appearance::uses24HourClock)),
-            switchRow(tr("Show the Date"), now.showsDate, setter(actions, &Appearance::showsDate)),
-            switchRow(tr("Show the Seconds"), now.showsSeconds, setter(actions, &Appearance::showsSeconds))
-        }
+// The first row of a pane: its icon, its name and what it is for, with a switch if it can be off.
+MenuRow introRow(Pane pane, const char *text) {
+    const PaneLook &look = lookOf(pane);
+    return {
+        .id = "title",
+        .title = look.title,
+        .detail = text,
+        .icon = look.symbol,
+        .tile = look.color,
+        .tileSide = 26
     };
+}
 
+MenuRow introRow(Pane pane, const char *text, const MenuRow &toggle) {
+    MenuRow row = introRow(pane, text);
+    row.kind = Kind::Switch;
+    row.isOn = toggle.isOn;
+    row.action = toggle.action;
+    return row;
+}
+
+void tellState(MenuRow &row, bool isOn) {
+    row.detail = isOn ? tr("Connected") : tr("Inactive");
+    row.dot = isOn ? Color::systemGreen() : Color::systemGray();
+}
+
+template <class Value>
+std::function<void(Value)> dockSetter(const SettingsActions &actions, Value DockSettings::*field) {
+    return [change = actions.changeShell, field](Value value) {
+        change([&](ShellSettings &shell) { shell.dock.*field = value; });
+    };
+}
+
+std::vector<MenuRow> clockRows(const SettingsState &state, const SettingsActions &actions) {
+    const Appearance &now = state.appearance;
+    return {
+        switchRow(tr("24-hour time"), now.uses24HourClock, setter(actions, &Appearance::uses24HourClock)),
+        switchRow(tr("Show the date"), now.showsDate, setter(actions, &Appearance::showsDate)),
+        switchRow(tr("Show the seconds"), now.showsSeconds, setter(actions, &Appearance::showsSeconds))
+    };
+}
+
+std::vector<MenuSection>
+barSections(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
     struct Icon {
         const char *name;
         const char *title;
         const char *symbol;
+        Color color;
     };
 
+    const Color blue = lookOf(Pane::WiFi).color;
+    const Color gray = lookOf(Pane::General).color;
     // Those that the Control Center can take in and out of the header.
-    static constexpr std::array icons{
-        Icon{"wifi", "Wi-Fi", "wifi"},
-        Icon{"bluetooth", "Bluetooth", "bluetooth"},
-        Icon{"sound", "Sound", "speaker.wave.3.fill"},
-        Icon{"display", "Display", "sun.max.fill"},
-        Icon{"night-shift", "Night Shift", "sun.horizon.fill"},
-        Icon{"dark-mode", "Dark Mode", "circle.righthalf.filled"},
-        Icon{"focus", "Focus", "moon.fill"},
-        Icon{"media", "Now Playing", "music.note"},
-        Icon{"screenshot", "Screenshot", "camera.fill"}
+    const std::array icons{
+        Icon{"wifi", "Wi-Fi", "wifi", blue},
+        Icon{"bluetooth", "Bluetooth", "bluetooth", blue},
+        Icon{"focus", "Focus", "moon.fill", Color::systemIndigo()},
+        Icon{"display", "Display", "sun.max.fill", blue},
+        Icon{"night-shift", "Night Shift", "sun.horizon.fill", Color::systemOrange()},
+        Icon{"dark-mode", "Dark Mode", "own.appearance", lookOf(Pane::Appearance).color},
+        Icon{"sound", "Sound", "speaker.wave.3.fill", Color::systemPink()},
+        Icon{"media", "Now Playing", "music.note", Color::systemRed()},
+        Icon{"screenshot", "Screenshot", "camera.fill", gray}
     };
-    MenuSection shown{.title = tr("Icons")};
+    const auto make = [](std::string id, const char *title, const char *symbol, const Color &color) {
+        return MenuRow{
+            .kind = Kind::Check,
+            .id = std::move(id),
+            .title = title,
+            .icon = symbol,
+            .tile = color,
+            .tileSide = 20
+        };
+    };
+    MenuRow clock = make("clock", tr("Clock"), "clock.fill", gray);
+    // It is always there, without a box.
+    clock.kind = Kind::Choice;
+    clock.hasBoxRoom = true;
+    clock.button = tr("Clock Options…");
+    clock.action = actions.openClock;
+    MenuSection shown{.title = "", .rows = {std::move(clock)}};
     const auto header = wholeHeader(state.shell.layout.header);
     for (const Icon &icon : icons) {
         const auto place = std::ranges::find(header, icon.name, &HeaderPlace::name);
-        MenuRow row = switchRow(
-            tr(icon.title),
-            place != header.end() && place->isIn,
-            [change = actions.changeShell, name = std::string(icon.name)](bool isIn) {
-                change([&](ShellSettings &shell) {
-                    auto &places = shell.layout.header;
-                    places = wholeHeader(places);
-                    std::ranges::find(places, name, &HeaderPlace::name)->isIn = isIn;
-                });
-            }
-        );
-        row.id = std::string("icon ") + icon.name;
-        row.icon = icon.symbol;
+        MenuRow row = make(std::string("icon ") + icon.name, tr(icon.title), icon.symbol, icon.color);
+        row.isOn = place != header.end() && place->isIn;
+        row.action = [change = actions.changeShell, name = std::string(icon.name), isIn = !row.isOn] {
+            change([&](ShellSettings &shell) {
+                auto &places = shell.layout.header;
+                places = wholeHeader(places);
+                std::ranges::find(places, name, &HeaderPlace::name)->isIn = isIn;
+            });
+        };
         shown.rows.push_back(std::move(row));
     }
     if (state.battery.isPresent) {
-        clock.rows.push_back(switchRow(
-            tr("Show the Battery Percentage"),
-            now.showsBatteryLevel,
-            setter(actions, &Appearance::showsBatteryLevel)
-        ));
-        clock.title = tr("Clock and Battery");
+        MenuRow battery = make("battery", tr("Battery"), "battery.100percent", Color::systemGreen());
+        battery.kind = Kind::PopUp;
+        battery.hasBoxRoom = true;
+        battery.options = {tr("Icon Only"), tr("Show Percentage")};
+        battery.value = battery.options[state.appearance.showsBatteryLevel ? 1 : 0];
+        battery.choose = [set = setter(actions, &Appearance::showsBatteryLevel)](size_t option) {
+            set(option == 1);
+        };
+        shown.rows.push_back(std::move(battery));
     }
-    MenuRow hides = switchRow(
-        tr("Automatically Hide the Menu Bar"),
-        state.shell.hidesHeader,
-        [change = actions.changeShell](bool isOn) {
-            change([isOn](ShellSettings &shell) { shell.hidesHeader = isOn; });
-        }
-    );
-    hides.detail = tr("It comes when the pointer gets to the top of the screen");
-    return {
-        {.title = "", .rows = {std::move(hides)}},
-        std::move(clock),
-        std::move(shown),
-        {.title = tr("Control Center"),
-         .rows = {buttonRow(tr("Edit Controls"), [say = actions.say] { say("edit-controls"); })}}
+    const auto option = [&](const char *title, bool ShellSettings::*value) {
+        return switchRow(title, state.shell.*value, [change = actions.changeShell, value](bool isOn) {
+            change([isOn, value](ShellSettings &shell) { shell.*value = isOn; });
+        });
     };
+    std::vector<MenuSection> sections{
+        {.title = "",
+         .rows =
+             {option(tr("Automatically hide and show the menu bar"), &ShellSettings::hidesHeader),
+              option(tr("Show menu bar background"), &ShellSettings::hasHeaderBackground),
+              option(tr("Show Control Center background"), &ShellSettings::hasControlsBackground)}},
+        {.title = tr("Menu Bar Controls"), .rows = {viewRow(tr("Edit Controls…"), views.controls)}},
+        std::move(shown)
+    };
+    return sections;
 }
 
 std::vector<MenuSection> captureSections(const SettingsState &state, const SettingsActions &actions) {
@@ -212,27 +267,31 @@ std::vector<MenuSection> captureSections(const SettingsState &state, const Setti
 }
 
 std::vector<MenuSection> notificationSections(const SettingsState &state, const SettingsActions &actions) {
-    auto sections = focusMenu(state.shell.quiet, morphglass::currentCalendarDate(), actions.status);
+    std::vector<MenuSection> sections{
+        {.title = "",
+         .rows = {introRow(
+             Pane::Notifications,
+             tr("Customize when and how notifications appear, and which apps can send them.")
+         )}},
+        {.title = tr("Application Notifications")}
+    };
     if (state.programs.empty()) {
-        return sections;
-    }
-    sections.push_back({.title = tr("Show the Notifications of")});
-    for (const NotifyingProgram &program : state.programs) {
-        MenuRow row = switchRow(
-            program.name,
-            !state.shell.silent.contains(program.name),
-            [change = actions.changeShell, name = program.name](bool isShown) {
-                change([&](ShellSettings &shell) {
-                    if (isShown) {
-                        shell.silent.erase(name);
-                    } else {
-                        shell.silent.insert(name);
-                    }
-                });
-            }
+        sections.back().rows.push_back(
+            {.id = "none",
+             .title = tr("No Application Has Told Anything Yet"),
+             .isPlain = true,
+             .isEnabled = false}
         );
-        row.id = "program " + program.name;
-        row.detail = row.isOn ? "" : tr("Only in the notification center");
+    }
+    for (const NotifyingProgram &program : state.programs) {
+        MenuRow row{
+            .id = "program " + program.name,
+            .title = program.name,
+            .detail = state.shell.silent.contains(program.name) ? tr("Notification Center")
+                                                                : tr("Desktop, Notification Center"),
+            .isPage = true,
+            .action = [open = actions.openProgram, name = program.name] { open(name); }
+        };
         row.image = program.icon;
         sections.back().rows.push_back(std::move(row));
     }
@@ -465,12 +524,27 @@ const std::vector<std::string> changingKinds{"grp:"};
 // Each of them says what the key does.
 const std::vector<std::string> capsKinds{"caps:", "ctrl:nocaps"};
 
-std::vector<MenuSection> keyboardSections(const SettingsState &state, const SettingsActions &actions) {
-    if (!state.keyboard) {
-        return {};
-    }
+MenuRow optionRow(
+    const SettingsState &state,
+    const SettingsActions &actions,
+    const char *title,
+    const std::vector<std::string> &kinds,
+    const std::vector<std::pair<std::string, std::string>> &choices
+) {
+    const std::string now = state.keyboard->option(kinds);
+    return choiceRow<std::string>(
+        title,
+        choices,
+        nameOf(choices, now, now),
+        [change = actions.changeKeyboard, kinds](const auto &option) {
+            change([&](Keyboard &edited) { edited.setOption(kinds, option); });
+        }
+    );
+}
+
+MenuSection layoutSection(const SettingsState &state, const SettingsActions &actions) {
     const Keyboard &keyboard = *state.keyboard;
-    MenuSection layouts{.title = tr("Layouts")};
+    MenuSection layouts{.title = ""};
     const bool hasSeveral = keyboard.layouts.size() > 1;
     for (const KeyboardLayout &each : keyboard.layouts) {
         layouts.rows.push_back(
@@ -487,21 +561,10 @@ std::vector<MenuSection> keyboardSections(const SettingsState &state, const Sett
     if (keyboard.layouts.size() < Keyboard::mostLayouts) {
         layouts.rows.push_back(buttonRow(tr("Add a Layout"), [open = actions.openLayouts] { open(""); }));
     }
-    const auto optionRow = [&](const char *title,
-                               const std::vector<std::string> &kinds,
-                               const std::vector<std::pair<std::string, std::string>> &choices) {
-        const std::string now = keyboard.option(kinds);
-        return choiceRow<std::string>(
-            title,
-            choices,
-            nameOf(choices, now, now),
-            [change = actions.changeKeyboard, kinds](const auto &option) {
-                change([&](Keyboard &edited) { edited.setOption(kinds, option); });
-            }
-        );
-    };
     if (hasSeveral) {
         layouts.rows.push_back(optionRow(
+            state,
+            actions,
             tr("Go to the Next One With"),
             changingKinds,
             {{tr("Alt + Shift"), "grp:alt_shift_toggle"},
@@ -511,76 +574,118 @@ std::vector<MenuSection> keyboardSections(const SettingsState &state, const Sett
              {tr("None"), ""}}
         ));
     }
-    const auto numberRow = [&](const char *title,
-                               int Keyboard::*field,
-                               const std::vector<std::pair<std::string, int>> &choices,
-                               const char *unit) {
-        const int now = keyboard.*field;
-        return choiceRow<int>(
-            title,
-            choices,
-            nameOf(choices, now, std::to_string(now) + unit),
-            [change = actions.changeKeyboard, field](int value) {
-                change([&](Keyboard &edited) { edited.*field = value; });
-            }
-        );
-    };
-    MenuSection keys{
-        .title = tr("Keys"),
-        .rows = {
-            numberRow(
-                tr("Key Repeat Rate"),
-                &Keyboard::rate,
-                {{tr("Slow"), 12},
-                 {tr("Normal"), 25},
-                 {tr("Fast"), 40},
-                 {tr("Very Fast"), 60},
-                 {tr("Off"), 0}},
-                tr(" a second")
-            ),
-            numberRow(
-                tr("Delay Until Repeat"),
-                &Keyboard::delay,
-                {{tr("Long"), 900}, {tr("Normal"), 600}, {tr("Short"), 350}, {tr("Very Short"), 200}},
-                " ms"
-            ),
-            optionRow(
-                tr("Caps Lock Key"),
-                capsKinds,
-                {{tr("Caps Lock"), ""},
-                 {"Escape", "caps:escape"},
-                 {"Control", "ctrl:nocaps"},
-                 {"Super", "caps:super"},
-                 {tr("No Action"), "caps:none"}}
-            )
-        }
-    };
     if (!state.keyboardProblem.empty()) {
         layouts.rows.push_back(problemRow(state.keyboardProblem));
     }
-    return {std::move(layouts), std::move(keys)};
+    return layouts;
+}
+
+std::vector<MenuSection>
+keyboardSections(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
+    if (!state.keyboard) {
+        return {};
+    }
+    const Keyboard &keyboard = *state.keyboard;
+    MenuRow caps = optionRow(
+        state,
+        actions,
+        tr("Caps Lock key"),
+        capsKinds,
+        {{tr("Caps Lock"), ""},
+         {"Escape", "caps:escape"},
+         {"Control", "ctrl:nocaps"},
+         {"Super", "caps:super"},
+         {tr("No Action"), "caps:none"}}
+    );
+    MenuRow inputs{
+        .id = "inputs", .title = tr("Input Sources"), .button = tr("Edit…"), .action = actions.openInputs
+    };
+    if (!keyboard.layouts.empty()) {
+        inputs.value = layoutTitle(state.layoutNames, keyboard.layouts.front());
+        if (const size_t others = keyboard.layouts.size() - 1) {
+            inputs.value = tr("%1 and %2 more", {inputs.value, std::to_string(others)});
+        }
+    }
+    std::vector<MenuSection> sections{
+        {.title = "", .rows = {viewRow(tr("Key Repeat Rate and Delay"), views.sliders)}},
+        {.title = "",
+         .rows =
+             {std::move(caps),
+              buttonRow(tr("Keyboard Shortcuts…"), [open = actions.openPane] { open(Pane::Shortcuts); })}},
+        {.title = tr("Text Input"), .rows = {std::move(inputs)}}
+    };
+    if (!state.keyboardProblem.empty()) {
+        sections.back().rows.push_back(problemRow(state.keyboardProblem));
+    }
+    return sections;
+}
+
+MenuRow defaultRow(const DefaultProgram &each, const SettingsActions &actions) {
+    return {
+        .kind = Kind::PopUp,
+        .id = "default " + each.title,
+        .title = each.title,
+        .value = each.chosen.empty() ? tr("None") : each.chosen,
+        .options = each.names,
+        .choose = [set = actions.setDefaultProgram, title = each.title, ids = each.ids](size_t option) {
+            set(title, ids.at(option));
+        }
+    };
 }
 
 std::vector<MenuSection> defaultSections(const SettingsState &state, const SettingsActions &actions) {
     MenuSection all{.title = tr("Open With")};
     for (const DefaultProgram &each : state.defaultPrograms) {
-        all.rows.push_back(
-            {.kind = Kind::PopUp,
-             .id = "default " + each.title,
-             .title = each.title,
-             .value = each.chosen.empty() ? tr("None") : each.chosen,
-             .options = each.names,
-             .choose = [set = actions.setDefaultProgram, title = each.title, ids = each.ids](size_t option) {
-                 set(title, ids.at(option));
-             }}
-        );
+        all.rows.push_back(defaultRow(each, actions));
         all.rows.back().image = each.icon;
     }
     return {std::move(all)};
 }
 
+std::vector<MenuSection>
+dockSections(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
+    const DockSettings &dock = state.shell.dock;
+    using Edge = morphglass::DockEdge;
+    const std::vector<std::pair<std::string, Edge>> edges{
+        {tr("Left"), Edge::Left}, {tr("Bottom"), Edge::Bottom}, {tr("Right"), Edge::Right}
+    };
+    MenuRow edge{.kind = Kind::PopUp, .id = "edge", .title = tr("Dock position on screen")};
+    for (const auto &[name, value] : edges) {
+        edge.options.push_back(name);
+        if (value == dock.edge) {
+            edge.value = name;
+        }
+    }
+    edge.choose = [set = dockSetter(actions, &DockSettings::edge), edges](size_t option) {
+        set(edges.at(option).second);
+    };
+    std::vector<MenuSection> sections{
+        {.title = "Dock", .rows = {viewRow(tr("Size and Magnification"), views.sliders)}},
+        {.title = "",
+         .rows = {
+             switchRow(tr("Show the Dock"), dock.isShown, dockSetter(actions, &DockSettings::isShown)),
+             std::move(edge),
+             switchRow(
+                 tr("Automatically hide and show the Dock"),
+                 dock.hides,
+                 dockSetter(actions, &DockSettings::hides)
+             )
+         }}
+    };
+    for (const DefaultProgram &each : state.defaultPrograms) {
+        if (each.title == tr("Web Browser")) {
+            MenuRow browser = defaultRow(each, actions);
+            browser.title = tr("Default web browser");
+            sections.push_back({.title = tr("Desktop"), .rows = {std::move(browser)}});
+        }
+    }
+    return sections;
+}
+
 std::vector<MenuSection> loginSections(const SettingsState &state, const SettingsActions &actions) {
-    MenuSection all{.title = tr("Open When You Log In")};
+    MenuSection all{
+        .title = tr("Open at Login"), .detail = tr("These items will open automatically when you log in.")
+    };
     for (const LoginItem &each : state.loginItems) {
         all.rows.push_back(switchRow(
             each.name, each.isOn, [set = actions.setLoginItem, id = each.id](bool isOn) { set(id, isOn); }
@@ -598,38 +703,106 @@ std::string stateOf(const Tunnel &tunnel) {
                               : "";
 }
 
+std::string wiredName(const WiredLink &link, size_t count) {
+    // One is enough to tell what it is.
+    return count > 1 ? tr("Ethernet (") + link.name + ")" : tr("Ethernet");
+}
+
 std::vector<MenuSection> connectionSections(const SettingsState &state, const SettingsActions &actions) {
+    const NetworkState &network = state.network;
     std::vector<MenuSection> sections;
-    for (const WiredLink &link : state.network.wired) {
-        // One is enough to tell what it is.
-        MenuSection wired{
-            .title = state.network.wired.size() > 1 ? tr("Ethernet (") + link.name + ")" : tr("Ethernet")
-        };
-        MenuRow row = switchRow(
-            tr("Connected"),
-            link.isConnected || link.isConnecting,
-            [set = actions.setWired, name = link.name](bool isOn) { set(name, isOn); }
-        );
-        row.id = "wired " + link.name;
-        row.detail = !link.isPlugged ? tr("There is no cable") : link.isConnecting ? tr("Connecting…") : "";
-        row.isEnabled = link.isPlugged;
-        wired.rows.push_back(std::move(row));
-        for (const auto &[title, value] :
-             {std::pair(tr("IP Address"), link.address),
-              std::pair(tr("Router"), link.router),
-              std::pair(tr("Speed"), link.speed)}) {
-            if (!value.empty()) {
-                wired.rows.push_back(
-                    {.kind = Kind::Property, .id = link.name + " " + title, .title = title, .value = value}
-                );
-            }
-        }
-        if (!link.ip.path.empty()) {
-            wired.rows.push_back(addressesRow(link.ip, actions.openAddresses));
-        }
-        sections.push_back(std::move(wired));
+    if (network.isPresent) {
+        const auto joined = std::ranges::find(network.networks, true, &WiFiNetwork::isJoined);
+        MenuRow row = introRow(Pane::WiFi, "");
+        row.id = "wifi";
+        row.isPage = true;
+        row.action = [open = actions.openPane] { open(Pane::WiFi); };
+        tellState(row, network.isOn && joined != network.networks.end());
+        sections.push_back({.title = "", .rows = {std::move(row)}});
     }
-    MenuSection tunnels{.title = "VPN"};
+    for (const WiredLink &link : network.wired) {
+        MenuRow row{
+            .id = "wired " + link.name,
+            .title = wiredName(link, network.wired.size()),
+            .icon = "own.ethernet",
+            .tile = lookOf(Pane::General).color,
+            .tileSide = 26,
+            .isPage = true,
+            .action = [open = actions.openWired, name = link.name] { open(name); }
+        };
+        tellState(row, link.isConnected);
+        if (link.isConnecting) {
+            row.detail = tr("Connecting…");
+        }
+        sections.push_back({.title = "", .rows = {std::move(row)}});
+    }
+    return sections;
+}
+
+std::vector<MenuSection> wifiSections(const SettingsState &state, const SettingsActions &actions) {
+    auto sections = networkMenu(state.network, actions.status, actions.openNetwork);
+    auto &first = sections.front().rows;
+    first.front() = introRow(
+        Pane::WiFi,
+        tr("Set up Wi-Fi to wirelessly connect your computer to the internet. Turn on Wi-Fi, then choose a "
+           "network to join."),
+        first.front()
+    );
+    if (!state.network.isOn) {
+        first.push_back(
+            {.id = "off", .title = tr("Wi-Fi is off"), .dot = Color::systemRed(), .isEnabled = false}
+        );
+        return sections;
+    }
+    // The one that is in use is with the switch.
+    for (MenuSection &section : sections | std::views::drop(1)) {
+        const auto joined = std::ranges::find_if(section.rows, [](const MenuRow &row) { return row.isOn; });
+        if (joined == section.rows.end()) {
+            continue;
+        }
+        MenuRow row = std::move(*joined);
+        section.rows.erase(joined);
+        tellState(row, true);
+        row.isPage = false;
+        row.button = tr("Details…");
+        first.push_back(std::move(row));
+        break;
+    }
+    std::erase_if(sections, [](const MenuSection &section) { return section.rows.empty(); });
+    return sections;
+}
+
+std::vector<MenuSection> bluetoothSections(const SettingsState &state, const SettingsActions &actions) {
+    auto sections = bluetoothMenu(state.bluetooth, actions.status, actions.openDevice);
+    MenuRow &title = sections.front().rows.front();
+    title = introRow(
+        Pane::Bluetooth,
+        tr("Connect to accessories you can use for activities such as streaming music, typing, and gaming."),
+        title
+    );
+    return sections;
+}
+
+std::vector<MenuSection> batterySections(const SettingsState &state, const SettingsActions &actions) {
+    auto menu = batteryMenu(state.battery, actions.status, actions.openHealth);
+    std::vector<MenuSection> sections{std::move(menu.front()), {.title = ""}};
+    auto &rows = sections.back().rows;
+    for (MenuSection &each : menu | std::views::drop(1)) {
+        if (each.title == tr("Energy Mode")) {
+            rows.push_back(popUpRow(each));
+        } else {
+            std::ranges::move(each.rows, std::back_inserter(rows));
+        }
+    }
+    if (rows.empty()) {
+        sections.pop_back();
+    }
+    return sections;
+}
+
+std::vector<MenuSection> tunnelSections(const SettingsState &state, const SettingsActions &actions) {
+    std::vector<MenuSection> sections;
+    MenuSection tunnels{.title = state.network.tunnels.empty() ? "" : tr("Configurations")};
     for (const Tunnel &tunnel : state.network.tunnels) {
         const auto open = [open = actions.openTunnel, path = tunnel.path] { open(path); };
         MenuRow row = switchRow(
@@ -647,11 +820,37 @@ std::vector<MenuSection> connectionSections(const SettingsState &state, const Se
         row.detail = stateOf(tunnel);
         tunnels.rows.push_back(std::move(row));
     }
-    tunnels.rows.push_back(buttonRow(tr("Add From a File"), actions.addTunnel));
     if (!state.tunnelProblem.empty()) {
         tunnels.rows.push_back(problemRow(state.tunnelProblem));
     }
-    sections.push_back(std::move(tunnels));
+    if (!tunnels.rows.empty()) {
+        sections.push_back(std::move(tunnels));
+    }
+    sections.push_back({.title = "", .rows = {buttonRow(tr("Add From a File…"), actions.addTunnel)}});
+    return sections;
+}
+
+// The panes that are in this one, which open from it.
+std::vector<MenuSection>
+linkSections(Pane parent, const SettingsState &state, const SettingsActions &actions) {
+    std::vector<MenuSection> sections;
+    int group = -1;
+    for (const PaneLook &look : allPanes()) {
+        if (look.parent != parent || !isThere(look.pane, state)) {
+            continue;
+        }
+        if (std::exchange(group, look.group) != look.group) {
+            sections.push_back({.title = ""});
+        }
+        sections.back().rows.push_back(
+            {.id = std::string("pane ") + look.symbol + look.title,
+             .title = look.title,
+             .icon = look.symbol,
+             .tile = look.color,
+             .isPage = true,
+             .action = [open = actions.openPane, pane = look.pane] { open(pane); }}
+        );
+    }
     return sections;
 }
 
@@ -665,7 +864,7 @@ MenuSection backSection(std::string title, std::function<void()> back) {
 } // namespace
 
 MenuSection languageSection(const SettingsActions &actions) {
-    MenuSection all{.title = " "};
+    MenuSection all{.title = tr("Preferred Languages")};
     for (const Language &each : languages()) {
         const std::string name = tr(each.english);
         all.rows.push_back(
@@ -680,6 +879,112 @@ MenuSection languageSection(const SettingsActions &actions) {
         );
     }
     return all;
+}
+
+std::vector<MenuSection>
+wiredPage(const WiredLink &link, const SettingsActions &actions, std::function<void()> back) {
+    MenuSection wired{.title = ""};
+    MenuRow row = switchRow(
+        tr("Connected"),
+        link.isConnected || link.isConnecting,
+        [set = actions.setWired, name = link.name](bool isOn) { set(name, isOn); }
+    );
+    row.id = "wired " + link.name;
+    row.detail = !link.isPlugged ? tr("There is no cable") : link.isConnecting ? tr("Connecting…") : "";
+    row.isEnabled = link.isPlugged;
+    wired.rows.push_back(std::move(row));
+    for (const auto &[title, value] :
+         {std::pair(tr("IP Address"), link.address),
+          std::pair(tr("Router"), link.router),
+          std::pair(tr("Speed"), link.speed)}) {
+        if (!value.empty()) {
+            wired.rows.push_back(
+                {.kind = Kind::Property, .id = link.name + " " + title, .title = title, .value = value}
+            );
+        }
+    }
+    if (!link.ip.path.empty()) {
+        wired.rows.push_back(addressesRow(link.ip, actions.openAddresses));
+    }
+    return {backSection(tr("Ethernet"), std::move(back)), std::move(wired)};
+}
+
+std::vector<MenuSection>
+clockPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back) {
+    return {
+        backSection(tr("Clock Options"), std::move(back)), {.title = "", .rows = clockRows(state, actions)}
+    };
+}
+
+std::vector<MenuSection>
+focusPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back) {
+    auto page = focusMenu(state.shell.quiet, morphglass::currentCalendarDate(), actions.status);
+    page.front().rows.front().kind = Kind::Switch;
+    page.insert(page.begin(), backSection(tr("Do Not Disturb"), std::move(back)));
+    return page;
+}
+
+std::vector<MenuSection>
+inputsPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back) {
+    if (!state.keyboard) {
+        return {};
+    }
+    return {backSection(tr("Input Sources"), std::move(back)), layoutSection(state, actions)};
+}
+
+std::vector<MenuSection> programPage(
+    const SettingsState &state,
+    const std::string &name,
+    const SettingsActions &actions,
+    std::function<void()> back
+) {
+    const auto program = std::ranges::find(state.programs, name, &NotifyingProgram::name);
+    if (program == state.programs.end()) {
+        return {};
+    }
+    MenuRow shown = switchRow(
+        tr("Show on the desktop"),
+        !state.shell.silent.contains(name),
+        [change = actions.changeShell, name](bool isShown) {
+            change([&](ShellSettings &shell) {
+                if (isShown) {
+                    shell.silent.erase(name);
+                } else {
+                    shell.silent.insert(name);
+                }
+            });
+        }
+    );
+    shown.detail = tr("When it is off, they only go to the notification center.");
+    return {backSection(name, std::move(back)), {.title = "", .rows = {std::move(shown)}}};
+}
+
+double partOf(std::span<const int> values, int value) {
+    const auto nearest =
+        std::ranges::min_element(values, {}, [value](int each) { return std::abs(each - value); });
+    return static_cast<double>(nearest - values.begin()) / static_cast<double>(values.size() - 1);
+}
+
+int valueAt(std::span<const int> values, double part) {
+    const double last = static_cast<double>(values.size() - 1);
+    return values[static_cast<size_t>(std::lround(std::clamp(part, 0.0, 1.0) * last))];
+}
+
+double magnifiedPart(const DockSettings &dock) {
+    if (!dock.isMagnified) {
+        return 0;
+    }
+    const double size = dock.magnifiedSize - DockSettings::leastSize;
+    return std::lerp(leastMagnified, 1.0, size / (DockSettings::mostSize - DockSettings::leastSize));
+}
+
+void magnify(DockSettings &dock, double part) {
+    dock.isMagnified = part >= leastMagnified / 2;
+    if (dock.isMagnified) {
+        const double size = std::clamp((part - leastMagnified) / (1 - leastMagnified), 0.0, 1.0);
+        dock.magnifiedSize =
+            static_cast<int>(std::lround(std::lerp(DockSettings::leastSize, DockSettings::mostSize, size)));
+    }
 }
 
 std::vector<MenuSection> layoutPage(
@@ -1125,29 +1430,48 @@ std::vector<MenuSection> updatePage(
 }
 
 const std::vector<PaneLook> &allPanes() {
+    const Color blue(0, 0.533F, 1);
+    const Color gray(0.557F, 0.557F, 0.576F);
+    const Color black(0.07F, 0.07F, 0.08F);
     static const std::vector<PaneLook> all{
-        {Pane::WiFi, tr("Wi-Fi"), "wifi", Color::systemBlue(), true},
-        {Pane::Bluetooth, tr("Bluetooth"), "bluetooth", Color::systemBlue()},
-        {Pane::Network, tr("Network"), "globe", Color::systemBlue()},
-        {Pane::Appearance, tr("Appearance"), "circle.righthalf.filled", Color::systemIndigo()},
-        {Pane::Sound, tr("Sound"), "speaker.wave.3.fill", Color::systemPink(), true},
-        {Pane::Display, tr("Display"), "sun.max.fill", Color::systemOrange()},
-        {Pane::Notifications, tr("Notifications"), "bell.fill", Color::systemRed()},
-        {Pane::Wallpaper, tr("Wallpaper"), "photo.fill", Color::systemCyan(), true},
-        {Pane::Bar, tr("Bar & Controls"), "switch.2", Color::systemGray()},
-        {Pane::LockScreen, tr("Lock Screen"), "lock.fill", Color::systemPurple()},
-        {Pane::Battery, tr("Battery"), "battery.100percent", Color::systemGreen()},
-        {Pane::Screenshots, tr("Screenshots"), "camera.fill", Color::systemTeal()},
-        {Pane::Language, tr("Language"), "flag.fill", Color::systemBlue()},
-        {Pane::Keyboard, tr("Keyboard"), "keyboard.fill", Color::systemGray()},
-        {Pane::Shortcuts, tr("Keyboard Shortcuts"), "button.horizontal", Color::systemGray()},
-        {Pane::Applications, tr("Applications"), "archivebox.fill", Color::systemBlue()},
-        {Pane::DefaultPrograms, tr("Default Apps"), "square.grid.2x2.fill", Color::systemBlue()},
-        {Pane::LoginItems, tr("Login Items"), "list.bullet", Color::systemGray()},
-        {Pane::Updates, tr("Software Update"), "gear", Color::systemGray()},
-        {Pane::About, tr("About"), "laptopcomputer", Color::systemGray()}
+        {Pane::WiFi, tr("Wi-Fi"), "wifi", blue, 0},
+        {Pane::Bluetooth, tr("Bluetooth"), "bluetooth", blue, 0},
+        {Pane::Network, tr("Network"), "own.globe", blue, 0},
+        {Pane::VPN, "VPN", "own.globe.stand", blue, 0},
+        {Pane::Battery, tr("Battery"), "battery.100percent", Color::systemGreen(), 0},
+        {Pane::General, tr("General"), "own.gear", gray, 1},
+        {Pane::Appearance, tr("Appearance"), "own.appearance", black, 1},
+        {Pane::Dock, tr("Desktop & Dock"), "dock.rectangle", black, 1},
+        {Pane::Display, tr("Displays"), "sun.max.fill", blue, 1},
+        {Pane::Bar, tr("Menu Bar"), "switch.2", gray, 1},
+        {Pane::Wallpaper, tr("Wallpaper"), "own.flower", Color::systemCyan(), 1},
+        {Pane::Notifications, tr("Notifications"), "own.bell.badge", Color::systemRed(), 2},
+        {Pane::Sound, tr("Sound"), "speaker.wave.3.fill", Color::systemPink(), 2},
+        {Pane::Focus, tr("Focus"), "moon.fill", Color::systemIndigo(), 2},
+        {Pane::LockScreen, tr("Lock Screen"), "own.lock.dots", black, 3},
+        {Pane::Keyboard, tr("Keyboard"), "keyboard.fill", gray, 4},
+        {Pane::About, tr("About"), "own.display", gray, 0, Pane::General},
+        {Pane::Updates, tr("Software Update"), "own.gear.badge", gray, 0, Pane::General},
+        {Pane::Storage, tr("Storage"), "internaldrive", gray, 0, Pane::General},
+        {Pane::Applications, tr("Applications"), "archivebox.fill", blue, 1, Pane::General},
+        {Pane::DefaultPrograms, tr("Default Apps"), "square.grid.2x2.fill", blue, 1, Pane::General},
+        {Pane::Screenshots, tr("Screenshots"), "camera.fill", gray, 1, Pane::General},
+        {Pane::Language, tr("Language & Region"), "globe", blue, 2, Pane::General},
+        {Pane::LoginItems, tr("Login Items"), "list.bullet", gray, 2, Pane::General},
+        {Pane::Shortcuts, tr("Keyboard Shortcuts"), "button.horizontal", gray, 0, Pane::Keyboard}
     };
     return all;
+}
+
+const PaneLook &lookOf(Pane pane) {
+    return *std::ranges::find(allPanes(), pane, &PaneLook::pane);
+}
+
+const char *paneText(Pane pane) {
+    return pane == Pane::General
+               ? tr("Manage the overall setup of this computer, such as its updates, its applications, its "
+                    "language, and more.")
+               : nullptr;
 }
 
 const Wallpaper *SettingsState::wallpaper() const {
@@ -1158,107 +1482,50 @@ const Wallpaper *SettingsState::wallpaper() const {
 bool isThere(Pane pane, const SettingsState &state) {
     return pane == Pane::WiFi        ? state.network.isPresent
            : pane == Pane::Bluetooth ? state.bluetooth.isPresent
-           : pane == Pane::Network   ? state.network.isManaged
-           : pane == Pane::Keyboard  ? state.keyboard.has_value()
-           : pane == Pane::Battery   ? state.battery.isPresent
-           : pane == Pane::Updates   ? state.updates.isPresent
-                                     : true;
-}
-
-std::string stateText(Pane pane, const SettingsState &state) {
-    switch (pane) {
-        case Pane::WiFi: {
-            const auto joined = std::ranges::find(state.network.networks, true, &WiFiNetwork::isJoined);
-            return !state.network.isOn                      ? tr("Off")
-                   : joined != state.network.networks.end() ? valid(joined->name)
-                                                            : tr("Not Connected");
-        }
-        case Pane::Bluetooth: {
-            const auto &devices = state.bluetooth.devices;
-            const auto device = std::ranges::find(devices, true, &BluetoothDevice::isConnected);
-            return !state.bluetooth.isOn ? tr("Off") : device != devices.end() ? device->name : tr("On");
-        }
-        case Pane::Network: {
-            const auto &[isManaged, wired, tunnels, isPresent, isOn, networks] = state.network;
-            const auto tunnel = std::ranges::find(tunnels, true, &Tunnel::isOn);
-            return tunnel != tunnels.end() ? valid(tunnel->name)
-                   : std::ranges::find(wired, true, &WiredLink::isConnected) != wired.end() ? tr("Ethernet")
-                                                                                            : "";
-        }
-        case Pane::Appearance:
-            return !state.appearance.isDark   ? ""
-                   : state.shell.isAutomatic  ? tr("Auto")
-                   : *state.appearance.isDark ? tr("Dark")
-                                              : tr("Light");
-        case Pane::Sound: {
-            if (!state.audio.output) {
-                return "";
-            }
-            const auto &output = *state.audio.output;
-            return output.name + ", " + (output.muted ? tr("Muted") : percent(heardVolume(output)));
-        }
-        case Pane::Display:
-            return state.brightness ? percent(*state.brightness) : "";
-        case Pane::Notifications:
-            return state.shell.quiet ? tr("Do Not Disturb") : tr("On");
-        case Pane::Wallpaper:
-            return state.wallpaper() ? state.wallpaper()->name : "";
-        case Pane::Battery:
-            return percent(state.battery.level);
-        case Pane::Updates:
-            return state.updates.isInstalling   ? tr("Installing…")
-                   : state.updates.needsRestart ? tr("Restart to Finish")
-                   : !state.updates.found.empty()
-                       ? std::to_string(state.updates.found.size()) + tr(" Available")
-                   : state.updates.wasChecked ? tr("Up to Date")
-                                              : "";
-        case Pane::Language:
-            return std::ranges::find(languages(), userLanguage(), &Language::code)->name;
-        case Pane::Keyboard:
-            return state.keyboard && !state.keyboard->layouts.empty()
-                       ? layoutTitle(state.layoutNames, state.keyboard->layouts.front())
-                       : "";
-        case Pane::About:
-            return state.computer.name;
-        case Pane::Applications:
-            return !state.packages.changing.empty() ? tr("Working…")
-                   : state.packages.isRead
-                       ? std::to_string(state.packages.installed.size()) + tr(" Installed")
-                       : "";
-        case Pane::Bar:
-        case Pane::LockScreen:
-        case Pane::Screenshots:
-        case Pane::Shortcuts:
-        case Pane::DefaultPrograms:
-        case Pane::LoginItems:
-            break;
-    }
-    return "";
+           : pane == Pane::Network
+               ? state.network.isManaged && (state.network.isPresent || !state.network.wired.empty())
+           : pane == Pane::VPN      ? state.network.isManaged
+           : pane == Pane::Keyboard ? state.keyboard.has_value()
+           : pane == Pane::Battery  ? state.battery.isPresent
+           : pane == Pane::Storage  ? state.hasStorage
+           : pane == Pane::Updates  ? state.updates.isPresent
+                                    : true;
 }
 
 std::vector<MenuSection>
 paneSections(Pane pane, const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
     std::vector<MenuSection> sections;
-    if (views.preview) {
-        sections.push_back({.title = "", .rows = {viewRow(tr("Preview"), views.preview)}});
+    if (views.header) {
+        sections.push_back({.title = "", .rows = {viewRow(lookOf(pane).title, views.header)}});
     }
     const auto add = [&](std::vector<MenuSection> more) {
         std::ranges::move(more, std::back_inserter(sections));
     };
     switch (pane) {
         case Pane::WiFi:
-            add(networkMenu(state.network, actions.status, actions.openNetwork));
+            add(wifiSections(state, actions));
             break;
         case Pane::Bluetooth:
-            add(bluetoothMenu(state.bluetooth, actions.status, actions.openDevice));
+            add(bluetoothSections(state, actions));
             break;
         case Pane::Appearance:
             if (state.appearance.isDark) {
-                add({{.title = "", .rows = {viewRow(tr("Light or Dark"), views.choices)}}});
+                add({{.title = "", .rows = {viewRow(tr("Appearance"), views.choices)}}});
             }
             if (!state.appearance.accent.empty()) {
-                add({{.title = tr("Accent Color"), .rows = {viewRow(tr("Accent Color"), views.accents)}}});
+                add({{.title = tr("Theme"), .rows = {viewRow(tr("Accent Color"), views.accents)}}});
             }
+            add(
+                {{.title = tr("Windows"),
+                  .rows = {switchRow(
+                      tr("Tint window background with wallpaper color"),
+                      state.shell.tintsWindows,
+                      [change = actions.changeShell](bool isOn) {
+                          change([isOn](ShellSettings &shell) { shell.tintsWindows = isOn; });
+                      }
+                  )}}}
+            );
+            sections.back().rows.front().detail = tr("In the dark, for the windows that open from then on.");
             break;
         case Pane::Sound: {
             auto sound = soundMenu(
@@ -1271,51 +1538,55 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
                 },
                 views.slider
             );
-            // The pane has its name already.
-            sound.front().rows = {sliderRow(tr("Output Volume"), views.slider)};
+            // The pane has its name already, and the list is a table.
+            sound.front().rows.clear();
+            if (views.list) {
+                sound.at(1).rows = {viewRow(tr("Output"), views.list)};
+            }
             std::erase_if(sound, [](const MenuSection &each) { return each.rows.empty(); });
             add(std::move(sound));
+            add({{.title = "", .rows = {sliderRow(tr("Output volume"), views.slider)}}});
             break;
         }
-        case Pane::Display:
-            add(
-                {{.title = "",
-                  .rows = {
-                      switchRow(tr("Night Shift"), state.shell.isNightShift, actions.status.setNightShift),
-                      idleRow(state, actions)
-                  }}}
-            );
-            sections.back().rows.front().detail = tr("Warmer colors until it is turned off");
-            if (state.brightness) {
-                auto &rows = sections.back().rows;
-                rows.insert(rows.begin(), sliderRow(tr("Brightness"), views.slider));
-            }
+        case Pane::Display: {
+            MenuSection looks{.title = ""};
             if (state.screen) {
-                const char *title = tr("Larger Text or More Space");
-                MenuSection sizes{.title = title, .rows = {viewRow(title, views.sizes)}};
-                if (!state.screenProblem.empty()) {
-                    sizes.rows.push_back(problemRow(state.screenProblem));
-                }
-                add({std::move(sizes)});
+                looks.rows.push_back(viewRow(tr("Resolution"), views.list));
             }
+            if (!state.screenProblem.empty()) {
+                looks.rows.push_back(problemRow(state.screenProblem));
+            }
+            MenuSection light{.title = ""};
+            if (state.brightness) {
+                light.rows.push_back(sliderRow(tr("Brightness"), views.slider));
+            }
+            light.rows.push_back(
+                switchRow(tr("Night Shift"), state.shell.isNightShift, actions.status.setNightShift)
+            );
+            light.rows.back().detail = tr("Warmer colors until it is turned off");
+            add({std::move(looks), std::move(light)});
+            std::erase_if(sections, [](const MenuSection &each) { return each.rows.empty(); });
             break;
+        }
         case Pane::Notifications:
             add(notificationSections(state, actions));
             break;
         case Pane::Wallpaper:
-            add(
-                {{.title = tr("Wallpapers"), .rows = {viewRow(tr("Wallpapers"), views.choices)}},
-                 {.title = "",
-                  .rows = {
-                      {.kind = Kind::Property,
-                       .id = "folder",
-                       .title = tr("Folder"),
-                       .value = wallpaperFolder().string()}
-                  }}}
-            );
+            if (views.moving) {
+                add(
+                    {{.title = tr("Dynamic Wallpapers"),
+                      .rows = {viewRow(tr("Dynamic Wallpapers"), views.moving)}}}
+                );
+                sections.back().rows.front().isBare = true;
+            }
+            add({{.title = tr("Pictures"), .rows = {viewRow(tr("Pictures"), views.choices)}}});
+            sections.back().rows.front().isBare = true;
             break;
         case Pane::Bar:
-            add(barSections(state, actions));
+            add(barSections(state, actions, views));
+            break;
+        case Pane::Dock:
+            add(dockSections(state, actions, views));
             break;
         case Pane::LockScreen:
             add(
@@ -1324,15 +1595,7 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             );
             break;
         case Pane::Battery:
-            add(batteryMenu(state.battery, actions.status, actions.openHealth));
-            add(
-                {{.title = "",
-                  .rows = {switchRow(
-                      tr("Show the Percentage in the Bar"),
-                      state.appearance.showsBatteryLevel,
-                      setter(actions, &Appearance::showsBatteryLevel)
-                  )}}}
-            );
+            add(batterySections(state, actions));
             break;
         case Pane::Screenshots:
             add(captureSections(state, actions));
@@ -1343,11 +1606,37 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
         case Pane::Network:
             add(connectionSections(state, actions));
             break;
+        case Pane::VPN:
+            add(tunnelSections(state, actions));
+            break;
+        case Pane::Focus:
+            add(
+                {{.title = "",
+                  .rows = {
+                      {.id = "quiet",
+                       .title = tr("Do Not Disturb"),
+                       .value = state.shell.quiet
+                                    ? quietText(*state.shell.quiet, morphglass::currentCalendarDate())
+                                    : "",
+                       .icon = "moon.fill",
+                       .tile = lookOf(pane).color,
+                       .tileSide = 26,
+                       .isPage = true,
+                       .action = actions.openFocus}
+                  }}}
+            );
+            break;
+        case Pane::General:
+            add(linkSections(pane, state, actions));
+            break;
+        case Pane::Storage:
+            // It is a window of its own.
+            break;
         case Pane::Language:
             add({languageSection(actions)});
             break;
         case Pane::Keyboard:
-            add(keyboardSections(state, actions));
+            add(keyboardSections(state, actions, views));
             break;
         case Pane::Applications:
             add(packageSections(state.packages, actions, views));
@@ -1362,11 +1651,24 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             add(updateSections(state, actions, views));
             break;
         case Pane::About: {
-            auto page = computerPage(state.computer, {});
-            page.front().rows = {
-                {.kind = Kind::Property, .id = "name", .title = tr("Name"), .value = state.computer.name}
+            MenuSection parts{.title = ""};
+            MenuSection system{.title = tr("System")};
+            const auto tell = [](MenuSection &to, const char *title, const std::string &value) {
+                // Not every processor tells its name.
+                if (!value.empty()) {
+                    to.rows.push_back({.kind = Kind::Property, .id = title, .title = title, .value = value});
+                }
             };
-            add(std::move(page));
+            tell(parts, tr("Name"), state.computer.name);
+            tell(parts, tr("Processor"), state.computer.processor);
+            tell(parts, tr("Memory"), state.computer.memory);
+            tell(system, tr("System"), state.computer.system);
+            tell(system, tr("Kernel"), state.computer.kernel);
+            for (MenuSection *each : {&parts, &system}) {
+                if (!each->rows.empty()) {
+                    add({std::move(*each)});
+                }
+            }
             add({{.title = " ", .rows = {buttonRow(tr("Show the Welcome"), actions.openWelcome)}}});
             break;
         }
@@ -1392,7 +1694,16 @@ findSettings(const std::string &text, const SettingsState &state, const Settings
         if (has(look.title)) {
             hits.push_back({.pane = look.pane, .title = look.title});
         }
-        for (const MenuSection &section : paneSections(look.pane, state, actions)) {
+        auto sections = paneSections(look.pane, state, actions);
+        // What is in the pages that open from it is found at the row that opens them.
+        if (look.pane == Pane::Bar) {
+            for (const MenuRow &row : clockRows(state, actions)) {
+                if (has(row.title)) {
+                    hits.push_back({.pane = look.pane, .row = "clock", .title = row.title});
+                }
+            }
+        }
+        for (const MenuSection &section : sections) {
             for (const MenuRow &row : section.rows) {
                 if (row.title != look.title && !row.title.empty() && (has(row.title) || has(section.title))) {
                     hits.push_back({.pane = look.pane, .row = row.id, .title = row.title});

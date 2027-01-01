@@ -25,9 +25,17 @@
 namespace dewmorph {
 namespace {
 
+constexpr const char *askedPath = "/io/github/niiihuel/Dewmorph/Settings";
+constexpr const char *askedSignal = "Asked";
+
 // Says the words that the keys say to the shell.
+// It also hears which pane is asked for while the window is already open.
 class ShellCaller final : public SystemService {
     public:
+    // `asked` is called on the main thread.
+    explicit ShellCaller(std::function<void(const std::string &part)> asked)
+        : asked_(std::make_shared<std::function<void(const std::string &)>>(std::move(asked))) {}
+
     void say(const std::string &word) {
         perform([this, word] {
             if (!bus_) {
@@ -48,15 +56,74 @@ class ShellCaller final : public SystemService {
     protected:
     void open(GDBusConnection *bus) override {
         bus_ = bus;
+        asking_ = g_dbus_connection_signal_subscribe(
+            bus,
+            nullptr,
+            settingsIdentifier,
+            askedSignal,
+            askedPath,
+            nullptr,
+            G_DBUS_SIGNAL_FLAGS_NONE,
+            [](auto *, auto *, auto *, auto *, auto *, GVariant *arguments, void *own) {
+                if (!g_variant_is_of_type(arguments, G_VARIANT_TYPE("(s)"))) {
+                    return;
+                }
+                const char *part = nullptr;
+                g_variant_get(arguments, "(&s)", &part);
+                performOnMainThread([asked = std::weak_ptr(static_cast<ShellCaller *>(own)->asked_),
+                                     part = std::string(part)] {
+                    if (const auto hear = asked.lock()) {
+                        (*hear)(part);
+                    }
+                });
+            },
+            this,
+            nullptr
+        );
     }
 
     void close() override {
+        if (bus_) {
+            g_dbus_connection_signal_unsubscribe(bus_, asking_);
+        }
         bus_ = nullptr;
     }
 
     private:
     GDBusConnection *bus_ = nullptr;
+    guint asking_ = 0;
+    const std::shared_ptr<std::function<void(const std::string &part)>> asked_;
 };
+
+std::optional<Pane> paneOf(const std::string &part) {
+    static const std::map<std::string, Pane> panes{
+        {"wifi", Pane::WiFi},
+        {"network", Pane::Network},
+        {"bluetooth", Pane::Bluetooth},
+        {"battery", Pane::Battery},
+        {"dock", Pane::Dock},
+        {"display", Pane::Display},
+        {"sound", Pane::Sound},
+        {"focus", Pane::Focus},
+        {"language", Pane::Language},
+        {"updates", Pane::Updates}
+    };
+    const auto found = panes.find(part);
+    return found == panes.end() ? std::nullopt : std::optional(found->second);
+}
+
+// To the window that is already open.
+void askFor(const std::string &part) {
+    GDBusConnection *bus = dbus::connect(G_BUS_TYPE_SESSION, nullptr);
+    if (!bus) {
+        return;
+    }
+    g_dbus_connection_emit_signal(
+        bus, nullptr, askedPath, settingsIdentifier, askedSignal, g_variant_new("(s)", part.c_str()), nullptr
+    );
+    g_dbus_connection_flush_sync(bus, nullptr, nullptr);
+    g_object_unref(bus);
+}
 
 // The programs of the notifications that are kept, and those that are silent, by name.
 std::vector<NotifyingProgram> findPrograms(const std::set<std::string> &silent) {
@@ -113,6 +180,7 @@ struct KeyTaker {
 
 int showSettings(const std::string &part) {
     if (!isOnlyWindow("settings")) {
+        askFor(part);
         return EXIT_SUCCESS;
     }
     SDL_SetHint(SDL_HINT_APP_ID, settingsIdentifier);
@@ -124,7 +192,7 @@ int showSettings(const std::string &part) {
     SDL_SetWindowSize(window->window(), static_cast<int>(width), static_cast<int>(height));
 
     std::shared_ptr<morphglass::SDLHost> host;
-    std::shared_ptr<morphglass::NavigationController> root;
+    std::shared_ptr<morphglass::SplitViewController> root;
     std::shared_ptr<SettingsController> settings;
     std::unique_ptr<AudioService> audio;
     std::optional<WindowFrame> frame;
@@ -152,7 +220,17 @@ int showSettings(const std::string &part) {
         }
         change([](auto &state) { state.shell = keptShellSettings(); });
     });
-    ShellCaller shell;
+    const auto openPart = [&](const std::string &wanted) {
+        const auto pane = paneOf(wanted);
+        if (pane == Pane::Updates) {
+            // It is there once it is known that there is what finds them.
+            change([](SettingsState &state) { state.updates.isPresent = true; });
+        }
+        if (pane) {
+            settings->open(*pane);
+        }
+    };
+    ShellCaller shell(openPart);
     // It is told by who watches the file, as a change of the shell is.
     const auto changeShell = [&](const std::function<void(ShellSettings &)> &edit) {
         change([&](SettingsState &state) {
@@ -290,6 +368,7 @@ int showSettings(const std::string &part) {
         .changeShell = changeShell,
         .say = [&](const std::string &word) { shell.say(word); },
         .openWelcome = [] { openOwnWindow("welcome"); },
+        .openStorage = [] { openBeside("dewmorph-storage"); },
         .chooseFolder = [&](auto chosen) { screenshots.chooseFolder(std::move(chosen)); },
         .typeShortcut = typeShortcut,
         .checkUpdates = [&] { updates.check(); },
@@ -359,6 +438,7 @@ int showSettings(const std::string &part) {
         settings->change([](SettingsState &state) {
             state.shell = keptShellSettings();
             state.computer = thisComputer();
+            state.hasStorage = !programBeside("dewmorph-storage").empty();
         });
         root = SettingsController::create(settings);
         const auto view = root->view();
@@ -367,8 +447,10 @@ int showSettings(const std::string &part) {
             SettingsController::leastSize,
             *view,
             MenuController::formBackground(),
-            [&settings](auto point) { return settings->isGrip(point); }
+            [&root](auto point) { return isGripOfColumns(*root, point); }
         );
+        showBehindPlaces(*root, frame->isClear());
+        frame->addButtons(*root->view());
         return root;
     });
     if (!host) {
@@ -383,13 +465,7 @@ int showSettings(const std::string &part) {
     const auto session = std::make_unique<SystemBus>(
         std::vector<SystemService *>{&appearance, &keptWatch, &shell}, G_BUS_TYPE_SESSION
     );
-    if (part == "language") {
-        settings->open(Pane::Language);
-    } else if (part == "updates") {
-        // Its tile is there once it is known that there is what finds them.
-        settings->change([](SettingsState &state) { state.updates.isPresent = true; });
-        settings->open(Pane::Updates);
-    }
+    openPart(part);
     files.start([] { return true; }, [] {});
     files.perform([&settings, readDefaultPrograms, readLoginItems, silent = settings->state().shell.silent] {
         performOnMainThread(
@@ -414,7 +490,9 @@ int showSettings(const std::string &part) {
         auto wallpapers = allWallpapers();
         loadSmall(wallpapers, std::filesystem::path(g_get_user_cache_dir()) / "dewmorph" / "wallpapers");
         performOnMainThread([&settings, wallpapers] {
-            settings->change([&](SettingsState &state) { state.wallpapers = wallpapers; });
+            settings->change([&](SettingsState &state) {
+                state.wallpapers = wallpapers;
+            });
         });
     });
     host->run();

@@ -6,12 +6,38 @@
 #pragma once
 
 #include "ControlCenter/ControlLayout.h"
+#include "Morphglass/Views/Dock/Dock.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Status/StatusMenus.h"
+#include <map>
+#include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace dewmorph {
+
+// How the user has the Dock.
+struct DockSettings {
+    // As in a Mac.
+    static constexpr int usualSize = 64;
+    static constexpr int leastSize = 16;
+    static constexpr int mostSize = 128;
+
+    bool isShown = true;
+    // By the files of their entries. Nothing until the first time, when the shell chooses them.
+    std::optional<std::vector<std::string>> applications{};
+    // The side of an icon.
+    int size = usualSize;
+    // What one has under the pointer, which is used when it is magnified.
+    int magnifiedSize = mostSize;
+    bool isMagnified = false;
+    // It goes away while it is not used, and the windows have its place.
+    bool hides = false;
+    morphglass::DockEdge edge = morphglass::DockEdge::Bottom;
+
+    bool operator==(const DockSettings &) const = default;
+};
 
 // What the shell keeps and the settings change too, which are another program. The file that it is kept in is
 // what both of them follow.
@@ -25,8 +51,14 @@ struct ShellSettings {
     bool isBluetoothOff = false;
     // The header goes away while it is not used, and the windows have its place.
     bool hidesHeader = false;
+    // Behind the header, and behind the tiles of the Control Center. A Mac has neither until they are asked
+    // for.
+    bool hasHeaderBackground = false;
+    bool hasControlsBackground = false;
     // Dark at night and light by day.
     bool isAutomatic = false;
+    // The windows have a little of the color of the wallpaper in the dark.
+    bool tintsWindows = true;
     // What the shell speaks, "es", or empty for that of the system.
     std::string language{};
     // The welcome was already gone through.
@@ -44,6 +76,7 @@ struct ShellSettings {
     bool checksUpdates = true;
     // How many the last look found. Who looks keeps it, and not this.
     size_t updates = 0;
+    DockSettings dock{};
 
     bool operator==(const ShellSettings &) const = default;
 };
