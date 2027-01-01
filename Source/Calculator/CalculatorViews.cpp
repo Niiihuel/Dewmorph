@@ -13,6 +13,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -30,10 +31,13 @@ constexpr double loweredBy = 0.16;
 
 constexpr double fading = 0.3;
 
-constexpr double rowHeight = 44;
-constexpr double dayHeight = 28;
-constexpr double rowMargin = 8;
+constexpr double rowHeight = 64;
+constexpr double dayHeight = 46;
+constexpr double dayLine = 36;
+constexpr double rowMargin = 10;
 constexpr double rowInset = 6;
+
+constexpr double choiceRadius = 6;
 
 enum class KeyStyle : uint8_t { Digit, Function, Clear, Operator };
 
@@ -119,24 +123,17 @@ const KeyLook &lookOf(const std::string &name) {
     return others.try_emplace(name, KeyLook{{{name}}, isDigit ? Digit : Function}).first->second;
 }
 
-Color shade(float dark, float light) {
-    return Color::dynamic([dark, light](const TraitCollection &traits) {
-        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color::withWhite(1, dark)
-                                                                     : Color::withWhite(0, light);
-    });
-}
-
+// Those of a Mac, which are the same in a light appearance.
 Color fillOf(KeyStyle style) {
     switch (style) {
         case KeyStyle::Digit:
-            return shade(0.17F, 0.09F);
+            return tintedGray(95);
         case KeyStyle::Function:
-            return shade(0.07F, 0.045F);
+            return tintedGray(77);
         case KeyStyle::Clear:
-            return shade(0.36F, 0.2F);
+            return tintedGray(134);
         default:
-            // Of Apple's, whatever the accent.
-            return Color::systemOrange();
+            return Color(0.996F, 0.584F, 0.024F);
     }
 }
 
@@ -264,7 +261,7 @@ std::shared_ptr<CalculatorKey> CalculatorKey::create(const std::string &name) {
     key->shape_->setUserInteractionEnabled(false);
     key->addSubview(key->shape_);
     key->light_ = std::make_shared<View>();
-    key->light_->setBackgroundColor(shade(0.28F, 0.14F));
+    key->light_->setBackgroundColor(Color::withWhite(1, 0.28F));
     key->light_->setAlpha(0);
     key->light_->setUserInteractionEnabled(false);
     key->addSubview(key->light_);
@@ -307,8 +304,8 @@ void CalculatorKey::setLit(bool isLit) {
 void CalculatorKey::showStyle() {
     const KeyStyle style = isLit_ ? KeyStyle::Clear : isQuiet_ ? KeyStyle::Function : lookOf(name_).style;
     shape_->setFill(fillOf(style));
-    shape_->setStroke(style == KeyStyle::Operator ? Color::withWhite(1, 0.14F) : shade(0.09F, 0.05F));
-    face_->setColor(style == KeyStyle::Operator ? Color::white() : Color::label());
+    shape_->setStroke(Color::withWhite(1, style == KeyStyle::Operator ? 0.14F : 0.09F));
+    face_->setColor(Color::white());
 }
 
 void CalculatorKey::flash() {
@@ -344,22 +341,81 @@ void CalculatorKey::layoutSubviews() {
     const KeyStyle style = lookOf(name_).style;
     face_->setSize(
         std::round(
-            side * (style == KeyStyle::Operator   ? 0.54
-                    : style == KeyStyle::Function ? 0.34
+            side * (style == KeyStyle::Operator   ? 0.68
+                    : style == KeyStyle::Function ? 0.32
                                                   : 0.42)
         )
     );
     const double inset = std::round(side * 0.14);
-    face_->setFrame({inset, 0, std::max(0.0, size.width - 2 * inset), size.height});
+    // The signs are under the middle of the letters, which is where they are placed by.
+    const double raise = style == KeyStyle::Operator ? std::round(side * 0.055) : 0;
+    face_->setFrame({inset, -raise, std::max(0.0, size.width - 2 * inset), size.height});
     if (icon_) {
         icon_->setFrame(bounds());
-        if (const double wanted = std::round(side * 0.36); wanted != iconSize_) {
+        if (const double wanted = std::round(side * 0.4); wanted != iconSize_) {
             iconSize_ = wanted;
             icon_->setImage(
                 Image::systemNamed(
                     "delete.left", ImageSymbolConfiguration::withPointSize(wanted, ImageSymbolWeight::Regular)
                 )
             );
+        }
+    }
+}
+
+// MARK: Choice
+
+std::shared_ptr<BaseSwitch>
+BaseSwitch::create(const std::vector<std::string> &names, std::function<void(size_t)> choose) {
+    std::shared_ptr<BaseSwitch> view(new BaseSwitch);
+    view->setBackgroundColor(Color::tertiarySystemFill());
+    view->layer()->setCornerRadius(choiceRadius);
+    for (size_t index = 0; index < names.size(); ++index) {
+        const auto part = std::make_shared<Control>();
+        part->setAccessibilityLabel(names[index]);
+        part->layer()->setCornerRadius(choiceRadius);
+        const auto label = std::make_shared<Label>();
+        label->setText(names[index]);
+        label->setFont(Font::systemFont(12, FontWeight::Medium));
+        label->setTextAlignment(TextAlignment::Center);
+        label->setUserInteractionEnabled(false);
+        part->addSubview(label);
+        part->addAction([choose, index](const auto &) { choose(index); }, ControlEvent::TouchUpInside);
+        view->addSubview(part);
+        view->parts_.push_back(part);
+        if (index > 0) {
+            view->lines_.push_back(std::make_shared<View>());
+            view->lines_.back()->setBackgroundColor(Color::separator());
+            view->addSubview(view->lines_.back());
+        }
+    }
+    return view;
+}
+
+void BaseSwitch::setChosen(size_t chosen) {
+    for (size_t index = 0; index < parts_.size(); ++index) {
+        const bool isChosen = index == chosen;
+        parts_[index]->setBackgroundColor(isChosen ? fillOf(KeyStyle::Operator) : Color::clear());
+        parts_[index]->setAccessibilityTraits(
+            isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
+                     : AccessibilityTraits::Button
+        );
+        if (index > 0) {
+            lines_[index - 1]->setHidden(isChosen || index - 1 == chosen);
+        }
+    }
+}
+
+void BaseSwitch::layoutSubviews() {
+    View::layoutSubviews();
+    const auto size = bounds().size;
+    const double step = size.width / static_cast<double>(parts_.size());
+    for (size_t index = 0; index < parts_.size(); ++index) {
+        const double start = step * static_cast<double>(index);
+        parts_[index]->setFrame({start, 0, step, size.height});
+        parts_[index]->subviews().front()->setFrame(parts_[index]->bounds());
+        if (index > 0) {
+            lines_[index - 1]->setFrame({start - 0.5, 5, 1, size.height - 10});
         }
     }
 }
@@ -380,8 +436,8 @@ std::shared_ptr<BitsView> BitsView::create(std::function<void(int)> flip) {
     }
     for (const int place : {63, 47, 32, 31, 15, 0}) {
         const auto label = std::make_shared<Label>();
-        label->setFont(Font::systemFont(8));
-        label->setTextColor(Color::secondaryLabel());
+        label->setFont(Font::systemFont(9, FontWeight::Semibold));
+        label->setTextColor(Color::label());
         label->setText(std::to_string(place));
         label->setTextAlignment(place % 32 == 0 ? TextAlignment::Right : TextAlignment::Left);
         label->setIsAccessibilityElement(false);
@@ -442,7 +498,7 @@ void BitsView::layoutSubviews() {
         const auto frame = frameOf(place);
         const double end = frame.origin.x + frame.size.width;
         label->setFrame(
-            {place % 32 == 0 ? end - 20 : frame.origin.x, frame.origin.y + digitHeight - 2, 20, 11}
+            {place % 32 == 0 ? end - 20 : frame.origin.x, frame.origin.y + digitHeight - 1, 20, 12}
         );
     }
 }
@@ -452,9 +508,7 @@ void BitsView::layoutSubviews() {
 std::shared_ptr<PastView> PastView::create(Handlers handlers) {
     std::shared_ptr<PastView> view(new PastView);
     view->handlers_ = std::move(handlers);
-    view->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
-        return Color::withWhite(0, traits.userInterfaceStyle == UserInterfaceStyle::Dark ? 0.26F : 0.045F);
-    }));
+    view->setBackgroundColor(tintedGray(27, 0.13));
     view->scroll_ = std::make_shared<ScrollView>();
     view->scroll_->setAlwaysBounceVertical(true);
     view->addSubview(view->scroll_);
@@ -494,17 +548,23 @@ void PastView::show(const std::vector<PastCalculation> &past, int64_t now) {
             label->setTextColor(Color::secondaryLabel());
             scroll_->addSubview(label);
             days_.emplace_back(index, label);
+            const auto line = std::make_shared<View>();
+            line->setBackgroundColor(Color::separator());
+            label->addSubview(line);
         }
         const Formula formula = handlers_.formula(record);
         const auto row = std::make_shared<Control>();
         row->layer()->setCornerRadius(8);
         row->setAccessibilityLabel(textOf(formula) + " = " + record.result);
-        const auto above = FormulaView::create(10, FormulaView::Side::Left, Color::secondaryLabel());
+        const auto above = FormulaView::create(11, FormulaView::Side::Left, Color::secondaryLabel());
         above->setFormula(formula);
         row->addSubview(above);
         const auto below = FormulaView::create(12, FormulaView::Side::Left, Color::label(), 0.7);
         below->setFormula({{record.result}});
         row->addSubview(below);
+        const auto line = std::make_shared<View>();
+        line->setBackgroundColor(Color::separator());
+        row->addSubview(line);
         row->addAction(
             [this, index](const auto &) {
                 // It may take away the one that was pressed.
@@ -579,13 +639,20 @@ void PastView::layoutSubviews() {
     auto day = days_.begin();
     for (size_t index = 0; index < rows_.size(); ++index) {
         if (day != days_.end() && day->first == index) {
-            day->second->setFrame({rowMargin + rowInset, y, width - rowInset, dayHeight});
+            day->second->setFrame({rowMargin + rowInset, y, width - rowInset, dayLine});
+            day->second->subviews().back()->setFrame({-rowMargin - rowInset, dayLine - 0.5, size.width, 0.5});
             y += dayHeight;
             ++day;
         }
-        rows_[index]->setFrame({rowMargin, y, width, rowHeight - 2});
-        rows_[index]->subviews()[0]->setFrame({rowInset, 5, width - 2 * rowInset, 15});
-        rows_[index]->subviews()[1]->setFrame({rowInset, 20, width - 2 * rowInset, 17});
+        rows_[index]->setFrame({rowMargin, y, width, rowHeight});
+        rows_[index]->subviews()[0]->setFrame({rowInset, 16, width - 2 * rowInset, 16});
+        rows_[index]->subviews()[1]->setFrame({rowInset, 31, width - 2 * rowInset, 16});
+        const bool isLast =
+            index + 1 == rows_.size() ||
+            std::ranges::any_of(days_, [index](const auto &each) { return each.first == index + 1; });
+        rows_[index]->subviews()[2]->setFrame(
+            {rowInset, rowHeight - 0.5, width - 2 * rowInset, isLast ? 0 : 0.5}
+        );
         y += rowHeight;
     }
     scroll_->setContentSize({size.width - pixel, y + rowMargin});

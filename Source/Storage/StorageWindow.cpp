@@ -92,6 +92,7 @@ int showStorage() {
             [&root](auto point) { return isGripOfColumns(*root, point); }
         );
         showBehindPlaces(*root, frame->isClear());
+        frame->addButtons(*root->view());
         return root;
     });
     if (!host) {

@@ -5,19 +5,13 @@
 
 #pragma once
 
+#include "Windows/TitleBar.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Media/MediaPlayer/MediaPlayer.h"
 #include "Morphglass/Views/PlayerView/PlayerView.h"
 #include <functional>
 #include <memory>
 #include <string>
-
-namespace morphglass {
-class Control;
-class ImageView;
-class Label;
-class VisualEffectView;
-} // namespace morphglass
 
 namespace dewmorph {
 
@@ -53,8 +47,9 @@ class PlayerController final : public morphglass::ViewController {
         return player_;
     }
 
-    const std::shared_ptr<morphglass::Control> &closeButton() const {
-        return close_;
+    // With room for the buttons of the window.
+    const std::shared_ptr<TitleBar> &title() const {
+        return top_;
     }
 
     protected:
@@ -72,10 +67,7 @@ class PlayerController final : public morphglass::ViewController {
     const PlayerActions actions_;
     std::shared_ptr<morphglass::PlayerView> player_;
     // What is over the video beside the controls.
-    std::shared_ptr<morphglass::View> top_;
-    std::shared_ptr<morphglass::VisualEffectView> glass_;
-    std::shared_ptr<morphglass::Control> close_;
-    std::shared_ptr<morphglass::Label> title_;
+    std::shared_ptr<TitleBar> top_;
     bool isPlaying_ = false;
     bool hasSize_ = false;
     bool hasFailed_ = false;

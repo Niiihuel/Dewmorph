@@ -37,7 +37,8 @@ int showCalculator() {
     AppearanceService appearance([&](const Appearance &now) {
         setAccent(now.accent);
         root->view()->setTintColor(accentColor());
-        root->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
+        // As in a Mac, whatever that of the others is.
+        root->view()->window()->setOverrideUserInterfaceStyle(morphglass::UserInterfaceStyle::Dark);
     });
     const auto calculator = std::make_shared<CalculatorController>(CalculatorActions{
         .resize =
@@ -57,11 +58,12 @@ int showCalculator() {
     options.window = window->window();
     host = morphglass::SDLHost::create(options, [&] {
         root = CalculatorController::create(calculator);
-        frame.emplace(
-            window->window(), size, *root->view(), MenuController::formBackground(), [&root](auto point) {
-                return isGripOfBar(*root, point);
-            }
-        );
+        const auto ground = tintedGray(28);
+        frame.emplace(window->window(), size, *root->view(), ground, [&root](auto point) {
+            return isGripOfBar(*root, point);
+        });
+        root->view()->setBackgroundColor(ground);
+        frame->addButtons(*root->view(), WindowButtons::besideToolbar, false);
         return root;
     });
     if (!host) {

@@ -9,6 +9,8 @@
 #include "Images/ImageFile.h"
 #include "Language/Language.h"
 #include "Menus/MenuController.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
@@ -27,7 +29,11 @@ using lightmorph::Size;
 
 constexpr double zoomStep = 1.25;
 constexpr double barHeight = 52;
-constexpr double sideWidth = 190;
+constexpr double sideWidth = 205;
+// A line is under the bar, over what scrolls.
+constexpr double lineHeight = 0.5;
+// How high a picture of a folder is for its width, where they are small.
+constexpr double pictureShare = 0.75;
 constexpr double paperWidth = 860;
 constexpr double screenShare = 0.85;
 
@@ -82,7 +88,8 @@ ViewerController::create(const std::shared_ptr<ViewerController> &viewer) {
                  const auto finish = [picture, done] { done(*picture); };
                  if (self->document_ && !self->document_->isPicture()) {
                      const Size page = self->document_->pages()[index];
-                     const double scale = 2 * ThumbnailsView::side / std::max(page.width, page.height);
+                     const double scale = 2 * ThumbnailsView::side /
+                                          std::max(page.width, page.height / ThumbnailsView::mostShare);
                      self->actions_.perform(
                          ViewerQueue::Document,
                          [picture, document = self->document_, index, scale] {
@@ -118,7 +125,12 @@ ViewerController::create(const std::shared_ptr<ViewerController> &viewer) {
                  }
              }}
     );
-    setColumns(window, self->thumbnails_, self->thumbnails_->scroll(), viewer, self->actions_.close);
+    setColumns(window, self->thumbnails_, self->thumbnails_->scroll(), viewer, [self] {
+        return self->viewMenu();
+    });
+    window->setColumnWidth(
+        {.minimum = 150, .preferred = sideWidth, .maximum = 320}, SplitViewController::Column::Primary
+    );
     window->setPreferredDisplayMode(SplitViewController::DisplayMode::SecondaryOnly);
     self->addKeys(*window);
     return window;
@@ -149,25 +161,36 @@ void ViewerController::viewDidLoad() {
                  updateButtons();
              }}
     );
-    // Not of the whole view, which goes on under the thumbnails.
-    sheets_->setBackgroundColor(MenuController::formBackground());
-    view()->addSubview(sheets_);
-    setContentScrollView(sheets_->scroll(), ScreenEdge::Top);
+    ground_ = ContentSheet::create();
+    ground_->setBar(0);
+    view()->addSubview(ground_);
+    ground_->addSubview(sheets_);
+    line_ = std::make_shared<View>();
+    line_->setBackgroundColor(windowLine());
+    ground_->addSubview(line_);
 
     const auto item = [](const char *title, const char *symbol, std::function<void()> act) {
         auto made = std::make_shared<BarButtonItem>(title, std::move(act));
         made->setImage(barImage(symbol));
         return made;
     };
-    bar_.emplace(*this, window_.lock(), actions_.close);
-    smaller_ = item(tr("Zoom Out"), "minus", [this] { sheets_->setZoom(sheets_->zoom() / zoomStep); });
-    larger_ = item(tr("Zoom In"), "plus", [this] { sheets_->setZoom(sheets_->zoom() * zoomStep); });
-    turn_ = item(tr("Rotate"), "arrow.clockwise", [this] { sheets_->turn(); });
-    info_ = item(tr("Info"), "info.circle", [this] { showInfo(); });
+    bar_.emplace(*this, window_.lock(), ContentBar::Groups{}, [this] { return viewMenu(); });
+    smaller_ = item(tr("Zoom Out"), "minus.magnifyingglass", [this] {
+        sheets_->setZoom(sheets_->zoom() / zoomStep);
+    });
+    actual_ = item(tr("Actual Size"), "1.magnifyingglass", [this] { sheets_->setZoom(1); });
+    larger_ =
+        item(tr("Zoom In"), "plus.magnifyingglass", [this] { sheets_->setZoom(sheets_->zoom() * zoomStep); });
+    turn_ = item(tr("Rotate"), "rotate.left", [this] { sheets_->turn(); });
+    markup_ = item(tr("Markup"), "pencil.tip.circle", [this] { openInMarkup(file()); });
+    info_ = item(tr("Info"), "info.letter", [this] { showInfo(); });
+    share_ = item(tr("Share"), "square.and.arrow.up", {});
+    share_->setMenu(shareMenu());
     navigationItem()->setTrailingItemGroups(
-        {std::make_shared<BarButtonItemGroup>(std::vector{info_}),
-         std::make_shared<BarButtonItemGroup>(std::vector{smaller_, larger_}),
-         std::make_shared<BarButtonItemGroup>(std::vector{turn_})}
+        {std::make_shared<BarButtonItemGroup>(std::vector{smaller_, actual_, larger_}),
+         std::make_shared<BarButtonItemGroup>(std::vector{turn_}),
+         std::make_shared<BarButtonItemGroup>(std::vector{markup_}),
+         std::make_shared<BarButtonItemGroup>(std::vector{info_, share_})}
     );
     search_ = SearchController::create();
     search_->setSearchResultsUpdater(std::static_pointer_cast<ViewerController>(shared_from_this()));
@@ -179,9 +202,36 @@ void ViewerController::viewDidLoad() {
 void ViewerController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     bar_->update();
-    const auto size = view()->bounds().size;
-    const double start = view()->safeAreaInsets().left;
-    sheets_->setFrame({start, 0, std::max(0.0, size.width - start), size.height});
+    ground_->place(*view());
+    sheets_->setFrame(ground_->bounds());
+    line_->setFrame({0, 0, ground_->bounds().size.width, lineHeight});
+    divide(*smaller_);
+    divide(*actual_);
+}
+
+std::shared_ptr<Menu> ViewerController::viewMenu() {
+    const auto action = [](const char *title, std::function<void()> act) {
+        return Action::create(title, [act = std::move(act)](Action &) { act(); });
+    };
+    return Menu::create(
+        {action(tr("Sidebar"), [this] { togglePlaces(*window_.lock()); }),
+         action(tr("Zoom to Fit"), [this] { sheets_->fit(); }),
+         action(tr("Actual Size"), [this] { sheets_->setZoom(1); }),
+         action(tr("Full Screen"), actions_.fillScreen)}
+    );
+}
+
+std::shared_ptr<Menu> ViewerController::shareMenu() {
+    std::vector<std::shared_ptr<MenuElement>> all;
+    if (canMail()) {
+        all.push_back(Action::create(tr("Mail"), barImage("envelope"), "", [this](Action &) {
+            mail({std::filesystem::absolute(file()).string()});
+        }));
+    }
+    all.push_back(Action::create(tr("Show in Files"), barImage("folder"), "", [this](Action &) {
+        showInFolder(std::filesystem::absolute(file()).string());
+    }));
+    return Menu::create(std::move(all));
 }
 
 bool ViewerController::isGrip(Point point) const {
@@ -205,7 +255,12 @@ void ViewerController::show(OpenedDocument opened) {
     sheets_->show(document_ ? document_->pages() : std::vector<Size>{}, isPicture);
     // The small ones of a folder stay from one picture to the next.
     if (!isPicture || !wasPicture) {
-        thumbnails_->setCount(isPicture || !document_ ? files_.size() : document_->pages().size());
+        if (isPicture || !document_) {
+            thumbnails_->setCount(files_.size(), pictureShare);
+        } else {
+            const Size page = document_->pages().empty() ? Size{1, 1} : document_->pages().front();
+            thumbnails_->setCount(document_->pages().size(), page.height / std::max(1.0, page.width));
+        }
     }
     thumbnails_->select(isPicture || !document_ ? file_ : 0);
     navigationItem()->setSearchController(document_ && !isPicture ? search_ : nullptr);
@@ -358,14 +413,13 @@ void ViewerController::setShowsThumbnails(bool shows) {
 
 void ViewerController::updateTitle() {
     std::string about;
-    if (document_ && document_->isPicture()) {
-        about =
-            files_.size() > 1 ? std::to_string(file_ + 1) + tr(" of ") + std::to_string(files_.size()) : "";
-    } else if (document_ && !searched_.empty()) {
+    if (!document_ || document_->isPicture()) {
+        // Only its name, as in a Mac.
+    } else if (!searched_.empty()) {
         about = found_.empty() ? (*isFinding_ ? tr("Searching…") : tr("Not found"))
                                : tr("Match ") + std::to_string(current_ + 1) + tr(" of ") +
                                      std::to_string(found_.size());
-    } else if (document_) {
+    } else {
         about = tr("Page ") + std::to_string(sheets_->page() + 1) + tr(" of ") +
                 std::to_string(document_->pages().size());
     }
@@ -379,7 +433,10 @@ void ViewerController::updateButtons() {
     const bool isThere = document_ != nullptr;
     smaller_->setEnabled(isThere && sheets_->zoom() > sheets_->scroll()->minimumZoomScale());
     larger_->setEnabled(isThere && sheets_->zoom() < sheets_->scroll()->maximumZoomScale());
+    actual_->setEnabled(isThere);
     turn_->setEnabled(isThere);
+    markup_->setEnabled(isThere && document_->isPicture());
+    share_->setEnabled(isThere);
     info_->setEnabled(isThere);
 }
 

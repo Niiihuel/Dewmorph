@@ -104,7 +104,7 @@ StorageController::create(const std::shared_ptr<StorageController> &storage) {
     auto *self = storage.get();
     self->window_ = window;
     self->places_ = PlacesView::create({.open = [self](size_t index) { self->open(self->all_[index]); }});
-    setColumns(window, self->places_, self->places_->scroll(), storage, self->actions_.close);
+    setColumns(window, self->places_, self->places_->scroll(), storage);
     const auto add = [&](KeyCommand key, std::function<void()> act) {
         key.handler = [self, act = std::move(act)] {
             if (!self->isCovered()) {
@@ -141,9 +141,7 @@ void StorageController::stop() {
 
 void StorageController::viewDidLoad() {
     ViewController::viewDidLoad();
-    // Not of the whole view, which goes on under the places.
-    ground_ = std::make_shared<View>();
-    ground_->setBackgroundColor(MenuController::formBackground());
+    ground_ = ContentSheet::create();
     view()->addSubview(ground_);
     const auto point = [this](const View *from, const std::string &name) {
         // The pointer may be in one of them before it leaves the other.
@@ -182,8 +180,8 @@ void StorageController::viewDidLoad() {
          .trash = [this] { trashSelected(); },
          .canTrash = [this](const std::string &name) { return canTrash(name); }}
     );
-    view()->addSubview(list_);
-    view()->addSubview(ring_);
+    ground_->addSubview(list_);
+    ground_->addSubview(ring_);
     back_ = std::make_shared<BarButtonItem>(tr("Back"), [this] { goBack(); });
     back_->setImage(
         Image::systemNamed(
@@ -192,10 +190,7 @@ void StorageController::viewDidLoad() {
         )
     );
     bar_.emplace(
-        *this,
-        window_.lock(),
-        actions_.close,
-        ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{back_})}
+        *this, window_.lock(), ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{back_})}
     );
     button_ = std::make_shared<BarButtonItem>(tr("Move to Trash"), [this] { clean(); });
     // The disk only when it is asked for, since it takes the longest.
@@ -210,14 +205,11 @@ void StorageController::viewDidLoad() {
 void StorageController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     bar_->update();
-    const auto safe = view()->safeAreaInsets();
-    const auto size = view()->bounds().size;
-    const double width = std::max(0.0, size.width - safe.left);
-    const double height = std::max(0.0, size.height - safe.top);
-    ground_->setFrame({safe.left, 0, width, size.height});
+    ground_->place(*view());
+    const auto [width, height] = ground_->bounds().size;
     const double ring = std::min(width * ringShare, mostRing);
-    list_->setFrame({safe.left, safe.top + 4, width - ring, height - 4});
-    ring_->setFrame({size.width - ring, safe.top + 4, ring - margin, std::max(0.0, height - margin)});
+    list_->setFrame({0, 4, width - ring, std::max(0.0, height - 4)});
+    ring_->setFrame({width - ring, 4, ring - margin, std::max(0.0, height - margin)});
 }
 
 const std::string &StorageController::rootOf(const StoragePlace &place) const {
@@ -553,10 +545,8 @@ void StorageController::clean() {
         ask(tr("Empty the trash?"), tr("You can’t undo this action."), tr("Empty Trash"), act);
     } else {
         ask(tr("Clean up the packages?"),
-            tr(
-                "The last version of each one stays. To go back to an older one it has to be downloaded "
-                "again."
-            ),
+            tr("The last version of each one stays. To go back to an older one it has to be downloaded "
+               "again."),
             tr("Clean Up"),
             act);
     }

@@ -14,6 +14,7 @@
 
 namespace morphglass {
 class CollectionView;
+class CollectionViewFlowLayout;
 class CollectionViewCell;
 class ScrollView;
 } // namespace morphglass
@@ -23,10 +24,13 @@ namespace dewmorph {
 // The pages of a document, or the pictures of a folder, small and one under another.
 class ThumbnailsView final : public morphglass::View {
     public:
-    static constexpr double side = 120;
+    // Of each one, and how high it is for that at most.
+    static constexpr double side = 144;
+    static constexpr double mostShare = 2;
 
     struct Handlers {
-        std::function<void(size_t index, std::function<void(std::shared_ptr<const morphglass::Image>)> done)> draw;
+        std::function<void(size_t index, std::function<void(std::shared_ptr<const morphglass::Image>)> done)>
+            draw;
         std::function<std::string(size_t index)> name;
         std::function<void(size_t index)> open;
     };
@@ -34,7 +38,7 @@ class ThumbnailsView final : public morphglass::View {
     static std::shared_ptr<ThumbnailsView> create(Handlers handlers);
 
     // Others.
-    void setCount(size_t count);
+    void setCount(size_t count, double share);
 
     void select(size_t index);
 
@@ -57,6 +61,7 @@ class ThumbnailsView final : public morphglass::View {
     // Answers for those before may still come.
     size_t turn_ = 0;
     std::map<size_t, std::shared_ptr<const morphglass::Image>> pictures_;
+    std::shared_ptr<morphglass::CollectionViewFlowLayout> layout_;
     std::shared_ptr<morphglass::CollectionView> list_;
     std::shared_ptr<Content> content_;
 };

@@ -8,6 +8,8 @@
 #include "Editor/TextChanges.h"
 #include "Editor/TextFile.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Editor/FindBar.h"
+#include "Windows/TitleBar.h"
 #include "Morphglass/Views/TextView/TextView.h"
 #include "Services/Kept.h"
 #include <functional>
@@ -35,7 +37,7 @@ struct EditorActions {
 // A plain text, as the TextEdit of a Mac has it: what is written goes to its file by itself.
 class EditorController final : public morphglass::ViewController, public morphglass::TextViewDelegate {
     public:
-    static constexpr lightmorph::Size usualSize{680, 540};
+    static constexpr lightmorph::Size usualSize{680, 520};
     static constexpr lightmorph::Size leastSize{360, 240};
 
     static std::shared_ptr<morphglass::NavigationController>
@@ -55,6 +57,17 @@ class EditorController final : public morphglass::ViewController, public morphgl
     bool isEdited() const {
         return isEdited_;
     }
+
+    const std::shared_ptr<TitleBar> &title() const {
+        return title_;
+    }
+
+    const std::shared_ptr<FindBar> &finding() const {
+        return finding_;
+    }
+
+    // Whether a press there moves the window.
+    bool isGrip(lightmorph::Point point) const;
 
     // Whether it is asking something.
     bool isCovered() const;
@@ -160,7 +173,8 @@ class EditorController final : public morphglass::ViewController, public morphgl
     bool hasSmartDashes_;
     std::shared_ptr<morphglass::Timer> saving_;
     std::shared_ptr<Text> text_;
-    std::shared_ptr<morphglass::BarButtonItem> menuButton_;
+    std::shared_ptr<TitleBar> title_;
+    std::shared_ptr<FindBar> finding_;
 };
 
 } // namespace dewmorph

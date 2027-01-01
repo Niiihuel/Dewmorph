@@ -12,7 +12,6 @@
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
-#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
@@ -29,11 +28,17 @@ using lightmorph::Size;
 using Mode = CalculatorController::Mode;
 using Elements = std::vector<std::shared_ptr<MenuElement>>;
 
-constexpr double pastWidth = 185;
-constexpr double margin = 11;
+constexpr double pastWidth = 220;
+constexpr double margin = 10;
+constexpr double bottomMargin = 11;
+// For the buttons of the window, and for what shows what was calculated before, which is at its end.
+constexpr double buttonsRoom = 77;
+constexpr double pastRoom = 84;
 constexpr double gap = 6;
 constexpr double converting = 51;
-constexpr double bitsHeight = 60;
+constexpr double bitsHeight = 67;
+constexpr double bitsGap = 9;
+constexpr double bitsAbove = 16;
 
 struct ModeLook {
     const char *name;
@@ -47,9 +52,9 @@ struct ModeLook {
 
 // Those of a Mac.
 constexpr std::array modes{
-    ModeLook{"Basic", {229, 405}, 132, 4, 30},
-    ModeLook{"Scientific", {572, 347}, 113, 10, 28},
-    ModeLook{"Programmer", {390, 466}, 203, 7, 25}
+    ModeLook{"Basic", {230, 408}, 133, 4, 30},
+    ModeLook{"Scientific", {674, 408}, 133, 10, 30},
+    ModeLook{"Programmer", {488, 582}, 254, 7, 30}
 };
 
 constexpr std::array basicKeys{"back", "clear", "%", "/", "7", "8", "9",    "*", "4", "5",
@@ -190,7 +195,7 @@ void CalculatorController::save() {
 double CalculatorController::usualTop() const {
     const bool isProgrammer = mode_ == Mode::Programmer;
     return lookOf(mode_).top + (isConverting_ && !isProgrammer ? converting : 0) -
-           (isProgrammer && !showsBits_ ? bitsHeight : 0);
+           (isProgrammer && !showsBits_ ? bitsHeight + bitsAbove : 0);
 }
 
 Size CalculatorController::usualSize() const {
@@ -271,34 +276,21 @@ void CalculatorController::viewDidLoad() {
     middle_->setBackgroundColor(Color::separator());
     view()->addSubview(middle_);
 
-    code_ = std::make_shared<SegmentedControl>();
-    code_->setSegments({{.title = "ASCII"}, {.title = "Unicode"}});
-    code_->setSelectedSegmentIndex(isUnicode_ ? 1 : 0);
+    code_ = BaseSwitch::create({"ASCII", "Unicode"}, [self](size_t index) {
+        self->change([self, index] { self->isUnicode_ = index == 1; });
+    });
     code_->setAccessibilityLabel(tr("Character"));
-    code_->addAction(
-        [self](const auto &) {
-            self->change([self] { self->isUnicode_ = self->code_->selectedSegmentIndex() == 1; });
-        },
-        ControlEvent::ValueChanged
-    );
     view()->addSubview(code_);
-    base_ = std::make_shared<SegmentedControl>();
-    base_->setSegments({{.title = "8"}, {.title = "10"}, {.title = "16"}});
+    base_ = BaseSwitch::create({"8", "10", "16"}, [self](size_t index) {
+        self->change([self, index] { self->calculation_.setBase(bases[index]); });
+    });
     base_->setAccessibilityLabel("Base");
-    base_->addAction(
-        [self](const auto &) {
-            self->change([self] {
-                self->calculation_.setBase(bases[self->base_->selectedSegmentIndex().value_or(1)]);
-            });
-        },
-        ControlEvent::ValueChanged
-    );
     view()->addSubview(base_);
     bitsButton_ = std::make_shared<Button>();
-    bitsButton_->setTitleFontSize(11);
+    bitsButton_->setTitleFontSize(12);
     bitsButton_->setTitleColor(Color::label());
     bitsButton_->setBackgroundColor(Color::tertiarySystemFill());
-    bitsButton_->layer()->setCornerRadius(11);
+    bitsButton_->layer()->setCornerRadius(6);
     bitsButton_->addAction(
         [self](const auto &) { self->setShowsBits(!self->showsBits_); }, ControlEvent::TouchUpInside
     );
@@ -310,7 +302,7 @@ void CalculatorController::viewDidLoad() {
     // Without a title, as that of a Mac.
     navigationItem()->setTitleView(std::make_shared<View>());
     menuButton_ = std::make_shared<BarButtonItem>(tr("Calculator"), std::function<void()>());
-    menuButton_->setImage(symbol("calculator"));
+    menuButton_->setImage(symbol("calculator.keys"));
     navigationItem()->setTrailingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{menuButton_})});
     makeKeys();
     updateBar();
@@ -350,20 +342,15 @@ void CalculatorController::updateBar() {
         made->setImage(symbol(image));
         return made;
     };
-    std::vector<std::shared_ptr<BarButtonItemGroup>> groups{std::make_shared<BarButtonItemGroup>(
-        std::vector{BarButtonItem::systemItem(BarButtonSystemItem::Close, actions_.close)}
-    )};
+    std::vector<std::shared_ptr<BarButtonItemGroup>> groups{
+        roomForButtons(buttonsRoom + (showsPast_ && mode_ != Mode::Programmer ? pastRoom : 0))
+    };
     if (mode_ != Mode::Programmer) {
-        std::vector<std::shared_ptr<BarButtonItem>> items;
-        if (showsPast_) {
-            items.push_back(item(tr("Clear History"), "trash", [this] {
-                past_.clear();
-                writePast(folder_ / "calculations", past_);
-                update();
-            }));
-        }
-        items.push_back(item(tr("History"), "sidebar.left", [this] { setShowsPast(!showsPast_); }));
-        groups.push_back(std::make_shared<BarButtonItemGroup>(items));
+        groups.push_back(
+            std::make_shared<BarButtonItemGroup>(std::vector{item(tr("History"), "sidebar.left", [this] {
+                setShowsPast(!showsPast_);
+            })})
+        );
     }
     navigationItem()->setLeadingItemGroups(groups);
     updateMenu();
@@ -402,7 +389,12 @@ void CalculatorController::updateMenu() {
              part(
                  {Menu::create(tr("Decimal Places"), nullptr, "", MenuOptions::None, std::move(places)),
                   groups}
-             )}
+             ),
+             part({Action::create(tr("Clear History"), nullptr, "", [this](Action &) {
+                 past_.clear();
+                 writePast(folder_ / "calculations", past_);
+                 update();
+             })})}
         )
     );
 }
@@ -428,12 +420,12 @@ void CalculatorController::viewDidLayoutSubviews() {
     const double usual = usualTop();
     const double growth = std::max(1.0, size.height / usualSize().height);
     const double top = std::round(usual * std::min(growth, 1.6));
-    placeKeys({left + margin, top, inner, size.height - top - margin}, look.columns);
+    placeKeys({left + margin, top, inner, size.height - top - bottomMargin}, look.columns);
 
     // From the keys up.
     const double text = std::round(look.text * std::min(growth, 1.6));
     const double line = std::round(text * 1.25);
-    double foot = top - 8;
+    double foot = top - (isProgrammer ? bitsGap : 5);
     bits_->setHidden(!isProgrammer || !showsBits_);
     for (const auto &each :
          std::initializer_list<std::shared_ptr<View>>{code_, base_, bitsButton_, character_, line_}) {
@@ -442,14 +434,14 @@ void CalculatorController::viewDidLayoutSubviews() {
     if (isProgrammer) {
         if (showsBits_) {
             bits_->setFrame({left + margin, foot - bitsHeight, inner, bitsHeight});
-            foot -= bitsHeight;
+            foot -= bitsHeight + bitsAbove;
         }
         constexpr double buttonHeight = 24;
-        foot -= buttonHeight + 6;
-        code_->setFrame({left + margin, foot, 128, buttonHeight});
-        base_->setFrame({left + width - margin - 104, foot, 104, buttonHeight});
-        bitsButton_->setFrame({left + std::round(width / 2) - 46 + 12, foot + 1, 92, buttonHeight - 2});
-        foot -= 6;
+        foot -= buttonHeight;
+        code_->setFrame({left + margin, foot, 149, buttonHeight});
+        base_->setFrame({left + width - margin - 115.5, foot, 115.5, buttonHeight});
+        bitsButton_->setFrame({left + std::round(width / 2) - 30, foot, 94, buttonHeight});
+        foot -= 5;
     }
     display_->setHidden(converts);
     // Only where nothing of the bar is.
@@ -458,7 +450,7 @@ void CalculatorController::viewDidLayoutSubviews() {
     line_->setFrame({margin, room.height - 1, inner, 1});
     const double side = isProgrammer ? 26 : 0;
     shown_->setSize(text);
-    shown_->setFrame({margin + side, room.height - line - 2, inner - side, line});
+    shown_->setFrame({margin + side, room.height - line - (isProgrammer ? 7 : 2), inner - side, line});
     above_->setSize(std::round(text * 0.62));
     above_->setFrame({margin, room.height - line - std::round(line * 0.72), inner, std::round(line * 0.72)});
     character_->setFrame({margin, room.height - 26, 20, 20});
@@ -531,10 +523,14 @@ void CalculatorController::update() {
         return;
     }
     const Formula shown = calculation_.shown();
-    shown_->setFormula(shown);
+    const bool isProgrammer = mode_ == Mode::Programmer;
+    Formula written = shown;
+    if (isProgrammer && calculation_.base() != 10) {
+        written.push_back({std::to_string(calculation_.base()), -1});
+    }
+    shown_->setFormula(written);
     shown_->setAccessibilityLabel(textOf(shown));
     above_->setFormula(calculation_.above());
-    const bool isProgrammer = mode_ == Mode::Programmer;
     radians_->setHidden(mode_ != Mode::Scientific || !calculation_.isRadians());
     if (const auto clear = key("clear")) {
         clear->setFace({{calculation_.clearsAll() ? "AC" : "C"}});
@@ -552,11 +548,15 @@ void CalculatorController::update() {
                 each->setEnabled(digit == std::string_view::npos || static_cast<int>(digit) < base);
             }
         }
-        base_->setSelectedSegmentIndex(static_cast<size_t>(std::ranges::find(bases, base) - bases.begin()));
+        base_->setChosen(static_cast<size_t>(std::ranges::find(bases, base) - bases.begin()));
+        code_->setChosen(isUnicode_ ? 1 : 0);
         const uint64_t bits = calculation_.bits();
         bits_->setBits(bits);
         bits_->setAccessibilityValue(std::to_string(bits));
-        character_->setText(characterOf(bits, isUnicode_));
+        const std::string character = characterOf(bits, isUnicode_);
+        character_->setText(character);
+        // Nothing around what is not there.
+        character_->setAlpha(character.empty() ? 0 : 1);
         bitsButton_->setTitle(showsBits_ ? tr("Hide Binary") : tr("Show Binary"));
     }
     const auto &units = unitKinds()[unitKind_].units;

@@ -79,9 +79,10 @@ int showEditor(const std::string &file) {
             window->window(),
             EditorController::leastSize,
             *root->view(),
-            MenuController::formBackground(),
-            [&root](auto point) { return isGripOfBar(*root, point); }
+            windowSide(),
+            [&editor](auto point) { return editor->isGrip(point); }
         );
+        frame->addButtons(*root->view(), WindowButtons::besideTitle);
         return root;
     });
     if (!host) {

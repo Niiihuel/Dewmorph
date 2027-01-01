@@ -13,6 +13,9 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Morphglass/VisualEffects/GlassEffect.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Menus/Menu/Menu.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
 
@@ -22,9 +25,9 @@ using namespace morphglass;
 using lightmorph::Point;
 using lightmorph::Size;
 
-constexpr double topHeight = 52;
-constexpr double buttonSide = 32;
-constexpr double margin = 10;
+// That of QuickTime, over the video.
+const Color titleGround(0.16F, 0.155F, 0.15F, 0.88F);
+
 constexpr double screenShare = 0.8;
 
 } // namespace
@@ -45,26 +48,18 @@ void PlayerController::viewDidLoad() {
     player_->setFullScreenHandler(actions_.fillScreen);
     view()->addSubview(player_);
 
-    top_ = std::make_shared<View>();
-    glass_ = std::make_shared<VisualEffectView>(GlassEffect::effectWithStyle(GlassEffectStyle::Regular));
-    glass_->setContinuousCornerRadius(buttonSide / 2);
-    top_->addSubview(glass_);
-    close_ = std::make_shared<Control>();
-    close_->setAccessibilityLabel(tr("Close"));
-    close_->addSubview(makeSymbol("xmark", 12, Color::label()));
-    close_->addAction([this](const auto &) { actions_.close(); }, ControlEvent::TouchUpInside);
-    glass_->contentView()->addSubview(close_);
-    title_ = std::make_shared<Label>();
-    title_->setFont(Font::systemFont(13, FontWeight::Semibold));
-    title_->setTextColor(Color::white());
-    title_->setTextAlignment(TextAlignment::Center);
-    title_->setText(name_);
-    title_->layer()->setShadowColor(lightmorph::Color{0, 0, 0, 1});
-    title_->layer()->setShadowOpacity(0.6F);
-    title_->layer()->setShadowRadius(4);
-    title_->layer()->setShadowOffset({0, 0});
-    top_->addSubview(title_);
-    view()->addSubview(top_);
+    top_ = TitleBar::create();
+    top_->setBackgroundColor(titleGround);
+    top_->setTitle(name_);
+    top_->setMenu(
+        Menu::create(
+            {Action::create(tr("Open"), [this](Action &) { actions_.choose(); }),
+             Action::create(tr("Full Screen"), [this](Action &) { actions_.fillScreen(true); })}
+        )
+    );
+    // Inside it, for the pointer over them to be over the video still: beside it, they would leave and come
+    // back.
+    player_->addSubview(top_);
     player_->setControlsVisibilityHandler([this](bool isVisible) { top_->setAlpha(isVisible ? 1 : 0); });
 
     for (const char *input : {"w", "q"}) {
@@ -87,17 +82,12 @@ void PlayerController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     const auto size = view()->bounds().size;
     player_->setFrame(view()->bounds());
-    top_->setFrame({0, 0, size.width, topHeight});
-    glass_->setFrame({margin, margin, buttonSide, buttonSide});
-    close_->setFrame({0, 0, buttonSide, buttonSide});
-    close_->subviews().front()->setFrame(close_->bounds());
-    const double side = 2 * margin + buttonSide;
-    title_->setFrame({side, margin, std::max(0.0, size.width - 2 * side), buttonSide});
+    top_->setFrame({0, 0, size.width, TitleBar::height});
 }
 
 bool PlayerController::isGrip(Point point) const {
-    return top_ && point.y < topHeight && !player_->isFullScreen() &&
-           !(point.x < 2 * margin + buttonSide && top_->alpha() > 0) && !presentedViewController();
+    return top_ && !player_->isFullScreen() && !presentedViewController() &&
+           isGripOver(*player_, point, TitleBar::height);
 }
 
 void PlayerController::update() {

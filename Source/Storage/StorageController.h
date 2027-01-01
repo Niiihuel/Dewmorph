@@ -167,7 +167,7 @@ class StorageController final : public morphglass::ViewController {
     bool isCleaning_ = false;
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::shared_ptr<PlacesView> places_;
-    std::shared_ptr<morphglass::View> ground_;
+    std::shared_ptr<ContentSheet> ground_;
     std::shared_ptr<StorageRing> ring_;
     std::shared_ptr<StorageList> list_;
     std::optional<ContentBar> bar_;

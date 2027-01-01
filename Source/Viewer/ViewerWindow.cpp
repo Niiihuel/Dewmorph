@@ -118,6 +118,7 @@ int showViewer(std::vector<std::string> files) {
             [&viewer](auto point) { return viewer->isGrip(point); }
         );
         showBehindPlaces(*root, frame->isClear());
+        frame->addButtons(*root->view());
         return root;
     });
     if (!host) {

@@ -29,8 +29,9 @@ namespace {
 using namespace morphglass;
 using Elements = std::vector<std::shared_ptr<MenuElement>>;
 
-constexpr EdgeInsets textInset{4, 20, 20, 20};
-constexpr int64_t usualFontSize = 14;
+// Those of the TextEdit of a Mac.
+constexpr EdgeInsets textInset{0, 10, 10, 10};
+constexpr int64_t usualFontSize = 11;
 constexpr int64_t leastFontSize = 8;
 constexpr int64_t mostFontSize = 72;
 // Without anything written, before it goes to its file.
@@ -136,7 +137,7 @@ std::shared_ptr<NavigationController>
 EditorController::create(const std::shared_ptr<EditorController> &editor) {
     const auto window = std::make_shared<NavigationController>();
     window->setViewControllers({editor});
-    setUpBar(*window);
+    window->setNavigationBarHidden(true);
     editor->addKeys(*window);
     return window;
 }
@@ -160,35 +161,26 @@ EditorController::~EditorController() {
 void EditorController::viewDidLoad() {
     ViewController::viewDidLoad();
     text_ = std::make_shared<Text>();
-    text_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Automatic);
+    text_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
     text_->setAlwaysBounceVertical(true);
     text_->setTextContainerInset(textInset);
     text_->setAccessibilityLabel(tr("Text"));
     text_->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
-        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? MenuController::formBackground()
+        return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(0.118F, 0.118F, 0.118F)
                                                                      : Color::white();
     }));
     // Words that are not of any language, as those of code, stay as they are written.
     text_->setTextInputTraits({.autocapitalization = AutocapitalizationType::None});
-    text_->setFindInteractionEnabled(true);
     text_->setSelectionHugsText(true);
     text_->setSelectionColor(selectionColor());
     text_->setDelegate(std::static_pointer_cast<EditorController>(shared_from_this()));
     showFont();
     view()->addSubview(text_);
-    setContentScrollView(text_, ScreenEdge::Top);
 
-    navigationItem()->setLeadingItemGroups({std::make_shared<BarButtonItemGroup>(
-        std::vector{BarButtonItem::systemItem(BarButtonSystemItem::Close, [this] { close(); })}
-    )});
-    menuButton_ = std::make_shared<BarButtonItem>(tr("Actions"), std::function<void()>());
-    menuButton_->setImage(
-        Image::systemNamed(
-            "ellipsis", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
-        )
-    );
-    navigationItem()->setTrailingItemGroups({std::make_shared<BarButtonItemGroup>(std::vector{menuButton_})});
-
+    title_ = TitleBar::create();
+    view()->addSubview(title_);
+    finding_ = FindBar::create(text_, [this] { view()->setNeedsLayout(); });
+    view()->addSubview(finding_);
     if (!file_.empty()) {
         show(openText(file_));
     } else if (const auto left = draft_.take()) {
@@ -208,7 +200,11 @@ void EditorController::viewDidAppear(bool animated) {
 
 void EditorController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
-    text_->setFrame(view()->bounds());
+    const auto size = view()->bounds().size;
+    title_->setFrame({0, 0, size.width, TitleBar::height});
+    const double top = TitleBar::height + finding_->height();
+    finding_->setFrame({0, TitleBar::height, size.width, finding_->height()});
+    text_->setFrame({0, top, size.width, std::max(0.0, size.height - top)});
 }
 
 void EditorController::show(OpenedText opened) {
@@ -238,9 +234,8 @@ bool EditorController::isCovered() const {
 void EditorController::updateTitle() {
     const std::string name =
         file_.empty() ? tr("Untitled") : std::filesystem::path(file_).filename().string();
-    navigationItem()->setTitle(name);
     // That there is something to save is not told: it is saved by itself.
-    navigationItem()->setSubtitle(text_->isEditable() ? "" : tr("Locked"));
+    title_->setTitle(text_->isEditable() ? name : name + " — " + tr("Locked"));
     actions_.rename(name);
 }
 
@@ -256,7 +251,7 @@ void EditorController::updateMenu() {
         return option(title, isOn, [this, &isOn, name] { change(isOn, name); });
     };
     const std::string name = hasFile ? std::filesystem::path(file_).filename().string() : "";
-    menuButton_->setMenu(Menu::create(
+    title_->setMenu(Menu::create(
         {part(
              {action(tr("New"), [this] { actions_.openWindow(""); }),
               action(tr("Open"), actions_.choose),
@@ -351,8 +346,7 @@ void EditorController::setFontSize(int64_t size) {
 }
 
 void EditorController::find(bool replaces) {
-    text_->becomeFirstResponder();
-    text_->findInteraction()->presentFindNavigator(replaces);
+    finding_->open(replaces);
 }
 
 void EditorController::ask(
@@ -414,10 +408,15 @@ void EditorController::tell(const std::string &title, const std::string &problem
     present(alert);
 }
 
+bool EditorController::isGrip(lightmorph::Point point) const {
+    return isGripOver(*navigationController()->view(), point, TitleBar::height) && !isCovered();
+}
+
 // MARK: Files
 
 void EditorController::textViewDidChange(TextView &) {
     isEdited_ = true;
+    finding_->textDidChange();
     if (saving_) {
         saving_->invalidate();
     }
@@ -687,6 +686,10 @@ void EditorController::addKeys(ViewController &window) {
         }
     }
     add({.input = "l"}, [this] { askForLine(); });
+    add({.input = "f"}, [this] { find(false); });
+    add({.input = "f", .modifiers = KeyCommand::Primary | Option}, [this] { find(true); });
+    add({.input = "g"}, [this] { finding_->next(false); });
+    add({.input = "g", .modifiers = KeyCommand::Primary | Shift}, [this] { finding_->next(true); });
     add({.input = "-"}, [this] { setFontSize(fontSize_ - 1); });
     add({.input = "0"}, [this] { setFontSize(usualFontSize); });
 }

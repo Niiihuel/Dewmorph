@@ -22,8 +22,8 @@ using lightmorph::Size;
 
 constexpr const char *cellName = "thumbnail";
 constexpr double margin = 6;
-constexpr double nameHeight = 20;
-constexpr double plateRadius = 8;
+constexpr double nameHeight = 19;
+constexpr double plateRadius = 5;
 constexpr double pictureRadius = 3;
 constexpr size_t kept = 100;
 
@@ -44,7 +44,7 @@ class ThumbnailsView::Cell final : public CollectionViewCell {
         picture_->setBackgroundColor(MenuController::formBackground());
         contentView()->addSubview(picture_);
         name_ = std::make_shared<Label>();
-        name_->setFont(Font::systemFont(11, FontWeight::Medium));
+        name_->setFont(Font::systemFont(13));
         name_->setTextAlignment(TextAlignment::Center);
         contentView()->addSubview(name_);
     }
@@ -62,8 +62,8 @@ class ThumbnailsView::Cell final : public CollectionViewCell {
 
     void showSelected() {
         const bool isSelected = index_ == owner_->selected_;
-        plate_->setBackgroundColor(isSelected ? accentColor() : Color::clear());
-        name_->setTextColor(isSelected ? Color::label() : Color::secondaryLabel());
+        plate_->setBackgroundColor(isSelected ? accentColor().withAlphaComponent(0.5F) : Color::clear());
+        name_->setTextColor(isSelected ? Color::white() : Color::secondaryLabel());
     }
 
     size_t index() const {
@@ -74,7 +74,7 @@ class ThumbnailsView::Cell final : public CollectionViewCell {
     void layoutSubviews() override {
         CollectionViewCell::layoutSubviews();
         const auto size = bounds().size;
-        const double room = size.height - nameHeight - 2 * margin;
+        const double room = size.height - nameHeight - margin;
         Size shown{room, room};
         if (const auto image = picture_->image()) {
             const auto whole = image->size();
@@ -84,8 +84,9 @@ class ThumbnailsView::Cell final : public CollectionViewCell {
         const double x = (size.width - shown.width) / 2;
         const double y = margin + room - shown.height;
         picture_->setFrame({x, y, shown.width, shown.height});
-        plate_->setFrame({x - 4, y - 4, shown.width + 8, shown.height + 8});
-        name_->setFrame({margin, size.height - nameHeight, size.width - 2 * margin, nameHeight});
+        // With the name in it.
+        plate_->setFrame({x - margin, y - margin, shown.width + 2 * margin, size.height - y + margin});
+        name_->setFrame({x, size.height - nameHeight, shown.width, nameHeight});
     }
 
     private:
@@ -152,8 +153,8 @@ std::shared_ptr<ThumbnailsView> ThumbnailsView::create(Handlers handlers) {
     auto *self = view.get();
     view->handlers_ = std::move(handlers);
     const auto layout = std::make_shared<CollectionViewFlowLayout>();
-    layout->setItemSize({side + 2 * margin, side + nameHeight + 2 * margin});
-    layout->setMinimumLineSpacing(4);
+    layout->setMinimumLineSpacing(10);
+    view->layout_ = layout;
     view->content_ = std::make_shared<Content>(*view);
     view->list_ = std::make_shared<CollectionView>(layout);
     view->list_->registerCell(cellName, [self] {
@@ -168,7 +169,10 @@ std::shared_ptr<ThumbnailsView> ThumbnailsView::create(Handlers handlers) {
     return view;
 }
 
-void ThumbnailsView::setCount(size_t count) {
+void ThumbnailsView::setCount(size_t count, double share) {
+    layout_->setItemSize(
+        {side + 2 * margin, std::round(side * std::min(share, mostShare)) + margin + nameHeight}
+    );
     count_ = count;
     selected_ = 0;
     ++turn_;

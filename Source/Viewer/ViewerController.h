@@ -21,7 +21,10 @@ inline constexpr size_t viewerQueueCount = 2;
 struct ViewerActions {
     // `done` comes back on the main thread.
     std::function<void(
-        ViewerQueue queue, std::function<void()> work, std::function<void()> done, unsigned delayInMilliseconds
+        ViewerQueue queue,
+        std::function<void()> work,
+        std::function<void()> done,
+        unsigned delayInMilliseconds
     )>
         perform;
     std::function<void(const std::string &text)> copy;
@@ -43,10 +46,13 @@ class ViewerController final : public morphglass::ViewController, public morphgl
     static lightmorph::Size windowSize(const Document *document, lightmorph::Size screen, double density);
 
     // The window, which has it beside the thumbnails.
-    static std::shared_ptr<morphglass::SplitViewController> create(const std::shared_ptr<ViewerController> &viewer);
+    static std::shared_ptr<morphglass::SplitViewController>
+    create(const std::shared_ptr<ViewerController> &viewer);
 
     // What was opened of one of the files that are given.
-    ViewerController(std::vector<std::string> files, size_t file, OpenedDocument first, ViewerActions actions);
+    ViewerController(
+        std::vector<std::string> files, size_t file, OpenedDocument first, ViewerActions actions
+    );
 
     ~ViewerController() override;
 
@@ -103,6 +109,10 @@ class ViewerController final : public morphglass::ViewController, public morphgl
     // The next page, or the next picture.
     void step(int by);
 
+    std::shared_ptr<morphglass::Menu> viewMenu();
+
+    std::shared_ptr<morphglass::Menu> shareMenu();
+
     void updateTitle();
 
     void updateButtons();
@@ -129,6 +139,7 @@ class ViewerController final : public morphglass::ViewController, public morphgl
     // Of the document that is seen: what comes later for another one is of no use.
     std::shared_ptr<std::atomic<bool>> isOpen_ = std::make_shared<std::atomic<bool>>(true);
     std::shared_ptr<std::atomic<bool>> isFinding_ = std::make_shared<std::atomic<bool>>(false);
+    std::shared_ptr<ContentSheet> ground_;
     std::shared_ptr<SheetsView> sheets_;
     std::shared_ptr<ThumbnailsView> thumbnails_;
     std::shared_ptr<morphglass::SearchController> search_;
@@ -136,7 +147,11 @@ class ViewerController final : public morphglass::ViewController, public morphgl
     std::shared_ptr<morphglass::BarButtonItem> smaller_;
     std::shared_ptr<morphglass::BarButtonItem> larger_;
     std::shared_ptr<morphglass::BarButtonItem> turn_;
+    std::shared_ptr<morphglass::BarButtonItem> actual_;
+    std::shared_ptr<morphglass::BarButtonItem> markup_;
     std::shared_ptr<morphglass::BarButtonItem> info_;
+    std::shared_ptr<morphglass::BarButtonItem> share_;
+    std::shared_ptr<morphglass::View> line_;
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::weak_ptr<morphglass::ViewController> sheet_;
     std::string selected_;
