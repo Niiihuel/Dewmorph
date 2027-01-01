@@ -1,0 +1,2200 @@
+diff --git a/niri-config/src/binds.rs b/niri-config/src/binds.rs
+index bead904..02f6082 100644
+--- a/niri-config/src/binds.rs
++++ b/niri-config/src/binds.rs
+@@ -519,6 +519,9 @@ pub enum Action {
+     MoveWorkspaceToMonitorUp,
+     MoveWorkspaceToMonitorPrevious,
+     MoveWorkspaceToMonitorNext,
++    MinimizeWindow,
++    #[knuffel(skip)]
++    MinimizeWindowById(u64),
+     ToggleWindowFloating,
+     #[knuffel(skip)]
+     ToggleWindowFloatingById(u64),
+@@ -932,6 +935,8 @@ impl From<niri_ipc::Action> for Action {
+             niri_ipc::Action::DebugToggleOpaqueRegions {} => Self::DebugToggleOpaqueRegions,
+             niri_ipc::Action::DebugToggleDamage {} => Self::DebugToggleDamage,
+             niri_ipc::Action::ToggleTouchpad {} => Self::ToggleTouchpad,
++            niri_ipc::Action::MinimizeWindow { id: None } => Self::MinimizeWindow,
++            niri_ipc::Action::MinimizeWindow { id: Some(id) } => Self::MinimizeWindowById(id),
+             niri_ipc::Action::ToggleWindowFloating { id: None } => Self::ToggleWindowFloating,
+             niri_ipc::Action::ToggleWindowFloating { id: Some(id) } => {
+                 Self::ToggleWindowFloatingById(id)
+diff --git a/niri-ipc/src/lib.rs b/niri-ipc/src/lib.rs
+index c4ba9e5..684c656 100644
+--- a/niri-ipc/src/lib.rs
++++ b/niri-ipc/src/lib.rs
+@@ -98,6 +98,10 @@ pub enum Request {
+         /// Configuration to apply.
+         action: OutputAction,
+     },
++    /// Tell where the icons of a dock are, for windows to go into them and come out of them.
++    ///
++    /// It replaces what was told before for the same output.
++    Dock(Dock),
+     /// Start continuously receiving events from the compositor.
+     ///
+     /// The compositor should reply with `Reply::Ok(Response::Handled)`, then continuously send
+@@ -1096,6 +1100,14 @@ pub enum Action {
+     DebugToggleDamage {},
+     /// Toggle the touchpad on/off at runtime.
+     ToggleTouchpad {},
++    /// Minimize the focused window. It comes back when it is focused.
++    MinimizeWindow {
++        /// Id of the window to minimize.
++        ///
++        /// If `None`, uses the focused window.
++        #[cfg_attr(feature = "clap", arg(long))]
++        id: Option<u64>,
++    },
+     /// Move the focused window between the floating and the tiling layout.
+     ToggleWindowFloating {
+         /// Id of the window to move.
+@@ -1677,6 +1689,9 @@ pub struct Window {
+     ///
+     /// If the window isn't floating then it is in the tiling layout.
+     pub is_floating: bool,
++    /// Whether this window is minimized, which is off the screen until it is focused.
++    #[serde(default)]
++    pub is_minimized: bool,
+     /// Whether this window requests your attention.
+     pub is_urgent: bool,
+     /// Position- and size-related properties of the window.
+@@ -1808,6 +1823,51 @@ pub struct KeyboardLayouts {
+     pub current_idx: u8,
+ }
+ 
++/// The icons of a dock.
++#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub struct Dock {
++    /// Name of the output that it is on.
++    pub output: String,
++    /// Edge of the output that it is on.
++    pub edge: DockEdge,
++    /// Its icons.
++    pub icons: Vec<DockIcon>,
++}
++
++/// An edge where a dock can be.
++#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub enum DockEdge {
++    /// The bottom edge.
++    Bottom,
++    /// The left edge.
++    Left,
++    /// The right edge.
++    Right,
++}
++
++/// An icon in a dock.
++///
++/// It is that of a minimized window, or of an application, or else the place for the next window
++/// that is minimized.
++#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
++#[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
++pub struct DockIcon {
++    /// Application that it is of.
++    pub app_id: Option<String>,
++    /// Id of the minimized window that it is of.
++    pub window_id: Option<u64>,
++    /// X coordinate in the output, in logical pixels.
++    pub x: f64,
++    /// Y coordinate in the output, in logical pixels.
++    pub y: f64,
++    /// Width in logical pixels.
++    pub width: f64,
++    /// Height in logical pixels.
++    pub height: f64,
++}
++
+ /// A layer-shell layer.
+ #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+ #[cfg_attr(feature = "json-schema", derive(schemars::JsonSchema))]
+diff --git a/niri-visual-tests/src/cases/layout.rs b/niri-visual-tests/src/cases/layout.rs
+index 81a936d..accc7e5 100644
+--- a/niri-visual-tests/src/cases/layout.rs
++++ b/niri-visual-tests/src/cases/layout.rs
+@@ -96,7 +96,7 @@ impl Layout {
+         rv.add_step(500, |l| {
+             let win = TestWindow::freeform(2);
+             l.add_window(win.clone(), Some(PresetSize::Proportion(0.3)));
+-            l.layout.start_open_animation_for_window(win.id());
++            l.layout.start_open_animation_for_window(win.id(), None);
+         });
+ 
+         rv
+@@ -109,7 +109,7 @@ impl Layout {
+             rv.add_step(delay, move |l| {
+                 let win = TestWindow::freeform(delay as usize);
+                 l.add_window(win.clone(), Some(PresetSize::Proportion(0.3)));
+-                l.layout.start_open_animation_for_window(win.id());
++                l.layout.start_open_animation_for_window(win.id(), None);
+             });
+         }
+ 
+@@ -123,7 +123,7 @@ impl Layout {
+             rv.add_step(delay, move |l| {
+                 let win = TestWindow::freeform(delay as usize);
+                 l.add_window(win.clone(), Some(PresetSize::Proportion(0.5)));
+-                l.layout.start_open_animation_for_window(win.id());
++                l.layout.start_open_animation_for_window(win.id(), None);
+             });
+         }
+ 
+@@ -140,7 +140,7 @@ impl Layout {
+             let win = TestWindow::freeform(2);
+             let right_of = l.windows[0].clone();
+             l.add_window_right_of(&right_of, win.clone(), Some(PresetSize::Proportion(0.3)));
+-            l.layout.start_open_animation_for_window(win.id());
++            l.layout.start_open_animation_for_window(win.id(), None);
+         });
+ 
+         rv
+@@ -156,7 +156,7 @@ impl Layout {
+             let win = TestWindow::freeform(2);
+             let right_of = l.windows[0].clone();
+             l.add_window_right_of(&right_of, win.clone(), Some(PresetSize::Proportion(0.5)));
+-            l.layout.start_open_animation_for_window(win.id());
++            l.layout.start_open_animation_for_window(win.id(), None);
+         });
+ 
+         rv
+@@ -278,7 +278,7 @@ impl TestCase for Layout {
+         self.layout
+             .monitor_for_output(&self.output)
+             .unwrap()
+-            .render_workspaces(ctx, true, &mut |elem| rv.push(Box::new(elem) as _));
++            .render_workspaces(ctx, true, false, &mut |elem| rv.push(Box::new(elem) as _));
+         rv
+     }
+ }
+diff --git a/niri-visual-tests/src/test_window.rs b/niri-visual-tests/src/test_window.rs
+index efb71f8..c055001 100644
+--- a/niri-visual-tests/src/test_window.rs
++++ b/niri-visual-tests/src/test_window.rs
+@@ -215,6 +215,8 @@ impl LayoutElement for TestWindow {
+ 
+     fn set_floating(&mut self, _floating: bool) {}
+ 
++    fn set_minimized(&mut self, _minimized: bool) {}
++
+     fn set_bounds(&self, _bounds: Size<i32, Logical>) {}
+ 
+     fn is_ignoring_opacity_window_rule(&self) -> bool {
+diff --git a/src/handlers/compositor.rs b/src/handlers/compositor.rs
+index 379e824..d0cfffe 100644
+--- a/src/handlers/compositor.rs
++++ b/src/handlers/compositor.rs
+@@ -19,6 +19,7 @@ use smithay::wayland::shm::{ShmHandler, ShmState};
+ 
+ use super::xdg_shell::add_mapped_toplevel_pre_commit_hook;
+ use crate::handlers::XDG_ACTIVATION_TOKEN_TIMEOUT;
++use crate::layout::pour::PourKind;
+ use crate::layout::{ActivateWindow, AddWindowTarget, LayoutElement as _};
+ use crate::niri::{CastTarget, ClientState, LockState, State};
+ use crate::utils::transaction::Transaction;
+@@ -234,7 +235,13 @@ impl CompositorHandler for State {
+                     }
+ 
+                     if let Some(output) = output {
+-                        self.niri.layout.start_open_animation_for_window(&window);
++                        let mapped = self.niri.layout.find_window_and_output(surface);
++                        let pour = mapped.and_then(|(mapped, _)| {
++                            self.niri.pour(mapped, Some(&output), PourKind::Open)
++                        });
++                        self.niri
++                            .layout
++                            .start_open_animation_for_window(&window, pour);
+ 
+                         let new_focus = self.niri.layout.focus().map(|m| &m.window);
+                         if new_focus == Some(&window) {
+@@ -264,6 +271,7 @@ impl CompositorHandler for State {
+                 let output = output.cloned();
+ 
+                 let id = mapped.id();
++                let pour = self.niri.pour(mapped, output.as_ref(), PourKind::Close);
+ 
+                 // This is a commit of a previously-mapped toplevel.
+                 let is_mapped = is_mapped(surface);
+@@ -275,7 +283,7 @@ impl CompositorHandler for State {
+                     self.backend.with_primary_renderer(|renderer| {
+                         self.niri
+                             .layout
+-                            .start_close_animation_for_window(renderer, &window, blocker);
++                            .start_close_animation_for_window(renderer, &window, blocker, pour);
+                     });
+                 }
+ 
+diff --git a/src/handlers/mod.rs b/src/handlers/mod.rs
+index 4e960f5..0fba3e7 100644
+--- a/src/handlers/mod.rs
++++ b/src/handlers/mod.rs
+@@ -753,6 +753,13 @@ impl ForeignToplevelHandler for State {
+             self.niri.layout.set_maximized(&window, false);
+         }
+     }
++
++    fn set_minimized(&mut self, wl_surface: WlSurface) {
++        if let Some((mapped, _)) = self.niri.layout.find_window_and_output(&wl_surface) {
++            let window = mapped.window.clone();
++            self.minimize_window(&window);
++        }
++    }
+ }
+ 
+ impl ExtWorkspaceHandler for State {
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index d553e3b..6418394 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -39,6 +39,7 @@ use tracing::field::Empty;
+ use crate::input::move_grab::MoveGrab;
+ use crate::input::resize_grab::ResizeGrab;
+ use crate::input::{AnyStartData, DOUBLE_CLICK_TIME};
++use crate::layout::pour::PourKind;
+ use crate::layout::ActivateWindow;
+ use crate::niri::{CastTarget, PopupGrabState, State};
+ use crate::utils::transaction::Transaction;
+@@ -552,6 +553,14 @@ impl XdgShellHandler for State {
+         }
+     }
+ 
++    fn minimize_request(&mut self, toplevel: ToplevelSurface) {
++        let surface = toplevel.wl_surface();
++        if let Some((mapped, _)) = self.niri.layout.find_window_and_output(surface) {
++            let window = mapped.window.clone();
++            self.minimize_window(&window);
++        }
++    }
++
+     fn unmaximize_request(&mut self, toplevel: ToplevelSurface) {
+         if let Some((mapped, _)) = self
+             .niri
+@@ -907,6 +916,7 @@ impl XdgShellHandler for State {
+         let output = output.cloned();
+ 
+         let id = mapped.id();
++        let pour = self.niri.pour(mapped, output.as_ref(), PourKind::Close);
+         self.niri
+             .stop_casts_for_target(CastTarget::Window { id: id.get() });
+ 
+@@ -917,7 +927,7 @@ impl XdgShellHandler for State {
+         self.backend.with_primary_renderer(|renderer| {
+             self.niri
+                 .layout
+-                .start_close_animation_for_window(renderer, &window, blocker);
++                .start_close_animation_for_window(renderer, &window, blocker, pour);
+         });
+ 
+         let active_window = self.niri.layout.focus().map(|m| &m.window);
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index f7660b6..dec1638 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -2634,6 +2634,18 @@ impl State {
+                     }
+                 }
+             }
++            Action::MinimizeWindow => {
++                let focus = self.niri.layout.focus().map(|m| m.window.clone());
++                if let Some(window) = focus {
++                    self.minimize_window(&window);
++                }
++            }
++            Action::MinimizeWindowById(id) => {
++                let id = MappedId::specific(id);
++                if let Some(window) = self.niri.find_window_by_id(id) {
++                    self.minimize_window(&window);
++                }
++            }
+             Action::ToggleWindowFloating => {
+                 self.niri.layout.toggle_window_floating(None);
+                 // FIXME: granular
+diff --git a/src/ipc/client.rs b/src/ipc/client.rs
+index 10830c9..8180a3a 100644
+--- a/src/ipc/client.rs
++++ b/src/ipc/client.rs
+@@ -727,6 +727,10 @@ fn print_window(window: &Window) {
+         "  Is floating: {}",
+         if window.is_floating { "yes" } else { "no" }
+     );
++    println!(
++        "  Is minimized: {}",
++        if window.is_minimized { "yes" } else { "no" }
++    );
+ 
+     if let Some(pid) = window.pid {
+         println!("  PID: {pid}");
+diff --git a/src/ipc/server.rs b/src/ipc/server.rs
+index fa80d43..f71c3df 100644
+--- a/src/ipc/server.rs
++++ b/src/ipc/server.rs
+@@ -403,6 +403,11 @@ async fn process(ctx: &ClientCtx, request: Request) -> Reply {
+             let _ = rx.recv().await;
+             Response::Handled
+         }
++        Request::Dock(dock) => {
++            ctx.event_loop
++                .insert_idle(move |state| state.niri.set_dock(dock));
++            Response::Handled
++        }
+         Request::Output { output, action } => {
+             action.validate()?;
+ 
+@@ -530,6 +535,7 @@ fn make_ipc_window(
+         workspace_id: workspace_id.map(|id| id.get()),
+         is_focused: mapped.is_focused(),
+         is_floating: mapped.is_floating(),
++        is_minimized: mapped.is_minimized(),
+         is_urgent: mapped.is_urgent(),
+         layout,
+         focus_timestamp: mapped.get_focus_timestamp().map(Timestamp::from),
+@@ -723,8 +729,9 @@ impl State {
+             };
+ 
+             let workspace_id = ws_id.map(|id| id.get());
+-            let mut changed =
+-                ipc_win.workspace_id != workspace_id || ipc_win.is_floating != mapped.is_floating();
++            let mut changed = ipc_win.workspace_id != workspace_id
++                || ipc_win.is_floating != mapped.is_floating()
++                || ipc_win.is_minimized != mapped.is_minimized();
+ 
+             changed |= with_toplevel_role(mapped.toplevel(), |role| {
+                 ipc_win.title != role.title || ipc_win.app_id != role.app_id
+diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
+index 368ae21..2d63996 100644
+--- a/src/layout/closing_window.rs
++++ b/src/layout/closing_window.rs
+@@ -14,6 +14,7 @@ use smithay::backend::renderer::Texture;
+ use smithay::utils::{Logical, Point, Rectangle, Scale, Size, Transform};
+ use smithay::wayland::compositor::{Blocker, BlockerState};
+ 
++use super::pour::Pour;
+ use crate::animation::Animation;
+ use crate::niri_render_elements;
+ use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
+@@ -58,6 +59,9 @@ pub struct ClosingWindow {
+ 
+     /// Random seed for the shader.
+     random_seed: f32,
++
++    /// The icon that it goes into.
++    pour: Option<Pour>,
+ }
+ 
+ niri_render_elements! {
+@@ -99,6 +103,7 @@ impl ClosingWindow {
+         pos: Point<f64, Logical>,
+         blocker: TransactionBlocker,
+         anim: Animation,
++        pour: Option<Pour>,
+     ) -> anyhow::Result<Self> {
+         let _span = tracy_client::span!("ClosingWindow::new");
+ 
+@@ -152,9 +157,14 @@ impl ClosingWindow {
+             buffer_with_blocked_out_bg_offset,
+             anim_state: AnimationState::new(blocker, anim),
+             random_seed: fastrand::f32(),
++            pour,
+         })
+     }
+ 
++    pub fn is_pouring(&self) -> bool {
++        self.pour.is_some()
++    }
++
+     pub fn advance_animations(&mut self) {
+         match &mut self.anim_state {
+             AnimationState::Waiting { blocker, anim } => {
+@@ -222,6 +232,27 @@ impl ClosingWindow {
+         let progress = anim.value();
+         let clamped_progress = anim.clamped_value().clamp(0., 1.);
+ 
++        if let Some(pour) = &self.pour {
++            let tex_geo = Rectangle::new(offset, buffer.logical_size());
++            let pos = (self.pos - view_rect.loc)
++                .to_physical_precise_round(scale)
++                .to_logical(scale);
++            let window = Rectangle::new(pos, self.geo_size);
++            let texture = buffer.texture().clone();
++            let elem = pour.render(
++                ctx.renderer,
++                texture,
++                tex_geo,
++                window,
++                clamped_progress,
++                scale.x,
++                1.,
++            );
++            if let Some(elem) = elem {
++                return Some(elem.into());
++            }
++        }
++
+         if Shaders::get(ctx.renderer)
+             .program(ProgramType::Close)
+             .is_some()
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index db2193a..a794ace 100644
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -9,6 +9,7 @@ use smithay::backend::renderer::gles::GlesRenderer;
+ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
+ 
+ use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
++use super::pour::Pour;
+ use super::scrolling::ColumnWidth;
+ use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
+ use super::workspace::{InteractiveResize, ResolvedSize};
+@@ -556,6 +557,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         renderer: &mut GlesRenderer,
+         id: &W::Id,
+         blocker: TransactionBlocker,
++        pour: Option<Pour>,
+     ) {
+         let (tile, tile_pos) = self
+             .tiles_with_render_positions_mut(false)
+@@ -568,7 +570,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+         let tile_size = tile.tile_size();
+ 
+-        self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
++        self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker, pour);
+     }
+ 
+     pub fn activate_window_without_raising(&mut self, id: &W::Id) -> bool {
+@@ -608,14 +610,14 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         tile_size: Size<f64, Logical>,
+         tile_pos: Point<f64, Logical>,
+         blocker: TransactionBlocker,
++        pour: Option<Pour>,
+     ) {
+-        let anim = Animation::new(
+-            self.clock.clone(),
+-            0.,
+-            1.,
+-            0.,
+-            self.options.animations.window_close.anim,
+-        );
++        let config = self.options.animations.window_close.anim;
++        let pour = pour.filter(|_| !config.off);
++        let anim = match &pour {
++            Some(pour) => pour.animation(self.clock.clone()),
++            None => Animation::new(self.clock.clone(), 0., 1., 0., config),
++        };
+ 
+         let blocker = if self.options.disable_transactions {
+             TransactionBlocker::completed()
+@@ -625,7 +627,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+         let scale = Scale::from(self.scale);
+         let res = ClosingWindow::new(
+-            renderer, snapshot, scale, tile_size, tile_pos, blocker, anim,
++            renderer, snapshot, scale, tile_size, tile_pos, blocker, anim, pour,
+         );
+         match res {
+             Ok(closing) => {
+@@ -689,12 +691,12 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         self.interactive_resize_end(Some(&id));
+     }
+ 
+-    pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
++    pub fn start_open_animation(&mut self, id: &W::Id, pour: Option<Pour>) -> bool {
+         let Some(idx) = self.idx_of(id) else {
+             return false;
+         };
+ 
+-        self.tiles[idx].start_open_animation();
++        self.tiles[idx].start_open_animation(pour);
+         true
+     }
+ 
+@@ -1079,8 +1081,10 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         // Draw the closing windows on top of the other windows.
+         //
+         // FIXME: I guess this should rather preserve the stacking order when the window is closed.
+-        if layer.is_normal() {
+-            for closing in self.closing_windows.iter().rev() {
++        let pouring = layer.is_pouring();
++        if layer.is_normal() || pouring {
++            let closing = self.closing_windows.iter().rev();
++            for closing in closing.filter(|closing| closing.is_pouring() == pouring) {
+                 if let Some(elem) = closing.render(ctx.as_gles(), view_rect, scale) {
+                     push(elem.into());
+                 }
+@@ -1090,7 +1094,9 @@ impl<W: LayoutElement> FloatingSpace<W> {
+         let active = self.active_window_id.clone();
+         for (tile, tile_pos) in self.tiles_with_render_positions() {
+             // Skip tiles belonging to a different render layer.
+-            if layer.is_normal() == tile.is_moving_between_workspaces() {
++            if tile.is_pouring() != pouring
++                || (!pouring && layer.is_normal() == tile.is_moving_between_workspaces())
++            {
+                 continue;
+             }
+ 
+diff --git a/src/layout/glass_edge.rs b/src/layout/glass_edge.rs
+index 8a41e91..82afddf 100644
+--- a/src/layout/glass_edge.rs
++++ b/src/layout/glass_edge.rs
+@@ -64,7 +64,14 @@ impl GlassEdge {
+                 1.
+             };
+             let curve = Curve::EaseOutQuad;
+-            self.fade = Some(Animation::ease(clock.clone(), from, target, 0., FADE_MS, curve));
++            self.fade = Some(Animation::ease(
++                clock.clone(),
++                from,
++                target,
++                0.,
++                FADE_MS,
++                curve,
++            ));
+         } else if !self.is_fading() {
+             self.fade = None;
+         }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index d2d45bb..5f61013 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -42,6 +42,7 @@ use niri_config::{
+     Config, CornerRadius, LayoutPart, PresetSize, Workspace as WorkspaceConfig, WorkspaceReference,
+ };
+ use niri_ipc::{ColumnDisplay, PositionChange, SizeChange, WindowLayout};
++use pour::Pour;
+ use scrolling::{Column, ColumnWidth};
+ use smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement;
+ use smithay::backend::renderer::element::utils::RescaleRenderElement;
+@@ -82,6 +83,7 @@ pub mod glass_edge;
+ pub mod insert_hint_element;
+ pub mod monitor;
+ pub mod opening_window;
++pub mod pour;
+ pub mod scrolling;
+ pub mod shadow;
+ pub mod tab_indicator;
+@@ -241,6 +243,7 @@ pub trait LayoutElement {
+     fn set_activated(&mut self, active: bool);
+     fn set_active_in_column(&mut self, active: bool);
+     fn set_floating(&mut self, floating: bool);
++    fn set_minimized(&mut self, minimized: bool);
+     fn set_bounds(&self, bounds: Size<i32, Logical>);
+     fn is_ignoring_opacity_window_rule(&self) -> bool;
+ 
+@@ -496,6 +499,7 @@ pub enum ConfigureIntent {
+ }
+ 
+ /// Tile that was just removed from the layout.
++#[derive(Debug)]
+ pub struct RemovedTile<W: LayoutElement> {
+     tile: Tile<W>,
+     /// Width of the column the tile was in.
+@@ -571,6 +575,8 @@ pub enum RenderLayer {
+     Normal,
+     /// Windows currently moving between workspaces.
+     MovingBetweenWorkspaces,
++    /// Windows going into the dock or coming out of it, which are over it.
++    Pouring,
+ }
+ 
+ impl SizingMode {
+@@ -710,6 +716,11 @@ impl RenderLayer {
+     pub fn is_normal(&self) -> bool {
+         matches!(self, Self::Normal)
+     }
++
++    #[must_use]
++    pub fn is_pouring(&self) -> bool {
++        matches!(self, Self::Pouring)
++    }
+ }
+ 
+ impl<W: LayoutElement> Layout<W> {
+@@ -1582,6 +1593,25 @@ impl<W: LayoutElement> Layout<W> {
+         ws_idx == mon.active_workspace_idx
+     }
+ 
++    /// Takes a window off the screen until it is activated.
++    pub fn minimize_window(&mut self, window: &W::Id, pour: Option<Pour>) -> bool {
++        if let Some(InteractiveMoveState::Starting { window_id, .. }) = &self.interactive_move {
++            if window_id == window {
++                self.interactive_move_end(window);
++            }
++        }
++
++        self.workspaces_mut()
++            .any(|ws| ws.minimize_window(window, pour))
++    }
++
++    /// Tells where the dock has each of the minimized windows.
++    pub fn update_pours(&mut self, mut pour: impl FnMut(&W, Option<&Output>) -> Option<Pour>) {
++        for ws in self.workspaces_mut() {
++            ws.update_pours(&mut pour);
++        }
++    }
++
+     pub fn activate_window(&mut self, window: &W::Id) {
+         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+             if move_.tile.window().id() == window {
+@@ -4000,7 +4030,7 @@ impl<W: LayoutElement> Layout<W> {
+             return false;
+         };
+ 
+-        if mon.output() != output {
++        if mon.output() != output || ws.is_minimized(&window_id) {
+             return false;
+         }
+ 
+@@ -4824,7 +4854,7 @@ impl<W: LayoutElement> Layout<W> {
+         self.toggle_overview();
+     }
+ 
+-    pub fn start_open_animation_for_window(&mut self, window: &W::Id) {
++    pub fn start_open_animation_for_window(&mut self, window: &W::Id, pour: Option<Pour>) {
+         if let Some(InteractiveMoveState::Moving(move_)) = &self.interactive_move {
+             if move_.tile.window().id() == window {
+                 return;
+@@ -4832,7 +4862,7 @@ impl<W: LayoutElement> Layout<W> {
+         }
+ 
+         for ws in self.workspaces_mut() {
+-            if ws.start_open_animation(window) {
++            if ws.start_open_animation(window, pour) {
+                 return;
+             }
+         }
+@@ -4938,6 +4968,7 @@ impl<W: LayoutElement> Layout<W> {
+         renderer: &mut GlesRenderer,
+         window: &W::Id,
+         blocker: TransactionBlocker,
++        pour: Option<Pour>,
+     ) {
+         let _span = tracy_client::span!("Layout::start_close_animation_for_window");
+ 
+@@ -4973,7 +5004,7 @@ impl<W: LayoutElement> Layout<W> {
+                 for mon in monitors {
+                     for ws in &mut mon.workspaces {
+                         if ws.has_window(window) {
+-                            ws.start_close_animation_for_window(renderer, window, blocker);
++                            ws.start_close_animation_for_window(renderer, window, blocker, pour);
+                             return;
+                         }
+                     }
+@@ -4982,7 +5013,7 @@ impl<W: LayoutElement> Layout<W> {
+             MonitorSet::NoOutputs { workspaces, .. } => {
+                 for ws in workspaces {
+                     if ws.has_window(window) {
+-                        ws.start_close_animation_for_window(renderer, window, blocker);
++                        ws.start_close_animation_for_window(renderer, window, blocker, pour);
+                         return;
+                     }
+                 }
+diff --git a/src/layout/monitor.rs b/src/layout/monitor.rs
+index 0a5a05c..8083141 100644
+--- a/src/layout/monitor.rs
++++ b/src/layout/monitor.rs
+@@ -846,6 +846,7 @@ impl<W: LayoutElement> Monitor<W> {
+         } else {
+             self.active_workspace_idx
+         };
++        self.workspaces[source_workspace_idx].restore_target(window);
+         let source_id = self.workspaces[source_workspace_idx].id();
+ 
+         let new_idx = min(idx, self.workspaces.len() - 1);
+@@ -1703,10 +1704,12 @@ impl<W: LayoutElement> Monitor<W> {
+             });
+     }
+ 
++    /// With `pouring`, only the windows that go into the dock or come out of it, which are over it.
+     pub fn render_workspaces<R: NiriRenderer>(
+         &self,
+         mut ctx: RenderCtx<R>,
+         focus_ring: bool,
++        pouring: bool,
+         push: &mut dyn FnMut(MonitorRenderElement<R>),
+     ) {
+         let _span = tracy_client::span!("Monitor::render_workspaces");
+@@ -1738,10 +1741,10 @@ impl<W: LayoutElement> Monitor<W> {
+         // - normal floating windows
+         // - scrolling windows moving between workspaces
+         // - normal scrolling windows
+-        for pass in 0..4 {
++        for pass in if pouring { 4..6 } else { 0..4 } {
+             // Don't cull when drawing windows moving between workspaces so that windows moving to
+             // workspaces off-screen will still render.
+-            let cull = matches!(pass, 1 | 3);
++            let cull = !matches!(pass, 0 | 2);
+ 
+             // Crop the elements to prevent them overflowing, currently visible during a workspace
+             // switch.
+@@ -1826,7 +1829,7 @@ impl<W: LayoutElement> Monitor<W> {
+                             push!(),
+                         );
+                     }
+-                    _ => {
++                    3 => {
+                         ws.render_scrolling(
+                             ctx.r(),
+                             xray_pos,
+@@ -1835,6 +1838,14 @@ impl<W: LayoutElement> Monitor<W> {
+                             push!(),
+                         );
+                     }
++                    4 => {
++                        let layer = RenderLayer::Pouring;
++                        ws.render_floating(ctx.r(), xray_pos, focus_ring, layer, push!());
++                    }
++                    _ => {
++                        let layer = RenderLayer::Pouring;
++                        ws.render_scrolling(ctx.r(), xray_pos, focus_ring, layer, push!());
++                    }
+                 }
+             }
+         }
+diff --git a/src/layout/opening_window.rs b/src/layout/opening_window.rs
+index 5ba97a3..e1a4fc0 100644
+--- a/src/layout/opening_window.rs
++++ b/src/layout/opening_window.rs
+@@ -11,6 +11,7 @@ use smithay::backend::renderer::gles::{GlesRenderer, Uniform};
+ use smithay::backend::renderer::Texture;
+ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
+ 
++use super::pour::Pour;
+ use crate::animation::Animation;
+ use crate::niri_render_elements;
+ use crate::render_helpers::offscreen::{OffscreenBuffer, OffscreenData, OffscreenRenderElement};
+@@ -22,6 +23,8 @@ pub struct OpenAnimation {
+     anim: Animation,
+     random_seed: f32,
+     buffer: OffscreenBuffer,
++    /// The icon that it comes out of.
++    pour: Option<Pour>,
+ }
+ 
+ niri_render_elements! {
+@@ -32,11 +35,12 @@ niri_render_elements! {
+ }
+ 
+ impl OpenAnimation {
+-    pub fn new(anim: Animation) -> Self {
++    pub fn new(anim: Animation, pour: Option<Pour>) -> Self {
+         Self {
+             anim,
+             random_seed: fastrand::f32(),
+             buffer: OffscreenBuffer::default(),
++            pour,
+         }
+     }
+ 
+@@ -44,6 +48,10 @@ impl OpenAnimation {
+         self.anim.is_done()
+     }
+ 
++    pub fn is_pouring(&self) -> bool {
++        self.pour.is_some()
++    }
++
+     // We can't depend on view_rect here, because the result of window opening can be snapshot and
+     // then rendered elsewhere.
+     pub fn render(
+@@ -63,6 +71,19 @@ impl OpenAnimation {
+             .render(renderer, scale, elements)
+             .context("error rendering to offscreen buffer")?;
+ 
++        if let Some(pour) = &self.pour {
++            let tex_geo = Rectangle::new(elem.offset(), elem.logical_size());
++            let window = Rectangle::new(location, geo_size);
++            let texture = elem.texture().clone();
++            let left = 1. - clamped_progress;
++            let elem = pour.render(renderer, texture, tex_geo, window, left, scale.x, alpha);
++            if let Some(elem) = elem {
++                // We're drawing the shader, not the offscreen itself.
++                data.id = elem.id().clone();
++                return Ok((elem.into(), data));
++            }
++        }
++
+         if Shaders::get(renderer).program(ProgramType::Open).is_some() {
+             // OffscreenBuffer renders with Transform::Normal and the scale that we passed, so we
+             // can assume that below.
+diff --git a/src/layout/pour.rs b/src/layout/pour.rs
+new file mode 100644
+index 0000000..864c28f
+--- /dev/null
++++ b/src/layout/pour.rs
+@@ -0,0 +1,113 @@
++//! A window poured into its icon in the dock, and out of it.
++
++use std::collections::HashMap;
++use std::rc::Rc;
++
++use niri_ipc::DockEdge;
++use smithay::backend::renderer::element::Kind;
++use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture, Uniform};
++use smithay::utils::{Logical, Point, Rectangle, Size};
++
++use crate::animation::{Animation, Clock, Curve};
++use crate::render_helpers::shader_element::ShaderRenderElement;
++use crate::render_helpers::shaders::{ProgramType, Shaders};
++
++/// That the shader takes for all of it.
++const SHADER_SECONDS: f64 = 0.5;
++
++/// Of its place in the dock, what a minimized window takes at its longest side.
++const DOCK_PICTURE: f64 = 60. / 64.;
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub enum PourKind {
++    /// Into the place where the dock then shows it, or back from there.
++    Minimize,
++    /// Seen all day, these two are quicker. The icon stays, and the window fades over it.
++    Open,
++    Close,
++}
++
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct Pour {
++    pub kind: PourKind,
++    /// Where the icon is in the output.
++    pub icon: Rectangle<f64, Logical>,
++    pub edge: DockEdge,
++}
++
++impl Pour {
++    pub fn animation(&self, clock: Clock) -> Animation {
++        let ms = match self.kind {
++            PourKind::Minimize => 500,
++            PourKind::Open => 450,
++            PourKind::Close => 350,
++        };
++        Animation::ease(clock, 0., 1., 0., ms, Curve::Linear)
++    }
++
++    /// `progress` goes from the window at rest to gone into its icon. `window` is where it is in the
++    /// output, and `tex_geo` where its texture is from its corner.
++    pub fn render(
++        &self,
++        renderer: &mut GlesRenderer,
++        texture: GlesTexture,
++        tex_geo: Rectangle<f64, Logical>,
++        window: Rectangle<f64, Logical>,
++        progress: f64,
++        scale: f64,
++        alpha: f32,
++    ) -> Option<ShaderRenderElement> {
++        Shaders::get(renderer).program(ProgramType::Pour)?;
++
++        // The dock shows a minimized window whole, in the square that an icon has.
++        let mut icon = self.icon;
++        if self.kind == PourKind::Minimize {
++            let fit = f64::min(icon.size.w / window.size.w, icon.size.h / window.size.h);
++            icon.size = window.size.upscale(fit * DOCK_PICTURE);
++            icon.loc += (self.icon.size - icon.size).downscale(2.).to_point();
++        }
++
++        let whole = Rectangle::new(window.loc + tex_geo.loc, tex_geo.size);
++        let area = whole.merge(window).merge(icon);
++        let inside = |rect: Rectangle<f64, Logical>| {
++            let loc: Point<f64, Logical> = rect.loc - area.loc;
++            let size: Size<f64, Logical> = rect.size;
++            [loc.x as f32, loc.y as f32, size.w as f32, size.h as f32]
++        };
++        let fade = if self.kind == PourKind::Minimize {
++            1.
++        } else {
++            1. - ((progress - 0.7) / 0.3).clamp(0., 1.) as f32
++        };
++        let edge = match self.edge {
++            DockEdge::Bottom => 0.,
++            DockEdge::Left => 1.,
++            DockEdge::Right => 2.,
++        };
++        let tex_box = [
++            tex_geo.loc.x as f32,
++            tex_geo.loc.y as f32,
++            tex_geo.size.w as f32,
++            tex_geo.size.h as f32,
++        ];
++
++        let elem = ShaderRenderElement::new(
++            ProgramType::Pour,
++            area.size,
++            None,
++            scale as f32,
++            alpha * fade,
++            Rc::new([
++                Uniform::new("area_size", [area.size.w as f32, area.size.h as f32]),
++                Uniform::new("window_box", inside(window)),
++                Uniform::new("icon_box", inside(icon)),
++                Uniform::new("tex_box", tex_box),
++                Uniform::new("time", (progress * SHADER_SECONDS) as f32),
++                Uniform::new("edge", edge),
++            ]),
++            HashMap::from([(String::from("niri_tex"), texture)]),
++            Kind::Unspecified,
++        );
++        Some(elem.with_location(area.loc))
++    }
++}
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index 045722b..b36bcef 100644
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -12,6 +12,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Serial, Size};
+ 
+ use super::closing_window::{ClosingWindow, ClosingWindowRenderElement};
+ use super::monitor::InsertPosition;
++use super::pour::Pour;
+ use super::tab_indicator::{TabIndicator, TabIndicatorRenderElement, TabInfo};
+ use super::tile::{Tile, TileRenderElement, TileRenderSnapshot};
+ use super::workspace::{InteractiveResize, ResolvedSize};
+@@ -1480,6 +1481,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         renderer: &mut GlesRenderer,
+         window: &W::Id,
+         blocker: TransactionBlocker,
++        pour: Option<Pour>,
+     ) {
+         let (tile, mut tile_pos) = self
+             .tiles_with_render_positions_mut(false)
+@@ -1533,7 +1535,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+             tile_pos.x -= offset;
+         }
+ 
+-        self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
++        self.start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker, pour);
+     }
+ 
+     fn start_close_animation_for_tile(
+@@ -1543,14 +1545,14 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         tile_size: Size<f64, Logical>,
+         tile_pos: Point<f64, Logical>,
+         blocker: TransactionBlocker,
++        pour: Option<Pour>,
+     ) {
+-        let anim = Animation::new(
+-            self.clock.clone(),
+-            0.,
+-            1.,
+-            0.,
+-            self.options.animations.window_close.anim,
+-        );
++        let config = self.options.animations.window_close.anim;
++        let pour = pour.filter(|_| !config.off);
++        let anim = match &pour {
++            Some(pour) => pour.animation(self.clock.clone()),
++            None => Animation::new(self.clock.clone(), 0., 1., 0., config),
++        };
+ 
+         let blocker = if self.options.disable_transactions {
+             TransactionBlocker::completed()
+@@ -1560,7 +1562,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+ 
+         let scale = Scale::from(self.scale);
+         let res = ClosingWindow::new(
+-            renderer, snapshot, scale, tile_size, tile_pos, blocker, anim,
++            renderer, snapshot, scale, tile_size, tile_pos, blocker, anim, pour,
+         );
+         match res {
+             Ok(closing) => {
+@@ -1572,10 +1574,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         }
+     }
+ 
+-    pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
++    pub fn start_open_animation(&mut self, id: &W::Id, pour: Option<Pour>) -> bool {
+         self.columns
+             .iter_mut()
+-            .any(|col| col.start_open_animation(id))
++            .any(|col| col.start_open_animation(id, pour))
+     }
+ 
+     pub fn focus_left(&mut self) -> bool {
+@@ -3018,9 +3020,11 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         let scale = Scale::from(self.scale);
+ 
+         // Draw the closing windows on top of the other windows.
+-        if layer.is_normal() {
++        let pouring = layer.is_pouring();
++        if layer.is_normal() || pouring {
+             let view_rect = Rectangle::new(Point::from((self.view_pos(), 0.)), self.view_size);
+-            for closing in self.closing_windows.iter().rev() {
++            let closing = self.closing_windows.iter().rev();
++            for closing in closing.filter(|closing| closing.is_pouring() == pouring) {
+                 if let Some(elem) = closing.render(ctx.as_gles(), view_rect, scale) {
+                     push(elem.into());
+                 }
+@@ -3036,13 +3040,13 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         // This matches self.tiles_with_render_positions().
+         for (col, col_pos) in self.columns_with_render_positions() {
+             // Skip columns belonging to a different render layer.
+-            if layer.is_normal() == col.is_moving_between_workspaces() {
++            if !pouring && layer.is_normal() == col.is_moving_between_workspaces() {
+                 first = false;
+                 continue;
+             }
+ 
+             // Draw the tab indicator on top.
+-            {
++            if !pouring {
+                 let pos = col_pos.to_physical_precise_round(scale).to_logical(scale);
+                 col.tab_indicator
+                     .render(ctx.renderer, pos, &mut |elem| push(elem.into()));
+@@ -3059,6 +3063,10 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+                 let focus_ring = focus_ring && first;
+                 first = false;
+ 
++                if tile.is_pouring() != pouring {
++                    continue;
++                }
++
+                 // In the scrolling layout, we currently use visible only for hidden tabs in the
+                 // tabbed mode. We want to animate their opacity when going in and out of tabbed
+                 // mode, so we don't want to apply "visible" immediately. However, "visible" is
+@@ -5517,10 +5525,10 @@ impl<W: LayoutElement> Column<W> {
+         Rectangle::new(self.tiles_origin(), area_size)
+     }
+ 
+-    pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
++    pub fn start_open_animation(&mut self, id: &W::Id, pour: Option<Pour>) -> bool {
+         for tile in &mut self.tiles {
+             if tile.window().id() == id {
+-                tile.start_open_animation();
++                tile.start_open_animation(pour);
+ 
+                 // Animate the appearance of the tab indicator.
+                 if self.display_mode == ColumnDisplay::Tabbed
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 6f7ded7..0a0fc73 100644
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -233,6 +233,8 @@ impl LayoutElement for TestWindow {
+ 
+     fn set_floating(&mut self, _floating: bool) {}
+ 
++    fn set_minimized(&mut self, _minimized: bool) {}
++
+     fn sizing_mode(&self) -> SizingMode {
+         self.0.sizing_mode.get()
+     }
+@@ -463,6 +465,8 @@ enum Op {
+         ws_name: usize,
+     },
+     CloseWindow(#[proptest(strategy = "1..=5usize")] usize),
++    MinimizeWindow(#[proptest(strategy = "1..=5usize")] usize),
++    ActivateWindow(#[proptest(strategy = "1..=5usize")] usize),
+     FullscreenWindow(#[proptest(strategy = "1..=5usize")] usize),
+     SetFullscreenWindow {
+         #[proptest(strategy = "1..=5usize")]
+@@ -1137,6 +1141,10 @@ impl Op {
+             Op::CloseWindow(id) => {
+                 layout.remove_window(&id, Transaction::new());
+             }
++            Op::MinimizeWindow(id) => {
++                layout.minimize_window(&id, None);
++            }
++            Op::ActivateWindow(id) => layout.activate_window(&id),
+             Op::FullscreenWindow(id) => {
+                 if !layout.has_window(&id) {
+                     return;
+@@ -1926,6 +1934,8 @@ fn operations_dont_panic() {
+             params: TestWindowParams::new(3),
+             ws_name: 1,
+         },
++        Op::MinimizeWindow(1),
++        Op::ActivateWindow(1),
+         Op::CloseWindow(0),
+         Op::CloseWindow(1),
+         Op::CloseWindow(2),
+@@ -2114,6 +2124,8 @@ fn operations_from_starting_state_dont_panic() {
+             params: TestWindowParams::new(5),
+             ws_name: 1,
+         },
++        Op::MinimizeWindow(1),
++        Op::ActivateWindow(1),
+         Op::CloseWindow(0),
+         Op::CloseWindow(1),
+         Op::CloseWindow(2),
+@@ -2276,6 +2288,8 @@ fn window_closed_on_previous_workspace() {
+             params: TestWindowParams::new(0),
+         },
+         Op::FocusWorkspaceDown,
++        Op::MinimizeWindow(1),
++        Op::ActivateWindow(1),
+         Op::CloseWindow(0),
+     ];
+ 
+@@ -2969,6 +2983,8 @@ fn one_window_in_column_becomes_weight_1() {
+             change: SizeChange::SetFixed(200),
+         },
+         Op::Communicate(1),
++        Op::MinimizeWindow(1),
++        Op::ActivateWindow(1),
+         Op::CloseWindow(0),
+         Op::CloseWindow(1),
+     ];
+@@ -3021,6 +3037,8 @@ fn start_interactive_move_then_remove_window() {
+             px: 0.,
+             py: 0.,
+         },
++        Op::MinimizeWindow(1),
++        Op::ActivateWindow(1),
+         Op::CloseWindow(0),
+     ];
+ 
+@@ -3835,6 +3853,8 @@ fn removing_window_above_preserves_focused_window() {
+         Op::ConsumeWindowIntoColumn,
+         Op::ConsumeWindowIntoColumn,
+         Op::FocusWindowDown,
++        Op::MinimizeWindow(1),
++        Op::ActivateWindow(1),
+         Op::CloseWindow(0),
+     ];
+ 
+@@ -4957,3 +4977,50 @@ proptest! {
+         check_ops_with_options(options, ops);
+     }
+ }
++
++#[test]
++fn minimized_window_comes_back_to_its_place() {
++    let window = |id, is_floating| Op::AddWindow {
++        params: TestWindowParams {
++            is_floating,
++            ..TestWindowParams::new(id)
++        },
++    };
++    let mut layout = check_ops([
++        Op::AddOutput(1),
++        window(1, false),
++        window(2, false),
++        window(3, false),
++        window(4, true),
++        Op::MinimizeWindow(1),
++        Op::MinimizeWindow(4),
++    ]);
++    let order = |layout: &Layout<TestWindow>| {
++        let ws = layout.active_workspace().unwrap();
++        let tiles = ws.scrolling().tiles();
++        let tiled: Vec<_> = tiles.map(|tile| *tile.window().id()).collect();
++        let tiles = ws.floating().tiles();
++        let floating: Vec<_> = tiles.map(|tile| *tile.window().id()).collect();
++        (tiled, floating)
++    };
++    assert_eq!(order(&layout), (vec![2, 3], vec![]));
++    assert_eq!(layout.focus().map(|win| *win.id()), Some(3));
++    // It is still there for its program.
++    assert!(layout.has_window(&1));
++
++    check_ops_on_layout(&mut layout, [Op::ActivateWindow(1), Op::ActivateWindow(4)]);
++    assert_eq!(order(&layout), (vec![1, 2, 3], vec![4]));
++    assert_eq!(layout.focus().map(|win| *win.id()), Some(4));
++
++    // To another workspace it goes as any other, and is seen there.
++    layout.minimize_window(&3, None);
++    layout.move_to_workspace(Some(&3), 1, ActivateWindow::No);
++    assert!(layout.windows().all(|(_, win)| {
++        let mut workspaces = layout.workspaces();
++        !workspaces.any(|(_, _, ws)| ws.is_minimized(win.id()))
++    }));
++
++    // One that closes meanwhile leaves nothing behind.
++    check_ops_on_layout(&mut layout, [Op::MinimizeWindow(2), Op::CloseWindow(2)]);
++    assert!(!layout.has_window(&2));
++}
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 0b510ac..a3dbee5 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -11,6 +11,7 @@ use smithay::utils::{Logical, Point, Rectangle, Scale, Size};
+ use super::focus_ring::{FocusRing, FocusRingRenderElement};
+ use super::glass_edge::GlassEdge;
+ use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
++use super::pour::Pour;
+ use super::shadow::Shadow;
+ use super::{
+     HitType, LayoutElement, LayoutElementRenderElement, LayoutElementRenderSnapshot, Options,
+@@ -592,14 +593,21 @@ impl<W: LayoutElement> Tile<W> {
+         offset
+     }
+ 
+-    pub fn start_open_animation(&mut self) {
+-        self.open_animation = Some(OpenAnimation::new(Animation::new(
+-            self.clock.clone(),
+-            0.,
+-            1.,
+-            0.,
+-            self.options.animations.window_open.anim,
+-        )));
++    pub fn start_open_animation(&mut self, pour: Option<Pour>) {
++        let config = self.options.animations.window_open.anim;
++        let pour = pour.filter(|_| !config.off);
++        let anim = match &pour {
++            Some(pour) => pour.animation(self.clock.clone()),
++            None => Animation::new(self.clock.clone(), 0., 1., 0., config),
++        };
++        self.open_animation = Some(OpenAnimation::new(anim, pour));
++    }
++
++    /// Whether it is coming out of the dock.
++    pub fn is_pouring(&self) -> bool {
++        self.open_animation
++            .as_ref()
++            .is_some_and(OpenAnimation::is_pouring)
+     }
+ 
+     pub fn resize_animation(&self) -> Option<&Animation> {
+@@ -1477,6 +1485,11 @@ impl<W: LayoutElement> Tile<W> {
+             return;
+         }
+ 
++        // The dock has no place in a snapshot, which has only the window.
++        if self.is_pouring() {
++            self.open_animation = None;
++        }
++
+         self.unmap_snapshot =
+             Some(self.render_snapshot(renderer, xray, xray_has_blocked_out_layers, xray_pos));
+     }
+diff --git a/src/layout/workspace.rs b/src/layout/workspace.rs
+index 571b915..b772500 100644
+--- a/src/layout/workspace.rs
++++ b/src/layout/workspace.rs
+@@ -18,14 +18,15 @@ use smithay::wayland::compositor::with_states;
+ use smithay::wayland::shell::xdg::SurfaceCachedState;
+ 
+ use super::floating::{FloatingSpace, FloatingSpaceRenderElement};
++use super::pour::Pour;
+ use super::scrolling::{
+     Column, ColumnWidth, ScrollDirection, ScrollingSpace, ScrollingSpaceRenderElement,
+ };
+ use super::shadow::Shadow;
+ use super::tile::{Tile, TileRenderSnapshot};
+ use super::{
+-    ActivateWindow, HitType, InsertPosition, InteractiveResizeData, LayoutElement, Options,
+-    RemovedTile, SizeFrac,
++    ActivateWindow, ConfigureIntent, HitType, InsertPosition, InteractiveResizeData, LayoutElement,
++    Options, RemovedTile, SizeFrac,
+ };
+ use crate::animation::Clock;
+ use crate::layout::RenderLayer;
+@@ -43,6 +44,16 @@ use crate::utils::{
+ };
+ use crate::window::ResolvedWindowRules;
+ 
++/// A window off the screen, and what it comes back with.
++#[derive(Debug)]
++struct Minimized<W: LayoutElement> {
++    removed: RemovedTile<W>,
++    /// Of its column, when it was not floating.
++    column: Option<usize>,
++    /// Where the dock has it.
++    pour: Option<Pour>,
++}
++
+ #[derive(Debug)]
+ pub struct Workspace<W: LayoutElement> {
+     /// The scrollable-tiling layout.
+@@ -51,6 +62,9 @@ pub struct Workspace<W: LayoutElement> {
+     /// The floating layout.
+     floating: FloatingSpace<W>,
+ 
++    /// Windows that are off the screen until they are activated.
++    minimized: Vec<Minimized<W>>,
++
+     /// Whether the floating layout is active instead of the scrolling layout.
+     floating_is_active: FloatingActive,
+ 
+@@ -259,6 +273,7 @@ impl<W: LayoutElement> Workspace<W> {
+         Self {
+             scrolling,
+             floating,
++            minimized: Vec::new(),
+             floating_is_active: FloatingActive::No,
+             original_outputs,
+             scale,
+@@ -321,6 +336,7 @@ impl<W: LayoutElement> Workspace<W> {
+         Self {
+             scrolling,
+             floating,
++            minimized: Vec::new(),
+             floating_is_active: FloatingActive::No,
+             output: None,
+             scale,
+@@ -427,6 +443,12 @@ impl<W: LayoutElement> Workspace<W> {
+         self.background_buffer
+             .set_color(options.layout.background_color);
+ 
++        for min in &mut self.minimized {
++            let scale = self.scale.fractional_scale();
++            let tile = &mut min.removed.tile;
++            tile.update_config(self.view_size, scale, options.clone());
++        }
++
+         self.base_options = base_options;
+         self.options = options;
+     }
+@@ -443,9 +465,89 @@ impl<W: LayoutElement> Workspace<W> {
+     pub fn update_shaders(&mut self) {
+         self.scrolling.update_shaders();
+         self.floating.update_shaders();
++        for min in &mut self.minimized {
++            min.removed.tile.update_shaders();
++        }
+         self.shadow.update_shaders();
+     }
+ 
++    /// Takes a window off the screen, and keeps its place.
++    pub fn minimize_window(&mut self, id: &W::Id, pour: Option<Pour>) -> bool {
++        if self.is_minimized(id) || !self.has_window(id) {
++            return false;
++        }
++
++        let column = self.scrolling.columns().position(|col| col.contains(id));
++        let mut removed = self.remove_tile(id, Transaction::new());
++        removed.tile.window_mut().set_minimized(true);
++        self.minimized.push(Minimized {
++            removed,
++            column,
++            pour,
++        });
++        true
++    }
++
++    /// Brings a minimized window back to where it was. Nothing happens to one that is not.
++    ///
++    /// What is asked of a window by its id does this first, so that it is never lost.
++    fn restore_window(&mut self, id: &W::Id, activate: bool) {
++        let mut minimized = self.minimized.iter();
++        let Some(idx) = minimized.position(|min| min.removed.tile.window().id() == id) else {
++            return;
++        };
++        let Minimized {
++            removed,
++            column,
++            pour,
++        } = self.minimized.remove(idx);
++        let RemovedTile {
++            mut tile,
++            width,
++            is_full_width,
++            is_floating,
++        } = removed;
++
++        tile.window_mut().set_minimized(false);
++        tile.start_open_animation(pour);
++        self.enter_output_for_window(tile.window());
++
++        if is_floating {
++            self.floating.add_tile(tile, activate);
++            if activate || self.scrolling.is_empty() {
++                self.floating_is_active = FloatingActive::Yes;
++            }
++        } else {
++            // shortcut: in a column of its own, also if it shared one; remember its neighbors if
++            // somebody misses it.
++            let column = column.unwrap_or(0).min(self.scrolling.columns().count());
++            self.scrolling
++                .add_tile(Some(column), tile, activate, width, is_full_width, None);
++            if activate {
++                self.floating_is_active = FloatingActive::No;
++            }
++        }
++    }
++
++    pub(super) fn restore_target(&mut self, id: Option<&W::Id>) {
++        if let Some(id) = id {
++            self.restore_window(id, false);
++        }
++    }
++
++    pub fn is_minimized(&self, id: &W::Id) -> bool {
++        self.minimized
++            .iter()
++            .any(|min| min.removed.tile.window().id() == id)
++    }
++
++    /// Tells where the dock has each of its minimized windows.
++    pub fn update_pours(&mut self, mut pour: impl FnMut(&W, Option<&Output>) -> Option<Pour>) {
++        for min in &mut self.minimized {
++            min.pour = pour(min.removed.tile.window(), self.output.as_ref());
++        }
++    }
++
+     pub fn windows(&self) -> impl Iterator<Item = &W> + '_ {
+         self.tiles().map(Tile::window)
+     }
+@@ -457,13 +559,15 @@ impl<W: LayoutElement> Workspace<W> {
+     pub fn tiles(&self) -> impl Iterator<Item = &Tile<W>> + '_ {
+         let scrolling = self.scrolling.tiles();
+         let floating = self.floating.tiles();
+-        scrolling.chain(floating)
++        let minimized = self.minimized.iter().map(|min| &min.removed.tile);
++        scrolling.chain(floating).chain(minimized)
+     }
+ 
+     pub fn tiles_mut(&mut self) -> impl Iterator<Item = &mut Tile<W>> + '_ {
+         let scrolling = self.scrolling.tiles_mut();
+         let floating = self.floating.tiles_mut();
+-        scrolling.chain(floating)
++        let minimized = self.minimized.iter_mut().map(|min| &mut min.removed.tile);
++        scrolling.chain(floating).chain(minimized)
+     }
+ 
+     pub fn is_floating(&self, id: &W::Id) -> bool {
+@@ -584,6 +688,11 @@ impl<W: LayoutElement> Workspace<W> {
+                 self.options.clone(),
+             );
+ 
++            for min in &mut self.minimized {
++                let tile = &mut min.removed.tile;
++                tile.update_config(size, scale.fractional_scale(), self.options.clone());
++            }
++
+             let shadow_config =
+                 compute_workspace_shadow_config(self.options.overview.workspace_shadow, size);
+             self.shadow.update_config(shadow_config);
+@@ -625,6 +734,13 @@ impl<W: LayoutElement> Workspace<W> {
+         self.enter_output_for_window(tile.window());
+         tile.restore_to_floating = is_floating;
+ 
++        let target = match target {
++            WorkspaceAddWindowTarget::NextTo(id) if self.is_minimized(id) => {
++                WorkspaceAddWindowTarget::Auto
++            }
++            target => target,
++        };
++
+         match target {
+             WorkspaceAddWindowTarget::Auto => {
+                 // Don't steal focus from an active fullscreen window.
+@@ -760,6 +876,16 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn remove_tile(&mut self, id: &W::Id, transaction: Transaction) -> RemovedTile<W> {
++        if let Some(idx) = self
++            .minimized
++            .iter()
++            .position(|min| min.removed.tile.window().id() == id)
++        {
++            let mut removed = self.minimized.remove(idx).removed;
++            removed.tile.window_mut().set_minimized(false);
++            return removed;
++        }
++
+         let mut from_floating = false;
+         let removed = if self.floating.has_window(id) {
+             from_floating = true;
+@@ -1116,6 +1242,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn consume_or_expel_window_left(&mut self, window: Option<&W::Id>) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1125,6 +1252,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn consume_or_expel_window_right(&mut self, window: Option<&W::Id>) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1177,6 +1305,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn center_window(&mut self, id: Option<&W::Id>) {
++        self.restore_target(id);
+         if id.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1219,6 +1348,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn set_window_width(&mut self, window: Option<&W::Id>, change: SizeChange) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1229,6 +1359,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn set_window_height(&mut self, window: Option<&W::Id>, change: SizeChange) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1239,6 +1370,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn reset_window_height(&mut self, window: Option<&W::Id>) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1248,6 +1380,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn toggle_window_width(&mut self, window: Option<&W::Id>, forwards: bool) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1258,6 +1391,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn toggle_window_height(&mut self, window: Option<&W::Id>, forwards: bool) {
++        self.restore_target(window);
+         if window.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1275,6 +1409,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn set_fullscreen(&mut self, window: &W::Id, is_fullscreen: bool) {
++        self.restore_window(window, false);
+         let mut restore_to_floating = false;
+         if self.floating.has_window(window) {
+             if is_fullscreen {
+@@ -1340,6 +1475,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn set_maximized(&mut self, window: &W::Id, maximize: bool) {
++        self.restore_window(window, false);
+         let mut restore_to_floating = false;
+         if self.floating.has_window(window) {
+             if maximize {
+@@ -1405,6 +1541,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn toggle_window_floating(&mut self, id: Option<&W::Id>) {
++        self.restore_target(id);
+         let active_id = self.active_window().map(|win| win.id().clone());
+         let target_is_active = id.is_none_or(|id| Some(id) == active_id.as_ref());
+         let Some(id) = id.cloned().or(active_id) else {
+@@ -1465,6 +1602,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn set_window_floating(&mut self, id: Option<&W::Id>, floating: bool) {
++        self.restore_target(id);
+         if id.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) == floating
+@@ -1510,6 +1648,7 @@ impl<W: LayoutElement> Workspace<W> {
+         y: PositionChange,
+         animate: bool,
+     ) {
++        self.restore_target(id);
+         if id.map_or(self.floating_is_active.get(), |id| {
+             self.floating.has_window(id)
+         }) {
+@@ -1625,7 +1764,11 @@ impl<W: LayoutElement> Workspace<W> {
+     pub fn tiles_with_ipc_layouts(&self) -> impl Iterator<Item = (&Tile<W>, WindowLayout)> {
+         let scrolling = self.scrolling.tiles_with_ipc_layouts();
+         let floating = self.floating.tiles_with_ipc_layouts();
+-        floating.chain(scrolling)
++        let minimized = self.minimized.iter().map(|min| {
++            let tile = &min.removed.tile;
++            (tile, tile.ipc_layout_template())
++        });
++        floating.chain(scrolling).chain(minimized)
+     }
+ 
+     pub fn active_window_visual_rectangle(&self) -> Option<Rectangle<f64, Logical>> {
+@@ -1641,6 +1784,9 @@ impl<W: LayoutElement> Workspace<W> {
+         window: &W::Id,
+         overflow: bool,
+     ) -> Option<Rectangle<f64, Logical>> {
++        if self.is_minimized(window) {
++            return None;
++        }
+         if self.floating.has_window(window) {
+             self.floating.popup_target_rect(window)
+         } else {
+@@ -1756,13 +1902,18 @@ impl<W: LayoutElement> Workspace<W> {
+         renderer: &mut GlesRenderer,
+         window: &W::Id,
+         blocker: TransactionBlocker,
++        pour: Option<Pour>,
+     ) {
++        if self.is_minimized(window) {
++            return;
++        }
++
+         if self.floating.has_window(window) {
+             self.floating
+-                .start_close_animation_for_window(renderer, window, blocker);
++                .start_close_animation_for_window(renderer, window, blocker, pour);
+         } else {
+             self.scrolling
+-                .start_close_animation_for_window(renderer, window, blocker);
++                .start_close_animation_for_window(renderer, window, blocker, pour);
+         }
+     }
+ 
+@@ -1775,11 +1926,12 @@ impl<W: LayoutElement> Workspace<W> {
+         blocker: TransactionBlocker,
+     ) {
+         self.floating
+-            .start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker);
++            .start_close_animation_for_tile(renderer, snapshot, tile_size, tile_pos, blocker, None);
+     }
+ 
+-    pub fn start_open_animation(&mut self, id: &W::Id) -> bool {
+-        self.scrolling.start_open_animation(id) || self.floating.start_open_animation(id)
++    pub fn start_open_animation(&mut self, id: &W::Id, pour: Option<Pour>) -> bool {
++        self.scrolling.start_open_animation(id, pour)
++            || self.floating.start_open_animation(id, pour)
+     }
+ 
+     pub fn window_under(&self, pos: Point<f64, Logical>) -> Option<(&W, HitType)> {
+@@ -1834,6 +1986,15 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn update_window(&mut self, window: &W::Id, serial: Option<Serial>) {
++        let mut minimized = self.minimized.iter_mut().map(|min| &mut min.removed.tile);
++        if let Some(tile) = minimized.find(|tile| tile.window().id() == window) {
++            if let Some(serial) = serial {
++                tile.window_mut().on_commit(serial);
++            }
++            tile.update_window();
++            return;
++        }
++
+         if !self.floating.update_window(window, serial) {
+             self.scrolling.update_window(window, serial);
+         }
+@@ -1844,10 +2005,23 @@ impl<W: LayoutElement> Workspace<W> {
+             .refresh(is_active && !self.floating_is_active.get(), is_focused);
+         self.floating
+             .refresh(is_active && self.floating_is_active.get(), is_focused);
++
++        for min in &mut self.minimized {
++            let win = min.removed.tile.window_mut();
++            win.set_activated(false);
++            win.set_interactive_resize(None);
++            if matches!(
++                win.configure_intent(),
++                ConfigureIntent::CanSend | ConfigureIntent::ShouldSend
++            ) {
++                win.send_pending_configure();
++            }
++            win.refresh();
++        }
+     }
+ 
+     pub fn scroll_amount_to_activate(&self, window: &W::Id) -> f64 {
+-        if self.floating.has_window(window) {
++        if self.floating.has_window(window) || self.is_minimized(window) {
+             return 0.;
+         }
+ 
+@@ -1859,6 +2033,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn activate_window(&mut self, window: &W::Id) -> bool {
++        self.restore_window(window, true);
+         if self.floating.activate_window(window) {
+             self.floating_is_active = FloatingActive::Yes;
+             true
+@@ -1871,6 +2046,7 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn activate_window_without_raising(&mut self, window: &W::Id) -> bool {
++        self.restore_window(window, true);
+         if self.floating.activate_window_without_raising(window) {
+             self.floating_is_active = FloatingActive::Yes;
+             true
+@@ -1955,6 +2131,10 @@ impl<W: LayoutElement> Workspace<W> {
+     }
+ 
+     pub fn interactive_resize_begin(&mut self, window: W::Id, edges: ResizeEdge) -> bool {
++        if self.is_minimized(&window) {
++            return false;
++        }
++
+         if self.floating.has_window(&window) {
+             self.floating.interactive_resize_begin(window, edges)
+         } else {
+diff --git a/src/niri.rs b/src/niri.rs
+index d89cfd2..d60c656 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -21,6 +21,7 @@ use niri_config::{
+     Bind, Config, FloatOrInt, Key, Modifiers, OutputName, TrackLayout, WarpMouseToFocusMode,
+     WorkspaceReference, Xkb,
+ };
++use niri_ipc::{Dock, DockIcon};
+ use smithay::backend::allocator::Fourcc;
+ use smithay::backend::input::{InputTime, Keycode};
+ use smithay::backend::renderer::damage::OutputDamageTracker;
+@@ -156,6 +157,7 @@ use crate::input::{
+ use crate::ipc::server::IpcServer;
+ use crate::layer::mapped::LayerSurfaceRenderElement;
+ use crate::layer::MappedLayer;
++use crate::layout::pour::{Pour, PourKind};
+ use crate::layout::tile::TileRenderElement;
+ use crate::layout::workspace::{Workspace, WorkspaceId};
+ use crate::layout::{
+@@ -191,13 +193,14 @@ use crate::ui::screen_transition::{self, ScreenTransition};
+ use crate::ui::screenshot_ui::{OutputScreenshot, ScreenshotUi, ScreenshotUiRenderElement};
+ use crate::utils::scale::{closest_representable_scale, guess_monitor_scale};
+ use crate::utils::spawning::{self, CHILD_DISPLAY, CHILD_ENV};
++use crate::utils::transaction::TransactionBlocker;
+ use crate::utils::vblank_throttle::VBlankThrottle;
+ use crate::utils::watcher::Watcher;
+ use crate::utils::xwayland::satellite::Satellite;
+ use crate::utils::{
+     center, center_f64, get_monotonic_time, ipc_transform_to_smithay, is_mapped, logical_output,
+     make_screenshot_path, output_matches_name, output_size, panel_orientation,
+-    send_scale_transform, winit_scale, write_png_rgba8, xwayland,
++    send_scale_transform, winit_scale, with_toplevel_role, write_png_rgba8, xwayland,
+ };
+ use crate::window::mapped::{MappedId, WindowCastRenderElements};
+ use crate::window::{InitialConfigureState, Mapped, ResolvedWindowRules, Unmapped, WindowRef};
+@@ -231,6 +234,9 @@ pub struct Niri {
+ 
+     pub config_file_watcher: Option<Watcher>,
+ 
++    /// The icons of the dock of each output, by its name.
++    pub docks: HashMap<String, Dock>,
++
+     pub event_loop: LoopHandle<'static, State>,
+     pub scheduler: Scheduler<()>,
+     pub stop_signal: LoopSignal,
+@@ -2430,6 +2436,31 @@ impl State {
+         self.niri.queue_redraw_all();
+     }
+ 
++    pub fn minimize_window(&mut self, window: &Window) {
++        let mut windows = self.niri.layout.windows();
++        let Some((mon, mapped)) = windows.find(|(_, mapped)| mapped.window == *window) else {
++            return;
++        };
++        if mapped.is_minimized() {
++            return;
++        }
++        let output = mon.map(|mon| mon.output().clone());
++        let pour = self.niri.pour(mapped, output.as_ref(), PourKind::Minimize);
++        drop(windows);
++
++        self.store_unmap_snapshot(window, output.as_ref());
++        self.backend.with_primary_renderer(|renderer| {
++            let blocker = TransactionBlocker::completed();
++            self.niri
++                .layout
++                .start_close_animation_for_window(renderer, window, blocker, pour);
++        });
++        self.niri.layout.minimize_window(window, pour);
++        self.maybe_warp_cursor_to_focus();
++        // FIXME: granular
++        self.niri.queue_redraw_all();
++    }
++
+     pub fn store_unmap_snapshot(&mut self, window: &Window, output: Option<&Output>) {
+         // The unmapping tile may have an xray background, in which case we will render xray
+         // elements, so they need to be updated.
+@@ -2586,8 +2617,6 @@ impl State {
+         to_introspect: &async_channel::Sender<NiriToIntrospect>,
+         msg: IntrospectToNiri,
+     ) {
+-        use crate::utils::with_toplevel_role;
+-
+         let IntrospectToNiri::GetWindows = msg;
+         let _span = tracy_client::span!("GetWindows");
+ 
+@@ -2726,7 +2755,11 @@ impl Niri {
+         let compositor_state = CompositorState::new_v6::<State>(&display_handle);
+         let xdg_shell_state = XdgShellState::new_with_capabilities::<State>(
+             &display_handle,
+-            [WmCapabilities::Fullscreen, WmCapabilities::Maximize],
++            [
++                WmCapabilities::Fullscreen,
++                WmCapabilities::Maximize,
++                WmCapabilities::Minimize,
++            ],
+         );
+         let xdg_decoration_state =
+             XdgDecorationState::new_with_filter::<State, _>(&display_handle, |client| {
+@@ -3026,6 +3059,7 @@ impl Niri {
+             config,
+             config_file_output_config,
+             config_file_watcher: None,
++            docks: HashMap::new(),
+ 
+             event_loop,
+             scheduler,
+@@ -4238,6 +4272,18 @@ impl Niri {
+         Some((target_output.cloned(), target_workspace_index))
+     }
+ 
++    pub fn set_dock(&mut self, dock: Dock) {
++        self.docks.insert(dock.output.clone(), dock);
++        let docks = &self.docks;
++        self.layout
++            .update_pours(|mapped, output| find_pour(docks, mapped, output, PourKind::Minimize));
++    }
++
++    /// The icon that a window goes into or comes out of, when a dock has one for it.
++    pub fn pour(&self, mapped: &Mapped, output: Option<&Output>, kind: PourKind) -> Option<Pour> {
++        find_pour(&self.docks, mapped, output, kind)
++    }
++
+     pub fn find_window_by_id(&self, id: MappedId) -> Option<Window> {
+         self.layout
+             .windows()
+@@ -5128,6 +5174,9 @@ impl Niri {
+         push_popups_from_layer!(Layer::Overlay);
+         push_normal_from_layer!(Layer::Overlay);
+ 
++        // What goes into the dock is over it.
++        mon.render_workspaces(ctx.r(), focus_ring, true, &mut |elem| push(elem.into()));
++
+         // When rendering above the top layer, we put the regular monitor elements first.
+         // Otherwise, we will render all layer-shell pop-ups and the top layer on top.
+         if mon.render_above_top_layer() {
+@@ -5136,7 +5185,7 @@ impl Niri {
+ 
+             mon.render_insert_hint_between_workspaces(ctx.renderer, &mut |elem| push(elem.into()));
+ 
+-            mon.render_workspaces(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
++            mon.render_workspaces(ctx.r(), focus_ring, false, &mut |elem| push(elem.into()));
+ 
+             // Draw only the background layer, matching fill_xray_elements(). The idea is that with
+             // transparent fullscreen backdrop, the fullscreen window having or not having xray
+@@ -5175,7 +5224,7 @@ impl Niri {
+                 push_popups_from_layer!(Layer::Background, ns, xray_pos, process!(geo));
+             }
+ 
+-            mon.render_workspaces(ctx.r(), focus_ring, &mut |elem| push(elem.into()));
++            mon.render_workspaces(ctx.r(), focus_ring, false, &mut |elem| push(elem.into()));
+ 
+             for (ws, geo) in mon.workspaces_with_render_geo() {
+                 // The render element namespace. This will be set to the workspace index for
+@@ -8120,6 +8169,43 @@ pub struct ClientState {
+     pub xx_hotkey_serial: Mutex<Option<(Serial, Instant)>>,
+ }
+ 
++fn find_pour(
++    docks: &HashMap<String, Dock>,
++    mapped: &Mapped,
++    output: Option<&Output>,
++    kind: PourKind,
++) -> Option<Pour> {
++    // Dialogs belong to their window, and not to the dock.
++    if kind != PourKind::Minimize && mapped.toplevel().parent().is_some() {
++        return None;
++    }
++
++    let dock = docks.get(&output?.name())?;
++    let id = mapped.id().get();
++    let app_id = with_toplevel_role(mapped.toplevel(), |role| role.app_id.clone());
++    let find = |test: &dyn Fn(&DockIcon) -> bool| dock.icons.iter().find(|icon| test(icon));
++    let of_app = || find(&|icon| icon.app_id.is_some() && icon.app_id == app_id);
++    let icon = if kind == PourKind::Minimize {
++        find(&|icon| icon.window_id == Some(id))
++            .or_else(|| find(&|icon| icon.window_id.is_none() && icon.app_id.is_none()))
++            .or_else(of_app)
++    } else {
++        of_app()
++    }?;
++    if icon.width <= 0. || icon.height <= 0. {
++        return None;
++    }
++
++    Some(Pour {
++        kind,
++        icon: Rectangle::new(
++            Point::from((icon.x, icon.y)),
++            Size::from((icon.width, icon.height)),
++        ),
++        edge: dock.edge,
++    })
++}
++
+ impl ClientData for ClientState {
+     fn initialized(&self, _client_id: ClientId) {}
+     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
+diff --git a/src/protocols/foreign_toplevel.rs b/src/protocols/foreign_toplevel.rs
+index 0f56321..de8157d 100644
+--- a/src/protocols/foreign_toplevel.rs
++++ b/src/protocols/foreign_toplevel.rs
+@@ -5,7 +5,8 @@ use std::sync::Arc;
+ use arrayvec::ArrayVec;
+ use smithay::output::Output;
+ use smithay::reexports::wayland_protocols::ext::foreign_toplevel_list::v1::server::{
+-    ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1}, ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
++    ext_foreign_toplevel_handle_v1::{self, ExtForeignToplevelHandleV1},
++    ext_foreign_toplevel_list_v1::{self, ExtForeignToplevelListV1},
+ };
+ use smithay::reexports::wayland_protocols::ext::image_capture_source::v1::server::{
+     ext_foreign_toplevel_image_capture_source_manager_v1::{
+@@ -15,7 +16,8 @@ use smithay::reexports::wayland_protocols::ext::image_capture_source::v1::server
+ };
+ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+ use smithay::reexports::wayland_protocols_wlr::foreign_toplevel::v1::server::{
+-    zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1}, zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
++    zwlr_foreign_toplevel_handle_v1::{self, ZwlrForeignToplevelHandleV1},
++    zwlr_foreign_toplevel_manager_v1::{self, ZwlrForeignToplevelManagerV1},
+ };
+ use smithay::reexports::wayland_server::backend::ClientId;
+ use smithay::reexports::wayland_server::protocol::wl_output::WlOutput;
+@@ -24,16 +26,16 @@ use smithay::reexports::wayland_server::{
+     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+ };
+ use smithay::wayland::image_capture_source::{ImageCaptureSource, ImageCaptureSourceData};
+-use smithay::wayland::{Dispatch2, GlobalDispatch2};
+ use smithay::wayland::shell::xdg::{
+-    ToplevelState, ToplevelStateSet, XdgToplevelSurfaceRoleAttributes
++    ToplevelState, ToplevelStateSet, XdgToplevelSurfaceRoleAttributes,
+ };
++use smithay::wayland::{Dispatch2, GlobalDispatch2};
+ 
+ use crate::handlers::image_copy_capture::WindowSourceMappedId;
+ use crate::niri::State;
+ use crate::protocols::EmptyData;
+-use crate::window::mapped::MappedId;
+ use crate::utils::with_toplevel_role_and_current;
++use crate::window::mapped::MappedId;
+ 
+ const EXT_LIST_VERSION: u32 = 1;
+ const WLR_MANAGEMENT_VERSION: u32 = 3;
+@@ -53,6 +55,7 @@ pub trait ForeignToplevelHandler {
+     fn unset_fullscreen(&mut self, wl_surface: WlSurface);
+     fn set_maximized(&mut self, wl_surface: WlSurface);
+     fn unset_maximized(&mut self, wl_surface: WlSurface);
++    fn set_minimized(&mut self, wl_surface: WlSurface);
+ }
+ 
+ struct ToplevelData {
+@@ -655,8 +658,8 @@ where
+             zwlr_foreign_toplevel_handle_v1::Request::UnsetMaximized => {
+                 state.unset_maximized(surface)
+             }
+-            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => (),
+-            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => (),
++            zwlr_foreign_toplevel_handle_v1::Request::SetMinimized => state.set_minimized(surface),
++            zwlr_foreign_toplevel_handle_v1::Request::UnsetMinimized => state.activate(surface),
+             zwlr_foreign_toplevel_handle_v1::Request::Activate { .. } => {
+                 state.activate(surface);
+             }
+diff --git a/src/render_helpers/shaders/mod.rs b/src/render_helpers/shaders/mod.rs
+index d60154e..d693da7 100644
+--- a/src/render_helpers/shaders/mod.rs
++++ b/src/render_helpers/shaders/mod.rs
+@@ -16,6 +16,7 @@ pub struct Shaders {
+     pub clipped_surface: Option<GlesTexProgram>,
+     pub postprocess_and_clip: Option<GlesTexProgram>,
+     pub glass_edge: Option<GlesTexProgram>,
++    pub pour: Option<ShaderProgram>,
+     pub resize: Option<ShaderProgram>,
+     pub gradient_fade: Option<GlesTexProgram>,
+     pub blur: Option<BlurProgram>,
+@@ -31,6 +32,7 @@ pub enum ProgramType {
+     Resize,
+     Close,
+     Open,
++    Pour,
+ }
+ 
+ impl Shaders {
+@@ -144,6 +146,24 @@ impl Shaders {
+             })
+             .ok();
+ 
++        let pour = ShaderProgram::compile(
++            renderer,
++            include_str!("pour.frag"),
++            &[
++                UniformName::new("area_size", UniformType::_2f),
++                UniformName::new("window_box", UniformType::_4f),
++                UniformName::new("icon_box", UniformType::_4f),
++                UniformName::new("tex_box", UniformType::_4f),
++                UniformName::new("time", UniformType::_1f),
++                UniformName::new("edge", UniformType::_1f),
++            ],
++            &["niri_tex"],
++        )
++        .map_err(|err| {
++            warn!("error compiling pour shader: {err:?}");
++        })
++        .ok();
++
+         let resize = compile_resize_program(renderer, include_str!("resize.frag"))
+             .map_err(|err| {
+                 warn!("error compiling resize shader: {err:?}");
+@@ -172,6 +192,7 @@ impl Shaders {
+             clipped_surface,
+             postprocess_and_clip,
+             glass_edge,
++            pour,
+             resize,
+             gradient_fade,
+             blur,
+@@ -226,6 +247,7 @@ impl Shaders {
+                 .or_else(|| self.resize.clone()),
+             ProgramType::Close => self.custom_close.borrow().clone(),
+             ProgramType::Open => self.custom_open.borrow().clone(),
++            ProgramType::Pour => self.pour.clone(),
+         }
+     }
+ }
+diff --git a/src/render_helpers/shaders/pour.frag b/src/render_helpers/shaders/pour.frag
+new file mode 100644
+index 0000000..aec4b36
+--- /dev/null
++++ b/src/render_helpers/shaders/pour.frag
+@@ -0,0 +1,91 @@
++// A window poured into its icon in the dock, or out of it. Each pixel finds its place in the
++// window: its rows slide toward the dock, and the sides close around them.
++
++precision highp float;
++
++#if defined(DEBUG_FLAGS)
++uniform float niri_tint;
++#endif
++
++varying vec2 niri_v_coords;
++// In logical pixels, as all that follows.
++uniform vec2 area_size;
++
++uniform sampler2D niri_tex;
++
++uniform float niri_alpha;
++uniform float niri_scale;
++
++// Of the window and of the icon in the area, and of the texture in the window: x, y, width, height.
++uniform vec4 window_box;
++uniform vec4 icon_box;
++uniform vec4 tex_box;
++// In seconds, from the window at rest.
++uniform float time;
++// 0: the dock is at the bottom, 1: at the left, 2: at the right.
++uniform float edge;
++
++// Measured on macOS 27. The sides close while the window starts to slide between them.
++const float DURATION = 0.5;
++const float SQUEEZE = 0.26;
++const float SLIDE_DELAY = 0.05;
++
++const int SAMPLES = 8;
++
++float ease(float t) {
++    return (1.0 - cos(3.14159265 * clamp(t, 0.0, 1.0))) / 2.0;
++}
++
++// Start and length along the dock, then the far and the near side toward it.
++vec4 toward_dock(vec4 box) {
++    if (edge < 0.5)
++        return vec4(box.x, box.z, box.y, box.y + box.w);
++    if (edge < 1.5)
++        return vec4(box.y, box.w, -box.x - box.z, -box.x);
++    return vec4(box.y, box.w, box.x, box.x + box.z);
++}
++
++void main() {
++    vec2 p = niri_v_coords * area_size;
++    vec4 from = toward_dock(window_box);
++    vec4 to = toward_dock(icon_box);
++    float side = edge < 0.5 ? p.x : p.y;
++    float depth = edge < 0.5 ? p.y : edge < 1.5 ? -p.x : p.x;
++
++    float slide = ease((time - SLIDE_DELAY) / (DURATION - SLIDE_DELAY));
++    float far = mix(from.z, to.z, slide);
++    // It stops at the near end of its place, and what follows is pressed against it.
++    float end = mix(max(from.w, to.w), to.w, slide);
++    float near = min(far + from.w - from.z, end);
++    float height = max(near - far, 0.001);
++    float deep = (depth - far) / height;
++
++    float way = to.z - from.z;
++    float squeezed = ease(time / SQUEEZE);
++    float closed = squeezed * (way > 0.0 ? ease((depth - from.z) / way) : 1.0);
++    float width = max(mix(from.y, to.y, closed), 0.001);
++    float along = (side - mix(from.x, to.x, closed)) / width;
++
++    // A narrow row has many texels in one pixel: without all of them, text shimmers.
++    vec4 color = vec4(0.0);
++    for (int i = 0; i < SAMPLES; i++) {
++        float n = float(i);
++        float a = along + ((n + 0.5) / float(SAMPLES) - 0.5) / (width * niri_scale);
++        float d = deep + ((mod(n * 3.0, float(SAMPLES)) + 0.5) / float(SAMPLES) - 0.5) / (height * niri_scale);
++        vec2 unit = edge < 0.5 ? vec2(a, d) : edge < 1.5 ? vec2(1.0 - d, a) : vec2(d, a);
++        vec2 tex = (unit * window_box.zw - tex_box.xy) / tex_box.zw;
++        if (any(lessThan(tex, vec2(0.0))) || any(greaterThan(tex, vec2(1.0))))
++            continue;
++        // What is around the window is its shadow, which the dock has no room for.
++        bool outside = any(lessThan(unit, vec2(0.0))) || any(greaterThan(unit, vec2(1.0)));
++        color += texture2D(niri_tex, tex) * (outside ? 1.0 - squeezed : 1.0);
++    }
++    color = color / float(SAMPLES) * niri_alpha;
++
++#if defined(DEBUG_FLAGS)
++    if (niri_tint == 1.0)
++        color = vec4(0.0, 0.2, 0.0, 0.2) + color * 0.8;
++#endif
++
++    gl_FragColor = color;
++}
+diff --git a/src/tests/client.rs b/src/tests/client.rs
+index 09236e0..f800e0c 100644
+--- a/src/tests/client.rs
++++ b/src/tests/client.rs
+@@ -39,9 +39,7 @@ use wayland_client::protocol::wl_seat::{self, WlSeat};
+ use wayland_client::protocol::wl_surface::{self, WlSurface};
+ use wayland_client::{Connection, Dispatch, Proxy as _, QueueHandle};
+ 
+-use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_manager_v1::{
+-    self, XxHotkeyManagerV1,
+-};
++use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_manager_v1::{self, XxHotkeyManagerV1};
+ use crate::protocols::raw::xx_hotkey::v1::client::xx_hotkey_v1::{self, XxHotkeyV1};
+ use crate::utils::id::IdCounter;
+ 
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index 3d9d36a..2ef57ae 100644
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -103,6 +103,9 @@ pub struct Mapped {
+     /// Whether this window is floating.
+     is_floating: bool,
+ 
++    /// Whether this window is minimized.
++    is_minimized: bool,
++
+     /// Whether this window is a target of a window cast.
+     is_window_cast_target: bool,
+ 
+@@ -313,6 +316,7 @@ impl Mapped {
+             is_focused: false,
+             is_active_in_column: true,
+             is_floating: false,
++            is_minimized: false,
+             is_window_cast_target: false,
+             ignore_opacity_window_rule: false,
+             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
+@@ -400,6 +404,10 @@ impl Mapped {
+         self.is_active_in_column
+     }
+ 
++    pub fn is_minimized(&self) -> bool {
++        self.is_minimized
++    }
++
+     pub fn is_floating(&self) -> bool {
+         self.is_floating
+     }
+@@ -1112,6 +1120,10 @@ impl LayoutElement for Mapped {
+         self.need_to_recompute_rules |= changed;
+     }
+ 
++    fn set_minimized(&mut self, minimized: bool) {
++        self.is_minimized = minimized;
++    }
++
+     fn set_bounds(&self, bounds: Size<i32, Logical>) {
+         self.toplevel().with_pending_state(|state| {
+             state.bounds = Some(bounds);
