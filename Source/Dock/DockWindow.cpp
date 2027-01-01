@@ -27,8 +27,6 @@ namespace dewmorph {
 namespace {
 using namespace morphglass;
 
-// One that falls as it starts would take all of the processor.
-constexpr unsigned restartDelay = 5000;
 constexpr std::chrono::milliseconds pictureTime{500};
 // What a stack can have in view, and some more for those that are left to be counted.
 constexpr size_t mostDownloads = 200;
@@ -291,105 +289,6 @@ int showDock(const std::string &screen) {
     // Without waiting for the thread, which may be reading.
     std::fflush(stderr);
     std::_Exit(EXIT_SUCCESS);
-}
-
-DockService::DockService(std::string screen, std::function<void(const std::string &word)> told)
-    : screen_(std::move(screen)),
-      handler_(std::make_shared<std::function<void(const std::string &word)>>(std::move(told))) {
-    loop_.start([] { return true; }, [this] { hangUp(); });
-}
-
-DockService::~DockService() {
-    loop_.stop();
-}
-
-void DockService::setShown(bool isShown) {
-    loop_.perform([this, isShown] {
-        if (std::exchange(isShown_, isShown) != isShown) {
-            isShown ? start() : hangUp();
-        }
-    });
-}
-
-void DockService::start() {
-    int ends[2];
-    if (program_ || socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, ends) != 0) {
-        return;
-    }
-    g_autoptr(GError) error = nullptr;
-    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
-    g_subprocess_launcher_take_stdin_fd(launcher, ends[1]);
-    g_autoptr(GSocket) socket = g_socket_new_from_fd(ends[0], nullptr);
-    line_ = g_socket_connection_factory_create_connection(socket);
-    words_ = g_data_input_stream_new(g_io_stream_get_input_stream(G_IO_STREAM(line_)));
-    ending_ = g_cancellable_new();
-    program_ =
-        g_subprocess_launcher_spawn(launcher, &error, "/proc/self/exe", "dock", screen_.c_str(), nullptr);
-    if (!program_) {
-        std::fprintf(stderr, "Dewmorph: the Dock cannot be shown: %s\n", error->message);
-        hangUp();
-        return;
-    }
-    listen();
-    g_subprocess_wait_async(
-        program_,
-        nullptr,
-        [](GObject *program, GAsyncResult *, gpointer data) {
-            auto *self = static_cast<DockService *>(data);
-            // Not one that was told to end.
-            if (G_SUBPROCESS(program) != self->program_) {
-                return;
-            }
-            self->hangUp();
-            self->loop_.perform(
-                [self] {
-                    if (self->isShown_) {
-                        self->start();
-                    }
-                },
-                restartDelay
-            );
-        },
-        this
-    );
-}
-
-void DockService::listen() {
-    g_data_input_stream_read_line_async(
-        words_,
-        G_PRIORITY_DEFAULT,
-        ending_,
-        [](GObject *input, GAsyncResult *result, gpointer data) {
-            g_autoptr(GError) error = nullptr;
-            g_autofree char *line =
-                g_data_input_stream_read_line_finish(G_DATA_INPUT_STREAM(input), result, nullptr, &error);
-            // It ended, and this may have too.
-            if (!line) {
-                return;
-            }
-            auto *self = static_cast<DockService *>(data);
-            performOnMainThread([handler = std::weak_ptr(self->handler_), word = std::string(line)] {
-                if (const auto told = handler.lock()) {
-                    (*told)(word);
-                }
-            });
-            self->listen();
-        },
-        this
-    );
-}
-
-void DockService::hangUp() {
-    if (ending_) {
-        g_cancellable_cancel(ending_);
-    }
-    g_clear_object(&ending_);
-    g_clear_object(&program_);
-    g_clear_object(&words_);
-    if (line_) {
-        g_io_stream_close(G_IO_STREAM(line_), nullptr, nullptr);
-    }
-    g_clear_object(&line_);
 }
 
 } // namespace dewmorph

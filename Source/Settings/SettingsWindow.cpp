@@ -106,7 +106,8 @@ std::optional<Pane> paneOf(const std::string &part) {
         {"sound", Pane::Sound},
         {"focus", Pane::Focus},
         {"language", Pane::Language},
-        {"updates", Pane::Updates}
+        {"updates", Pane::Updates},
+        {"wallpaper", Pane::Wallpaper}
     };
     const auto found = panes.find(part);
     return found == panes.end() ? std::nullopt : std::optional(found->second);

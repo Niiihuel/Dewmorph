@@ -30,6 +30,9 @@ class LayerWindow final {
         Screen,
         // All of the screen, behind the windows, whatever its height. It never takes the pointer.
         Desktop,
+        // All of the screen too, over that one and behind the windows. It takes the pointer, and while it
+        // captures it is over everything.
+        Widgets,
         // Along another edge, over the windows, where its height is how far it goes into the screen. It takes
         // the pointer only where it is told.
         Bottom,

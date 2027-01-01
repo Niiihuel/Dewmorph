@@ -24,7 +24,7 @@ void openOwnWindow(const char *word, const char *part = nullptr);
 // The program of this name that is with this one, or nothing when it is not installed.
 std::filesystem::path programBeside(const char *name);
 
-void openBeside(const char *name);
+void openBeside(const char *name, const char *word = nullptr, const char *part = nullptr);
 
 // In the file manager that is beside this program, or in the one of the user, which only opens the folder.
 void showInFolder(const std::string &path);

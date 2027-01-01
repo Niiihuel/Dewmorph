@@ -155,6 +155,8 @@ add_library(DewmorphShell STATIC
     Source/Editor/FindBar.cpp
     Source/Editor/TextChanges.cpp
     Source/Editor/TextFile.cpp
+    Source/Desktop/DesktopController.cpp
+    Source/Desktop/DesktopWindow.cpp
     Source/Dock/DockController.cpp
     Source/Dock/DockItems.cpp
     Source/Dock/DockWindow.cpp
@@ -260,6 +262,7 @@ add_library(DewmorphShell STATIC
     Source/Windows/LockWindow.cpp
     Source/Windows/PointerImage.cpp
     Source/Windows/ScreenList.cpp
+    Source/Windows/PanelProgram.cpp
     Source/Windows/ScreenPicture.cpp
     Source/Windows/WindowFrame.cpp
     Source/Windows/TitleBar.cpp

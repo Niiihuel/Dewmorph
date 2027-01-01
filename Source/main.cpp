@@ -18,6 +18,7 @@
 #include "Display/BrightnessService.h"
 #include "Display/IdleWatch.h"
 #include "Display/NightLight.h"
+#include "Desktop/DesktopWindow.h"
 #include "Dock/DockWindow.h"
 #include "Drives/DriveService.h"
 #include "Language/Language.h"
@@ -33,6 +34,7 @@
 #include "Morphglass/Events/Timer/Timer.h"
 #include "MorphglassSDLHost.h"
 #include "Network/NetworkService.h"
+#include "Notifications/CenterWidgets.h"
 #include "Notifications/NotificationService.h"
 #include "Privacy/CameraService.h"
 #include "Screenshots/CaptureOptions.h"
@@ -49,11 +51,11 @@
 #include "Settings/ShellSettings.h"
 #include "Tray/TrayService.h"
 #include "Updates/UpdateService.h"
-#include "Dock/DockWindow.h"
 #include "Wallpaper/DesktopWallpaper.h"
 #include "Windows/CompositorService.h"
 #include "Windows/DragSource.h"
 #include "Windows/LayerWindow.h"
+#include "Windows/PanelProgram.h"
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenList.h"
 #include "Windows/ScreenPicture.h"
@@ -203,7 +205,17 @@ int runShell(const std::string &screen, bool isMain) {
     // One that moves does it while the desktop is in view.
     bool hasWindow = false;
     bool isLocked = false;
-    const auto updateWallpaper = [&] { wallpapers.setPlaying(!hasWindow && !isLocked); };
+    dewmorph::PanelProgram desktop("desktop", screen, [&](const std::string &word) {
+        // The only thing that it asks for.
+        if (word == "wallpaper") {
+            compositor->focus(dewmorph::settingsIdentifier);
+            dewmorph::openOwnWindow("settings", word.c_str());
+        }
+    });
+    const auto updateWallpaper = [&] {
+        wallpapers.setPlaying(!hasWindow && !isLocked);
+        desktop.say("covered", hasWindow ? "1" : "0");
+    };
     dewmorph::SessionService session(
         {},
         [&](bool isNow) {
@@ -228,7 +240,11 @@ int runShell(const std::string &screen, bool isMain) {
             keep([&](auto &now) { now.isBluetoothOff = bluetoothMemory.isOff(); });
         }
     };
-    dewmorph::BatteryService battery([&bar](const auto &state) { bar->setBattery(state); });
+    const auto tellCharges = [&] { desktop.say("charges", dewmorph::lineOf(bar->status()->charges())); };
+    dewmorph::BatteryService battery([&, tellCharges](const auto &state) {
+        bar->setBattery(state);
+        tellCharges();
+    });
     dewmorph::EnergyWatch energy(
         [&compositor](auto found) { compositor->findApplications(std::move(found)); },
         [&bar](auto applications) { bar->status()->setHungry(std::move(applications)); }
@@ -236,6 +252,7 @@ int runShell(const std::string &screen, bool isMain) {
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&](const auto &state) {
         bar->setBluetooth(state);
+        tellCharges();
         if (isMain &&
             bluetoothMemory.mustTurnOff(state.isPresent, state.isOn, std::chrono::steady_clock::now())) {
             bluetooth.setOn(false);
@@ -261,7 +278,7 @@ int runShell(const std::string &screen, bool isMain) {
         compositor->focus(dewmorph::settingsIdentifier);
         dewmorph::openOwnWindow("settings", part.empty() ? nullptr : part.c_str());
     };
-    dewmorph::DockService dock(screen, [&bar, openSettings](const std::string &word) {
+    dewmorph::PanelProgram dock("dock", screen, [&bar, openSettings](const std::string &word) {
         word == "settings" ? openSettings("dock") : bar->hear(word);
     });
     // shortcut: one ink for all of the header, from the wallpaper that the shell draws and the screen as it
@@ -807,6 +824,7 @@ int runShell(const std::string &screen, bool isMain) {
     }
     auto system = std::make_unique<dewmorph::SystemBus>(std::move(ofSystem));
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(std::move(ofSession), G_BUS_TYPE_SESSION);
+    desktop.setShown(true);
     if (isMain) {
         dock.setShown(settings.dock.isShown);
     }
@@ -994,6 +1012,9 @@ int main(int count, char **words) {
     }
     if ((count == 2 || count == 3) && std::string_view(words[1]) == "wallpaper") {
         return dewmorph::drawWallpaper(count == 3 ? words[2] : "");
+    }
+    if ((count == 2 || count == 3) && std::string_view(words[1]) == "desktop") {
+        return dewmorph::showDesktop(count == 3 ? words[2] : "");
     }
     if ((count == 2 || count == 3) && std::string_view(words[1]) == "dock") {
         return dewmorph::showDock(count == 3 ? words[2] : "");

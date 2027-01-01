@@ -86,10 +86,10 @@ std::filesystem::path programBeside(const char *name) {
     return std::filesystem::exists(own, error) ? own : std::filesystem::path();
 }
 
-void openBeside(const char *name) {
+void openBeside(const char *name, const char *word, const char *part) {
     g_autoptr(GError) error = nullptr;
     g_autoptr(GSubprocess) program =
-        g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, programBeside(name).c_str(), nullptr);
+        g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, &error, programBeside(name).c_str(), word, part, nullptr);
     if (!program) {
         std::fprintf(stderr, "Dewmorph: %s cannot be opened: %s\n", name, error->message);
     }

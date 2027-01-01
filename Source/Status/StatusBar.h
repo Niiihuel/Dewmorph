@@ -210,6 +210,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     std::shared_ptr<morphglass::View> icon(Menu menu) const;
 
+    // What has a battery, for the widget that shows it.
+    std::vector<Charge> charges() const;
+
     std::shared_ptr<morphglass::View> hitTest(lightmorph::Point point) override;
 
     protected:
@@ -406,9 +409,6 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<ControlCenterController> makeControls(size_t panel);
 
     void showCenter(const std::shared_ptr<morphglass::View> &root);
-
-    // What has a battery, for the widget that shows it.
-    std::vector<Charge> charges() const;
 
     // Puts what the screen shows now behind the glass of the menus.
     void takeDesktop();

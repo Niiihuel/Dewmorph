@@ -23,6 +23,7 @@
 #include "Screenshots/MarkupView.h"
 #include "ControlCenter/PanelContent.h"
 #include "ControlCenter/SliderRow.h"
+#include "Desktop/DesktopController.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
 #include "Calculator/CalculatorController.h"
@@ -149,6 +150,10 @@ struct Hands {
     // With the other button of the mouse.
     void ask(const std::shared_ptr<morphglass::View> &view) {
         require(view != nullptr, "There is nothing to press");
+        askAt(scene.centerOf(view));
+    }
+
+    void askAt(lightmorph::Point point) {
         for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
             const bool isDown = phase == morphglass::PointerPhase::Began;
             scene.scene->sendEvent(
@@ -157,7 +162,7 @@ struct Hands {
                     .contacts =
                         {{.identifier = 7,
                           .phase = phase,
-                          .location = scene.centerOf(view),
+                          .location = point,
                           .kind = morphglass::PointerKind::Mouse}},
                     .buttonMask =
                         isDown ? morphglass::EventButtonMask::Secondary : morphglass::EventButtonMask::None
@@ -9093,6 +9098,95 @@ void packages() {
 }
 
 // The compositor gives less than what is asked for: the screen but its header.
+void desktopWidgets() {
+    const auto folder = std::filesystem::temp_directory_path() / ("dewmorph-desktop-" + std::to_string(getpid()));
+    const std::vector<Charge> charges{{"laptopcomputer", "This Computer", 0.5, true}, {"mouse", "Mi ratón 2", 0.25}};
+    const auto told = chargesOf(lineOf(charges));
+    require(
+        told.size() == 2 && told[0].isCharging && near(told[0].level, 0.5) && told[1].name == "Mi ratón 2" &&
+            !told[1].isCharging && chargesOf("").empty() && chargesOf("nothing of ours").empty(),
+        "The batteries are not told to the desktop"
+    );
+    using morphglass::WidgetFamily;
+    const std::vector<morphglass::WidgetPlacement> some{
+        {"1", "clock", WidgetFamily::Small, {24, 62}}, {"2", "calendar", WidgetFamily::Large, {3000, 2000}}
+    };
+    keepDesktopWidgets(some, "eDP-1", folder);
+    require(
+        keptDesktopWidgets("eDP-1", folder) == some && keptDesktopWidgets("DP-2", folder).empty(),
+        "The widgets of the desktop are not kept"
+    );
+    std::filesystem::remove_all(folder);
+
+    Hands hands({1440, 900});
+    bool isOver = false;
+    int pictures = 0;
+    std::vector<morphglass::WidgetPlacement> saved;
+    const auto nothing = [] {};
+    const auto controller = std::make_shared<DesktopController>(
+        DesktopActions{
+            .makeFolder = nothing,
+            .showInfo = nothing,
+            .chooseWallpaper = nothing,
+            .keep = [&](const auto &now) { saved = now; },
+            .capture = [&](bool on) { isOver = on; },
+            .picture =
+                [&] {
+                    ++pictures;
+                    return nullptr;
+                }
+        },
+        some,
+        true
+    );
+    hands.scene.window->setRootViewController(controller);
+    controller->setTaken({.top = 38, .bottom = 80});
+    hands.scene.advance(1);
+    const auto &board = controller->board();
+    const auto size = morphglass::sizeOfWidget(WidgetFamily::Large);
+    require(
+        near(board->placements()[1].origin.x, 1440 - size.width) &&
+            near(board->placements()[1].origin.y, 900 - size.height),
+        "One of a larger screen is out of reach"
+    );
+    const auto isMenuOpen = [&] {
+        return std::ranges::any_of(
+            morphglass::testing::all<morphglass::View>(hands.scene.window),
+            [](const auto &each) { return each->layer()->name() == "ContextMenuContent"; }
+        );
+    };
+    for (const lightmorph::Point point : {lightmorph::Point{700, 400}, lightmorph::Point{60, 100}}) {
+        hands.askAt(point);
+        hands.scene.advance(1);
+        require(isMenuOpen() && isOver, "The desktop or a widget does not open its menu over the windows");
+        hands.press({1000, 120});
+        hands.scene.advance(1);
+        require(!isMenuOpen() && !isOver, "The desktop stays over the windows");
+    }
+    require(pictures == 2, "The windows are not kept in view behind the menu");
+    controller->widgetBoardWantsGallery(*board);
+    hands.scene.advance(1);
+    require(board->showsGallery() && isOver, "The gallery does not open over the windows");
+    hands.press({720, 860});
+    hands.scene.advance(1);
+    require(board->showsGallery(), "A press of the gallery ends it");
+    require(board->addWidget("batteries", WidgetFamily::Small).has_value(), "There is no room for one");
+    board->removeWidget("1");
+    require(saved.size() == 2, "What changes is not kept");
+    hands.press({700, 120});
+    hands.scene.advance(2);
+    require(!board->showsGallery() && !isOver, "A press of the desktop does not end the gallery");
+    hands.askAt({700, 400});
+    hands.scene.advance(1);
+    hands.key(morphglass::Key::Up);
+    hands.key(morphglass::Key::Return);
+    hands.scene.advance(1);
+    require(board->showsGallery(), "The menu does not open the gallery");
+    hands.key(morphglass::Key::Escape);
+    hands.scene.advance(2);
+    require(!board->showsGallery() && !isOver, "Escape does not end the gallery");
+}
+
 void dockMenu() {
     Hands hands({1440, 900});
     hands.scene.window->setFrame({0, 0, 1440, DockController::depth});
@@ -11287,6 +11381,7 @@ int main(int count, char **words) {
         if (count > 1 && std::string(words[1]) == "desktop") {
             dock();
             dockMenu();
+            desktopWidgets();
             clippings();
             clipboard();
             keybinds();

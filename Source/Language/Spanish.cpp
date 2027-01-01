@@ -747,6 +747,8 @@ const Translations &spanishTranslations() {
         {"Delete Immediately", "Eliminar inmediatamente"},
         {"Show Hidden Files", "Mostrar archivos ocultos"},
         {"Get Info", "Obtener información"},
+        {"Change Wallpaper…", "Cambiar fondo de pantalla…"},
+        {"Edit Widgets…", "Editar widgets…"},
         {"Undo ", "Deshacer "},
         {"Show Path Bar", "Mostrar barra de ruta"},
         {"Copy Path", "Copiar ruta"},

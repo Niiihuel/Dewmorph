@@ -17,6 +17,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <format>
 #include <numbers>
 #include <sstream>
 
@@ -28,6 +30,10 @@ using namespace std::chrono_literals;
 namespace {
 
 constexpr const char *widgetsName = "center-widgets";
+constexpr const char *desktopName = "desktop-widgets-";
+// What no name has.
+constexpr char chargeEnd = '\x1e';
+constexpr char partEnd = '\x1f';
 constexpr size_t mostCharges = 4;
 constexpr double lowLevel = 0.2;
 
@@ -320,6 +326,65 @@ void keep(const CenterLayout &layout, const std::filesystem::path &folder) {
         text += widget.kind + " " + std::to_string(int(widget.family)) + ";";
     }
     keep({}, folder, {{widgetsName, text}});
+}
+
+std::string lineOf(const std::vector<Charge> &charges) {
+    std::string line;
+    for (const Charge &each : charges) {
+        line += each.symbol + partEnd + each.name + partEnd + std::to_string(each.level) + partEnd +
+                (each.isCharging ? "1" : "0") + chargeEnd;
+    }
+    std::ranges::replace(line, '\n', ' ');
+    return line;
+}
+
+std::vector<Charge> chargesOf(const std::string &line) {
+    std::vector<Charge> result;
+    std::istringstream all(line);
+    for (std::string one; std::getline(all, one, chargeEnd);) {
+        std::istringstream parts(one);
+        Charge charge;
+        std::string level;
+        std::string isCharging;
+        if (std::getline(parts, charge.symbol, partEnd) && std::getline(parts, charge.name, partEnd) &&
+            std::getline(parts, level, partEnd) && std::getline(parts, isCharging)) {
+            charge.level = std::strtod(level.c_str(), nullptr);
+            charge.isCharging = isCharging == "1";
+            result.push_back(std::move(charge));
+        }
+    }
+    return result;
+}
+
+std::vector<WidgetPlacement>
+keptDesktopWidgets(const std::string &screen, const std::filesystem::path &folder) {
+    std::vector<WidgetPlacement> result;
+    std::istringstream words(keptText((desktopName + screen).c_str(), folder));
+    for (std::string word; std::getline(words, word, ';');) {
+        std::istringstream parts(word);
+        WidgetPlacement widget{.identifier = std::to_string(result.size() + 1)};
+        int family = 0;
+        if (parts >> widget.kind >> family >> widget.origin.x >> widget.origin.y && family >= 0 &&
+            family <= int(WidgetFamily::ExtraLarge)) {
+            widget.family = WidgetFamily(family);
+            result.push_back(std::move(widget));
+        }
+    }
+    return result;
+}
+
+void keepDesktopWidgets(
+    const std::vector<WidgetPlacement> &widgets,
+    const std::string &screen,
+    const std::filesystem::path &folder
+) {
+    std::string text;
+    for (const WidgetPlacement &each : widgets) {
+        text += std::format(
+            "{} {} {} {};", each.kind, int(each.family), std::lround(each.origin.x), std::lround(each.origin.y)
+        );
+    }
+    keep({}, folder, {{desktopName + screen, text}});
 }
 
 std::vector<Widget> centerWidgets(std::function<std::vector<Charge>()> charges) {

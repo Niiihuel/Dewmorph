@@ -38,8 +38,8 @@ std::shared_ptr<NotificationCenter> NotificationCenter::create(
     view->layout_ = std::move(layout);
     view->top_ = top;
     view->board_ = WidgetBoard::create(centerWidgets(view->handlers_.charges));
-    // shortcut: no widgets on the desktop, since this window is not behind the others; give them a window of
-    // their own, as the wallpaper has, when someone asks for them.
+    // shortcut: those of the desktop are in a program of its own, with its own gallery, and none is dragged
+    // there from here; send it what is dropped, and where, when someone misses it.
     view->board_->setHasDesktop(false);
     view->board_->setSuggestions(
         {{"calendar", WidgetFamily::Large},
