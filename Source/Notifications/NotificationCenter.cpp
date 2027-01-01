@@ -7,6 +7,7 @@
 #include "Language/Language.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
 #include "Morphglass/Views/Button/Button.h"
+#include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Status/Clock.h"
 #include <algorithm>
@@ -25,6 +26,7 @@ constexpr double buttonHeight = 28;
 constexpr double buttonMargin = 14;
 constexpr double textSize = 13;
 constexpr double nothingHeight = 60;
+constexpr double calendarMargin = 14;
 constexpr double fadeDuration = 0.2;
 
 // On glass, as wide as its text.
@@ -80,6 +82,18 @@ std::shared_ptr<NotificationCenter> NotificationCenter::create(
     nothing->setFrame({side, gap, width, nothingHeight});
     view->nothing_ = nothing;
     view->list_->addSubview(nothing);
+    const auto calendar = std::make_shared<CalendarView>();
+    calendar->setLocale(view->dates_);
+    calendar->setWantsDecorations(false);
+    constexpr double room = width - 2 * calendarMargin;
+    const double tall = std::ceil(calendar->sizeThatFits({room, 0}).height);
+    calendar->setFrame({calendarMargin, calendarMargin, room, tall});
+    view->calendar_ = makeGlass(view->group_);
+    view->calendar_->setFrame({0, 0, width, tall + 2 * calendarMargin});
+    const auto glass = std::static_pointer_cast<VisualEffectView>(view->calendar_);
+    glass->setContinuousCornerRadius(NotificationCard::cornerRadius);
+    glass->contentView()->addSubview(calendar);
+    view->list_->addSubview(glass);
     const auto tap = std::make_shared<TapGestureRecognizer>();
     tap->addTarget(view, &NotificationCenter::tapped);
     view->addGestureRecognizer(tap);
@@ -286,6 +300,9 @@ void NotificationCenter::update() {
     const auto clearSize = clearAll_->bounds().size;
     const double clearY = y;
     y += hasClear ? clearSize.height + gap : 0;
+    y += programs.empty() ? nothingHeight + gap : 0;
+    const double calendarY = y;
+    y += calendar_->bounds().size.height + gap;
     const auto change = [&] {
         for (const auto &act : moves) {
             act();
@@ -303,6 +320,7 @@ void NotificationCenter::update() {
         move(*clearAll_, side + width - clearSize.width, clearY);
         clearAll_->setAlpha(hasClear ? 1 : 0);
         nothing_->setAlpha(programs.empty() ? 1 : 0);
+        move(*calendar_, side, calendarY);
     };
     clearAll_->setUserInteractionEnabled(hasClear);
     nothing_->setUserInteractionEnabled(programs.empty());

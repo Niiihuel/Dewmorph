@@ -94,6 +94,8 @@ class NotificationCenter final : public morphglass::View, public morphglass::Scr
     std::map<std::string, Header> headers_;
     std::shared_ptr<morphglass::View> clearAll_;
     std::shared_ptr<morphglass::View> nothing_;
+    // Under the notifications, as the widgets of a Mac.
+    std::shared_ptr<morphglass::View> calendar_;
     // It has the list and nothing else, for its mask.
     std::shared_ptr<morphglass::View> column_;
     std::shared_ptr<morphglass::ScrollView> list_;

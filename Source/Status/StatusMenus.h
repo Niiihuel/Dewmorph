@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Activity/EnergyWatch.h"
 #include "Island/ShelfItem.h"
 #include "Windows/KeyBindings.h"
 #include "Authorization/AuthorizationService.h"
@@ -56,6 +57,8 @@ struct StatusActions {
     std::function<void(const IPSettings &wanted)> setAddresses{};
     std::function<void(bool on)> setBluetooth;
     std::function<void(const std::string &device, bool connected)> setConnected;
+    // Looks for the applications that take much of the battery, or no longer.
+    std::function<void(bool on)> watchEnergy{};
     // Looks for the devices that are near, or no longer.
     std::function<void(bool on)> search;
     std::function<void(SessionAction action)> session;
@@ -141,10 +144,15 @@ std::vector<MenuSection> confirmationPage(
 std::vector<MenuSection> applicationMenu(const ApplicationState &state, const StatusActions &actions);
 
 // The month of today, and the others.
-std::vector<MenuSection> clockMenu();
-
 std::vector<MenuSection>
 batteryMenu(const BatteryState &state, const StatusActions &actions, const std::function<void()> &openHealth);
+
+// That of the header, as on a Mac. Nothing is known yet of what takes much of it without `hungry`.
+std::vector<MenuSection> batteryPanel(
+    const BatteryState &state,
+    const std::optional<std::vector<HungryApplication>> &hungry,
+    const StatusActions &actions
+);
 
 // What the battery is like, or nothing when it does not say.
 std::vector<MenuSection> batteryPage(const BatteryState &state, std::function<void()> back);
@@ -153,6 +161,17 @@ std::vector<MenuSection> batteryPage(const BatteryState &state, std::function<vo
 std::vector<MenuSection> networkMenu(
     const NetworkState &state,
     const StatusActions &actions,
+    const std::function<void(const std::string &network)> &open
+);
+
+// That of the header, as on a Mac: a press joins a network or leaves it. `open`, for its page, is for those
+// that want a password, or at a press of the other button. The ones that are not known are seen with
+// `showsOthers`, which `toggle` changes.
+std::vector<MenuSection> networkPanel(
+    const NetworkState &state,
+    const StatusActions &actions,
+    bool showsOthers,
+    std::function<void()> toggle,
     const std::function<void(const std::string &network)> &open
 );
 
@@ -192,6 +211,13 @@ std::vector<MenuSection> bluetoothMenu(
     const std::function<void(const std::string &device)> &open
 );
 
+// That of the header, as on a Mac: the ones that are paired. The other button calls `open`.
+std::vector<MenuSection> bluetoothPanel(
+    const BluetoothState &state,
+    const StatusActions &actions,
+    const std::function<void(const std::string &device)> &open
+);
+
 std::vector<MenuSection>
 devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back);
 
@@ -218,6 +244,16 @@ std::string quietText(std::chrono::local_seconds until, std::chrono::local_secon
 // Turns Do Not Disturb on and off, or on for a while.
 std::vector<MenuSection>
 focusMenu(const Quiet &quiet, std::chrono::local_seconds now, const StatusActions &actions);
+
+// That of the header, as on a Mac. For how long is there while it is on, or with `showsTimes`, which the
+// other button changes with `toggle`.
+std::vector<MenuSection> focusPanel(
+    const Quiet &quiet,
+    std::chrono::local_seconds now,
+    const StatusActions &actions,
+    bool showsTimes,
+    std::function<void()> toggle
+);
 
 // What a program put in the menu of its icon. A row with others in it calls `open`, for its page.
 std::vector<MenuSection>

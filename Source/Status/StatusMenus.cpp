@@ -5,7 +5,6 @@
 
 #include "Status/StatusMenus.h"
 #include "Language/Language.h"
-#include "Morphglass/Views/CalendarView/CalendarView.h"
 #include "Status/Clock.h"
 #include <algorithm>
 #include <cmath>
@@ -249,13 +248,6 @@ std::vector<MenuSection> applicationMenu(const ApplicationState &state, const St
     };
 }
 
-std::vector<MenuSection> clockMenu() {
-    const auto calendar = std::make_shared<morphglass::CalendarView>();
-    calendar->setLocale(regionalDates());
-    calendar->setWantsDecorations(false);
-    return {{.title = "", .rows = {{.kind = Kind::View, .id = "calendar", .view = calendar}}}};
-}
-
 std::vector<MenuSection> batteryMenu(
     const BatteryState &state, const StatusActions &actions, const std::function<void()> &openHealth
 ) {
@@ -316,6 +308,51 @@ std::vector<MenuSection> batteryMenu(
     return sections;
 }
 
+std::vector<MenuSection> batteryPanel(
+    const BatteryState &state,
+    const std::optional<std::vector<HungryApplication>> &hungry,
+    const StatusActions &actions
+) {
+    auto sections = batteryMenu(state, actions, {});
+    std::vector<MenuSection> panel{std::move(sections.front())};
+    const auto modes = std::ranges::find(sections, tr("Energy Mode"), &MenuSection::title);
+    if (modes != sections.end()) {
+        for (MenuRow &row : modes->rows) {
+            row.isOn = std::exchange(row.mark, Mark::None) == Mark::Check;
+            row.symbol = row.id == "mode power-saver"   ? "header.power.low"
+                         : row.id == "mode performance" ? "header.power.high"
+                                                        : "header.power.automatic";
+        }
+        // That of a Mac is the first one.
+        std::ranges::stable_partition(modes->rows, [](const MenuRow &row) {
+            return row.id == "mode balanced";
+        });
+        panel.push_back(std::move(*modes));
+    }
+    if (!hungry || hungry->empty()) {
+        panel.push_back(
+            {.title = "",
+             .rows = {
+                 {.kind = Kind::Note,
+                  .id = "hungry",
+                  .title = hungry ? tr("No Apps Using Significant Energy")
+                                  : tr("Collecting Power Usage Information…")}
+             }}
+        );
+        return panel;
+    }
+    panel.push_back({.title = tr("Using Significant Energy")});
+    for (const HungryApplication &each : *hungry) {
+        panel.back().rows.push_back(
+            {.id = "hungry " + each.application,
+             .title = each.name,
+             .image = each.icon,
+             .action = actions.openActivity}
+        );
+    }
+    return panel;
+}
+
 std::vector<MenuSection> batteryPage(const BatteryState &state, std::function<void()> back) {
     if (state.health <= 0) {
         return {};
@@ -372,6 +409,53 @@ std::vector<MenuSection> networkMenu(
         if (std::ranges::any_of(state.networks, isShown)) {
             sections.push_back({.title = known ? tr("Known Networks") : tr("Other Networks")});
             std::ranges::for_each(state.networks | std::views::filter(isShown), add);
+        }
+    }
+    return sections;
+}
+
+std::vector<MenuSection> networkPanel(
+    const NetworkState &state,
+    const StatusActions &actions,
+    bool showsOthers,
+    std::function<void()> toggle,
+    const std::function<void(const std::string &network)> &open
+) {
+    auto sections = networkMenu(state, actions, open);
+    if (const auto wired = std::ranges::find(state.wired, true, &WiredLink::isConnected);
+        wired != state.wired.end()) {
+        MenuRow &title = sections.front().rows.front();
+        title.detail = "Ethernet (" + wired->name + ")";
+        title.detailName = "Ethernet:";
+    }
+    for (MenuSection &section : sections | std::views::drop(1)) {
+        for (MenuRow &row : section.rows) {
+            const auto network = std::ranges::find(state.networks, row.id.substr(8), &WiFiNetwork::name);
+            row.isPage = false;
+            if (row.isEnabled) {
+                row.details = row.action;
+            }
+            // Its circle tells the rest.
+            row.detail = network->hasFailed && !network->isJoining ? stateOf(*network) : "";
+            if (network->isJoined) {
+                row.action = actions.leave;
+            } else if (!network->isSecured || (network->isKnown && !network->hasFailed)) {
+                row.action = [join = actions.join, name = network->name] { join(name, ""); };
+            }
+        }
+        if (section.title == tr("Other Networks")) {
+            section.title = "";
+            if (!showsOthers) {
+                section.rows.clear();
+            }
+            section.rows.insert(
+                section.rows.begin(),
+                {.kind = Kind::Disclosure,
+                 .id = "others",
+                 .title = tr("Other Networks"),
+                 .isOn = showsOthers,
+                 .action = toggle}
+            );
         }
     }
     return sections;
@@ -608,6 +692,29 @@ std::vector<MenuSection> bluetoothMenu(
     return sections;
 }
 
+std::vector<MenuSection> bluetoothPanel(
+    const BluetoothState &state,
+    const StatusActions &actions,
+    const std::function<void(const std::string &device)> &open
+) {
+    auto own = state;
+    std::erase_if(own.devices, [](const BluetoothDevice &device) { return !device.isPaired; });
+    own.isSearching = false;
+    auto sections = bluetoothMenu(own, actions, open);
+    for (MenuSection &section : sections | std::views::drop(1)) {
+        for (MenuRow &row : section.rows) {
+            const auto device = std::ranges::find(own.devices, row.id.substr(7), &BluetoothDevice::path);
+            if (device->battery) {
+                row.value = std::to_string(*device->battery) + "%";
+            }
+            if (device->battery || device->isConnected) {
+                row.detail.clear();
+            }
+        }
+    }
+    return sections;
+}
+
 std::vector<MenuSection>
 devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back) {
     std::vector<MenuSection> sections{{.title = "", .rows = {backRow(device.name, std::move(back))}}};
@@ -792,6 +899,32 @@ focusMenu(const Quiet &quiet, std::chrono::local_seconds now, const StatusAction
                .action = [set, isOn = quiet.has_value()] { set(isOn ? Quiet() : untilTurnedOff); }}}},
         std::move(times)
     };
+}
+
+std::vector<MenuSection> focusPanel(
+    const Quiet &quiet,
+    std::chrono::local_seconds now,
+    const StatusActions &actions,
+    bool showsTimes,
+    std::function<void()> toggle
+) {
+    auto sections = focusMenu(quiet, now, actions);
+    MenuRow mode = std::move(sections.front().rows.front());
+    mode.kind = Kind::Choice;
+    mode.id = "mode";
+    mode.symbol = "moon.fill";
+    mode.color = morphglass::Color::systemIndigo();
+    mode.details = std::move(toggle);
+    sections.front().rows = {{.kind = Kind::Title, .id = "title", .title = tr("Focus")}};
+    auto times = std::move(sections.back().rows);
+    sections.back() = {.title = "", .rows = {std::move(mode)}};
+    if (showsTimes || quiet) {
+        for (MenuRow &row : times) {
+            row.isPlain = true;
+            sections.back().rows.push_back(std::move(row));
+        }
+    }
+    return sections;
 }
 
 std::vector<MenuSection>

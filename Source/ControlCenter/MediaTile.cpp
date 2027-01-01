@@ -12,12 +12,26 @@ namespace dewmorph {
 
 using namespace morphglass;
 
+namespace {
+
+// Where the kit has the picture, as measured on macOS 27.
+const lightmorph::Rect pictureFrame{14, 14, 40, 40};
+constexpr double pictureRadius = 7;
+
+} // namespace
+
 std::shared_ptr<MediaTile> MediaTile::create(std::shared_ptr<const MediaActions> actions) {
     std::shared_ptr<MediaTile> tile(new MediaTile());
     tile->actions_ = std::move(actions);
     tile->nowPlaying_ = NowPlayingView::create(nullptr, NowPlayingStyle::Tile);
     tile->nowPlaying_->setOverrideUserInterfaceStyle(UserInterfaceStyle::Unspecified);
     tile->addSubview(tile->nowPlaying_);
+    tile->noPicture_ = std::make_shared<View>();
+    tile->noPicture_->setUserInteractionEnabled(false);
+    tile->noPicture_->setBackgroundColor(Color::label().withAlphaComponent(0.08F));
+    tile->noPicture_->layer()->setCornerRadius(pictureRadius);
+    tile->noPicture_->setFrame(pictureFrame);
+    tile->addSubview(tile->noPicture_);
     tile->setItem({});
     return tile;
 }
@@ -28,6 +42,7 @@ void MediaTile::layoutSubviews() {
 }
 
 void MediaTile::setItem(const std::optional<MediaItem> &item) {
+    noPicture_->setHidden(item.has_value());
     if (!item) {
         player_.reset();
         nowPlaying_->setPlayer(nullptr);

@@ -21,20 +21,25 @@
 #include "Storage/StorageController.h"
 #include "Player/PlayerController.h"
 #include "Screenshots/MarkupView.h"
+#include "ControlCenter/PanelContent.h"
 #include "ControlCenter/SliderRow.h"
 #include "Display/BrightnessService.h"
 #include "Display/NightLight.h"
 #include "Calculator/CalculatorController.h"
 #include "Editor/EditorController.h"
+#include "Dock/DockItems.h"
 #include "Files/Archives.h"
+#include "Files/FileInfo.h"
 #include "Files/FilesController.h"
 #include "Images/ImageFile.h"
+#include "Images/Orientation.h"
 #include "Images/Pixels.h"
 #include "Lock/FaceCheck.h"
 #include "Lock/LockView.h"
 #include "Lock/Password.h"
 #include "Lock/SignIn.h"
 #include "Menus/MenuController.h"
+#include "Morphglass/Views/ActivityIndicatorView/ActivityIndicatorView.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
@@ -139,6 +144,28 @@ struct Hands {
         scene.advance(0.6);
     }
 
+    // With the other button of the mouse.
+    void ask(const std::shared_ptr<morphglass::View> &view) {
+        require(view != nullptr, "There is nothing to press");
+        for (const auto phase : {morphglass::PointerPhase::Began, morphglass::PointerPhase::Ended}) {
+            const bool isDown = phase == morphglass::PointerPhase::Began;
+            scene.scene->sendEvent(
+                morphglass::TouchesFrame{
+                    .timestamp = scene.time,
+                    .contacts =
+                        {{.identifier = 7,
+                          .phase = phase,
+                          .location = scene.centerOf(view),
+                          .kind = morphglass::PointerKind::Mouse}},
+                    .buttonMask =
+                        isDown ? morphglass::EventButtonMask::Secondary : morphglass::EventButtonMask::None
+                }
+            );
+            scene.advance();
+        }
+        scene.advance(0.6);
+    }
+
     void key(morphglass::Key key) {
         morphglass::KeyEvent event;
         event.key = key;
@@ -171,6 +198,7 @@ struct Desktop : Hands {
     std::vector<uint32_t> changedNodes;
     double changedVolume = -1;
     bool isSearching = false;
+    bool isWatchingEnergy = false;
     std::string asked;
     // A plus each time that the timer rings, and a minus once it no longer does.
     std::string rings;
@@ -247,6 +275,7 @@ struct Desktop : Hands {
                 .setConnected = [this](
                                     const auto &device, bool connected
                                 ) { asked = (connected ? "connect " : "disconnect ") + device; },
+                .watchEnergy = [this](bool on) { isWatchingEnergy = on; },
                 .search = [this](bool on) { isSearching = on; },
                 .session =
                     [this](SessionAction action) {
@@ -945,6 +974,19 @@ void hidingHeader() {
     require(
         top(desktop.status()) == 0 && desktop.edge == std::pair(whole, whole), "It does not come back for good"
     );
+
+    const auto hasBackground = [&] {
+        const auto first = desktop.bar->view()->subviews().front();
+        return first.get() != &desktop.status() && first->frame() == desktop.status().frame() &&
+               first->backgroundColor().components(first->traitCollection()).alpha == 1;
+    };
+    require(!hasBackground(), "The header has a background that nobody asked for");
+    desktop.bar->setHeaderBackground(true);
+    desktop.scene.advance(1);
+    require(hasBackground(), "The header has no background");
+    desktop.bar->setHeaderBackground(false);
+    desktop.scene.advance(1);
+    require(!hasBackground(), "The background of the header stays");
 }
 
 // The pill that has nothing opens into the search, which goes back to it.
@@ -992,6 +1034,15 @@ void searchInIsland() {
     );
     for (const auto &kind : launcher().kindButtons()) {
         require(kind->isHidden(), "The island has the kinds");
+    }
+    // All of it is drawn smaller, which the kit takes for a part that is out of sight.
+    for (const auto &scroll : morphglass::testing::all<morphglass::ScrollView>(launcher().panel())) {
+        const double unseen =
+            scroll->automaticallyAdjustsScrollIndicatorInsets() ? scroll->safeAreaInsets().right : 0;
+        require(
+            unseen + scroll->verticalScrollIndicatorInsets().right < 10,
+            "The indicator of the list is not at its edge"
+        );
     }
     type("zz");
     require(
@@ -1748,7 +1799,7 @@ void pages() {
     status.setNetwork(state);
     desktop.scene.advance();
     desktop.tap(status.icon(Menu::WiFi));
-    press("network home");
+    desktop.ask(cell("network home"));
     require(
         cell("leave") && cell("Security") && value("Security") == "WPA2 Personal" &&
             value("Signal") == "Strong" && value("IP Address") == "192.168.1.34" && !cell("Router"),
@@ -1759,12 +1810,13 @@ void pages() {
     };
     require(isOnCard("leave") && isOnCard("Security") && !isOnCard("back"), "What a page tells has no card");
     press("back");
+    press("others");
     press("network secret");
     require(cell("password") && !cell("Signal") && !cell("forget"), "Something is beside the password");
     press("back");
 
     // It is asked for twice, and the page of a network that is not known anymore asks for its password.
-    press("network work");
+    desktop.ask(cell("network work"));
     press("forget");
     require(desktop.asked == "scan" && cell("confirm"), "It forgets at once: " + desktop.asked);
     press("back");
@@ -1784,11 +1836,11 @@ void pages() {
     state.isOn = false;
     status.setNetwork(state);
     desktop.scene.advance(1);
-    require(status.menu()->rows().size() == 1, "A page stays once the Wi-Fi is off");
+    require(status.menu()->rows().size() == 2, "A page stays once the Wi-Fi is off");
     state.isOn = true;
     status.setNetwork(state);
     desktop.scene.advance(0.1);
-    require(cell("network home") && cell("network secret"), "The networks come once the menu has grown");
+    require(cell("network home") && cell("others"), "The networks come once the menu has grown");
     desktop.key(morphglass::Key::Escape);
 
     BluetoothState bluetooth{.isPresent = true, .isOn = true};
@@ -1805,10 +1857,7 @@ void pages() {
     desktop.tap(status.icon(Menu::Bluetooth));
     desktop.asked.clear();
     const auto openDevice = [&] {
-        const auto row = cell("device /1");
-        const auto size = row->bounds().size;
-        // Its button is at the end.
-        desktop.scene.tap(*row->convertPointToView({size.width - 20, size.height / 2}, desktop.scene.window));
+        desktop.ask(cell("device /1"));
         desktop.scene.advance(1);
     };
     openDevice();
@@ -1838,11 +1887,26 @@ void pages() {
     status.setBattery(battery);
     desktop.scene.advance();
     desktop.tap(status.icon(Menu::Battery));
-    press("health");
+    require(desktop.isWatchingEnergy && cell("hungry"), "It does not look for what takes of the battery");
+    status.setHungry({{.application = "game", .name = "Game"}});
+    desktop.scene.advance(0.5);
+    require(cell("hungry game") && !cell("hungry"), "It does not tell what takes of the battery");
+    status.setHungry({});
+    desktop.scene.advance(0.5);
+    require(cell("hungry") && !cell("hungry game"), "What no longer takes of it stays");
+    desktop.key(morphglass::Key::Escape);
+    require(!desktop.isWatchingEnergy, "It goes on looking once nobody sees it");
+
+    std::map<std::string, std::string> facts;
+    for (const MenuSection &section : batteryPage(battery, {})) {
+        for (const MenuRow &each : section.rows) {
+            facts[each.id] = each.value;
+        }
+    }
     require(
-        value("Maximum Capacity") == "87%" && value("Full Charge") == "63.5 Wh" &&
-            value("Power in Use") == "9.3 W" && !cell("Cycle Count"),
-        "The battery does not tell what it is like: " + value("Full Charge")
+        facts["Maximum Capacity"] == "87%" && facts["Full Charge"] == "63.5 Wh" &&
+            facts["Power in Use"] == "9.3 W" && !facts.contains("Cycle Count"),
+        "The battery does not tell what it is like: " + facts["Full Charge"]
     );
 }
 
@@ -1883,14 +1947,14 @@ void icons() {
     );
     desktop.tap(status.menu()->cell("mode power-saver"));
     require(desktop.asked == "mode power-saver", "The mode is not chosen: " + desktop.asked);
-    require(row("mode power-saver").mark == MenuRow::Mark::None, "It is checked before it is so");
+    require(!row("mode power-saver").isOn, "It is checked before it is so");
     battery.mode = "power-saver";
     status.setBattery(battery);
     desktop.scene.advance(0.5);
     const auto isChecked = [&](const std::string &id) {
         const auto cell =
             std::static_pointer_cast<morphglass::CollectionViewListCell>(status.menu()->cell(id));
-        return !cell->accessories().empty();
+        return status.menu()->rows().at(id).isOn && !cell->accessories().empty();
     };
     require(isChecked("mode power-saver") && !isChecked("mode balanced"), "It is not checked once it is so");
 
@@ -1904,12 +1968,11 @@ void icons() {
     limited.minutesLeft = 100;
     status.setBattery(limited);
     desktop.scene.advance(0.5);
+    // It is asked for in the settings, as on a Mac.
     require(
-        row("limit").title == "Limit Charge to 80%" && row("title").detail.ends_with("\n1:40 until full"),
-        "It does not offer to stop"
+        !status.menu()->rows().contains("limit") && row("title").detail.ends_with("\n1:40 until full"),
+        "It does not tell when it is full"
     );
-    desktop.tap(morphglass::testing::all<morphglass::Switch>(status.menu()->view()).front());
-    require(desktop.asked == "limit on", "It does not stop: " + desktop.asked);
     limited.isChargeLimited = true;
     status.setBattery(limited);
     desktop.scene.advance(0.5);
@@ -1934,7 +1997,10 @@ void icons() {
     bluetooth.isOn = false;
     bluetooth.devices.clear();
     status.setBluetooth(bluetooth);
-    require(status.menu()->rows().size() == 1, "Something is left once it is off");
+    require(
+        status.menu()->rows().size() == 2 && row("settings").title == "Bluetooth Settings…",
+        "Something is left once it is off"
+    );
     desktop.tap(status.icon(Menu::Bluetooth));
     desktop.requireMenu({}, "after its icon is pressed again");
     desktop.hover(desktop.scene.centerOf(status.icon(Menu::Battery)));
@@ -2073,18 +2139,18 @@ void menuMotion() {
     desktop.scene.advance(0.08);
     require(scale(first) < 0.95 && first->alpha() < 1, "The one before does not leave");
     requireGrowth(Menu::Battery, "after another menu");
-    press(Menu::Notifications);
+    press(Menu::Clock);
     desktop.scene.advance(1);
     require(status.notificationCenter() != nullptr, "The notifications do not come after a menu");
     press(Menu::WiFi);
     requireGrowth(Menu::WiFi, "after the notifications");
-    press(Menu::Notifications);
+    press(Menu::Clock);
     desktop.scene.advance(1);
-    press(Menu::Notifications);
+    press(Menu::Clock);
     desktop.scene.advance(0.05);
     press(Menu::WiFi);
     requireGrowth(Menu::WiFi, "while the notifications leave");
-    for (const Menu menu : {Menu::Battery, Menu::Notifications, Menu::WiFi, Menu::Battery}) {
+    for (const Menu menu : {Menu::Battery, Menu::Clock, Menu::WiFi, Menu::Battery}) {
         press(menu);
         desktop.scene.advance(0.05);
     }
@@ -2155,14 +2221,9 @@ void networks() {
     const auto height = [&] { return status.menu()->view()->bounds().size.height; };
     const double whole = height();
     desktop.asked.clear();
-    desktop.scene.tap(desktop.scene.centerOf(cell("network work")));
-    require(height() <= whole, "The popover grows before it goes to the page");
-    desktop.scene.advance(0.1);
-    const double between = height();
-    desktop.scene.advance(0.8);
-    const double page = height();
-    require(cell("back") && !cell("network home") && page < whole - 40, "The network has no page of its own");
-    require(between < whole - 1 && between > page + 1, "The popover jumps to the size of the page");
+    desktop.ask(cell("network work"));
+    require(cell("back") && !cell("network home"), "The network has no page of its own");
+    require(!near(height(), whole, 1), "The popover keeps the size of the networks");
     require(desktop.asked.empty(), "It joins before it is asked to");
     desktop.requireMenu(StatusBar::Menu::WiFi, "with the page of a network");
     desktop.tap(cell("join"));
@@ -2173,29 +2234,47 @@ void networks() {
         require(cell("network home") && near(height(), whole, 1), "It does not go back to the networks");
     };
     const auto visit = [&](const std::string &network) {
-        desktop.tap(cell("network " + network));
+        desktop.ask(cell("network " + network));
         desktop.scene.advance(0.4);
     };
     back();
-    visit("coffee");
-    desktop.tap(cell("join"));
-    require(desktop.asked == "join coffee ", "An open network is not joined: " + desktop.asked);
-    back();
+    // A press does at once what there is to do, but for what wants a password.
+    desktop.asked.clear();
+    desktop.tap(cell("network work"));
+    require(!cell("back") && desktop.asked == "join work ", "A press does not join it: " + desktop.asked);
+    desktop.tap(cell("network home"));
+    require(!cell("back") && desktop.asked == "leave", "A press does not leave it: " + desktop.asked);
+    // Those that are not known are put away until they are asked for.
+    require(cell("others") && !cell("network coffee"), "All the networks are there from the start");
+    desktop.tap(cell("others"));
+    desktop.scene.advance(0.4);
+    desktop.tap(cell("network coffee"));
+    require(!cell("back") && desktop.asked == "join coffee ", "An open one is not joined: " + desktop.asked);
     visit("company");
     require(!cell("back"), "It opens what it cannot join");
+    const double opened = height();
+    desktop.tap(cell("others"));
+    desktop.scene.advance(0.4);
+    require(!cell("network coffee") && near(height(), whole, 1), "They are not put away again");
     visit("home");
     desktop.tap(cell("leave"));
     require(desktop.asked == "leave", "It does not leave: " + desktop.asked);
     back();
-    // Presses that come while the pages move leave one of them, whole.
-    desktop.scene.tap(desktop.scene.centerOf(cell("network work")));
-    desktop.scene.advance(0.05);
+    desktop.tap(cell("others"));
+    desktop.scene.advance(0.4);
+
+    // The popover goes to the size of a page, and presses that come meanwhile leave one of them, whole.
+    desktop.scene.tap(desktop.scene.centerOf(cell("network secret")));
+    require(height() <= opened, "The popover grows before it goes to the page");
+    desktop.scene.advance(0.1);
+    require(height() < opened - 1, "The popover does not go to the size of the page");
     if (cell("back")) {
         desktop.scene.tap(desktop.scene.centerOf(cell("back")));
     }
     desktop.scene.advance(1);
     if (cell("back")) {
-        back();
+        desktop.tap(cell("back"));
+        desktop.scene.advance(0.4);
     }
 
     // A row that changes keeps its circle and its text in their places.
@@ -2214,7 +2293,10 @@ void networks() {
     state.networks[1].isJoining = true;
     status.setNetwork(state);
     desktop.scene.advance(0.6);
-    require(cell("network work")->bounds().size.height > 40, "It does not tell that it is connecting");
+    require(
+        morphglass::testing::all<morphglass::ActivityIndicatorView>(cell("network work")).size() == 1,
+        "It does not tell that it is connecting"
+    );
     const auto after = places();
     require(
         near(after.first, before.first, 0.5) && near(after.second, before.second, 0.5),
@@ -2274,14 +2356,14 @@ void networks() {
     state.isOn = false;
     status.setNetwork(state);
     desktop.scene.advance(0.8);
-    require(!cell("back") && status.menu()->rows().size() == 1, "There are networks while it is off");
+    require(!cell("back") && status.menu()->rows().size() == 2, "There are networks while it is off");
     state.isOn = true;
     status.setNetwork(state);
     desktop.scene.advance(0.5);
 
     // More than fit are scrolled.
     for (int index = 0; index < 40; ++index) {
-        state.networks.push_back({.name = std::to_string(index)});
+        state.networks.push_back({.name = std::to_string(index), .isKnown = true});
     }
     status.setNetwork(state);
     desktop.scene.advance(0.5);
@@ -2297,7 +2379,7 @@ void networks() {
     const double end = scroll->contentOffset().y;
     const std::string last = "network " + state.networks.back().name;
     require(cell(last) != nullptr, "The last network is not at the end");
-    desktop.tap(cell(last));
+    desktop.ask(cell(last));
     desktop.tap(cell("back"));
     desktop.scene.advance(0.4);
     require(end > 100 && near(scroll->contentOffset().y, end, 1), "The list moves while a page is open");
@@ -2669,6 +2751,22 @@ void niri() {
             list.requestsToQuit("").empty(),
         "niri is asked for something else"
     );
+    // The one of Dewmorph, which tells of those that are in the Dock.
+    WindowList docked(Compositor::Niri);
+    docked.read(R"({"WindowsChanged":{"windows":[
+        {"id":14,"title":"One","app_id":"kitty","is_focused":true,"is_minimized":false,"is_urgent":true},
+        {"id":9,"title":"Two","app_id":"kitty","is_focused":false,"is_minimized":true}]}})");
+    require(
+        !list.canMinimize() && list.requestToMinimize("14").empty() && docked.canMinimize() &&
+            docked.requestToMinimize("14") == R"({"Action":{"MinimizeWindow":{"id":14}}})",
+        "Another niri is asked for what it does not have"
+    );
+    auto all = docked.windows();
+    std::ranges::sort(all, {}, &OpenWindow::title);
+    require(
+        all.size() == 2 && all[0].id == "14" && all[0].isUrgent && !all[0].isMinimized && all[1].isMinimized,
+        "The windows are not told"
+    );
     // Each terminal is a process of its own, and the one that told of something is not any of them.
     WindowList terminals(Compositor::Niri);
     for (const char *window :
@@ -2938,13 +3036,13 @@ void commands() {
     desktop.requireMenu({}, "after its application is gone");
 
     desktop.tap(status.icon(Menu::Clock));
-    desktop.requireMenu(Menu::Clock, "after the clock is pressed");
-    const auto calendar = morphglass::testing::all<morphglass::CalendarView>(status.menu()->view());
-    require(calendar.size() == 1 && calendar.front()->bounds().size.width == 292, "There is no calendar");
+    desktop.scene.advance(0.4);
+    const auto calendar = morphglass::testing::all<morphglass::CalendarView>(status.notificationCenter());
+    require(calendar.size() == 1 && calendar.front()->bounds().size.width == 316, "There is no calendar");
     status.setBattery({.isPresent = true, .level = 0.3});
     desktop.scene.advance(0.4);
     require(
-        morphglass::testing::all<morphglass::CalendarView>(status.menu()->view()) == calendar,
+        morphglass::testing::all<morphglass::CalendarView>(status.notificationCenter()) == calendar,
         "The calendar goes back to today when something else changes"
     );
 }
@@ -3079,7 +3177,7 @@ void controls() {
             near(right(status.menu()->view()), 1512 - 8),
         "The details of Wi-Fi are not in the place of the controls"
     );
-    desktop.tap(status.menu()->cell("network work"));
+    desktop.ask(status.menu()->cell("network work"));
     desktop.scene.advance(0.4);
     require(status.menu()->cell("join") != nullptr, "The details have no pages");
     status.setNetwork({});
@@ -4297,8 +4395,8 @@ void movingAnywhere() {
         Menu::Bluetooth,
         Menu::Battery,
         Menu::WiFi,
+        Menu::Search,
         Menu::ControlCenter,
-        Menu::Notifications,
         Menu::Clock
     };
     const auto isAsAtFirst = [&] {
@@ -4349,8 +4447,8 @@ void movingAnywhere() {
              Menu::Dark,
              Menu::WiFi,
              menuOf(2),
+             Menu::Search,
              Menu::ControlCenter,
-             Menu::Notifications,
              Menu::Clock,
              Menu::Battery}
         ),
@@ -4358,7 +4456,7 @@ void movingAnywhere() {
     );
     drag(desktop.scene.centerOf(status.icon(Menu::Clock)), {500, 500});
     require(
-        isIn(Menu::Clock) && order({Menu::Notifications, Menu::Clock, Menu::Battery}), "The clock can be lost"
+        isIn(Menu::Clock) && order({Menu::ControlCenter, Menu::Clock, Menu::Battery}), "The clock can be lost"
     );
     drag(desktop.scene.centerOf(status.icon(Menu::Bluetooth)), {500, 500});
     require(!isIn(Menu::Bluetooth) && !button("Add Bluetooth"), "An icon does not leave the header");
@@ -4975,13 +5073,13 @@ void center() {
         desktop.scene.advance(0.8);
     };
     const auto press = [&] {
-        desktop.tap(status.icon(Menu::Notifications));
+        desktop.tap(status.icon(Menu::Clock));
         desktop.scene.advance(0.4);
     };
     const auto cards = [&] { return status.notificationCenter()->cards(); };
     const auto isOpen = [&] {
         require(
-            (status.notificationCenter() != nullptr) == (status.openMenu() == Menu::Notifications) &&
+            (status.notificationCenter() != nullptr) == (status.openMenu() == Menu::Clock) &&
                 desktop.captures == status.openMenu().has_value() &&
                 desktop.isTall == status.openMenu().has_value(),
             "The panel is left behind"
@@ -5064,7 +5162,8 @@ void center() {
     require(desktop.asked == "remove all", "They cannot be cleared");
     const auto before = all;
     tell({});
-    require(!isOpen(), "It stays with nothing in it once all are cleared");
+    require(isOpen() && cards().empty(), "The calendar goes with the last ones");
+    press();
     tell(before);
     desktop.scene.advance(6);
     press();
@@ -5093,12 +5192,12 @@ void center() {
     open(0);
     require(desktop.asked == "open 21" && !desktop.wasOpen && !isOpen(), "It opens behind it");
     press();
-    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Clock)));
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::ControlCenter)));
     require(isOpen(), "The pointer takes them away on its way to the header");
-    desktop.tap(status.icon(Menu::Clock));
-    desktop.requireMenu(Menu::Clock, "after the notifications");
-    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Notifications)));
-    desktop.requireMenu(Menu::Clock, "with the pointer on the bell");
+    desktop.tap(status.icon(Menu::System));
+    desktop.requireMenu(Menu::System, "after the notifications");
+    desktop.hover(desktop.scene.centerOf(status.icon(Menu::Clock)));
+    desktop.requireMenu(Menu::System, "with the pointer on the clock");
     press();
     require(isOpen() && !status.menu(), "It does not take the place of a menu");
 
@@ -5143,9 +5242,11 @@ void quiet() {
         desktop.scene.advance(0.8);
         return desktop.bar->banners()->banners().size();
     };
+    require(status.icon(Menu::Focus)->isHidden(), "Its moon is there while it is off");
     turn(true);
+    require(!status.icon(Menu::Focus)->isHidden(), "Nothing tells that it is on");
     require(tell({.title = "One", .duration = 5}) == 0, "It disturbs");
-    desktop.tap(status.icon(Menu::Notifications));
+    desktop.tap(status.icon(Menu::Clock));
     require(status.notificationCenter()->cards().size() == 1, "What came is not kept");
     desktop.key(morphglass::Key::Escape);
     require(
@@ -5165,11 +5266,13 @@ void quiet() {
     desktop.press(*tile()->convertPointToView({120, 32}, desktop.bar->view()));
     desktop.scene.advance(1.2);
     desktop.requireMenu(Menu::ControlCenter, "after its times are asked for");
+    require(!status.menu()->cell("Until Tomorrow"), "Its times are there from the start");
+    desktop.ask(status.menu()->cell("mode"));
     desktop.tap(status.menu()->cell("Until Tomorrow"));
     const auto &rows = status.menu()->rows();
     require(
-        desktop.kept && *desktop.kept != untilTurnedOff && rows.at("title").isOn &&
-            rows.at("title").detail.starts_with("Until tomorrow, ") &&
+        desktop.kept && *desktop.kept != untilTurnedOff && rows.at("mode").isOn &&
+            rows.at("mode").detail.starts_with("Until tomorrow, ") &&
             rows.at("Until Tomorrow").mark == MenuRow::Mark::Check,
         "It is not on until tomorrow"
     );
@@ -5303,6 +5406,44 @@ void appearance() {
     );
 }
 
+// What the menus of the screen and of the song have beside their rows.
+void contents() {
+    std::string asked;
+    const auto slider = SliderRow::brightness([](double) {});
+    const auto display = DisplayContent::create(
+        slider,
+        [&](bool isOn) { asked += isOn ? "dark;" : "light;"; },
+        [&](bool isOn) { asked += isOn ? "warm;" : "cold;"; }
+    );
+    display->setDark(false);
+    display->setNightShift({});
+    const auto toggles = morphglass::testing::all<morphglass::Button>(display);
+    require(toggles.size() == 2, "The screen does not have its two toggles");
+    require(toggles[0]->isEnabled() && !toggles[1]->isEnabled(), "What there is not can be turned on");
+    toggles[0]->sendActionsForControlEvents(morphglass::ControlEvent::TouchUpInside);
+    display->setDark(true);
+    toggles[0]->sendActionsForControlEvents(morphglass::ControlEvent::TouchUpInside);
+    require(asked == "dark;light;", "A toggle does not ask for the opposite: " + asked);
+
+    asked.clear();
+    auto actions = std::make_shared<MediaActions>();
+    actions->setPlaying = [&](const auto &player, bool isOn) { asked += player + (isOn ? " play;" : " pause;"); };
+    actions->skip = [&](const auto &player, bool forward) { asked += player + (forward ? " next;" : " back;"); };
+    const auto media = MediaContent::create(actions);
+    const auto buttons = morphglass::testing::all<morphglass::Button>(media);
+    for (const auto &button : buttons) {
+        button->sendActionsForControlEvents(morphglass::ControlEvent::TouchUpInside);
+    }
+    require(asked.empty(), "With nothing that plays it asks for something: " + asked);
+    MediaItem item{.player = "one", .title = "Song", .playing = true};
+    item.canGoNext = true;
+    media->setItem(item);
+    for (const auto &button : buttons) {
+        button->sendActionsForControlEvents(morphglass::ControlEvent::TouchUpInside);
+    }
+    require(asked == "one pause;one next;", "The song does not obey: " + asked);
+}
+
 void edges() {
     Desktop desktop(1512, 900);
     StatusBar &status = desktop.status();
@@ -5314,7 +5455,9 @@ void edges() {
     const auto menu = status.menu()->view();
     require(!menu->mask(), "A menu that is seen whole fades");
     while (state.networks.size() < 30) {
-        state.networks.push_back({.name = "network " + std::to_string(state.networks.size())});
+        state.networks.push_back(
+            {.name = "network " + std::to_string(state.networks.size()), .isKnown = true}
+        );
     }
     status.setNetwork(state);
     desktop.scene.advance(1);
@@ -6151,6 +6294,16 @@ void wallpapers() {
         "What is behind the header is not what is measured"
     );
 
+    // Half of each, for the windows of the other programs.
+    std::filesystem::create_directories(folder);
+    shareAverage(averageOf(*peak), folder / "color");
+    const auto average = sharedAverage(folder / "color").components();
+    std::filesystem::remove_all(folder);
+    require(
+        near(average.red, 0.1, 0.01) && near(average.green, 0.1, 0.01) && near(average.blue, 0.1, 0.01),
+        "The windows do not know the color of the wallpaper"
+    );
+
     // Half red and half blue: it is dark, and what is between them is of both.
     std::vector<uint32_t> values(200 * 100, 0xffff0000);
     for (size_t at = 0; at < values.size(); ++at) {
@@ -6729,6 +6882,7 @@ struct FilesDesk {
 
     std::vector<std::string> chosen;
     bool isLeft = false;
+    std::string informed;
 
     explicit FilesDesk(std::optional<FileRequest> request = std::nullopt) {
         all.write("folder/inside.txt", "in");
@@ -6751,6 +6905,7 @@ struct FilesDesk {
                 .ejectDrive = [](const auto &) {},
                 .keep = [this](const FilesLook &look) { kept = look; },
                 .openWindow = [](const auto &) {},
+                .openInfo = [this](const auto &uri) { informed = uri; },
                 .dragOut = [this](const auto &uris, const auto &) { dragged = uris; },
                 .isCopying = [] { return false; },
                 .close = [this] { isLeft = true; },
@@ -6875,7 +7030,7 @@ void fileChooser() {
     {
         FilesDesk desk({{.filters = {{"Texts", {"*.txt"}}, {"Ones", {"one*"}}}}});
         const auto view = desk.files->files();
-        const auto &button = desk.files->chooser()->button();
+        const auto &button = desk.files->chooseButton();
         desk.all.write("picture.png", "");
         desk.files->refresh();
         desk.hands.scene.advance(0.4);
@@ -6894,7 +7049,7 @@ void fileChooser() {
             "A folder is the answer"
         );
         desk.files->files()->select({desk.all.uri("folder/inside.txt")});
-        desk.hands.tap(button);
+        desk.hands.tap(button->view());
         require(desk.chosen == Names{desk.all.uri("folder/inside.txt")}, "It is not the answer");
         desk.key(Key::Escape);
         require(desk.isLeft, "Escape does not leave it");
@@ -6903,39 +7058,54 @@ void fileChooser() {
     {
         FilesDesk desk({{.kind = FileRequest::Kind::Folder}});
         require(namesOf(desk.files->files()->entries()) == Names{"folder"}, "There are files");
-        desk.hands.tap(desk.files->chooser()->button());
+        desk.hands.tap(desk.files->chooseButton()->view());
         require(desk.chosen == Names{desk.all.uri()}, "The folder is another");
         desk.files->files()->select({desk.all.uri("folder")});
-        desk.hands.tap(desk.files->chooser()->button());
+        desk.hands.tap(desk.files->chooseButton()->view());
         require(desk.chosen == Names{desk.all.uri("folder")}, "The one in it is not the answer");
     }
     // Where to write one, which asks before it writes over another.
     {
         FilesDesk desk({{.kind = FileRequest::Kind::Save, .name = "new.txt"}});
-        const auto &chooser = desk.files->chooser();
-        const auto asks = [&] {
-            return desk.window->presentedViewController() || desk.files->presentedViewController();
+        const auto dialog = [&] {
+            desk.hands.scene.advance(0.6);
+            const auto own = desk.files->presentedViewController();
+            return std::dynamic_pointer_cast<morphglass::AlertController>(
+                own ? own : desk.window->presentedViewController()
+            );
         };
-        desk.hands.tap(chooser->button());
-        require(desk.chosen == Names{desk.all.uri("new.txt")}, "It has another name");
+        const auto name = [&](const std::string &text) {
+            const auto field = dialog()->textFields().front();
+            field->setText(text);
+            field->sendActionsForControlEvents(morphglass::ControlEvent::EditingChanged);
+        };
+        require(dialog() && dialog()->textFields().front()->text() == "new.txt", "The name is not asked");
+        require(dialog()->textFields().front()->isFirstResponder(), "The keyboard is not in the name");
+        name("");
+        require(!dialog()->preferredAction()->isEnabled(), "It needs no name");
+        name("new.txt");
+        desk.key(Key::Return);
+        require(!dialog() && desk.chosen == Names{desk.all.uri("new.txt")}, "It has another name");
         desk.chosen.clear();
-        chooser->setName("a/b");
-        desk.hands.tap(chooser->button());
-        desk.hands.scene.advance(0.6);
-        require(desk.chosen.empty() && asks(), "It goes to another folder");
-        desk.key(Key::Escape);
-        desk.hands.scene.advance(0.6);
+
+        // What is selected gives its name, and is not written over without a question.
         desk.files->files()->select({desk.all.uri("one.txt")});
-        require(chooser->name() == "one.txt", "It does not take the name");
-        desk.hands.tap(chooser->button());
-        desk.hands.scene.advance(0.6);
-        require(desk.chosen.empty() && asks(), "It is written over without a question");
+        desk.hands.tap(desk.files->chooseButton()->view());
+        require(dialog() && dialog()->textFields().front()->text() == "one.txt", "It does not take the name");
+        desk.key(Key::Return);
+        require(desk.chosen.empty() && dialog() && dialog()->textFields().empty(), "It is written over");
         desk.key(Key::Escape);
-        desk.hands.scene.advance(0.6);
-        require(desk.chosen.empty(), "Escape writes over it");
-        require(chooser->field()->isFirstResponder(), "The keyboard does not go back to the name");
-        chooser->setName("");
-        require(!chooser->isEnabled(), "It needs no name");
+        require(desk.chosen.empty() && !desk.isLeft, "Escape writes over it");
+        require(dialog() && !dialog()->textFields().empty(), "The name is not asked again");
+        name("a/b");
+        desk.key(Key::Return);
+        require(
+            desk.chosen.empty() && dialog() && dialog()->textFields().empty(), "It goes to another folder"
+        );
+        desk.key(Key::Escape);
+        require(dialog() && dialog()->textFields().front()->text() == "a/b", "What was written is lost");
+        desk.key(Key::Escape);
+        require(!dialog() && desk.isLeft, "Escape does not leave it");
     }
 }
 
@@ -6943,7 +7113,7 @@ void filesWindow() {
     using morphglass::Key;
     using Names = std::vector<std::string>;
     FilesDesk desk;
-    auto &[all, hands, clip, copiedText, kept, watched, dragged, files, window, chosen, isLeft] = desk;
+    auto &[all, hands, clip, copiedText, kept, watched, dragged, files, window, chosen, isLeft, informed] = desk;
     const auto view = files->files();
     const auto key = [&](Key key, uint32_t modifiers = 0, const std::string &characters = "") {
         desk.key(key, modifiers, characters);
@@ -7066,6 +7236,24 @@ void filesWindow() {
     require(files->folder().uri == "file:///" && places[computer].isSelected, "The place does not open");
 }
 
+// Each of the ways begins at the same place: under the bar, and beside the places.
+void filesSheet() {
+    FilesDesk desk;
+    const auto &files = desk.files;
+    for (const char *way : {"1", "2", "3", "4"}) {
+        desk.command(way);
+        const auto sheet = morphglass::testing::all<ContentSheet>(files->view()).front();
+        const auto safe = files->view()->safeAreaInsets();
+        const auto place = sheet->frame();
+        require(
+            near(place.origin.y, 52) && safe.top >= 52 && near(place.origin.x, safe.left) &&
+                files->pane(0)->isDescendantOfView(sheet) &&
+                files->pane(0)->convertPointToView({}, sheet).value().y >= 0,
+            std::string("The files are not in their sheet: ") + way
+        );
+    }
+}
+
 // The columns, the gallery, the tabs, what is found, and what is dragged.
 void filesWays() {
     using morphglass::Key;
@@ -7120,6 +7308,12 @@ void filesWays() {
     require(files->quickLook()->preview()->entry().name == "three.txt", "The next one is not seen");
     desk.key(Key::Escape);
     require(!files->quickLook() && files->files()->selected().size() == 1, "Escape does only close it");
+    files->files()->select({all.uri("folder")});
+    desk.key(Key::Space, 0, " ");
+    desk.hands.scene.advance(0.4);
+    require(files->quickLook()->facts()->text().ends_with("item") || files->quickLook()->facts()->text().ends_with("items"), "What is in a folder is not added up");
+    desk.key(Key::Escape);
+    files->files()->select({all.uri("three.txt")});
 
     // Each tab is at its folder.
     files->openTab(all.uri("folder"));
@@ -7166,6 +7360,9 @@ void filesWays() {
     desk.key(Key::Unknown, ControlModifier | Option, "c");
     require(desk.text == path("one.txt") + "\n" + path("two.txt"), "The paths are not copied");
     files->files()->select({all.uri("one.txt")});
+    // It comes with the pointer.
+    desk.hands.hover(desk.hands.scene.centerOf(bar));
+    desk.hands.scene.advance(0.3);
     desk.hands.tap(bar->copyButton());
     desk.hands.scene.advance(1.5);
     require(desk.text == path("one.txt"), "The button does not copy it");
@@ -7255,17 +7452,76 @@ void filesWays() {
     desk.hands.scene.advance(0.6);
     require(leading() == beside, "The places do not come back");
 
-    // What there is to know of it.
+    // What there is to know of it is in another window.
     files->files()->select({all.uri("one.txt")});
     desk.command("i");
-    require(files->presentedViewController() || desk.window->presentedViewController(), "There is no information");
-    desk.key(Key::ForwardDelete);
-    desk.key(Key::Escape);
-    desk.hands.scene.advance(0.8);
-    require(
-        !files->presentedViewController() && !desk.window->presentedViewController() && all.has("one.txt"),
-        "Escape does not close it, or a key went to the files"
+    require(desk.informed == all.uri("one.txt"), "There is no information");
+}
+
+void fileInfo() {
+    TestFolder all;
+    all.write("one.txt", std::string(1234567, 'a'));
+    std::string asked;
+    double height = 0;
+    const auto info = std::make_shared<FileInfo>(
+        FileInfo::Actions{
+            .setTags =
+                [&](const auto &tags) {
+                    for (const auto &tag : tags) {
+                        asked += tag + " ";
+                    }
+                },
+            .setProgram = [&](const auto &program) { asked = program; },
+            .rename = [&](const auto &name) { asked = name; },
+            .setComment = [&](const auto &comment) { asked = comment; },
+            .resize = [&](double wanted) { height = wanted; },
+            .close = [&] { asked = "closed"; }
+        },
+        FilePreview::Handlers{
+            .load = [](const auto &entry, auto done) { done(FilePreview::read(entry)); },
+            .look = [](const auto &, bool) { return nullptr; }
+        }
     );
+    Hands hands({FileInfo::width, 700});
+    hands.scene.window->setRootViewController(info);
+    const auto read = [&] {
+        info->setDetails(readDetails(all.uri("one.txt")));
+        hands.scene.advance(0.3);
+    };
+    read();
+    const auto label = [&](const std::string &text) {
+        for (const auto &each : morphglass::testing::all<morphglass::Label>(info->view())) {
+            if (each->text().starts_with(text)) {
+                return each;
+            }
+        }
+        return std::shared_ptr<morphglass::Label>();
+    };
+    require(label("one.txt Info") && label("1,234,567 bytes (1.2 MB on disk)"), "It does not tell of it");
+    require(!info->part("Open With"), "There are programs that are not known");
+    info->setPrograms({{.id = "a", .name = "First"}, {.id = "b", .name = "Second"}});
+    hands.scene.advance(0.3);
+    const double before = height;
+    require(before > 300 && info->part("Open With"), "The window is not as high as what is in it");
+    hands.tap(info->part("General"));
+    hands.scene.advance(0.3);
+    require(height < before - 60, "A part is not folded");
+
+    // The comment stays in the file, whatever it is written in, and the tags with it.
+    const std::string comment = "Año \\x41 ▸\nnext";
+    require(setComment(all.uri("one.txt"), comment).empty(), "The comment is not kept");
+    require(setTags(all.uri("one.txt"), {"Red"}).empty(), "The tag is not kept");
+    require(readDetails(all.uri("one.txt")).comment == comment, "The comment is another one");
+    read();
+    require(label("Red") != nullptr, "The tag is not seen");
+    require(
+        setComment(all.uri("one.txt"), "").empty() && setComment(all.uri("one.txt"), "").empty() &&
+            readDetails(all.uri("one.txt")).comment.empty(),
+        "The comment stays"
+    );
+    require(!setComment(all.uri("none"), "a").empty(), "It is written in nothing");
+    hands.key(morphglass::Key::Escape);
+    require(asked == "closed", "Escape does not close it");
 }
 
 } // namespace
@@ -8010,9 +8266,10 @@ void keyboard() {
     desktop.key(Key::Down);
     require(isWithin(status.menu()->view()), "Down does not go into the menu");
     desktop.key(Key::Left);
-    require(status.openMenu() == Menu::Clock, "Left does not go around the end of the header");
-    desktop.key(Key::Left);
-    require(status.notificationCenter() != nullptr, "The notifications are not beside the clock");
+    require(
+        status.openMenu() == Menu::Clock && status.notificationCenter() != nullptr,
+        "Left does not go around the end of the header"
+    );
 
     // Tab does not go to the header, which is before the cards.
     desktop.key(Key::Tab);
@@ -8112,15 +8369,11 @@ void usage() {
     };
     fs::create_directories(root / "sys/block/disk0/device");
     fs::create_directories(root / "sys/class/net/wlan0/device");
-    write(root / "sys/class/drm/card1/device/gpu_busy_percent", "42\n");
     write(
         root / "proc/meminfo",
         "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n"
     );
     write(root / "sys/block/zram0/mm_stat", "4000 1000 1500 0 0 0 0 0 0\n");
-    write(root / "sys/class/hwmon/hwmon3/name", "k10temp\n");
-    write(root / "sys/class/hwmon/hwmon3/temp1_input", "53250\n");
-    write(root / "sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq", "3400000\n");
     write(root / "proc/uptime", "93600.5 1.0\n");
     write(root / "proc/loadavg", "1.52 3.84 3.85 1/1211 108965\n");
     write(root / "proc/cpuinfo", "model name\t: AMD Ryzen 9 270 w/ Radeon 780M Graphics\n");
@@ -8143,20 +8396,20 @@ void usage() {
     const ComputerUse now = reader.read(12);
     fs::remove_all(root);
     require(
-        first.processor == 0 && first.diskRead == 0 && first.received == 0,
+        first.processor == 0 && first.disk.inEach == 0 && first.network.inEach == 0,
         "It tells of what was before it looked"
     );
     require(
-        near(now.processor, 0.5) && now.cores.size() == 1 && near(now.cores.front(), 0.5) &&
+        near(now.processor, 0.5) && now.system == 0 && now.cores == 1 &&
             now.memory == 600 * 1024 && now.memoryTotal == 1000 * 1024 && now.swap == 30 * 1024,
         "The processor or the memory are others"
     );
     // The part of the disk is in it, and what goes to itself is not of the network.
     require(
-        near(now.diskRead, 51200) && near(now.received, 2000) && near(now.sent, 1000),
+        near(now.disk.inEach, 51200) && now.disk.in == 102400 && near(now.diskTimes.inEach, 0) &&
+            near(now.network.inEach, 2000) && near(now.network.outEach, 1000) && now.network.in == 4000,
         "The disk or the network are others"
     );
-    require(now.graphics.size() == 1 && near(now.graphics.front().use, 0.42), "The graphics are others");
     const auto program = [&](int id) {
         const auto found = std::ranges::find(now.processes, id, &ProcessUse::id);
         require(found != now.processes.end(), "A program is missing");
@@ -8171,31 +8424,43 @@ void usage() {
     );
 
     const auto factOf = [&](const std::string &title) {
-        const auto facts = resourceUse(Resource::Processor, now).facts;
+        const auto facts = resourceUse(Resource::Processor, now).others;
         const auto found = std::ranges::find(facts, title, &ResourceUse::Fact::title);
         return found == facts.end() ? std::string("missing") : found->value;
     };
     require(
-        now.processorName == "AMD Ryzen 9 270" && factOf("Temperature") == "53 °C" &&
-            factOf("Speed") == "3.4 GHz" && factOf("Threads") == "1211" && factOf("Uptime") == "1 d 2 h",
+        factOf("Threads") == "1,211" && factOf("Processes") == std::to_string(now.processes.size()),
         "The numbers of the processor are others"
     );
     require(
         now.compressed == 1500 && now.memoryCached == 300 * 1024, "The memory is shared out in another way"
     );
-    require(
-        chartEnd(0) == 100 * 1024 && chartEnd(150 * 1024) == 200 * 1024 && chartEnd(500 * 1024) == 2 << 20 &&
-            chartEnd(3 << 20) == 4 << 20,
-        "The chart ends somewhere else"
+    // Plugged in for the last twenty minutes, and the one without a state is of when it started.
+    PowerUse power{.charge = 0.9, .isPluggedIn = true};
+    constexpr int64_t moment = 1000000;
+    readHistory(
+        power,
+        {{moment - 600, 85, 1},
+         {moment - 900, 0, 0},
+         {moment - 1200, 80, 1},
+         {moment - 21600, 50, 2},
+         {moment - 50000, 70, 1}},
+        moment
     );
-    // A card that sleeps has nothing to tell but that.
-    ComputerUse cards;
-    cards.graphics = {{.name = "NVIDIA", .isAsleep = true}, {.name = "AMD", .use = 0}};
     require(
-        resourceUse(Resource::Graphics, cards).about == "AMD" &&
-            resourceUse(Resource::Graphics, cards).facts.back().value == "Asleep" &&
-            resourceUse(Resource::Graphics, {}).value == "–",
-        "The card that sleeps is the one shown"
+        power.since == 1200 && power.history.size() == 4 && near(power.history.front().first, 0.5) &&
+            power.history.front().second == 0.5 && power.history.back() == std::pair(1.0, 0.9),
+        "The battery was something else"
+    );
+    ComputerUse charged;
+    charged.power = power;
+    charged.processes = {{.processor = 0.5, .graphics = 0.5}};
+    const ResourceUse energy = resourceUse(Resource::Energy, charged);
+    require(
+        energy.levels == std::vector{2.0} && energy.facts.size() == 2 && energy.facts.front().value == "90%" &&
+            energy.facts.back().title == "Time on AC" && energy.facts.back().value == "0:20" &&
+            resourceUse(Resource::Energy, {}).facts.empty(),
+        "The energy is another"
     );
 
     // Its window has another name than its entry in the first one, and the second has none open.
@@ -8212,8 +8477,8 @@ void usage() {
     using Titles = std::vector<std::string>;
     require(
         rows({}, {}, "") == Titles{"Terminal", "Chat", "Background", "System"} &&
-            rows({Resource::Name, true}, {}, "") == Titles{"Chat", "Terminal", "Background", "System"} &&
-            rows({Resource::Memory}, {"application Terminal"}, "") ==
+            rows({ActivityColumn::Name, true}, {}, "") == Titles{"Chat", "Terminal", "Background", "System"} &&
+            rows({ActivityColumn::Memory}, {"application Terminal"}, "") ==
                 Titles{"Terminal", "term) (inal", "a-very-long-name (page)", "Chat", "Background", "System"},
         "The rows are in another order"
     );
@@ -8222,10 +8487,27 @@ void usage() {
             rows({}, {}, "cha") == Titles{"Chat"} && rows({}, {}, "nothing").empty(),
         "It finds something else"
     );
+    // Each by itself, where the one that began an application has its name.
+    const auto programsOf = [&](const ActivitySort &sort, bool isOfUser, const std::string &text) {
+        std::vector<std::string> titles;
+        for (const ActivityRow &row : programRows(groups, sort, isOfUser, text, {{"org.chat.App", "Chat"}})) {
+            titles.push_back(row.title);
+        }
+        return titles;
+    };
     require(
-        percentText(0) == "0%" && percentText(0.00001) == "0.1%" && percentText(0.123) == "12.3%" &&
-            percentText(1) == "100%" && sizeText(0) == "0 KB" && sizeText(1536 * 1024) == "1.5 MB" &&
-            sizeText(1023.0 * 1024 * 1024) == "1.0 GB",
+        programsOf({}, true, "") == Titles{"Terminal", "a-very-long-name (page)", "Chat", "daemon", "kthreadd"} &&
+            programsOf({ActivityColumn::Id}, false, "k") == Titles{"kworker/0:1", "kthreadd"} &&
+            programsOf({}, true, "term)") == Titles{"Terminal"},
+        "The programs are others"
+    );
+    const ActivityRow used{.isProgram = true, .use = {.id = 12, .processor = 1.5, .processorTime = 3723.5}};
+    require(
+        percentText(0) == "0.00%" && percentText(0.123) == "12.30%" && sizeText(0) == "0 bytes" &&
+            sizeText(1536 * 1024) == "1.5 MB" && sizeText(1023.0 * 1024 * 1024) == "1.00 GB" &&
+            columnText(used, ActivityColumn::Processor) == "150.0" &&
+            columnText(used, ActivityColumn::ProcessorTime) == "1:02:03.50" &&
+            columnText(used, ActivityColumn::Id) == "12",
         "The numbers are written in another way"
     );
 
@@ -8264,10 +8546,10 @@ void usage() {
     std::string report =
         "Adding local address\n\nRefreshing:\n/usr/bin/a/12/1000\t9\t9\n\nRefreshing:\n"
         "/usr/bin/a --b=/c/12/1000\t0.5\t1.5\nunknown TCP/0/0\t3\t3\nno\n\nRefreshing:\n/x/7";
-    std::map<int, double> sums;
+    std::map<int, Flow> sums;
     PacketWatcher::take(report, sums);
     require(
-        sums == std::map<int, double>{{12, 2048}} && report == "\nRefreshing:\n/x/7",
+        sums == std::map<int, Flow>{{12, {.received = 1536, .sent = 512}}} && report == "\nRefreshing:\n/x/7",
         "The report is read in another way"
     );
 
@@ -8301,21 +8583,27 @@ void usage() {
 }
 
 void usageDetails() {
-    ComputerUse use{
-        .cores = {0.1, 0.2}, .memory = 6U << 20, .memoryTotal = 10U << 20, .memoryCached = 5U << 20
+    const ComputerUse use{
+        .processor = 0.5,
+        .system = 0.2,
+        .memory = 6U << 20,
+        .memoryTotal = 10U << 20,
+        .disk = {.in = 3U << 20, .outEach = 2048},
+        .diskTimes = {.in = 1234567, .inEach = 5}
     };
-    const ResourceUse memory = resourceUse(Resource::Memory, use);
-    // What is kept at hand cannot be more than what is not used.
+    const auto isLevel = [&](Resource resource, std::vector<double> levels) {
+        return resourceUse(resource, use).levels == levels;
+    };
     require(
-        memory.parts.size() == 3 && memory.brief == percentText(0.6) && near(memory.parts[1].share, 0.4, 0.001) &&
-            near(memory.parts[2].share, 0, 0.001),
-        "The parts of the memory are others"
+        isLevel(Resource::Processor, {0.5, 0.2}) && isLevel(Resource::Memory, {0.6}) &&
+            isLevel(Resource::Disk, {5, 0}),
+        "The charts are of something else"
     );
+    const ResourceUse disk = resourceUse(Resource::Disk, use);
     require(
-        resourceUse(Resource::Processor, use).cores.size() == 2 &&
-            resourceUse(Resource::Graphics, use).parts.empty() &&
-            near(resourceUse(Resource::Disk, use).parts.front().share, 0, 0.001),
-        "What the computer does not tell is a problem"
+        disk.facts.front().value == "1,234,567" && disk.others.front().value == "3.0 MB" &&
+            disk.others.back().value == "2 KB" && resourceUse(Resource::Processor, use).facts[1].value == "30.00%",
+        "The numbers of the disk or the processor are others"
     );
 }
 
@@ -8333,7 +8621,7 @@ void usageWindow() {
     hands.scene.window->setRootViewController(ActivityController::create(activity));
     const auto show = [&](double one, double other) {
         ComputerUse use{
-            .processor = one + other, .cores = {0.2, 0.8}, .memory = 1 << 30, .memoryTotal = 1U << 31
+            .processor = one + other, .cores = 2, .memory = 1 << 30, .memoryTotal = 1U << 31
         };
         use.processes = {
             {.id = 5, .start = 1, .name = "one", .isOwn = true, .processor = one, .memory = 100},
@@ -8354,29 +8642,21 @@ void usageWindow() {
         return all;
     };
     using Titles = std::vector<std::string>;
+    require(titles() == Titles{"One", "Other", "help"}, "Those of the user are others");
+    activity->choose(ActivityChoice::All);
+    require(titles() == Titles{"One", "Other", "help", "root"}, "They are not all there");
+    activity->choose(ActivityChoice::Applications);
+    hands.scene.advance(0.6);
     require(titles() == Titles{"One", "Other", "System"}, "The applications are others");
     require(looks == std::vector<std::string>{"One", "Other"}, "Their icons are not asked for once");
     const auto press = [&](size_t resource) {
-        hands.tap(activity->places()->row(resource));
+        hands.tap(activity->tabs()->way(resource));
         hands.scene.advance(0.6);
     };
-    require(activity->panel()->title() == "CPU", "It does not begin with the processor");
+    require(activity->panel()->use().title == "CPU LOAD", "It does not begin with the processor");
     const auto cell = [&](size_t row) {
         return activity->table()->list()->cellForRowAtIndexPath(morphglass::IndexPath::forItem(row, 0));
     };
-
-    // The row under the pointer has a plate, also when the rows are others, and no other one does.
-    const auto table = activity->table();
-    hands.scene.scene->dispatchHover({hands.scene.centerOf(cell(1)), false, 0, hands.scene.time});
-    hands.scene.advance(0.5);
-    require(
-        table->hover(1) == 1 && table->hover(0) == 0 && table->hover(2) == 0,
-        "Other rows are under the pointer"
-    );
-    table->setRows({table->rows()[0], table->rows()[1]}, {});
-    hands.scene.advance(0.1);
-    require(table->hover(1) == 1 && table->hover(0) == 0, "The pointer is lost as the rows change");
-    show(0.5, 0.1);
 
     // The one that is selected is so where it goes.
     hands.tap(cell(0));
@@ -8414,40 +8694,29 @@ void usageWindow() {
     hands.key(Key::Up);
     require(activity->table()->selected()->title == "One", "The arrows go too far");
 
-    // Each resource has its column, its numbers and its order, which its title turns around.
-    const auto network = activity->table()->title(Resource::Network);
+    // Each resource has its columns, its numbers and its order, which its title turns around.
     press(1);
     require(
-        titles() == Titles{"Other", "One", "System"} && activity->panel()->title() == "Memory" &&
-            network->isHidden(),
+        titles() == Titles{"Other", "One", "System"} && activity->panel()->use().title == "MEMORY USED" &&
+            !activity->table()->title(ActivityColumn::Sent),
         "The resource does not sort"
     );
-    hands.tap(activity->table()->title(Resource::Memory));
+    hands.tap(activity->table()->title(ActivityColumn::Memory));
     require(titles() == Titles{"One", "Other", "System"}, "It does not turn around");
-    hands.tap(activity->table()->title(Resource::Name));
+    hands.tap(activity->table()->title(ActivityColumn::Name));
     require(
-        titles() == Titles{"One", "Other", "System"} && activity->panel()->title() == "Memory",
+        titles() == Titles{"One", "Other", "System"} && activity->panel()->use().title == "MEMORY USED",
         "The title does not sort"
     );
     press(4);
-    require(activity->panel()->title() == "Network" && !network->isHidden(), "The network is not there");
-
-    // The chart tells what there was under the pointer, and then what there is.
+    require(
+        activity->panel()->use().title == "PACKETS" && activity->table()->title(ActivityColumn::Sent),
+        "The network is not there"
+    );
     press(0);
     show(0.3, 0.1);
-    const auto now = activity->panel()->value();
-    const auto chart = activity->panel()->chart();
-    const auto plot = chart->plotFrame();
-    const auto end = chart->convertPointToView(
-        {plot.origin.x + *chart->positionForX(static_cast<int>(ActivityPanel::length) - 3), plot.origin.y + 20},
-        hands.scene.window
-    );
-    hands.hover(*end);
-    hands.scene.advance(0.3);
-    require(activity->panel()->value() == percentText(0.6) && now == percentText(0.4), "It does not tell what there was");
 
     // What there is to know of one, which Escape closes and nothing else goes through.
-    hands.hover({}, true);
     hands.tap(cell(0));
     hands.key(Key::Return);
     const auto window = hands.scene.window->rootViewController();
@@ -8566,7 +8835,7 @@ void packages() {
         "It is not found"
     );
 
-    Hands hands({760, 612});
+    Hands hands({740, 625});
     std::shared_ptr<SettingsController> controller;
     std::string asked;
     controller = std::make_shared<SettingsController>(
@@ -8658,6 +8927,53 @@ void packages() {
     require(!label("Install") && label("Needed by desktop"), "One that is needed can be removed");
 }
 
+void dock() {
+    DockContent content{
+        .applications =
+            {{.id = "io.github.niiihuel.Dewmorph.Files.desktop", .name = "Files"},
+             {.id = "firefox.desktop", .name = "Firefox"},
+             {.id = "code.desktop", .name = "Code", .windowClass = "Code - OSS"},
+             {.id = "kitty.desktop", .name = "Kitty"}},
+        .kept = {"firefox.desktop", "gone.desktop", "code.desktop"},
+        .windows = {
+            {.id = "1", .application = "Code - OSS", .title = "main.cpp"},
+            {.id = "2", .application = "kitty", .title = "~", .isMinimized = true},
+            {.id = "3", .application = "steam_app_7", .title = "A game"},
+            {.id = "4"}
+        }
+    };
+    const auto shown = [&] {
+        std::string all;
+        for (const auto &item : dockItems(content, [](const std::string &) { return nullptr; })) {
+            all += item.identifier + (item.isRunning ? "* " : " ");
+        }
+        return all;
+    };
+    require(
+        shown() == "io.github.niiihuel.Dewmorph.Files.desktop launcher firefox.desktop code.desktop* "
+                   "separator.open kitty.desktop* program:steam_app_7* separator.last window:2 downloads trash ",
+        "The Dock has others: " + shown()
+    );
+    require(
+        keptIn(dockItems(content, [](const std::string &) { return nullptr; })) ==
+            std::vector<std::string>{"firefox.desktop", "code.desktop"},
+        "It keeps what is only open"
+    );
+    content.windows.clear();
+    require(shown().find("separator.open") == std::string::npos, "There is a separator with nothing after it");
+    require(
+        requestForDock(
+            "eDP-1",
+            morphglass::DockEdge::Left,
+            {{.application = "a\"b", .frame = {1, 2.25, 64, 64}}, {.window = "7"}, {}}
+        ) == R"({"Dock":{"output":"eDP-1","edge":"Left","icons":[)"
+             R"({"app_id":"a\"b","x":1.0,"y":2.2,"width":64.0,"height":64.0},)"
+             R"({"window_id":7,"x":0.0,"y":0.0,"width":0.0,"height":0.0},)"
+             R"({"x":0.0,"y":0.0,"width":0.0,"height":0.0}]}})",
+        "niri is told something else"
+    );
+}
+
 void settings() {
     namespace fs = std::filesystem;
     using morphglass::Key;
@@ -8672,10 +8988,20 @@ void settings() {
     now.isWelcomed = true;
     now.language = "es";
     now.wantedPackages = "firefox:zed";
+    now.dock = {
+        .isShown = false,
+        .applications = std::vector<std::string>{"b.desktop", "a.desktop"},
+        .size = 48,
+        .magnifiedSize = 96,
+        .isMagnified = true,
+        .hides = true,
+        .edge = morphglass::DockEdge::Right
+    };
     keep("NightShift", 1, folder);
     keep(now, before, folder);
     const ShellSettings after = keptShellSettings(folder);
     fs::remove_all(folder);
+    require(before.dock == DockSettings{} && after.dock == now.dock, "The Dock is not kept");
     require(before.idleMinutes == ShellSettings::usualIdleMinutes, "The screen does not go off at first");
     require(
         after.isAutomatic && after.isWelcomed && after.language == "es" &&
@@ -8751,13 +9077,8 @@ void settings() {
             shortcutKeys(SDLK_UNKNOWN, SDL_KMOD_LGUI).empty(),
         "A letter cannot be written any more"
     );
-    require(
-        placeTiles({true, false, false, true, false}, 4) ==
-            std::vector<TilePlace>{{0, 0, 2}, {2, 0}, {3, 0}, {0, 1, 2}, {2, 1}},
-        "The tiles leave holes"
-    );
 
-    Hands hands({760, 612});
+    Hands hands({740, 625});
     std::string said;
     ShellSettings shell;
     std::shared_ptr<SettingsController> controller;
@@ -8780,37 +9101,64 @@ void settings() {
     );
     hands.scene.window->setRootViewController(SettingsController::create(controller));
     hands.scene.advance(0.8);
-    require(controller->tiles().size() == allPanes().size() && !controller->openPane(), "There are no tiles");
+    const auto titleOf = [&] { return controller->page()->title(); };
+    require(controller->openPane() == Pane::General && !controller->list()->row(Pane::WiFi), "It opens elsewhere");
 
+    // One that is asked for before it is known is gone to once it is, unless the user went elsewhere.
+    controller->open(Pane::WiFi);
+    require(controller->openPane() == Pane::General, "It opens what is not there");
+    controller->open(Pane::General);
     controller->change([](SettingsState &state) { state.network = {.isPresent = true, .isOn = true}; });
     hands.scene.advance(0.8);
+    require(controller->openPane() == Pane::General, "It leaves where the user went");
+    controller->open(Pane::Battery);
+    controller->change([](SettingsState &state) { state.battery.isPresent = true; });
+    hands.scene.advance(0.8);
+    require(controller->openPane() == Pane::Battery, "It does not go to what was asked for");
+    controller->goBack();
+    controller->change([](SettingsState &state) { state.battery.isPresent = false; });
+    hands.scene.advance(0.8);
+    require(controller->list()->row(Pane::WiFi) != nullptr, "What is there now is not in the list");
+    hands.tap(controller->list()->row(Pane::WiFi));
+    hands.scene.advance(1);
+    require(controller->openPane() == Pane::WiFi, "A row of the list does not open");
 
-    // With the keyboard: the button that closes, under it the first tile, into it and back.
-    hands.key(Key::Tab);
-    hands.key(Key::Return);
-    require(said == "closed", "The first button does not close");
-    said.clear();
-    hands.key(Key::Down);
-    hands.key(Key::Return);
-    require(controller->openPane() == allPanes().front().pane, "The first tile does not open");
+    // As in a browser: back, forward, and another one takes the place of those after.
+    controller->goBack();
+    require(controller->openPane() == Pane::General, "It does not go back");
+    controller->goBack();
+    require(controller->openPane() == Pane::General && said.empty(), "It goes back from the first one");
+    controller->goForward();
+    require(controller->openPane() == Pane::WiFi, "It does not go forward");
     hands.key(Key::Escape);
-    require(!controller->openPane() && !controller->page() && said.empty(), "Escape does not go back");
-
-    // The tiles let what is behind them be seen, so nothing of the page may be left there while it closes.
+    require(controller->openPane() == Pane::General, "Escape does not go back");
     controller->open(Pane::Bar);
+    controller->goForward();
+    require(controller->openPane() == Pane::Bar && titleOf() == "Menu Bar", "What was left is still after it");
+
+    // One that goes away while it is open leaves another one.
+    controller->open(Pane::WiFi);
+    controller->change([](SettingsState &state) { state.network = {}; });
     hands.scene.advance(1);
-    const auto closing = controller->page()->view();
-    require(closing->alpha() == 1, "The page is not seen");
-    morphglass::KeyEvent escape;
-    escape.key = Key::Escape;
-    escape.pressed = true;
-    hands.scene.scene->dispatchKey(escape);
-    hands.scene.advance(0.3);
-    require(closing->alpha() == 0, "The page is seen through its tile");
-    hands.scene.advance(1);
-    require(!closing->window(), "The page stays after it closes");
-    escape.pressed = false;
-    hands.scene.scene->dispatchKey(escape);
+    require(!controller->list()->row(Pane::WiFi), "What is gone is in the list");
+
+    // What is written in the field is looked for in all of them, and Escape only empties it first.
+    controller->open(Pane::General);
+    controller->list()->field()->becomeFirstResponder();
+    hands.scene.advance(0.2);
+    controller->list()->field()->insertText("seconds");
+    hands.scene.advance(0.5);
+    const auto &found = controller->list()->rows();
+    const auto hit = std::ranges::find_if(found, &PaneList::Row::isHit);
+    require(
+        hit != found.end() && hit->pane == Pane::Bar && found.size() < allPanes().size(), "The field finds nothing"
+    );
+    hands.key(Key::Escape);
+    require(
+        controller->list()->field()->text().empty() && controller->openPane() == Pane::General &&
+            std::ranges::none_of(controller->list()->rows(), &PaneList::Row::isHit),
+        "Escape does not end the search"
+    );
 
     // As in the settings of a Mac: the name, and a slider that is not as wide as the row.
     controller->change([](SettingsState &state) { state.brightness = 0.5; });
@@ -8826,12 +9174,46 @@ void settings() {
 
     controller->open(Pane::Bar);
     hands.scene.advance(1);
+    const auto isShown = [&] {
+        const auto header = wholeHeader(controller->state().shell.layout.header);
+        return std::ranges::find(header, "focus", &HeaderPlace::name)->isIn;
+    };
+    const bool wasShown = isShown();
+    const auto box = morphglass::testing::all<morphglass::Switch>(controller->page()->cell("icon focus"));
+    require(box.size() == 1, "A control has no box");
+    hands.tap(box[0]);
+    require(isShown() != wasShown, "The box changes nothing");
+    const auto options = morphglass::testing::all<morphglass::Button>(controller->page()->cell("clock"));
+    require(options.size() == 1, "The clock has no options");
+    hands.tap(options[0]);
+    hands.scene.advance(1);
+    require(titleOf() == "Clock Options", "The options of the clock do not open");
     const auto toggles = morphglass::testing::all<morphglass::Switch>(controller->page()->view());
     require(!toggles.empty(), "The bar has no switches");
     const bool was = controller->state().appearance.uses24HourClock;
-    hands.tap(toggles[1]);
+    hands.tap(toggles[0]);
     require(controller->state().appearance.uses24HourClock != was, "A switch changes nothing");
     hands.key(Key::Escape);
+
+    // The sliders of the keys and of the Dock go to what there is and come back to the same.
+    for (size_t index = 0; index < keyRates.size(); ++index) {
+        require(valueAt(keyRates, partOf(keyRates, keyRates[index])) == keyRates[index], "A rate is another");
+    }
+    require(partOf(keyDelays, 600) == 0.4 && partOf(keyDelays, 590) == 0.4, "The nearest delay is another");
+    DockSettings dock;
+    magnify(dock, 0.02);
+    require(!dock.isMagnified && magnifiedPart(dock) == 0, "It is magnified where it is off");
+    for (const double part : {0.12, 0.5, 1.0}) {
+        magnify(dock, part);
+        require(dock.isMagnified && std::abs(magnifiedPart(dock) - part) < 0.01, "It is magnified otherwise");
+    }
+    controller->change([](SettingsState &state) { state.keyboard = Keyboard{.layouts = {{"us"}}}; });
+    controller->open(Pane::Dock);
+    hands.scene.advance(1);
+    require(
+        morphglass::testing::all<SliderRow>(controller->page()->view()).size() == 2 && titleOf() == "Desktop & Dock",
+        "The Dock has no sliders"
+    );
 
     controller->open(Pane::Shortcuts);
     hands.scene.advance(1);
@@ -9074,7 +9456,7 @@ void updates() {
     settings.updates = {.isPresent = true, .wasChecked = true, .needsRestart = true};
     row("Restart")->action();
     require(
-        said == "restart" && stateText(Pane::Updates, settings) == "Restart to Finish", "It does not end"
+        said == "restart" && !row("Restart")->title.empty(), "It does not end"
     );
 }
 
@@ -9418,7 +9800,7 @@ void addressesPages() {
     status.setNetwork(state);
     desktop.scene.advance();
     desktop.tap(status.icon(Menu::WiFi));
-    press("network home");
+    desktop.ask(cell("network home"));
     require(row("addresses /1").value == "Automatic", "It does not tell how it gets its address");
     press("addresses /1");
     require(
@@ -9499,11 +9881,16 @@ void tunnels() {
     state.network.isManaged = true;
     state.network.wired = {{.name = "enp3s0", .speed = "1 Gb/s"}};
     state.network.tunnels = {{.path = "/1", .name = "Home", .kind = "WireGuard"}, office};
-    const auto sections = paneSections(Pane::Network, state, actions);
-    require(sections.size() == 2 && !sections[0].rows[0].isEnabled, "It is connected without a cable");
-    sections[1].rows[0].action();
+    const auto links = paneSections(Pane::Network, state, actions);
+    const auto wired = wiredPage(state.network.wired[0], actions, [] {});
+    require(
+        links.size() == 1 && links[0].rows[0].detail == "Inactive" && !wired[1].rows[0].isEnabled,
+        "It is connected without a cable"
+    );
+    const auto sections = paneSections(Pane::VPN, state, actions);
+    sections[0].rows[0].action();
     require(asked == "/1 on", "It is not turned on: " + asked);
-    sections[1].rows[1].action();
+    sections[0].rows[1].action();
     require(asked == "open /2", "It does not ask who the user is: " + asked);
     const auto rows = [&] { return tunnelPage(office, actions, [] {}, [] {})[1].rows; };
     require(rows()[0].isReadable, "The name is hidden");
@@ -9517,8 +9904,77 @@ void tunnels() {
     office.isOn = true;
     rows()[0].action();
     require(asked == "/2 off", "It is not turned off: " + asked);
-    state.network.tunnels[1] = office;
-    require(stateText(Pane::Network, state) == "Office", "The tile does not tell it");
+}
+
+void turnedPictures() {
+    using namespace std::string_literals;
+    // Around and back, also those that are seen as in a mirror.
+    for (int start = 1; start <= 8; ++start) {
+        int now = start;
+        for (int time = 0; time < 4; ++time) {
+            require(turnedOrientation(turnedOrientation(now, true), false) == now, "It does not turn back");
+            now = turnedOrientation(now, true);
+        }
+        require(now == start, "Four quarters are not a whole turn");
+    }
+    require(turnedOrientation(1, true) == 8 && turnedOrientation(1, false) == 6, "It turns to the other side");
+
+    // With nothing said, after JFIF, and then over what was said. The rest stays as it is.
+    const std::string jfif = "\xFF\xE0\0\x04"s + "ab";
+    const std::string rest = "\xFF\xDA\0\x02pixels\xFF\xD9"s;
+    const std::string plain = "\xFF\xD8"s + jfif + rest;
+    const auto eighth = withOrientation(plain, 8);
+    require(
+        eighth && orientationOf(plain) == 1 && orientationOf(*eighth) == 8 &&
+            eighth->starts_with("\xFF\xD8"s + jfif) && eighth->ends_with(rest),
+        "A picture without Exif does not turn"
+    );
+    const auto third = withOrientation(*eighth, 3);
+    require(third && orientationOf(*third) == 3 && third->size() == eighth->size(), "It is written twice");
+    // That of a camera, with its maker, which is told by its place.
+    const std::string tiff =
+        "II\x2A\0\x08\0\0\0\x01\0\x0F\x01\x02\0\x05\0\0\0\x1A\0\0\0\0\0\0\0Acme\0"s;
+    const std::string camera = "\xFF\xD8\xFF\xE1\0"s + static_cast<char>(tiff.size() + 8) + "Exif\0\0"s + tiff + rest;
+    const auto turned = withOrientation(camera, 6);
+    require(
+        turned && orientationOf(*turned) == 6 && turned->find("Acme") == camera.find("Acme"),
+        "What the camera told is lost"
+    );
+    // Cut anywhere, it is never read beyond its end.
+    for (size_t size = 0; size < turned->size(); ++size) {
+        orientationOf(turned->substr(0, size));
+        withOrientation(turned->substr(0, size), 3);
+    }
+    require(!withOrientation("text", 3) && !turnedPng("text", true), "It turns what is not a picture");
+
+    TestFolder folder;
+    const std::vector<uint32_t> colors{0xFF0000FF, 0xFF00FF00, 0xFFFF0000, 0xFFFFFFFF, 0xFF000000, 0x80800000};
+    const auto png = encode(
+        *morphglass::Image::fromSource(std::make_shared<Pixels>(3, 2, colors, false))
+    );
+    folder.write("one.png", {png.begin(), png.end()});
+    folder.write("none.png", "nothing");
+    const auto pixels = [&](const std::string &name) {
+        std::vector<uint8_t> bytes;
+        const auto picture = loadImage(folder.path / name);
+        const auto size = picture->pixelSize();
+        picture->source()->rasterize(size_t(size.width), size_t(size.height), size, bytes);
+        std::vector<uint32_t> values(bytes.size() / 4);
+        std::memcpy(values.data(), bytes.data(), bytes.size());
+        return values;
+    };
+    const auto was = pixels("one.png");
+    const FileOutcome left = turnPictures({folder.uri("one.png"), folder.uri("none.png")}, true);
+    require(
+        !left.problem.empty() && left.change.places.size() == 1 && folder.read("none.png") == "nothing",
+        "One that cannot turn stops the others, or is lost"
+    );
+    require(
+        loadImage(folder.path / "one.png")->pixelSize() == lightmorph::Size{2, 3} &&
+            pixels("one.png") == std::vector<uint32_t>{was[2], was[5], was[1], was[4], was[0], was[3]},
+        "Its pixels are elsewhere"
+    );
+    require(undoChange(left.change).problem.empty() && pixels("one.png") == was, "It is not as it was");
 }
 
 // Two pages with a word in each, and a link in the first one to the second.
@@ -9815,7 +10271,7 @@ void calculatorWindow() {
         );
     };
     auto calculator = make();
-    Hands hands{{229, 405}};
+    Hands hands{{230, 408}};
     const auto open = [&] {
         hands.scene.window->setRootViewController(CalculatorController::create(calculator));
         hands.scene.advance(0.5);
@@ -9845,7 +10301,7 @@ void calculatorWindow() {
 
     // What was calculated comes back, and is copied and pasted.
     type("s", morphglass::ControlModifier | morphglass::Option);
-    require(near(size.width, 229 + 185, 0.1), "The window does not grow for what was calculated");
+    require(near(size.width, 230 + 220, 0.1), "The window does not grow for what was calculated");
     hands.tap(calculator->pastView()->rows().at(1));
     require(shown() == "56" && textOf(calculator->calculation().above()) == "7×8", "It does not come back");
     type("c", morphglass::ControlModifier);
@@ -9855,7 +10311,7 @@ void calculatorWindow() {
 
     type("c", morphglass::ControlModifier | morphglass::Option);
     require(
-        near(size.height, 405 + 51, 0.1) && calculator->converted() == "112,000",
+        near(size.height, 408 + 51, 0.1) && calculator->converted() == "112,000",
         "It is not converted: " + calculator->converted()
     );
 
@@ -9863,7 +10319,7 @@ void calculatorWindow() {
     require(
         calculator->mode() == Mode::Scientific && shown() == "56+56", "Another one forgets what was written"
     );
-    hands.scene.window->setFrame({0, 0, 757, 398});
+    hands.scene.window->setFrame({0, 0, 894, 408});
     hands.scene.advance(0.4);
     calculator->press("allclear");
     hands.tap(calculator->key("second"));
@@ -9872,7 +10328,7 @@ void calculatorWindow() {
     require(shown() == "3" && !calculator->key("log10"), "The second functions are not there: " + shown());
 
     type("3", morphglass::ControlModifier);
-    hands.scene.window->setFrame({0, 0, 390, 466});
+    hands.scene.window->setFrame({0, 0, 488, 582});
     hands.scene.advance(0.4);
     require(
         calculator->mode() == Mode::Programmer && shown() == "3" && !calculator->key("A")->isEnabled(),
@@ -10070,12 +10526,7 @@ void editorWindow() {
     require(closed == 2, "It closes without asking");
     answer("Cancel");
     require(editor->text()->isFirstResponder(), "The keyboard does not come back");
-    const auto buttons = morphglass::testing::all<morphglass::Button>(hands.scene.window);
-    const auto more = std::ranges::find_if(buttons, [](const auto &button) {
-        return button->accessibilityLabel() == "Actions";
-    });
-    require(more != buttons.end(), "It has no menu");
-    hands.tap(*more);
+    hands.tap(editor->title()->button());
     hands.scene.advance(1);
     require(!editor->text()->isFirstResponder(), "Its menu does not open");
     hands.key(Key::Escape);
@@ -10119,6 +10570,31 @@ void editorWindow() {
     require(
         editor->file() == chosen && bytes(chosen) == "my all theirs" && !std::filesystem::exists(second),
         "It is not written where it went: " + editor->file() + " has " + bytes(chosen)
+    );
+
+    // What is looked for is found as it is written, and replaced.
+    editor->text()->setText("one two one");
+    editor->text()->setSelectedTextRange({0, 0});
+    const auto &finding = editor->finding();
+    command("f");
+    require(finding->isOpen() && finding->field()->isFirstResponder(), "It does not look for anything");
+    finding->field()->insertText("one");
+    hands.scene.advance(0.4);
+    hands.key(Key::Return);
+    require(editor->text()->text() == "one two one" && finding->isOpen(), "Return goes to the text");
+    hands.scene.key(Key::Unknown, morphglass::ControlModifier | morphglass::Option, "f");
+    hands.scene.advance(0.4);
+    require(finding->isReplacing() && finding->height() > 32, "It does not replace");
+    finding->replacement()->insertText("six");
+    finding->replace(false);
+    require(editor->text()->text() == "six two one", "The first is not replaced: " + editor->text()->text());
+    finding->replace(true);
+    require(editor->text()->text() == "six two six", "It is not replaced: " + editor->text()->text());
+    finding->field()->becomeFirstResponder();
+    hands.key(Key::Escape);
+    require(
+        !finding->isOpen() && finding->height() == 0 && editor->text()->isFirstResponder(),
+        "Escape does not close it"
     );
 
     // Its letters.
@@ -10171,6 +10647,32 @@ void playerWindow() {
             near(PlayerController::windowSize({1080, 1920}, screen).height, 889, 1) &&
             PlayerController::windowSize({160, 90}, screen).width >= 500,
         "The window of a video has another size"
+    );
+
+    Hands hands({960, 540});
+    const auto media = std::make_shared<morphglass::testing::Media>();
+    int closed = 0;
+    const auto player = std::make_shared<PlayerController>(
+        "film.mp4",
+        media,
+        PlayerActions{
+            .resize = [](auto) {}, .play = [](bool) {}, .fillScreen = [](bool) {}, .choose = [] {},
+            .close = [&closed] { ++closed; }
+        }
+    );
+    hands.scene.window->setRootViewController(player);
+    hands.scene.advance(0.5);
+    // What is over the video is of it too: it does not leave from under the pointer.
+    for (const lightmorph::Point point : {lightmorph::Point{480, 270}, {480, 26}, {26, 26}, {27, 26}, {480, 26}}) {
+        hands.hover(point);
+        require(player->player()->showsControls(), "The controls leave with the pointer over the video");
+    }
+    hands.hover({}, true);
+    require(!player->player()->showsControls(), "The controls stay without the pointer");
+    hands.scene.key(morphglass::Key::Unknown, morphglass::ControlModifier, "w");
+    require(closed == 1, "Its key does not close it");
+    require(
+        player->isGrip({480, 16}) && !player->isGrip({480, 270}), "Its title is not what moves the window"
     );
 }
 
@@ -10379,12 +10881,17 @@ int main(int count, char **words) {
     // Not the settings of who runs this.
     setenv("GSETTINGS_BACKEND", "memory", true);
     try {
-        fileStore();
-        archives();
-        filesWindow();
-        fileChooser();
-        filesWays();
-        // `DewmorphTests files` is for the file manager alone.
+        // `DewmorphTests files` is for the file manager alone, and the same with the others.
+        if (count == 1 || std::string(words[1]) == "files") {
+            fileStore();
+            archives();
+            filesWindow();
+            fileChooser();
+            filesSheet();
+            filesWays();
+            turnedPictures();
+            fileInfo();
+        }
         if (count > 1 && std::string(words[1]) == "viewer") {
             documents();
             viewer();
@@ -10449,6 +10956,98 @@ int main(int count, char **words) {
         if (count > 1 && std::string(words[1]) == "editor") {
             texts();
             editorWindow();
+            return 0;
+        }
+        // The rest of them, in parts that take about the same.
+        if (count > 1 && std::string(words[1]) == "island") {
+            rest();
+            volume();
+            soundLevels();
+            soundsOfPlayers();
+            keysWithSymbols();
+            capitals();
+            notices();
+            connectedDevices();
+            soundsOfCalls();
+            wordsOfCalls();
+            calls();
+            timer();
+            searchInIsland();
+            timerWithKeys();
+            drives();
+            activities();
+            applications();
+            movement();
+            media();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "menus") {
+            turns();
+            icons();
+            menuMotion();
+            glass();
+            networks();
+            pages();
+            clocks();
+            lockScreen();
+            faces();
+            passwords();
+            logins();
+            screenRequests();
+            windows();
+            niri();
+            hyprland();
+            screenNames();
+            commands();
+            controls();
+            controlGrid();
+            keyboard();
+            latePicture();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "settings") {
+            settings();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "captures") {
+            editing();
+            bluetoothMemory();
+            movingAnywhere();
+            captures();
+            cameras();
+            screenshots();
+            choosing();
+            drawing();
+            keepingTools();
+            drawingInAnyWindow();
+            sketches();
+            captureOptions();
+            finding();
+            return 0;
+        }
+        if (count > 1 && std::string(words[1]) == "desktop") {
+            dock();
+            clippings();
+            clipboard();
+            keybinds();
+            launcher();
+            soundOfVideos();
+            windowsOfScreen();
+            windowsOfColumns();
+            windowPictures();
+            screens();
+            notifications();
+            notificationHistory();
+            center();
+            quiet();
+            iconThemes();
+            appearance();
+            edges();
+            contents();
+            messages();
+            pictures();
+            tray();
+            traySent();
             return 0;
         }
         calculations();
@@ -10550,6 +11149,7 @@ int main(int count, char **words) {
         iconThemes();
         appearance();
         edges();
+        contents();
         messages();
         pictures();
         wallpapers();

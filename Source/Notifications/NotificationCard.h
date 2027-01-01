@@ -52,6 +52,7 @@ class NotificationCard final : public morphglass::VisualEffectView {
     public:
     // A little wider than the menus, as on a Mac.
     static constexpr double width = 344;
+    static constexpr double cornerRadius = 24;
     // Between them, and to the edge of the screen, as the menus.
     static constexpr double gap = 8;
     // What is seen of a pile: the first one and the edges of the next.

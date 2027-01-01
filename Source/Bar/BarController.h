@@ -55,6 +55,9 @@ class BarController final : public morphglass::ViewController {
     // view is loaded.
     void setHidesHeader(bool hides);
 
+    // One color from side to side, as the windows are light or dark, in place of the wallpaper.
+    void setHeaderBackground(bool isShown);
+
     // Whether the wallpaper is light where the header is.
     void setOverLight(bool isLight);
 
@@ -228,6 +231,8 @@ class BarController final : public morphglass::ViewController {
     std::shared_ptr<BannersView> banners_;
     bool hidesHeader_ = false;
     bool isOverLight_ = false;
+    bool hasHeaderBackground_ = false;
+    std::optional<bool> isDark_;
     bool isHeaderShown_ = true;
     // The pointer is in it.
     bool isHeaderInUse_ = false;

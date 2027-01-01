@@ -132,6 +132,10 @@ std::shared_ptr<ScrollView> makeList() {
     const auto list = std::make_shared<ScrollView>();
     list->setBackgroundColor(Color::clear());
     list->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
+    // In the island it is drawn smaller, and the kit takes what is over for what is out of sight. Its
+    // indicator ends before the round corner.
+    list->setAutomaticallyAdjustsScrollIndicatorInsets(false);
+    list->setScrollIndicatorInsets({0, 0, cornerRadius, 3});
     return list;
 }
 

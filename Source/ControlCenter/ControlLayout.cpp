@@ -46,13 +46,13 @@ mergedHeader(const std::vector<HeaderPlace> &before, const std::vector<HeaderPla
 std::vector<HeaderPlace> wholeHeader(const std::vector<HeaderPlace> &kept) {
     // As StatusBar::create adds them.
     static const std::vector<HeaderPlace> usual{
-        {"media", false},
         {"screenshot", false},
-        {"display", false},
-        {"sound", false},
-        {"focus", false},
         {"night-shift", false},
         {"dark-mode", false},
+        {"focus", false},
+        {"display", false},
+        {"media", false},
+        {"sound", false},
         {"bluetooth"},
         {"battery"},
         {"wifi"}

@@ -28,6 +28,9 @@ constexpr double steps = 16;
 // The compositor has a frame without what is gone from the panel by then.
 constexpr double laterDelay = 0.1;
 constexpr const char *stripGroup = "Header";
+// Of a Mac's, which are the same over any wallpaper.
+const morphglass::Color headerLight(218.0F / 255, 218.0F / 255, 218.0F / 255);
+const morphglass::Color headerDark(32.0F / 255, 32.0F / 255, 32.0F / 255);
 constexpr double headerDuration = 0.3;
 // After the pointer leaves it, which may be coming back.
 constexpr double headerDelay = 0.4;
@@ -229,6 +232,22 @@ void BarController::setHidesHeader(bool hides) {
     }
 }
 
+void BarController::setHeaderBackground(bool isShown) {
+    if (std::exchange(hasHeaderBackground_, isShown) == isShown) {
+        return;
+    }
+    // The other one takes its place.
+    if (strip_) {
+        strip_->removeFromSuperview();
+        strip_.reset();
+    }
+    if (stripDesktop_) {
+        stripDesktop_->removeFromSuperview();
+        stripDesktop_.reset();
+    }
+    updateHeader();
+}
+
 void BarController::setOverLight(bool isLight) {
     isOverLight_ = isLight;
     updateHeader();
@@ -263,9 +282,12 @@ void BarController::hover(morphglass::HoverGestureRecognizer &recognizer) {
 void BarController::updateHeader() {
     const bool isShown = !hidesHeader_ || isHeaderInUse_ || hasMenu_ || wallpapers_;
     // The desktop is behind it, and no window, while there is one to choose.
-    const bool hasStrip = isShown && hidesHeader_ && !wallpapers_;
+    const bool hasStrip = isShown && (hidesHeader_ || hasHeaderBackground_) && !wallpapers_;
     // What it has over a window is dark.
-    status_->setOverLight(isOverLight_ && (!hidesHeader_ || wallpapers_));
+    status_->setOverLight(
+        hasHeaderBackground_ && !wallpapers_ ? isDark_ == false
+                                             : isOverLight_ && (!hidesHeader_ || wallpapers_)
+    );
     if (hasStrip && !strip_) {
         showStrip();
     }
@@ -284,7 +306,7 @@ void BarController::updateHeader() {
             }
         },
         [this] {
-            if (strip_ && (!isHeaderShown_ || !hidesHeader_ || wallpapers_)) {
+            if (strip_ && (!isHeaderShown_ || !(hidesHeader_ || hasHeaderBackground_) || wallpapers_)) {
                 strip_->removeFromSuperview();
                 strip_.reset();
                 if (stripDesktop_) {
@@ -301,6 +323,16 @@ void BarController::updateHeader() {
 // for its blur when niri has one for the panels.
 void BarController::showStrip() {
     using namespace morphglass;
+    if (hasHeaderBackground_) {
+        strip_ = std::make_shared<View>();
+        strip_->setUserInteractionEnabled(false);
+        strip_->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
+            return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? headerDark : headerLight;
+        }));
+        strip_->setFrame({0, isHeaderShown_ ? 0.0 : -height, view()->bounds().size.width, height});
+        view()->insertSubview(strip_, 0);
+        return;
+    }
     // Its icons are white then, whatever the wallpaper is.
     const auto effect = BlurEffect::effectWithStyle(BlurEffectStyle::SystemThinMaterialDark);
     if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, height})) {
@@ -445,7 +477,7 @@ void BarController::hear(const std::string &word) {
             }
             const auto menu = word == "controls" ? StatusBar::Menu::ControlCenter
                               : word == "menu"   ? StatusBar::Menu::System
-                                                 : StatusBar::Menu::Notifications;
+                                                 : StatusBar::Menu::Clock;
             status_->open(status_->openMenu() == menu ? std::nullopt : std::optional(menu));
         };
         if (overlay_) {
@@ -1074,6 +1106,8 @@ void BarController::setAppearance(const Appearance &appearance) {
     setAccent(appearance.accent);
     view()->setTintColor(accentColor());
     status_->setAppearance(appearance);
+    isDark_ = appearance.isDark;
+    updateHeader();
 }
 
 void BarController::setDoNotDisturb(const Quiet &quiet) {

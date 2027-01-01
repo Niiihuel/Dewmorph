@@ -78,7 +78,7 @@ int markUp(const std::filesystem::path &file) {
              .close = close,
              .share = [&](Markup markup,
                           Sharing sharing) { screenshots.share(file, picture, std::move(markup), sharing); },
-             .canMail = &ScreenshotService::canMail,
+             .canMail = &canMail,
              .signatures = [] { return keptSignatures(); },
              .keepSignatures = [](const auto &signatures) { keep(signatures); },
              .tools = [] { return keptMarkupTools(); },

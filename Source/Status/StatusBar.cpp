@@ -4,6 +4,7 @@
 //
 
 #include "Status/StatusBar.h"
+#include "ControlCenter/PanelContent.h"
 #include "ControlCenter/SliderRow.h"
 #include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
@@ -34,13 +35,18 @@ using namespace morphglass;
 
 // As in the menu bar of a Mac.
 constexpr double symbolSize = 15;
+// The name of the screen in its menu, which is a little lower than in the others.
+constexpr double displayTitle = 37;
 constexpr double bluetoothSize = 14;
-constexpr double bellSize = 13;
+constexpr double searchSize = 11.5;
+constexpr double switchesSize = 13.5;
 constexpr double stopSize = 15;
 constexpr double logoHeight = 17;
 constexpr double applicationHeight = 19;
 constexpr double itemHeight = 26;
 constexpr double itemPadding = 9;
+// Of those at the right.
+constexpr double trailingPadding = 11.5;
 // Between those that can be dragged, whose capsules are seen then.
 constexpr double editingGap = 6;
 constexpr double controlSize = 13;
@@ -80,6 +86,19 @@ std::shared_ptr<ImageView> makeSymbol(const char *name, double size) {
     const auto symbol = std::make_shared<ImageView>();
     symbol->setImage(
         Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Semibold))
+    );
+    return symbol;
+}
+
+// One that is drawn in points of the header, with faint parts.
+std::shared_ptr<ImageView> makeHeaderSymbol(const char *name) {
+    const auto symbol = std::make_shared<ImageView>();
+    symbol->setImage(
+        Image::systemNamed(
+            name,
+            ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Regular)
+                .applying(ImageSymbolConfiguration::withRenderingMode(ImageSymbolRenderingMode::Hierarchical))
+        )
     );
     return symbol;
 }
@@ -133,17 +152,6 @@ std::shared_ptr<Label> makeTitle(std::string text, FontWeight weight) {
     return title;
 }
 
-std::vector<MenuSection> contentMenu(const char *title, std::shared_ptr<View> content) {
-    using Kind = MenuRow::Kind;
-    return {
-        {.title = "",
-         .rows = {
-             {.kind = Kind::Title, .id = "title", .title = title},
-             {.kind = Kind::View, .id = "content", .view = std::move(content)}
-         }}
-    };
-}
-
 } // namespace
 
 std::shared_ptr<StatusBar>
@@ -189,9 +197,8 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
             self->setNeedsLayout();
         }
     );
-    bar->soundIcon_ = makeSymbol("speaker.wave.3.fill", controlSize);
-    bar->controlsIcon_ = ControlsIcon::create(symbolSize);
-    bar->bell_ = BellIcon::create(bellSize);
+    bar->soundIcon_ = makeHeaderSymbol("header.speaker.3");
+    bar->controlsIcon_ = ControlsIcon::create(switchesSize);
     bar->pan_ = std::make_shared<PanGestureRecognizer>();
     bar->pan_->addTarget(bar, &StatusBar::drag);
     bar->pan_->setEnabled(false);
@@ -208,13 +215,13 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     add(Menu::System, "system", tr("System"), makeLogo());
     add(Menu::Application, "application", tr("Application"), bar->applicationIcon_);
     add(Menu::Recording, "recording", tr("Stop Recording"), makeStopIcon(stopSize));
-    addControl(Menu::Media, "media", tr("Now Playing"), "music.note");
     addControl(Menu::Screenshot, "screenshot", tr("Screenshot"), "camera.fill");
-    addControl(Menu::Display, "display", tr("Display"), "sun.max.fill");
-    add(Menu::Sound, "sound", tr("Sound"), bar->soundIcon_);
-    addControl(Menu::Focus, "focus", tr("Focus"), "moon.fill");
     addControl(Menu::NightShift, "night-shift", tr("Night Shift"), "sun.horizon.fill");
     addControl(Menu::Dark, "dark-mode", tr("Dark Mode"), "circle.righthalf.filled");
+    addControl(Menu::Focus, "focus", tr("Focus"), "moon.fill");
+    add(Menu::Display, "display", tr("Display"), makeHeaderSymbol("header.display"));
+    add(Menu::Media, "media", tr("Now Playing"), makeHeaderSymbol("header.play"));
+    add(Menu::Sound, "sound", tr("Sound"), bar->soundIcon_);
     add(Menu::Bluetooth, "bluetooth", tr("Bluetooth"), bar->bluetoothIcon_);
     add(Menu::Battery, "battery", tr("Battery"), bar->batteryIcon_);
     add(Menu::WiFi, "wifi", tr("Wi-Fi"), bar->wifiIcon_);
@@ -222,17 +229,12 @@ StatusBar::create(StatusActions actions, Room room, const std::shared_ptr<ViewCo
     addControl(Menu::FourthPanel, "controls-4", tr("Control Center 4"), "house.fill");
     addControl(Menu::ThirdPanel, "controls-3", tr("Control Center 3"), "heart.fill");
     addControl(Menu::SecondPanel, "controls-2", tr("Control Center 2"), "star.fill");
+    add(Menu::Search, "search", tr("Search"), makeSymbol("magnifyingglass", searchSize));
     add(Menu::ControlCenter, "controls", tr("Control Center"), bar->controlsIcon_);
-    add(Menu::Notifications, "notifications", tr("Notifications"), bar->bell_);
     add(Menu::Clock, "clock", tr("Clock"), bar->clock_);
     bar->applyHeader({});
     for (const auto menu :
-         {Menu::System,
-          Menu::Media,
-          Menu::Screenshot,
-          Menu::ControlCenter,
-          Menu::Notifications,
-          Menu::Clock}) {
+         {Menu::System, Menu::Media, Menu::Screenshot, Menu::Search, Menu::ControlCenter, Menu::Clock}) {
         bar->setItem(menu, true, "");
     }
     bar->setDoNotDisturb({});
@@ -294,6 +296,9 @@ void StatusBar::press(Menu menu) {
         case Menu::Screenshot:
             actions_.takeScreenshot();
             break;
+        case Menu::Search:
+            actions_.hear("search");
+            break;
         case Menu::Dark:
             actions_.setDark(!isDark_.value_or(false));
             break;
@@ -312,8 +317,9 @@ bool StatusBar::hasMenu(Menu menu) const {
         case Menu::Dark:
         case Menu::NightShift:
         case Menu::AddPanel:
-        // They are not one, and wait for a press.
-        case Menu::Notifications:
+        case Menu::Search:
+        // It waits for a press.
+        case Menu::Clock:
             return false;
         default:
             const TrayItem *item = program(menu);
@@ -333,7 +339,7 @@ void StatusBar::hover(HoverGestureRecognizer &gesture) {
         hovered_.reset();
     }
     // From menu to menu.
-    if (gesture.state() == GestureState::Began && !isEditing_ && wanted_ && wanted_ != Menu::Notifications &&
+    if (gesture.state() == GestureState::Began && !isEditing_ && wanted_ && wanted_ != Menu::Clock &&
         hasMenu(over->menu)) {
         open(over->menu, true);
     }
@@ -413,6 +419,21 @@ void StatusBar::setOverLight(bool isLight) {
     setOverrideUserInterfaceStyle(isLight ? UserInterfaceStyle::Light : UserInterfaceStyle::Dark);
 }
 
+void StatusBar::setControlsBackground(bool isShown) {
+    hasControlsBackground_ = isShown;
+    updateBackground();
+}
+
+void StatusBar::updateBackground() {
+    if (navigation_) {
+        // The tiles have glass only over a picture of the desktop, and what they are chosen from while they
+        // are edited is written on the panel.
+        navigation_->popoverPresentationController()->setShowsBackground(
+            !controls_ || !desktop_ || isEditing_ || hasControlsBackground_
+        );
+    }
+}
+
 void StatusBar::setAppearance(const Appearance &appearance) {
     setDark(appearance.isDark);
     appearance_ = appearance;
@@ -479,7 +500,12 @@ void StatusBar::setAudio(const AudioState &audio) {
         slider_->setValue(volume);
     }
     soundIcon_->setImage(
-        makeSymbol(volume > 0 ? "speaker.wave.3.fill" : "speaker.slash.fill", controlSize)->image()
+        (volume > 0
+             ? makeHeaderSymbol(
+                   ("header.speaker." + std::to_string(std::clamp<int>(std::ceil(volume * 3), 1, 3))).c_str()
+               )
+             : makeSymbol("speaker.slash.fill", controlSize))
+            ->image()
     );
     setItem(Menu::Sound, audio_.output.has_value(), std::to_string(std::lround(volume * 100)) + "%");
     updateCaptures();
@@ -533,41 +559,39 @@ void StatusBar::setMedia(const std::vector<MediaItem> &items) {
     if (controls_) {
         controls_->setMedia(media_);
     }
-    if (mediaTile_) {
-        mediaTile_->setItem(media_);
+    if (playing_) {
+        playing_->setItem(media_);
     }
 }
 
 void StatusBar::setNotifications(std::vector<Notification> notifications) {
     std::erase_if(notifications, [](const Notification &each) { return each.isTransient; });
-    const bool isCleared = wanted_ == Menu::Notifications && notifications.empty() && !notifications_.empty();
     notifications_ = std::move(notifications);
-    bell_->setMarked(!notifications_.empty());
-    item(Menu::Notifications).button->setAccessibilityValue(std::to_string(notifications_.size()));
-    if (isCleared) {
-        // The last ones leave with it.
-        open({});
-    } else if (center_) {
+    item(Menu::Clock)
+        .button->setAccessibilityValue(tr("Notifications: %1", {std::to_string(notifications_.size())}));
+    if (center_) {
         center_->setNotifications(notifications_);
     }
 }
 
 void StatusBar::setDoNotDisturb(const Quiet &quiet) {
     quiet_ = quiet;
-    bell_->setQuiet(quiet.has_value());
-    item(Menu::Notifications)
-        .button->setAccessibilityLabel(quiet ? tr("Notifications, Do Not Disturb") : tr("Notifications"));
-    // The moon is not as wide.
-    setNeedsLayout();
     if (controls_) {
         controls_->setDoNotDisturb(quiet_);
     }
-    item(Menu::Focus).icon->setAlpha(quiet ? 1 : offAlpha);
+    Item &focus = item(Menu::Focus);
+    focus.icon->setAlpha(quiet ? 1 : offAlpha);
+    focus.isActive = quiet.has_value();
     setItem(Menu::Focus, true, quiet ? tr("On") : tr("Off"));
+    focus.button->setHidden(!focus.isShown());
+    setNeedsLayout();
 }
 
 void StatusBar::setDark(std::optional<bool> isDark) {
     isDark_ = isDark;
+    if (display_) {
+        display_->setDark(isDark_);
+    }
     setItem(Menu::Dark, isDark.has_value(), isDark.value_or(false) ? tr("On") : tr("Off"));
     if (controls_) {
         controls_->setDark(isDark_);
@@ -583,6 +607,9 @@ void StatusBar::setUpdates(size_t updates) {
 
 void StatusBar::setNightShift(std::optional<bool> isOn) {
     isNightShift_ = isOn;
+    if (display_) {
+        display_->setNightShift(isNightShift_);
+    }
     item(Menu::NightShift).icon->setAlpha(isOn.value_or(false) ? 1 : offAlpha);
     setItem(Menu::NightShift, isOn.has_value(), isOn.value_or(false) ? tr("On") : tr("Off"));
     if (controls_) {
@@ -674,6 +701,47 @@ void StatusBar::openProgramPage(uint32_t number, int row) {
 }
 
 std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
+    auto sections = ownSectionsOf(menu);
+    const auto rowOf = [&](const char *id, const char *title, const char *part) {
+        return MenuRow{
+            .id = id, .title = title, .isPlain = true, .action = [open = actions_.openSettings, part] {
+                open(part);
+            }
+        };
+    };
+    const auto add = [&](const char *title, const char *part) {
+        sections.push_back({.title = "", .rows = {rowOf("settings", title, part)}});
+    };
+    switch (menu) {
+        case Menu::Bluetooth:
+            add(tr("Bluetooth Settings…"), "bluetooth");
+            break;
+        case Menu::Battery:
+            add(tr("Battery Settings…"), "battery");
+            break;
+        case Menu::WiFi:
+            add(tr("Wi-Fi Settings…"), "wifi");
+            if (std::ranges::any_of(network_.wired, &WiredLink::isConnected)) {
+                auto &rows = sections.back().rows;
+                rows.insert(rows.begin(), rowOf("network settings", tr("Network Settings…"), "network"));
+            }
+            break;
+        case Menu::Sound:
+            add(tr("Sound Settings…"), "sound");
+            break;
+        case Menu::Display:
+            add(tr("Display Settings…"), "display");
+            break;
+        case Menu::Focus:
+            add(tr("Focus Settings…"), "focus");
+            break;
+        default:
+            break;
+    }
+    return sections;
+}
+
+std::vector<MenuSection> StatusBar::ownSectionsOf(Menu menu) {
     const auto back = [this] { closePage(0); };
     switch (menu) {
         case Menu::System:
@@ -698,19 +766,27 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
             return sections;
         }
         case Menu::Bluetooth:
-            return bluetoothMenu(bluetooth_, actions_, [this](const std::string &device) {
+            return bluetoothPanel(bluetooth_, actions_, [this](const std::string &device) {
                 openPage([this, device] { return deviceSections(device); });
             });
         case Menu::Battery:
-            return batteryMenu(battery_, actions_, [this, back] {
-                openPage([this, back] { return batteryPage(battery_, back); });
-            });
-        case Menu::WiFi:
-            return networkMenu(network_, actions_, [this](const std::string &network) {
-                openPage([this, network] { return networkSections(network, false); });
-            });
-        case Menu::Clock:
-            return clockMenu();
+            return batteryPanel(battery_, hungry_, actions_);
+        case Menu::WiFi: {
+            const bool showsOthers =
+                showsMore_.value_or(std::ranges::none_of(network_.networks, &WiFiNetwork::isKnown));
+            return networkPanel(
+                network_,
+                actions_,
+                showsOthers,
+                [this, showsOthers] {
+                    showsMore_ = !showsOthers;
+                    update();
+                },
+                [this](const std::string &network) {
+                    openPage([this, network] { return networkSections(network, false); });
+                }
+            );
+        }
         case Menu::Sound:
             return soundMenu(
                 audio_.outputs,
@@ -724,14 +800,30 @@ std::vector<MenuSection> StatusBar::sectionsOf(Menu menu) {
                     awaited_ = device.address;
                     actions_.setConnected(device.path, true);
                 },
-                slider_
+                sliderContent_
             );
         case Menu::Display:
-            return contentMenu(tr("Display"), slider_);
+            return {
+                {.title = "",
+                 .rows = {// shortcut: the light is that of the screen of a laptop, the only one that is
+                          // changed here;
+                          // tell each name once those of others are.
+                          {.kind = MenuRow::Kind::Title,
+                           .id = "title",
+                           .title = tr("Built-in Display"),
+                           .height = displayTitle},
+                          {.kind = MenuRow::Kind::View, .id = "content", .view = display_}
+                 }}
+            };
         case Menu::Media:
-            return contentMenu(tr("Now Playing"), mediaTile_);
+            return {
+                {.title = "", .rows = {{.kind = MenuRow::Kind::View, .id = "content", .view = playing_}}}
+            };
         case Menu::Focus:
-            return focusMenu(quiet_, currentCalendarDate(), actions_);
+            return focusPanel(quiet_, currentCalendarDate(), actions_, showsMore_.value_or(false), [this] {
+                showsMore_ = !showsMore_.value_or(false);
+                update();
+            });
         default:
             break;
     }
@@ -830,19 +922,24 @@ void StatusBar::closePage(size_t index) {
 }
 
 void StatusBar::makeContent(Menu menu) {
+    showsMore_.reset();
     if (menu == Menu::Sound) {
         slider_ = SliderRow::volume([this](double volume) {
             if (audio_.output) {
                 actions_.setVolume(audio_.output->nodes, volume);
             }
         });
+        sliderContent_ = SliderContent::create(slider_);
         slider_->setValue(heardVolume(audio_.output));
     } else if (menu == Menu::Display) {
         slider_ = SliderRow::brightness(actions_.setBrightness);
+        display_ = DisplayContent::create(slider_, actions_.setDark, actions_.setNightShift);
+        display_->setDark(isDark_);
+        display_->setNightShift(isNightShift_);
         slider_->setValue(brightness_.value_or(0));
     } else if (menu == Menu::Media) {
-        mediaTile_ = MediaTile::create(std::make_shared<MediaActions>(actions_.media));
-        mediaTile_->setItem(media_);
+        playing_ = MediaContent::create(std::make_shared<MediaActions>(actions_.media));
+        playing_->setItem(media_);
     }
 }
 
@@ -859,18 +956,30 @@ void StatusBar::openDetails(Menu menu) {
     menu_ = details;
     listed_ = menu;
     controls_.reset();
+    updateBackground();
     const auto view = details->view();
     View::performWithoutAnimation([&] { view->setAlpha(0); });
     View::animate(detailsFade, [&] { view->setAlpha(1); });
     refresh();
 }
 
+void StatusBar::setHungry(std::vector<HungryApplication> applications) {
+    hungry_ = std::move(applications);
+    update();
+}
+
 void StatusBar::searchNear() {
+    if (listed_ != Menu::Battery) {
+        hungry_.reset();
+    }
+    if (actions_.watchEnergy) {
+        actions_.watchEnergy(listed_ == Menu::Battery);
+    }
     // To look for others cuts the sound of the one that is heard.
     const bool isHearing = std::ranges::any_of(bluetooth_.devices, [](const BluetoothDevice &device) {
         return device.isConnected && isHeard(device);
     });
-    actions_.search(listed_ == Menu::Bluetooth || (listed_ == Menu::Sound && !isHearing));
+    actions_.search(listed_ == Menu::Sound && !isHearing);
 }
 
 void StatusBar::refresh() {
@@ -913,7 +1022,7 @@ void StatusBar::follow() {
     if (navigation_) {
         if (shown_ != wanted_) {
             const bool isSlow = !wanted_ || grows_;
-            if (isSlow || wanted_ == Menu::Notifications) {
+            if (isSlow || wanted_ == Menu::Clock) {
                 left_.reset();
             } else if (!left_ && !navigation_->isBeingDismissed()) {
                 left_ = shownFrame(*navigation_->popoverPresentationController()->presentedView());
@@ -925,7 +1034,9 @@ void StatusBar::follow() {
                     bar->controls_.reset();
                     bar->pages_.clear();
                     bar->slider_.reset();
-                    bar->mediaTile_.reset();
+                    bar->playing_.reset();
+                    bar->sliderContent_.reset();
+                    bar->display_.reset();
                     bar->listed_.reset();
                     bar->searchNear();
                     bar->shown_.reset();
@@ -942,7 +1053,7 @@ void StatusBar::follow() {
         return;
     }
     if (center_) {
-        if (wanted_ == Menu::Notifications) {
+        if (wanted_ == Menu::Clock) {
             return;
         }
         const auto leaving = center_;
@@ -981,7 +1092,7 @@ void StatusBar::follow() {
     if (!std::exchange(hasAskedForDesktop_, true)) {
         takeDesktop();
     }
-    if (wanted_ == Menu::Notifications) {
+    if (wanted_ == Menu::Clock) {
         showCenter(presenter->view(), hasNotifications);
         return;
     }
@@ -1015,6 +1126,7 @@ void StatusBar::follow() {
         // before the compositor blurs what is behind.
         popover->setBackgroundEffect(BlurEffect::effectWithStyle(BlurEffectStyle::SystemThickMaterial));
     }
+    updateBackground();
     // As near to the edges of the screen as the first icon and the last.
     popover->setPopoverLayoutMargins({0, edge, edge, edge});
     popover->setCornerRadius(controls_ ? controls_->cornerRadius() : MenuController::cornerRadius);
@@ -1070,7 +1182,7 @@ std::vector<KeyCommand> StatusBar::menuKeys() {
 void StatusBar::openBeside(int way) {
     std::vector<const Item *> menus;
     for (const Item &each : icons_) {
-        if (!each.button->isHidden() && (hasMenu(each.menu) || each.menu == Menu::Notifications)) {
+        if (!each.button->isHidden() && (hasMenu(each.menu) || each.menu == Menu::Clock)) {
             menus.push_back(&each);
         }
     }
@@ -1207,9 +1319,13 @@ std::shared_ptr<View> StatusBar::hitTest(lightmorph::Point point) {
     return hit.get() == this ? nullptr : hit;
 }
 
+double StatusBar::paddingOf(Menu menu) {
+    return isLeading(menu) ? itemPadding : trailingPadding;
+}
+
 double StatusBar::widthOf(const Item &item) const {
     const auto fitting = item.icon->sizeThatFits({widestTitle, itemHeight});
-    return std::min(std::ceil(fitting.width), widestTitle) + 2 * itemPadding;
+    return std::min(std::ceil(fitting.width), widestTitle) + 2 * paddingOf(item.menu);
 }
 
 double StatusBar::takenBy(const Item &item) const {
@@ -1247,7 +1363,8 @@ void StatusBar::layoutSubviews() {
         const auto set = [&] {
             const double height = item.icon->sizeThatFits({widestTitle, itemHeight}).height;
             item.button->setFrame({origin.x, origin.y, width, itemHeight});
-            item.icon->setFrame({itemPadding, (itemHeight - height) / 2, width - 2 * itemPadding, height});
+            const double padding = paddingOf(item.menu);
+            item.icon->setFrame({padding, (itemHeight - height) / 2, width - 2 * padding, height});
         };
         if (isDragged) {
             origin.x = drag_->point.x - width / 2;

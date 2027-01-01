@@ -72,8 +72,6 @@ class ScreenshotService final {
     );
 
     // Whether the user has something that sends mail.
-    static bool canMail();
-
     // Selected, in the application for files.
     void showInFolder(const std::filesystem::path &file);
 

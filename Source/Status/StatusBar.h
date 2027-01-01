@@ -26,8 +26,10 @@ class TimelineView;
 namespace dewmorph {
 
 class BatteryIcon;
-class BellIcon;
 class ControlsIcon;
+class DisplayContent;
+class MediaContent;
+class SliderContent;
 class SliderRow;
 class WiFiIcon;
 class WorkspacesView;
@@ -62,9 +64,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         FourthPanel,
         ThirdPanel,
         SecondPanel,
+        // Not a menu: it opens the search.
+        Search,
         ControlCenter,
-        // Not in a popover: a column of its own at the edge of the screen.
-        Notifications,
+        // Not in a popover: the notifications and the calendar, in a column at the edge of the screen.
         Clock,
         // Those of the programs are this one and its number.
         Program
@@ -104,6 +107,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void setBattery(BatteryState state);
 
+    // What takes much of it, once it is known.
+    void setHungry(std::vector<HungryApplication> applications);
+
     void setNetwork(NetworkState state);
 
     void setBluetooth(BluetoothState state);
@@ -135,6 +141,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // Whether what is behind it is light, for its icons to be seen.
     void setOverLight(bool isLight);
+
+    // Whether the tiles of the Control Center have a panel behind them.
+    void setControlsBackground(bool isShown);
 
     // What the desktop is set to look like, with the dark mode.
     void setAppearance(const Appearance &appearance);
@@ -225,9 +234,11 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         // Whether the computer has it, and whether the user does.
         bool isPresent = false;
         bool isIn = true;
+        // It is on, and seen for that wherever the user has it.
+        bool isActive = false;
 
         bool isShown() const {
-            return isPresent && isIn;
+            return isPresent && (isIn || isActive);
         }
     };
 
@@ -278,6 +289,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // Of the panel that is open.
     void setSource(const std::shared_ptr<morphglass::View> &source);
+
+    // At each side of what it shows.
+    static double paddingOf(Menu menu);
 
     double widthOf(const Item &item) const;
 
@@ -341,6 +355,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // Brings the menu that has just come out of its icon.
     void grow();
+    void updateBackground();
 
     // Brings the menu that has just taken another's place from there to its own.
     void slide();
@@ -354,6 +369,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     }
 
     std::vector<MenuSection> sectionsOf(Menu menu);
+
+    // Without the row that goes to the settings.
+    std::vector<MenuSection> ownSectionsOf(Menu menu);
 
     // The popover goes from a menu to what one of its rows opens, and back.
     void openPage(Sections sections);
@@ -395,6 +413,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::weak_ptr<morphglass::ViewController> presenter_;
     ApplicationState application_;
     BatteryState battery_;
+    std::optional<std::vector<HungryApplication>> hungry_;
+    // Whether what a menu puts away is seen, once the user has said so: the networks that are not known, and
+    // for how long Do Not Disturb can be.
+    std::optional<bool> showsMore_;
     NetworkState network_;
     BluetoothState bluetooth_;
     std::optional<double> brightness_;
@@ -415,6 +437,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // From left to right.
     std::vector<Item> icons_;
     bool isEditing_ = false;
+    bool hasControlsBackground_ = false;
     // The one that the pointer is over.
     std::optional<Menu> hovered_;
     std::optional<Drag> drag_;
@@ -432,7 +455,6 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<morphglass::View> bluetoothIcon_;
     std::shared_ptr<morphglass::ImageView> soundIcon_;
     std::shared_ptr<ControlsIcon> controlsIcon_;
-    std::shared_ptr<BellIcon> bell_;
     std::optional<Menu> wanted_;
     std::optional<Menu> shown_;
     // The one that comes was not asked for from another one.
@@ -449,7 +471,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<NotificationCenter> center_;
     // While the menu is that of the sound or of the screen.
     std::shared_ptr<SliderRow> slider_;
-    std::shared_ptr<MediaTile> mediaTile_;
+    // What holds it in its menu.
+    std::shared_ptr<SliderContent> sliderContent_;
+    std::shared_ptr<DisplayContent> display_;
+    std::shared_ptr<MediaContent> playing_;
     // While there is a menu, where the screen can be seen.
     std::shared_ptr<morphglass::View> desktop_;
     // Since the first of the menus that take each other's place, also when there was no picture.

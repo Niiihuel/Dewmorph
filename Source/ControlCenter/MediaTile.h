@@ -36,6 +36,8 @@ class MediaTile final : public morphglass::View {
     std::shared_ptr<const MediaActions> actions_;
     std::shared_ptr<ItemPlayer> player_;
     std::shared_ptr<morphglass::NowPlayingView> nowPlaying_;
+    // In the place of the picture while there is none.
+    std::shared_ptr<morphglass::View> noPicture_;
 };
 
 } // namespace dewmorph

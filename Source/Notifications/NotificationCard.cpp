@@ -5,7 +5,6 @@
 
 #include "Notifications/NotificationCard.h"
 #include "Language/Language.h"
-#include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -186,12 +185,12 @@ void NotificationCard::show(const Notification &notification, Look look) {
 }
 
 void NotificationCard::build() {
-    setContinuousCornerRadius(MenuController::cornerRadius);
+    setContinuousCornerRadius(cornerRadius);
     body_ = std::make_shared<View>();
     contentView()->addSubview(body_);
     // It may be lower than what it shows as it grows.
     contentView()->setClipsToBounds(true);
-    press_ = makeCapsule({}, MenuController::cornerRadius, Color::clear());
+    press_ = makeCapsule({}, cornerRadius, Color::clear());
     press_->addAction(
         [this](const auto &) {
             const auto open = this->open;

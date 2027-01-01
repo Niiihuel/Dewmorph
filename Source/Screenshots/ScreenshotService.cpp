@@ -8,6 +8,7 @@
 #include "Language/Language.h"
 #include "Scene/ImageContent.h"
 #include "Screenshots/ThumbnailView.h"
+#include "Windows/WindowFrame.h"
 #include <SDL3/SDL.h>
 #include "Images/Pixels.h"
 #include "Services/DBus.h"
@@ -292,20 +293,8 @@ void ScreenshotService::share(
             open(sent);
             return;
         }
-        g_autoptr(GError) error = nullptr;
-        g_autoptr(GSubprocess) program = g_subprocess_new(
-            G_SUBPROCESS_FLAGS_STDOUT_SILENCE, &error, "xdg-email", "--attach", sent.c_str(), nullptr
-        );
-        if (!program) {
-            std::fprintf(stderr, "Dewmorph: the screenshot is not mailed: %s\n", error->message);
-        }
+        mail({sent});
     });
-}
-
-bool ScreenshotService::canMail() {
-    g_autofree char *program = g_find_program_in_path("xdg-email");
-    g_autoptr(GAppInfo) mail = g_app_info_get_default_for_uri_scheme("mailto");
-    return program && mail;
 }
 
 void ScreenshotService::showInFolder(const std::filesystem::path &file) {

@@ -18,6 +18,7 @@
 #include "Display/BrightnessService.h"
 #include "Display/IdleWatch.h"
 #include "Display/NightLight.h"
+#include "Dock/DockWindow.h"
 #include "Drives/DriveService.h"
 #include "Language/Language.h"
 #include "Files/Folder.h"
@@ -48,6 +49,7 @@
 #include "Settings/ShellSettings.h"
 #include "Tray/TrayService.h"
 #include "Updates/UpdateService.h"
+#include "Dock/DockWindow.h"
 #include "Wallpaper/DesktopWallpaper.h"
 #include "Windows/CompositorService.h"
 #include "Windows/DragSource.h"
@@ -97,6 +99,8 @@ SDL_Rect pixels(const lightmorph::Rect &rect) {
 // Larger than any screen, for all of it.
 // From where on black is seen better than white, as the kit takes it for its home indicator.
 constexpr double lightWallpaper = 0.5;
+// In place of its color, for who does not want the windows to have it.
+const morphglass::Color noTint(0.25F, 0.25F, 0.25F);
 constexpr SDL_Rect wholeScreen{0, 0, 1 << 16, 1 << 16};
 
 dewmorph::PictureSubject subjectOf(const dewmorph::CaptureTarget &target, bool showsPointer) {
@@ -225,6 +229,10 @@ int runShell(const std::string &screen, bool isMain) {
         }
     };
     dewmorph::BatteryService battery([&bar](const auto &state) { bar->setBattery(state); });
+    dewmorph::EnergyWatch energy(
+        [&compositor](auto found) { compositor->findApplications(std::move(found)); },
+        [&bar](auto applications) { bar->status()->setHungry(std::move(applications)); }
+    );
     dewmorph::NetworkService network([&bar](const auto &state) { bar->status()->setNetwork(state); });
     dewmorph::BluetoothService bluetooth([&](const auto &state) {
         bar->setBluetooth(state);
@@ -253,6 +261,9 @@ int runShell(const std::string &screen, bool isMain) {
         compositor->focus(dewmorph::settingsIdentifier);
         dewmorph::openOwnWindow("settings", part.empty() ? nullptr : part.c_str());
     };
+    dewmorph::DockService dock(screen, [&bar, openSettings](const std::string &word) {
+        word == "settings" ? openSettings("dock") : bar->hear(word);
+    });
     // shortcut: one ink for all of the header, from the wallpaper that the shell draws and the screen as it
     // was then; ask the compositor for what is behind it when another program draws the desktop.
     const auto measure = [&](const std::filesystem::path &wallpaper) {
@@ -260,24 +271,28 @@ int runShell(const std::string &screen, bool isMain) {
         if (!SDL_GetDisplayBounds(SDL_GetDisplayForWindow(panel->window()), &screen)) {
             return;
         }
-        pictures.perform([&bar, wallpaper, width = screen.w, height = screen.h] {
-            const auto picture = wallpaper.empty() ? nullptr : dewmorph::loadImage(wallpaper);
-            const bool isLight =
-                picture &&
-                dewmorph::lightnessAbove(*picture, {double(width), double(height)}, BarController::height) >
-                    lightWallpaper;
-            dewmorph::performOnMainThread([&bar, isLight] { bar->setOverLight(isLight); });
-        });
-    };
-    dewmorph::AppearanceService appearance(
-        [&, measured = std::filesystem::path()](const dewmorph::Appearance &now) mutable {
-            bar->setAppearance(now);
-            wallpapers.follow(now.wallpaper);
-            if (std::exchange(measured, now.wallpaper) != now.wallpaper) {
-                measure(now.wallpaper);
+        pictures.perform(
+            [&bar, wallpaper, width = screen.w, height = screen.h, tints = settings.tintsWindows] {
+                const auto picture = wallpaper.empty() ? nullptr : dewmorph::loadImage(wallpaper);
+                const bool isLight =
+                    picture && dewmorph::lightnessAbove(
+                                   *picture, {double(width), double(height)}, BarController::height
+                               ) > lightWallpaper;
+                if (picture) {
+                    dewmorph::shareAverage(tints ? dewmorph::averageOf(*picture) : noTint);
+                }
+                dewmorph::performOnMainThread([&bar, isLight] { bar->setOverLight(isLight); });
             }
+        );
+    };
+    std::filesystem::path measured;
+    dewmorph::AppearanceService appearance([&](const dewmorph::Appearance &now) {
+        bar->setAppearance(now);
+        wallpapers.follow(now.wallpaper);
+        if (std::exchange(measured, now.wallpaper) != now.wallpaper) {
+            measure(now.wallpaper);
         }
-    );
+    });
     dewmorph::UpdateService updates(
         [&notifications, openSettings, isChecking = false](const dewmorph::UpdatesState &now) mutable {
             if (std::exchange(isChecking, now.isChecking) && !now.isChecking && !now.found.empty() &&
@@ -422,6 +437,7 @@ int runShell(const std::string &screen, bool isMain) {
             .setConnected = [&bluetooth](
                                 const auto &device, bool connected
                             ) { bluetooth.setConnected(device, connected); },
+            .watchEnergy = [&energy](bool on) { energy.setWatching(on); },
             .search = [&bluetooth](bool on) { bluetooth.search(on); },
             .session =
                 [&](dewmorph::SessionAction action) {
@@ -651,6 +667,8 @@ int runShell(const std::string &screen, bool isMain) {
     bar->banners()->setSilent(settings.silent);
     bar->status()->setUpdates(settings.updates);
     bar->setHidesHeader(settings.hidesHeader);
+    bar->setHeaderBackground(settings.hasHeaderBackground);
+    bar->status()->setControlsBackground(settings.hasControlsBackground);
     // Dark at night, for who wants that. Who changes it by hand has it so until the next time.
     std::optional<bool> followedNight;
     const auto followNight = [&] {
@@ -740,9 +758,14 @@ int runShell(const std::string &screen, bool isMain) {
         }
         followNight();
         installWanted();
+        if (settings.tintsWindows != before.tintsWindows) {
+            measure(measured);
+        }
         if (settings.hidesHeader != before.hidesHeader) {
             bar->setHidesHeader(settings.hidesHeader);
         }
+        bar->setHeaderBackground(settings.hasHeaderBackground);
+        bar->status()->setControlsBackground(settings.hasControlsBackground);
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);
         }
@@ -761,6 +784,9 @@ int runShell(const std::string &screen, bool isMain) {
         if (isMain && settings.idleMinutes != before.idleMinutes) {
             watchIdle();
         }
+        if (isMain) {
+            dock.setShown(settings.dock.isShown);
+        }
     });
     std::vector<dewmorph::SystemService *> ofSystem{
         &battery, &network, &bluetooth, &receivers, &session, &brightness, &drives
@@ -774,6 +800,9 @@ int runShell(const std::string &screen, bool isMain) {
     }
     auto system = std::make_unique<dewmorph::SystemBus>(std::move(ofSystem));
     auto sessionBus = std::make_unique<dewmorph::SystemBus>(std::move(ofSession), G_BUS_TYPE_SESSION);
+    if (isMain) {
+        dock.setShown(settings.dock.isShown);
+    }
     followNight();
     installWanted();
     const auto minute = morphglass::Timer::create(60, true, [&](morphglass::Timer &) { followNight(); });
@@ -958,6 +987,9 @@ int main(int count, char **words) {
     }
     if ((count == 2 || count == 3) && std::string_view(words[1]) == "wallpaper") {
         return dewmorph::drawWallpaper(count == 3 ? words[2] : "");
+    }
+    if ((count == 2 || count == 3) && std::string_view(words[1]) == "dock") {
+        return dewmorph::showDock(count == 3 ? words[2] : "");
     }
     if ((count == 2 || count == 3) && std::string_view(words[1]) == "settings") {
         return dewmorph::showSettings(count == 3 ? words[2] : "");

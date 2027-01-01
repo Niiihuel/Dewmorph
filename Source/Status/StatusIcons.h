@@ -85,28 +85,6 @@ class BatteryIcon final : public morphglass::View {
     BatteryState state_;
 };
 
-// A bell, or a moon while it does not ring, with a dot while there is something to see.
-class BellIcon final : public morphglass::View {
-    public:
-    static std::shared_ptr<BellIcon> create(double pointSize);
-
-    void setMarked(bool isMarked);
-
-    void setQuiet(bool isQuiet);
-
-    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
-
-    protected:
-    void layoutSubviews() override;
-
-    private:
-    BellIcon() = default;
-
-    double pointSize_ = 0;
-    std::shared_ptr<morphglass::ImageView> bell_;
-    std::shared_ptr<morphglass::View> dot_;
-};
-
 // The switches of the Control Center, and at their right a dot while there is something to know there.
 class ControlsIcon final : public morphglass::View {
     public:

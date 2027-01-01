@@ -91,6 +91,7 @@ void StatusBar::setEditing(bool isEditing) {
     const auto popover = navigation_->popoverPresentationController();
     setSource(isEditing ? anchor_ : from);
     popover->setCornerRadius(controls_->cornerRadius());
+    updateBackground();
     if (const size_t panel = *panelOf(shown_); !isEditing && panel && isEmptyPanel(layout_.panels[panel])) {
         open({});
     }
@@ -170,7 +171,11 @@ std::vector<HeaderPlace> StatusBar::headerNow() const {
 
 void StatusBar::applyHeader(const std::vector<HeaderPlace> &header) {
     const auto placeOf = [&](const Item &item) {
-        const auto place = std::ranges::find(header, item.name, &HeaderPlace::name);
+        auto place = std::ranges::find(header, item.name, &HeaderPlace::name);
+        if (place == header.end() && item.menu == Menu::Search) {
+            // A place kept before there was one is beside the Control Center.
+            place = std::ranges::find(header, "controls", &HeaderPlace::name);
+        }
         const auto number = static_cast<int64_t>(item.menu);
         // The newest of the programs is the first, and what has no place goes before what has one.
         return std::tuple(

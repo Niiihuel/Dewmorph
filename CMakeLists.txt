@@ -42,6 +42,7 @@ pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
 pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+pkg_check_modules(PNG REQUIRED IMPORTED_TARGET libpng)
 pkg_check_modules(POLKIT REQUIRED IMPORTED_TARGET polkit-agent-1)
 pkg_check_modules(RSVG REQUIRED IMPORTED_TARGET librsvg-2.0)
 pkg_check_modules(WIREPLUMBER REQUIRED IMPORTED_TARGET wireplumber-0.5)
@@ -108,7 +109,9 @@ add_library(DewmorphShell STATIC
     Source/Activity/ActivityRows.cpp
     Source/Activity/ActivityViews.cpp
     Source/Activity/ActivityWindow.cpp
+    Source/Activity/EnergyWatch.cpp
     Source/Activity/NetworkReader.cpp
+    Source/Activity/PowerReader.cpp
     Source/Appearance/Accent.cpp
     Source/Appearance/AppearanceService.cpp
     Source/Applications/ApplicationIcon.cpp
@@ -141,6 +144,7 @@ add_library(DewmorphShell STATIC
     Source/ControlCenter/ControlGrid.cpp
     Source/ControlCenter/ControlLayout.cpp
     Source/ControlCenter/MediaTile.cpp
+    Source/ControlCenter/PanelContent.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
     Source/Display/IdleWatch.cpp
@@ -148,8 +152,12 @@ add_library(DewmorphShell STATIC
     Source/Drives/DriveService.cpp
     Source/Editor/EditorController.cpp
     Source/Editor/EditorWindow.cpp
+    Source/Editor/FindBar.cpp
     Source/Editor/TextChanges.cpp
     Source/Editor/TextFile.cpp
+    Source/Dock/DockController.cpp
+    Source/Dock/DockItems.cpp
+    Source/Dock/DockWindow.cpp
     Source/Files/Archives.cpp
     Source/Island/ShelfItem.cpp
     Source/Windows/DragSource.cpp
@@ -164,6 +172,7 @@ add_library(DewmorphShell STATIC
     Source/Files/FilesWindow.cpp
     Source/Files/Folder.cpp
     Source/Images/ImageFile.cpp
+    Source/Images/Orientation.cpp
     Source/Island/ActivityView.cpp
     Source/Island/IslandView.cpp
     Source/Island/MediaView.cpp
@@ -181,6 +190,7 @@ add_library(DewmorphShell STATIC
     Source/Media/MediaSound.cpp
     Source/Menus/EdgeFade.cpp
     Source/Menus/MenuController.cpp
+    Source/Menus/TileSymbols.cpp
     Source/Network/Addresses.cpp
     Source/Network/NetworkService.cpp
     Source/Notifications/BannersView.cpp
@@ -251,6 +261,8 @@ add_library(DewmorphShell STATIC
     Source/Windows/ScreenList.cpp
     Source/Windows/ScreenPicture.cpp
     Source/Windows/WindowFrame.cpp
+    Source/Windows/TitleBar.cpp
+    Source/Windows/WindowButtons.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
     "${protocols}/XDGShell.c"
@@ -274,7 +286,7 @@ add_library(DewmorphShell STATIC
     "${protocols}/DataControl.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE Morphglass::FFmpeg PkgConfig::ARCHIVE PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
+    PRIVATE Morphglass::FFmpeg PkgConfig::ARCHIVE PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::PNG PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
     CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 # As the packages are built, for it to be seen before.
