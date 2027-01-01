@@ -28,7 +28,12 @@ class LayerWindow final {
         // The same over all of the screen, whatever its height, with the pointer and the keyboard.
         Screen,
         // All of the screen, behind the windows, whatever its height. It never takes the pointer.
-        Desktop
+        Desktop,
+        // Along another edge, over the windows, where its height is how far it goes into the screen. It takes
+        // the pointer only where it is told.
+        Bottom,
+        Left,
+        Right
     };
 
     // Null when the session's compositor has no layer shell, as GNOME's, which is reported. `name` tells the
@@ -64,6 +69,9 @@ class LayerWindow final {
     // Whether it is as tall as the screen, from the compositor's answer on. What it reserves stays.
     void setTall(bool tall);
 
+    // Another one of the last three, on the same surface.
+    void move(Place place);
+
     private:
     LayerWindow() = default;
 
@@ -77,6 +85,7 @@ class LayerWindow final {
     static void closed(void *data, zwlr_layer_surface_v1 *surface);
 
     std::unique_ptr<BareWindow> bare_;
+    Place place_ = Place::Panel;
     int height_ = 0;
     // Where it always takes the pointer.
     int taken_ = 0;

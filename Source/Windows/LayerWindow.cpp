@@ -116,8 +116,10 @@ LayerWindow::~LayerWindow() {
 }
 
 bool LayerWindow::open(const char *name, Place place, const std::string &screen, int height, int reserved) {
+    place_ = place;
     height_ = height;
-    taken_ = std::max(reserved, 0);
+    const bool isAside = place == Place::Bottom || place == Place::Left || place == Place::Right;
+    taken_ = isAside ? 0 : std::max(reserved, 0);
     bare_ = BareWindow::create(name, height, true);
     if (!bare_) {
         return false;
@@ -147,23 +149,27 @@ bool LayerWindow::open(const char *name, Place place, const std::string &screen,
     }
     const bool isDesktop = place == Place::Desktop;
     const bool isWhole = isDesktop || place == Place::Screen;
-    const auto layer = isDesktop               ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
-                       : place == Place::Panel ? ZWLR_LAYER_SHELL_V1_LAYER_TOP
-                                               : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
+    const auto layer = isDesktop                          ? ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND
+                       : place == Place::Panel || isAside ? ZWLR_LAYER_SHELL_V1_LAYER_TOP
+                                                          : ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY;
     surface_ = zwlr_layer_shell_v1_get_layer_surface(
         shell, surface, screen.empty() ? nullptr : wanted->output, layer, name
     );
     zwlr_layer_shell_v1_destroy(shell);
     static constexpr zwlr_layer_surface_v1_listener listener{.configure = configure, .closed = closed};
     zwlr_layer_surface_v1_add_listener(surface_, &listener, this);
-    zwlr_layer_surface_v1_set_anchor(
-        surface_,
-        ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
-            ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | (isWhole ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : 0)
-    );
-    zwlr_layer_surface_v1_set_size(surface_, 0, isWhole ? 0 : static_cast<uint32_t>(height));
+    if (isAside) {
+        move(place);
+    } else {
+        zwlr_layer_surface_v1_set_anchor(
+            surface_,
+            ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT |
+                ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT | (isWhole ? ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM : 0)
+        );
+        zwlr_layer_surface_v1_set_size(surface_, 0, isWhole ? 0 : static_cast<uint32_t>(height));
+    }
     zwlr_layer_surface_v1_set_exclusive_zone(surface_, reserved);
-    if (isDesktop) {
+    if (isDesktop || isAside) {
         updateInput();
     } else if (isWhole) {
         setCapturing(true);
@@ -203,9 +209,34 @@ void LayerWindow::setTall(bool tall) {
     SDL_Rect screen{};
     // Anchoring it to the bottom edge too would make it reserve nothing.
     const bool isKnown = SDL_GetDisplayBounds(SDL_GetDisplayForWindow(window()), &screen);
-    zwlr_layer_surface_v1_set_size(
-        surface_, 0, static_cast<uint32_t>(tall && isKnown ? std::max(screen.h, height_) : height_)
+    const bool isUpright = place_ == Place::Left || place_ == Place::Right;
+    const int most = isUpright ? screen.w : screen.h;
+    const auto size = static_cast<uint32_t>(tall && isKnown ? std::max(most, height_) : height_);
+    zwlr_layer_surface_v1_set_size(surface_, isUpright ? size : 0, isUpright ? 0 : size);
+    // Both go with the next frame, which is drawn for this: a picture of the size before would be for a
+    // moment at the other end of the new one.
+    int width = 0;
+    int height = 0;
+    SDL_GetWindowSize(window(), &width, &height);
+    (isUpright ? width : height) = static_cast<int>(size);
+    SDL_SetWindowSize(window(), width, height);
+}
+
+void LayerWindow::move(Place place) {
+    place_ = place;
+    constexpr uint32_t sides = ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT;
+    constexpr uint32_t ends = ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
+    zwlr_layer_surface_v1_set_anchor(
+        surface_,
+        place == Place::Bottom ? sides | ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
+        : place == Place::Left ? ends | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT
+                               : ends | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT
     );
+    setTall(false);
+    // The compositor knows how long that side is. The first time it is asked by `open`.
+    if (configured_) {
+        wl_surface_commit(content_);
+    }
 }
 
 void LayerWindow::updateInput() {
@@ -216,7 +247,9 @@ void LayerWindow::updateInput() {
     }
     wl_region *region = wl_compositor_create_region(compositor_);
     // Wider than any screen.
-    wl_region_add(region, 0, 0, 1 << 16, taken_);
+    if (taken_ > 0) {
+        wl_region_add(region, 0, 0, 1 << 16, taken_);
+    }
     for (const SDL_FRect &rect : inputRects_) {
         const int left = static_cast<int>(std::floor(rect.x));
         const int top = static_cast<int>(std::floor(rect.y));

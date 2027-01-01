@@ -11,7 +11,9 @@
 #include <array>
 #include <atomic>
 #include <format>
+#include <fstream>
 #include <glib.h>
+#include <locale>
 #include <regex>
 #include <set>
 #include <string_view>
@@ -20,6 +22,7 @@
 
 namespace dewmorph {
 namespace {
+using morphglass::Color;
 using morphglass::Image;
 
 constexpr std::array<std::string_view, 4> kinds{".jpg", ".jpeg", ".png", ".webp"};
@@ -33,6 +36,10 @@ constexpr size_t loaders = 4;
 constexpr double blurredSide = 96;
 constexpr int blurReach = 3;
 constexpr uint32_t blurredLight = 50;
+// Enough for the average of a picture.
+constexpr double averageSide = 64;
+// Of a desktop that the shell does not draw.
+const Color usualAverage(0.42F, 0.42F, 0.42F);
 
 std::string nameOf(const std::filesystem::path &file) {
     std::string name = file.stem();
@@ -167,6 +174,43 @@ double lightnessAbove(const Image &picture, lightmorph::Size screen, double heig
         }
     }
     return count ? sum / 255 / static_cast<double>(count) : 0;
+}
+
+Color averageOf(const Image &picture) {
+    const auto small = shrunk(Image::fromSource(picture.source()), averageSide);
+    const auto size = small->pixelSize();
+    std::vector<uint8_t> bytes;
+    if (!small->source()->rasterize(size_t(size.width), size_t(size.height), size, bytes) || bytes.empty()) {
+        return usualAverage;
+    }
+    std::array<double, 4> sums{};
+    for (size_t at = 0; at < bytes.size(); ++at) {
+        sums[at % 4] += bytes[at];
+    }
+    const double most = 255.0 * static_cast<double>(bytes.size() / 4);
+    return {float(sums[2] / most), float(sums[1] / most), float(sums[0] / most)};
+}
+
+std::filesystem::path averageFile() {
+    return std::filesystem::path(g_get_user_runtime_dir()) / "dewmorph-wallpaper-color";
+}
+
+void shareAverage(const Color &color, const std::filesystem::path &file) {
+    const auto parts = color.components();
+    const auto text = std::format("{} {} {}\n", parts.red, parts.green, parts.blue);
+    g_file_set_contents(file.c_str(), text.c_str(), -1, nullptr);
+}
+
+Color sharedAverage(const std::filesystem::path &path) {
+    std::ifstream file(path);
+    file.imbue(std::locale::classic());
+    std::array<float, 3> parts{};
+    for (float &part : parts) {
+        if (!(file >> part) || !(part >= 0 && part <= 1)) {
+            return usualAverage;
+        }
+    }
+    return {parts[0], parts[1], parts[2]};
 }
 
 std::shared_ptr<const Image> blurred(const Image &picture) {

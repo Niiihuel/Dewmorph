@@ -15,7 +15,8 @@ namespace dewmorph {
 class EdgeFade {
     public:
     // Of the view that has the list in it, after each step. One that is seen whole has none.
-    void update(morphglass::View &view, const morphglass::ScrollView &list, bool scrolls);
+    void
+    update(morphglass::View &view, const morphglass::ScrollView &list, bool scrolls, bool fadesBelow = true);
 
     private:
     std::shared_ptr<morphglass::GradientView> mask_;

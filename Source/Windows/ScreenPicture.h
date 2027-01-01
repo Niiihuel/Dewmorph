@@ -17,7 +17,7 @@ namespace dewmorph {
 
 // What there is to see: a part of the screen, or all of a window, also what is under others.
 struct PictureSubject {
-    // In points of the screen. Of a window, where it is.
+    // In points of the screen. Of a window, where it is, or nothing for a point to be a pixel.
     SDL_Rect part{};
     // The name of the window in ext-foreign-toplevel-list, or none for the screen.
     std::string window{};

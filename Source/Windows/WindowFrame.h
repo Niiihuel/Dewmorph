@@ -6,7 +6,9 @@
 #pragma once
 
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
+#include "Windows/WindowButtons.h"
 #include <SDL3/SDL.h>
+#include <filesystem>
 #include <functional>
 #include <memory>
 
@@ -19,8 +21,20 @@ namespace dewmorph {
 // Starts this program again with a word, for one of its windows.
 void openOwnWindow(const char *word, const char *part = nullptr);
 
+// The program of this name that is with this one, or nothing when it is not installed.
+std::filesystem::path programBeside(const char *name);
+
+void openBeside(const char *name);
+
 // In the file manager that is beside this program, or in the one of the user, which only opens the folder.
 void showInFolder(const std::string &path);
+
+// With the tools of a screenshot, which are in the program beside this one.
+void openInMarkup(const std::string &path);
+
+// In a new message, if there is a program for them.
+bool canMail();
+void mail(const std::vector<std::string> &paths);
 
 // Whether no other program has the window of this word, which is then of this one until it ends.
 bool isOnlyWindow(const char *word);
@@ -28,6 +42,24 @@ bool isOnlyWindow(const char *word);
 // Of the buttons in the bar of a window, those of macOS 26: the kit's own are for fingers.
 constexpr double barItemHeight = 36;
 constexpr double barSymbolSize = 13;
+// The bar of the kit is this much higher than that of a Mac, with the same buttons at the same place.
+constexpr double barExcess = 2;
+
+// Those of a window of macOS 27: what the bar and the content are over, the lines and every other row of a
+// list. What is at the side is a little darker.
+morphglass::Color windowContent();
+morphglass::Color windowSide();
+// Of a bar over what scrolls under it.
+morphglass::Color windowBar();
+morphglass::Color windowField();
+morphglass::Color windowTitle();
+morphglass::Color windowLine();
+morphglass::Color windowStripe();
+
+// A gray of a dark window, from 0 to 255 over black, with the color that macOS gives it from the wallpaper.
+// shortcut: of all the wallpaper as the window opens, and not of what is behind it; ask again when it moves,
+// once the compositor tells where windows are.
+morphglass::Color tintedGray(double gray, double share = 0.098);
 
 // Makes it as high as in macOS.
 void setUpBar(morphglass::NavigationController &navigation);
@@ -37,8 +69,14 @@ void showUsable(
     morphglass::NavigationItem &bar, const std::vector<std::shared_ptr<morphglass::BarButtonItem>> &buttons
 );
 
+// The start of a bar without places beside it, which the buttons of the window are over.
+std::shared_ptr<morphglass::BarButtonItemGroup> roomForButtons(double width);
+
 // Whether a drag there moves the window: its bar, where it has nothing else.
 bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point point);
+
+// The same above this height, in a window without that bar.
+bool isGripOver(morphglass::View &root, lightmorph::Point point, double foot);
 
 // What an ordinary window of the shell has in place of a frame: its edges change its size, what `isGrip` says
 // moves it, and what is behind it is seen through it where the compositor can blur that. It comes floating,
@@ -56,6 +94,16 @@ class WindowFrame final {
 
     ~WindowFrame();
 
+    // Those that close it, put it away and fill the screen with it, over everything else in `inside`. Closing
+    // asks the same as from the compositor.
+    void addButtons(
+        morphglass::View &inside, double margin = WindowButtons::besideToolbar, bool canFillScreen = true
+    );
+
+    const std::shared_ptr<WindowButtons> &buttons() const {
+        return buttons_;
+    }
+
     // Whether what is behind the window is seen through its background.
     bool isClear() const {
         return isClear_;
@@ -66,6 +114,8 @@ class WindowFrame final {
     WindowFrame &operator=(const WindowFrame &) = delete;
 
     private:
+    static bool SDLCALL watchFocus(void *frame, SDL_Event *event);
+
     static SDL_HitTestResult partAt(SDL_Window *window, const SDL_Point *point, void *frame);
 
     // Does the next of these once what is drawn next is on the screen.
@@ -79,6 +129,7 @@ class WindowFrame final {
     const lightmorph::Size least_;
     const std::function<bool(lightmorph::Point)> isGrip_;
     const bool isClear_;
+    std::shared_ptr<WindowButtons> buttons_;
     // Until it is on the screen.
     wl_callback *shown_ = nullptr;
     bool isLoose_ = false;

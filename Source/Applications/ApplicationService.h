@@ -46,7 +46,14 @@ struct Application {
     ApplicationKind kind = ApplicationKind::Other;
     // Null when it has none.
     std::shared_ptr<const morphglass::Image> icon{};
+    // Its name in the theme, or a file.
+    std::string iconName{};
+    // What its windows say that they are, when that is not the name of its entry.
+    std::string windowClass{};
 };
+
+// The place in `all` of the one that windows with this identifier are of.
+std::optional<size_t> applicationOf(const std::vector<Application> &all, const std::string &identifier);
 
 // The places in `all` of those that are found, the likeliest first and the others as they are there. All of
 // them without a text.

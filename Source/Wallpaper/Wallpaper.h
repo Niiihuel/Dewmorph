@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Morphglass/Colors/Color.h"
 #include "Morphglass/Images/Image.h"
 #include <filesystem>
 #include <functional>
@@ -64,6 +65,17 @@ void loadSmall(std::vector<Wallpaper> &wallpapers, const std::filesystem::path &
 
 // How light it is, from 0 to 1, along the first `height` points of a screen that it fills.
 double lightnessAbove(const morphglass::Image &picture, lightmorph::Size screen, double height);
+
+// The average of its colors, each from 0 to 1.
+morphglass::Color averageOf(const morphglass::Image &picture);
+
+// Where the windows of the other programs of the shell find the one of the desktop.
+std::filesystem::path averageFile();
+
+void shareAverage(const morphglass::Color &color, const std::filesystem::path &file = averageFile());
+
+// The one that was told, or a gray when none was.
+morphglass::Color sharedAverage(const std::filesystem::path &file = averageFile());
 
 // Its colors without its shapes and darker, for what is over it to be seen.
 std::shared_ptr<const morphglass::Image> blurred(const morphglass::Image &picture);

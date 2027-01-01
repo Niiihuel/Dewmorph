@@ -33,8 +33,8 @@ struct ApplicationState {
     // Of its window in use. shortcut: never in niri, which does not tell; add it once its windows do.
     bool isZoomed = false;
     bool isFullScreen = false;
-    // shortcut: not in Hyprland nor in niri, which have nothing to bring a window back with; send them to a
-    // special workspace once the shell has a dock.
+    // shortcut: not in Hyprland nor in a niri without Dewmorph's changes, which have nothing to bring a
+    // window back with; send them to a special workspace if the Dock is ever used there.
     bool canMinimize = false;
 
     bool operator==(const ApplicationState &) const = default;
@@ -49,6 +49,21 @@ struct Workspace {
     bool hasWindows = false;
 
     bool operator==(const Workspace &) const = default;
+};
+
+// A window that is open, whether it is seen or not.
+struct OpenWindow {
+    // For the compositor, and in ext-foreign-toplevel-list in niri.
+    std::string id{};
+    // Its identifier in Wayland.
+    std::string application{};
+    std::string title{};
+    bool isFocused = false;
+    bool isMinimized = false;
+    // It calls for the user.
+    bool isUrgent = false;
+
+    bool operator==(const OpenWindow &) const = default;
 };
 
 // What can be asked for the window in use. To quit closes all the windows of its application.
@@ -106,6 +121,9 @@ class WindowList final {
         uint32_t process = 0;
         bool isZoomed = false;
         bool isFullScreen = false;
+        std::string title{};
+        bool isMinimized = false;
+        bool isUrgent = false;
     };
 
     explicit WindowList(Compositor compositor) : compositor_(compositor) {}
@@ -132,7 +150,21 @@ class WindowList final {
     // Null when no window is in use.
     const Window *focused() const;
 
-    // What to write to the compositor for it, one request for each.
+    // All of them, in the order that they were opened.
+    std::vector<OpenWindow> windows() const;
+
+    bool canMinimize() const {
+        return compositor_ == Compositor::AquaTide || tellsMinimized_;
+    }
+
+    // What to write to the compositor for one of them, or nothing.
+    std::string requestToFocus(const std::string &window) const;
+
+    std::string requestToClose(const std::string &window) const;
+
+    std::string requestToMinimize(const std::string &window) const;
+
+    // What to write to the compositor for the one in use, one request for each.
     std::vector<std::string> requests(WindowAction action) const;
 
     // The application of each program that has windows, by the number of its process.
@@ -141,17 +173,17 @@ class WindowList final {
     // To close the windows of an application that is not the one in use.
     std::vector<std::string> requestsToQuit(const std::string &application) const;
 
-    // To go to a window of the application, known by its identifier in any case: the one of the first of these
-    // processes that has one, when there are more. Without any, to that of one of the processes, as the
+    // To go to a window of the application, known by its identifier in any case: the one of the first of
+    // these processes that has one, when there are more. Without any, to that of one of the processes, as the
     // terminal where a command runs.
     // shortcut: any of those that a single process has; ask for an activation token when that is missed.
     std::vector<std::string>
     requestsToFocus(const std::string &application, const std::vector<uint32_t> &processes = {}) const;
 
     private:
-    std::string requestToClose(const std::string &window) const;
-
     Compositor compositor_;
+    // Of niri, which does not without Dewmorph's changes.
+    bool tellsMinimized_ = false;
     // By its number, or its address in Hyprland.
     std::map<std::string, Window> windows_;
     std::string focused_;
@@ -192,7 +224,20 @@ class CompositorService final {
 
     CompositorService &operator=(const CompositorService &) = delete;
 
+    // Called on the main thread, at once and after each change. Hyprland only tells of some of them.
+    void followWindows(std::function<void(const std::vector<OpenWindow> &)> changed);
+
     void perform(WindowAction action);
+
+    void focusWindow(std::string window);
+
+    void closeWindow(std::string window);
+
+    void minimizeWindow(std::string window);
+
+    // Tells niri where the icons of the Dock are, from where its windows open and where they go: the last one
+    // of those that come together, as while an icon grows.
+    void placeDock(std::string request);
 
     // As `WindowList::requestsToFocus`.
     void focus(std::string application, std::vector<uint32_t> processes = {});

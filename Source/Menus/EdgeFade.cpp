@@ -9,7 +9,7 @@
 namespace dewmorph {
 using namespace morphglass;
 
-void EdgeFade::update(View &view, const ScrollView &list, bool scrolls) {
+void EdgeFade::update(View &view, const ScrollView &list, bool scrolls, bool fadesBelow) {
     // The reach of a soft scroll edge effect, in the kit.
     static constexpr double reach = 40;
     const double height = list.bounds().size.height;
@@ -19,7 +19,7 @@ void EdgeFade::update(View &view, const ScrollView &list, bool scrolls) {
     }
     const double offset = list.contentOffset().y;
     const double above = std::clamp(offset, 0.0, reach);
-    const double below = std::clamp(list.contentSize().height - height - offset, 0.0, reach);
+    const double below = fadesBelow ? std::clamp(list.contentSize().height - height - offset, 0.0, reach) : 0;
     const auto edge = [](double beyond) { return Color::black().withAlphaComponent(beyond > 0 ? 0 : 1); };
     auto gradient = Gradient::linear(
         {{edge(above), 0},

@@ -4,12 +4,16 @@
 //
 
 #include "Images/ImageFile.h"
+#include "Images/Orientation.h"
 #include "Images/Pixels.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
+#include <fstream>
 #include <librsvg/rsvg.h>
+#include <string>
 
 namespace dewmorph {
 namespace {
@@ -57,6 +61,40 @@ std::vector<uint8_t> pixelsOf(const Image &picture) {
     return bytes;
 }
 
+// The kit draws the pixels as the file has them, and a phone says apart how it was held.
+std::shared_ptr<const Image> upright(const std::shared_ptr<const Image> &picture, int orientation) {
+    if (!picture || orientation == 1) {
+        return picture;
+    }
+    const auto whole = picture->pixelSize();
+    const auto wide = static_cast<size_t>(whole.width);
+    const auto high = static_cast<size_t>(whole.height);
+    std::vector<uint8_t> bytes;
+    if (!picture->source()->rasterize(wide, high, whole, bytes)) {
+        return picture;
+    }
+    const bool isLying = orientation >= 5;
+    const size_t width = isLying ? high : wide;
+    const size_t height = isLying ? wide : high;
+    std::vector<uint32_t> values(width * height);
+    for (size_t y = 0; y < height; ++y) {
+        for (size_t x = 0; x < width; ++x) {
+            size_t column = isLying ? y : x;
+            size_t row = isLying ? x : y;
+            if (orientation == 2 || orientation == 3 || orientation == 7 || orientation == 8) {
+                column = wide - 1 - column;
+            }
+            if (orientation == 3 || orientation == 4 || orientation == 6 || orientation == 7) {
+                row = high - 1 - row;
+            }
+            std::memcpy(&values[y * width + x], bytes.data() + (row * wide + column) * 4, 4);
+        }
+    }
+    return Image::fromSource(
+        std::make_shared<Pixels>(width, height, std::move(values), picture->source()->isOpaque())
+    );
+}
+
 } // namespace
 
 std::shared_ptr<const Image> loadImage(const std::filesystem::path &path, int vectorSide) {
@@ -66,7 +104,13 @@ std::shared_ptr<const Image> loadImage(const std::filesystem::path &path, int ve
     }
     const auto kind = path.extension();
     if (kind != ".svg" && kind != ".svgz") {
-        return Image::fromFile(path);
+        const auto picture = Image::fromFile(path);
+        // The Exif is among the first parts, none of which is over 64 KiB.
+        std::string head(picture ? 256 << 10 : 0, '\0');
+        std::ifstream file(path, std::ios::binary);
+        file.read(head.data(), static_cast<std::streamsize>(head.size()));
+        head.resize(static_cast<size_t>(file.gcount()));
+        return upright(picture, orientationOf(head));
     }
     const auto size = std::filesystem::file_size(path, error);
     return !error && size <= mostBytes ? drawVector(path, vectorSide) : nullptr;

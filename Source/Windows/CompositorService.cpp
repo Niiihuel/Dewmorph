@@ -32,6 +32,8 @@ constexpr unsigned burstInMilliseconds = 20;
 // The panel gives the keyboard back with its next frame, and Hyprland goes to the window under the pointer
 // then. shortcut: longer than a frame takes; wait for the compositor's answer if some are still slower.
 constexpr unsigned keyboardInMilliseconds = 100;
+// Its icons move at each frame.
+constexpr unsigned dockInMilliseconds = 50;
 
 std::string variable(const char *name) {
     const char *value = std::getenv(name);
@@ -411,8 +413,12 @@ void WindowList::read(const char *event) {
             windows_[id] = {
                 .application = text(member(window, "app_id")),
                 .workspace = number(member(window, "workspace_id")),
-                .process = static_cast<uint32_t>(numberOr(member(window, "pid"), 0))
+                .process = static_cast<uint32_t>(numberOr(member(window, "pid"), 0)),
+                .title = text(member(window, "title")),
+                .isMinimized = isTrue(member(window, "is_minimized")),
+                .isUrgent = isTrue(member(window, "is_urgent"))
             };
+            tellsMinimized_ = tellsMinimized_ || member(window, "is_minimized");
         };
         // Its name is that of the only member.
         if (const Json all = member(member(line, "WindowsChanged"), "windows");
@@ -470,7 +476,8 @@ void WindowList::read(const char *event) {
             windows_[id] = {
                 .application = text(member(window, "app-id")),
                 .isZoomed = isTrue(member(window, "maximized")),
-                .isFullScreen = isTrue(member(window, "fullscreened"))
+                .isFullScreen = isTrue(member(window, "fullscreened")),
+                .title = text(member(window, "title"))
             };
         }
     };
@@ -501,7 +508,8 @@ void WindowList::read(const char *windows, const char *focused) {
             .workspace = number(member(member(each, "workspace"), "id")),
             .process = static_cast<uint32_t>(std::max(numberOr(member(each, "pid"), 0), 0)),
             .isZoomed = mode == "1",
-            .isFullScreen = mode == "2" || mode == "3"
+            .isFullScreen = mode == "2" || mode == "3",
+            .title = text(member(each, "title"))
         };
     });
     // It answers with nothing in the object when there is none.
@@ -587,9 +595,6 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
         [](const std::string &what, const std::string &window, const std::string &more = "") {
             return "dispatch hl.dsp.window." + what + "({ window = \"address:" + window + "\"" + more + " })";
         };
-    const auto ask = [](const std::string &what, const std::string &window) {
-        return R"({"action":{")" + what + R"(":{"window-id":)" + window + "}}}";
-    };
     const auto change = [this](const std::string &what) {
         return R"({"action-on":{"window":)" + focused_ + R"(,"action":")" + what + "\"}}";
     };
@@ -611,8 +616,8 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
         case WindowAction::Close:
             return {requestToClose(focused_)};
         case WindowAction::Minimize:
-            return isHyprland || isNiri ? std::vector<std::string>{}
-                                        : std::vector<std::string>{ask("minimize-window", focused_)};
+            return canMinimize() ? std::vector<std::string>{requestToMinimize(focused_)}
+                                 : std::vector<std::string>{};
         case WindowAction::Zoom:
             return {
                 isHyprland ? cover("maximized")
@@ -627,6 +632,37 @@ std::vector<std::string> WindowList::requests(WindowAction action) const {
             };
     }
     return {};
+}
+
+std::vector<OpenWindow> WindowList::windows() const {
+    std::vector<OpenWindow> all;
+    for (const auto &[id, window] : windows_) {
+        all.push_back(
+            {.id = id,
+             .application = window.application,
+             .title = window.title,
+             .isFocused = id == focused_,
+             .isMinimized = window.isMinimized,
+             .isUrgent = window.isUrgent}
+        );
+    }
+    // Their numbers grow, and those of Hyprland are addresses of one length.
+    std::ranges::stable_sort(all, {}, [](const OpenWindow &each) { return each.id.size(); });
+    return all;
+}
+
+std::string WindowList::requestToFocus(const std::string &window) const {
+    return compositor_ == Compositor::Hyprland
+               ? "dispatch hl.dsp.focus({ window = \"address:" + window + "\" })"
+           : compositor_ == Compositor::Niri ? askNiri("FocusWindow", window)
+                                             : R"({"action":{"focus-window":{"window-id":)" + window + "}}}";
+}
+
+std::string WindowList::requestToMinimize(const std::string &window) const {
+    return !canMinimize() ? ""
+           : compositor_ == Compositor::Niri
+               ? askNiri("MinimizeWindow", window)
+               : R"({"action":{"minimize-window":{"window-id":)" + window + "}}}";
 }
 
 std::string WindowList::requestToClose(const std::string &window) const {
@@ -677,11 +713,7 @@ WindowList::requestsToFocus(const std::string &application, const std::vector<ui
     if (!best) {
         return {};
     }
-    return {
-        compositor_ == Compositor::Hyprland ? "dispatch hl.dsp.focus({ window = \"address:" + *best + "\" })"
-        : compositor_ == Compositor::Niri   ? askNiri("FocusWindow", *best)
-                                            : R"({"action":{"focus-window":{"window-id":)" + *best + "}}}"
-    };
+    return {requestToFocus(*best)};
 }
 
 class CompositorService::Connection {
@@ -710,6 +742,41 @@ class CompositorService::Connection {
         loop_.perform([this, action] {
             for (const std::string &request : windows_.requests(action)) {
                 command(request);
+            }
+        });
+    }
+
+    void followWindows(std::function<void(const std::vector<OpenWindow> &)> changed) {
+        loop_.perform([this, changed = std::move(changed)] {
+            windowsHandler_ = std::make_shared<std::function<void(const std::vector<OpenWindow> &)>>(changed);
+            publishedWindows_.reset();
+            publish();
+        });
+    }
+
+    // What `request` gives for it. One that is gone has nothing to do.
+    void ask(std::string window, std::string (WindowList::*request)(const std::string &) const) {
+        loop_.perform([this, window = std::move(window), request] {
+            if (const std::string line = (windows_.*request)(window); !line.empty()) {
+                command(line);
+            }
+        });
+    }
+
+    void placeDock(std::string request) {
+        loop_.perform([this, request = std::move(request)]() mutable {
+            if (std::exchange(dock_, std::move(request)).empty()) {
+                loop_.perform(
+                    [this] {
+                        const std::string line = std::exchange(dock_, {});
+                        // One without Dewmorph's changes refuses it, and is not told again.
+                        if (knowsDock_) {
+                            const auto answer = ask(line);
+                            knowsDock_ = answer && !answer->starts_with(R"({"Err")");
+                        }
+                    },
+                    dockInMilliseconds
+                );
             }
         });
     }
@@ -948,8 +1015,18 @@ class CompositorService::Connection {
                 .process = window->process,
                 .isZoomed = window->isZoomed,
                 .isFullScreen = window->isFullScreen,
-                .canMinimize = compositor_ == Compositor::AquaTide
+                .canMinimize = windows_.canMinimize()
             };
+        }
+        if (windowsHandler_ && !loop_.isStopping()) {
+            if (auto all = windows_.windows(); all != publishedWindows_) {
+                publishedWindows_ = all;
+                performOnMainThread([handler = std::weak_ptr(windowsHandler_), all = std::move(all)] {
+                    if (const auto changed = handler.lock()) {
+                        (*changed)(all);
+                    }
+                });
+            }
         }
         auto workspaces = windows_.workspaces(screen_);
         if ((state == published_ && workspaces == publishedWorkspaces_) || loop_.isStopping()) {
@@ -984,6 +1061,11 @@ class CompositorService::Connection {
     std::map<std::string, std::pair<std::string, std::shared_ptr<const morphglass::Image>>> known_;
     ApplicationState published_;
     std::vector<Workspace> publishedWorkspaces_;
+    std::shared_ptr<std::function<void(const std::vector<OpenWindow> &)>> windowsHandler_;
+    std::optional<std::vector<OpenWindow>> publishedWindows_;
+    // What was not told yet.
+    std::string dock_;
+    bool knowsDock_ = true;
 };
 
 CompositorService::CompositorService(Handler changed, WordHandler told, std::string screen) {
@@ -1013,6 +1095,36 @@ CompositorService::~CompositorService() = default;
 void CompositorService::perform(WindowAction action) {
     if (connection_) {
         connection_->perform(action);
+    }
+}
+
+void CompositorService::followWindows(std::function<void(const std::vector<OpenWindow> &)> changed) {
+    if (connection_) {
+        connection_->followWindows(std::move(changed));
+    }
+}
+
+void CompositorService::focusWindow(std::string window) {
+    if (connection_) {
+        connection_->ask(std::move(window), &WindowList::requestToFocus);
+    }
+}
+
+void CompositorService::closeWindow(std::string window) {
+    if (connection_) {
+        connection_->ask(std::move(window), &WindowList::requestToClose);
+    }
+}
+
+void CompositorService::minimizeWindow(std::string window) {
+    if (connection_) {
+        connection_->ask(std::move(window), &WindowList::requestToMinimize);
+    }
+}
+
+void CompositorService::placeDock(std::string request) {
+    if (connection_ && currentCompositor() == Compositor::Niri) {
+        connection_->placeDock(std::move(request));
     }
 }
 

@@ -151,6 +151,27 @@ ApplicationKind kindOf(const std::string &categories) {
     return known == std::end(kinds) ? ApplicationKind::Other : known->second;
 }
 
+std::optional<size_t> applicationOf(const std::vector<Application> &all, const std::string &identifier) {
+    if (identifier.empty()) {
+        return std::nullopt;
+    }
+    const auto stem = [](const Application &each) { return each.id.substr(0, each.id.rfind(".desktop")); };
+    const auto find = [&](const auto &nameOf) -> std::optional<size_t> {
+        const auto found = std::ranges::find_if(all, [&](const Application &each) {
+            return g_ascii_strcasecmp(nameOf(each).c_str(), identifier.c_str()) == 0;
+        });
+        return found == all.end() ? std::nullopt : std::optional<size_t>(found - all.begin());
+    };
+    // The surest first: some only say the end of their name.
+    auto found = find(stem);
+    found = found ? found : find([](const Application &each) { return each.windowClass; });
+    found = found ? found : find([&](const Application &each) {
+        const std::string name = stem(each);
+        return name.substr(name.rfind('.') + 1);
+    });
+    return found ? found : find([](const Application &each) { return each.name; });
+}
+
 std::vector<size_t> findApplications(
     const std::vector<Application> &all, const std::string &text, std::optional<ApplicationKind> kind
 ) {
@@ -219,7 +240,9 @@ std::vector<Application> installedApplications() {
              .name = g_app_info_get_name(info),
              .words = std::move(words),
              .kind = kindOf(text(g_desktop_app_info_get_categories(entry))),
-             .icon = iconOf(entry)}
+             .icon = iconOf(entry),
+             .iconName = value(entry, "Icon"),
+             .windowClass = value(entry, "StartupWMClass")}
         );
     });
     std::ranges::sort(all, {}, [](const Application &each) { return std::pair(plain(each.name), each.id); });

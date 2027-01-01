@@ -527,7 +527,7 @@ std::shared_ptr<const Image> ScreenSource::image() const {
     }
     return Image::fromSource(
         std::make_shared<Pixels>(picture.width, picture.height, std::move(values), isOpaque),
-        static_cast<double>(picture.width) / subject.part.w
+        subject.part.w > 0 ? static_cast<double>(picture.width) / subject.part.w : 1
     );
 }
 
