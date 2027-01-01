@@ -4,7 +4,7 @@
 pkgbase=dewmorph
 pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-storage dewmorph-greeter dewmorph-boot dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
-pkgrel=11
+pkgrel=12
 arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
