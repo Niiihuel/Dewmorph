@@ -19,6 +19,7 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -35,27 +36,31 @@ using lightmorph::Size;
 
 constexpr const char *cellName = "file";
 
-// As the Finder has them at first.
-constexpr double tileWidth = 118;
-constexpr double tileHeight = 114;
-constexpr double tileMargin = 14;
-constexpr double tileTop = 8;
+// Measured on the Finder of macOS 27, as it has them at first.
+constexpr double tileWidth = 112;
+constexpr double tileHeight = 112;
+constexpr double tileMargin = 9.5;
+constexpr double tileTop = 10;
 constexpr double iconSide = 64;
-constexpr double iconMargin = 5;
+constexpr double iconMargin = 4;
+// A picture leaves some of that room around it.
+constexpr double pictureShare = 0.89;
 constexpr double iconRadius = 8;
-constexpr double nameGap = 3;
+constexpr double nameGap = 2.5;
 constexpr double namePadding = 5;
 constexpr double nameRadius = 5;
 
-constexpr double headerHeight = 28;
-constexpr double rowHeight = 26;
-constexpr double rowInset = 10;
-constexpr double rowMargin = 22;
-constexpr double rowIcon = 18;
-constexpr double rowRadius = 6;
-constexpr double columnGap = 14;
+constexpr double rowInset = 9.5;
+constexpr double rowTop = 6;
+constexpr double rowIcon = 15;
+constexpr double rowGap = 5.5;
+constexpr double rowRadius = 5;
+// Of what is in a column, from its line and to the next one.
+constexpr double columnStart = 8;
+constexpr double columnEnd = 6.5;
+constexpr double columnLine = 15;
 constexpr double leastName = 170;
-constexpr double pictureRadius = 3;
+constexpr double pictureRadius = 4;
 constexpr double chevronWidth = 14;
 constexpr double dotSide = 9;
 // Each is over a part of the one before.
@@ -63,8 +68,9 @@ constexpr double dotStep = 5;
 constexpr size_t mostDots = 3;
 
 // In a line under what is in one of them.
-constexpr double stripTile = 76;
-constexpr double stripIcon = 54;
+constexpr double stripTile = 59;
+constexpr double stripIcon = 48;
+constexpr double stripMargin = 2.5;
 
 // How many go with the pointer. The rest are only counted.
 constexpr size_t mostDragged = 12;
@@ -78,12 +84,21 @@ struct Column {
     double width;
 };
 
-// After the name, which has the rest.
+// After the name, which has the rest. From the line before each one to the next.
 constexpr std::array columns{
-    Column{FileOrder::Modified, "Date Modified", 138},
-    Column{FileOrder::Size, "Size", 64},
-    Column{FileOrder::Kind, "Kind", 136}
+    Column{FileOrder::Modified, "Date Modified", 181},
+    Column{FileOrder::Size, "Size", 97},
+    Column{FileOrder::Kind, "Kind", 121}
 };
+
+double rowHeight(FilesWay way) {
+    return way == FilesWay::List ? 20 : 22;
+}
+
+// Up to the icon. In a list there is room for what opens a folder in its place.
+double rowMargin(FilesWay way) {
+    return way == FilesWay::List ? 26 : 16;
+}
 
 // Their places in a row of this width. Those that have no room have no width, the last ones first.
 std::array<Rect, columns.size()> columnFrames(double width, double height, FilesWay way) {
@@ -91,16 +106,16 @@ std::array<Rect, columns.size()> columnFrames(double width, double height, Files
     if (way != FilesWay::List) {
         return frames;
     }
-    const double room = width - 2 * rowMargin - rowIcon - leastName;
+    const double room = width - rowMargin(way) - rowInset - rowIcon - leastName;
     size_t count = 0;
     double used = 0;
-    while (count < columns.size() && used + columnGap + columns[count].width <= room) {
-        used += columnGap + columns[count++].width;
+    while (count < columns.size() && used + columns[count].width <= room) {
+        used += columns[count++].width;
     }
-    double start = width - rowMargin - used;
+    double start = width - rowInset - used;
     for (size_t index = 0; index < count; ++index) {
-        frames[index] = {start + columnGap, 0, columns[index].width, height};
-        start += columnGap + columns[index].width;
+        frames[index] = {start + columnStart, 0, columns[index].width - columnStart - columnEnd, height};
+        start += columns[index].width;
     }
     return frames;
 }
@@ -110,7 +125,7 @@ double nameEnd(double width, FilesWay way) {
         return width - rowInset - chevronWidth - 4;
     }
     const auto first = columnFrames(width, 0, way).front();
-    return first.size.width > 0 ? first.origin.x - columnGap : width - rowMargin;
+    return first.size.width > 0 ? first.origin.x - 2 * columnStart : width - rowInset - columnStart;
 }
 
 std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
@@ -171,7 +186,7 @@ class FilesView::Cell final : public CollectionViewCell {
         name_->setLineBreakMode(LineBreakMode::TruncatingMiddle);
         content->addSubview(name_);
         for (const Column &column : columns) {
-            values_.push_back(makeLabel(12, FontWeight::Regular, Color::secondaryLabel()));
+            values_.push_back(makeLabel(13, FontWeight::Regular, Color::secondaryLabel()));
             values_.back()->setTextAlignment(
                 column.order == FileOrder::Size ? TextAlignment::Right : TextAlignment::Left
             );
@@ -247,7 +262,7 @@ class FilesView::Cell final : public CollectionViewCell {
                    ? Rect{name_->frame().origin.x - namePadding,
                           2,
                           nameEnd(bounds().size.width, files_->way_) - name_->frame().origin.x + namePadding,
-                          rowHeight - 4}
+                          rowHeight(files_->way_) - 4}
                    : Rect{2, pill_->frame().origin.y, bounds().size.width - 4, 22};
     }
 
@@ -290,17 +305,25 @@ class FilesView::Cell final : public CollectionViewCell {
             background.cornerRadius = rowRadius;
             background.backgroundInsets = {0, rowInset, 0, rowInset};
             // Of the columns the path is gray, and only where the keyboard is has the accent.
-            background.backgroundColor =
-                isTarget || (state.isSelected && files_->isActive_) ? accentColor().withAlphaComponent(0.3)
-                : state.isSelected                                  ? Color::tertiarySystemFill()
-                : index_ % 2 && files_->way_ == FilesWay::List      ? Color::quaternarySystemFill()
-                                                                    : Color::clear();
+            background.backgroundColor = isTarget || (state.isSelected && files_->isActive_) ? accentColor()
+                                         : state.isSelected ? Color::secondarySystemFill()
+                                         : index_ % 2 && files_->way_ == FilesWay::List ? windowStripe()
+                                                                                        : Color::clear();
         }
+        const bool isVivid = isRow && (isTarget || (state.isSelected && files_->isActive_));
+        for (const auto &value : values_) {
+            value->setTextColor(isVivid ? Color::white() : Color::secondaryLabel());
+        }
+        chevron_->setTintColor(isVivid ? Color::white() : Color::tertiaryLabel());
         setBackgroundConfiguration(background);
         const bool isTile = (state.isSelected || isTarget) && !isRow;
-        plate_->setBackgroundColor(isTile ? Color::tertiarySystemFill() : Color::clear());
+        plate_->setBackgroundColor(
+            !isTile                             ? Color::clear()
+            : files_->way_ == FilesWay::Gallery ? Color::systemGray().withAlphaComponent(0.55F)
+                                                : Color::secondarySystemFill()
+        );
         pill_->setBackgroundColor(isTile ? accentColor() : Color::clear());
-        name_->setTextColor(isTile ? Color::white() : Color::label());
+        name_->setTextColor(isTile || isVivid ? Color::white() : Color::label().withAlphaComponent(0.85F));
     }
 
     void layoutSubviews() override {
@@ -309,9 +332,10 @@ class FilesView::Cell final : public CollectionViewCell {
         const bool isRow = files_->isRow();
         const bool isStrip = files_->way_ == FilesWay::Gallery;
         const double side = isRow ? rowIcon : isStrip ? stripIcon : iconSide;
-        const Point center = isRow || isStrip
-                                 ? Point{isRow ? rowMargin + rowIcon / 2 : size.width / 2, size.height / 2}
-                                 : Point{size.width / 2, iconMargin + iconSide / 2};
+        const Point center =
+            isRow || isStrip
+                ? Point{isRow ? rowMargin(files_->way_) + rowIcon / 2 : size.width / 2, size.height / 2}
+                : Point{size.width / 2, iconMargin + iconSide / 2};
         plate_->setFrame(
             {center.x - side / 2 - iconMargin,
              center.y - side / 2 - iconMargin,
@@ -326,7 +350,7 @@ class FilesView::Cell final : public CollectionViewCell {
         }
         const double dotsWidth = shownDots_ ? dotSide + dotStep * static_cast<double>(shownDots_ - 1) + 4 : 0;
         if (isRow) {
-            const double start = rowMargin + rowIcon + 8;
+            const double start = rowMargin(files_->way_) + rowIcon + rowGap;
             const double end = nameEnd(size.width, files_->way_);
             name_->setFrame({start, 0, std::max(0.0, end - dotsWidth - start), size.height});
             pill_->setFrame(name_->frame());
@@ -361,7 +385,8 @@ class FilesView::Cell final : public CollectionViewCell {
         const bool isPicture = image && hasPicture_ && !image->isSymbolImage();
         Size shown{side, side};
         if (isPicture && image->size().width > 0 && image->size().height > 0) {
-            const double scale = side / std::max(image->size().width, image->size().height);
+            const double room = files_->way_ == FilesWay::Gallery ? side : side * pictureShare;
+            const double scale = room / std::max(image->size().width, image->size().height);
             shown = {image->size().width * scale, image->size().height * scale};
         }
         icon_->setFrame({center.x - shown.width / 2, center.y - shown.height / 2, shown.width, shown.height});
@@ -663,16 +688,20 @@ std::shared_ptr<FilesView> FilesView::create(Handlers handlers) {
     files->grid_->setDelegate(files->content_);
     files->grid_->addInteraction(std::make_shared<DragInteraction>(files->content_));
     files->grid_->addInteraction(std::make_shared<DropInteraction>(files->content_));
-    files->grid_->topEdgeEffect().setStyle(ScrollEdgeEffectStyle::Soft);
+    files->grid_->topEdgeEffect().setHidden(true);
+    // Behind the rows, and where there are none.
+    files->stripes_ = std::make_shared<View>();
+    files->stripes_->setUserInteractionEnabled(false);
+    files->grid_->insertSubview(files->stripes_, 0);
     files->addSubview(files->grid_);
     files->line_ = std::make_shared<View>();
-    files->line_->setBackgroundColor(Color::separator());
+    files->line_->setBackgroundColor(windowLine());
     files->addSubview(files->line_);
     const auto addTitle = [&](FileOrder order, const char *text) {
         Title title{.order = order};
         title.control = std::make_shared<Control>();
         title.control->setAccessibilityLabel(std::string(tr("Sort by ")) + text);
-        title.label = makeLabel(11, FontWeight::Semibold, Color::secondaryLabel());
+        title.label = makeLabel(11, FontWeight::Medium, Color::secondaryLabel());
         title.label->setText(text);
         title.arrow = std::make_shared<ImageView>();
         title.arrow->setContentGravity(lightmorph::ContentGravity::Center);
@@ -683,6 +712,9 @@ std::shared_ptr<FilesView> FilesView::create(Handlers handlers) {
             [self, order](const auto &) { self->handlers_.sort(order); }, ControlEvent::TouchUpInside
         );
         files->addSubview(title.control);
+        title.line = std::make_shared<View>();
+        title.line->setBackgroundColor(windowLine());
+        files->addSubview(title.line);
         files->titles_.push_back(std::move(title));
     };
     addTitle(FileOrder::Name, tr("Name"));
@@ -734,6 +766,7 @@ void FilesView::setEntries(std::vector<FileEntry> entries, bool isOther) {
         }
         grid_->reloadData();
         grid_->layoutIfNeeded();
+        placeStripes();
         if (hadFocus && !isOther && selected_.contains(lead_)) {
             focusLead();
         }
@@ -752,10 +785,11 @@ void FilesView::setOrder(FileOrder order, bool isAscending) {
     for (const Title &title : titles_) {
         const bool isSorted = title.order == order;
         title.label->setTextColor(isSorted ? Color::label() : Color::secondaryLabel());
+        title.label->setFont(Font::systemFont(11, isSorted ? FontWeight::Semibold : FontWeight::Medium));
         title.arrow->setImage(
             isSorted ? Image::systemNamed(
                            isAscending ? "chevron.up" : "chevron.down",
-                           ImageSymbolConfiguration::withPointSize(8, ImageSymbolWeight::Bold)
+                           ImageSymbolConfiguration::withPointSize(8, ImageSymbolWeight::Medium)
                        )
                      : nullptr
         );
@@ -775,8 +809,6 @@ void FilesView::setWay(FilesWay way) {
     );
     grid_->setAlwaysBounceVertical(!isStrip);
     grid_->setAlwaysBounceHorizontal(isStrip);
-    // Nothing is under the bar then.
-    grid_->topEdgeEffect().setHidden(isStrip || way == FilesWay::Columns);
     setNeedsLayout();
     layoutIfNeeded();
     grid_->reloadData();
@@ -951,11 +983,11 @@ bool FilesView::handleKeyEvent(const KeyEvent &event) {
         return true;
     }
     const ptrdiff_t across = isRow() ? 0 : 1;
-    const double room = bounds().size.width - 2 * tileMargin;
+    const double room = bounds().size.width - tileMargin;
     const ptrdiff_t along = isRow() ? 1
                             : way_ == FilesWay::Gallery
                                 ? 0
-                                : std::max(1L, std::lround(room / layout_->itemSize().width));
+                                : std::max(1L, static_cast<long>(room / layout_->itemSize().width));
     const auto last = static_cast<ptrdiff_t>(entries_.size()) - 1;
     ptrdiff_t step = 0;
     switch (event.key) {
@@ -1083,52 +1115,82 @@ void FilesView::endRenaming(bool isKept) {
     }
 }
 
-void FilesView::safeAreaInsetsDidChange() {
-    View::safeAreaInsetsDidChange();
-    setNeedsLayout();
+// Those of a list go on to the end of the window.
+void FilesView::placeStripes() {
+    stripes_->setHidden(way_ != FilesWay::List);
+    if (stripes_->isHidden()) {
+        return;
+    }
+    const auto size = grid_->bounds().size;
+    const double height = rowHeight(way_);
+    size_t used = 0;
+    for (size_t row = entries_.size() | 1; rowTop + static_cast<double>(row) * height < size.height;
+         row += 2) {
+        if (used == stripes_->subviews().size()) {
+            const auto stripe = std::make_shared<View>();
+            stripe->setBackgroundColor(windowStripe());
+            stripe->layer()->setCornerRadius(rowRadius);
+            stripes_->addSubview(stripe);
+        }
+        stripes_->subviews()[used++]->setFrame(
+            {rowInset,
+             rowTop + static_cast<double>(row) * height,
+             std::max(0.0, size.width - 2 * rowInset),
+             height}
+        );
+    }
+    while (stripes_->subviews().size() > used) {
+        stripes_->subviews().back()->removeFromSuperview();
+    }
+    stripes_->setFrame({0, 0, size.width, size.height});
 }
 
 void FilesView::layoutSubviews() {
     View::layoutSubviews();
     const auto size = bounds().size;
-    const double top = safeAreaInsets().top;
     const bool hasTitles = way_ == FilesWay::List;
     const auto frames = columnFrames(size.width, headerHeight, way_);
-    const double start = rowMargin + rowIcon + 8;
+    const double start = rowMargin(way_) + rowIcon + rowGap + columnStart;
     for (size_t index = 0; index < titles_.size(); ++index) {
         const Title &title = titles_[index];
-        Rect frame = index ? frames[index - 1]
-                           : Rect{start, 0, std::max(0.0, nameEnd(size.width, way_) - start), headerHeight};
-        title.control->setHidden(!hasTitles || frame.size.width == 0);
-        frame.origin.y = top;
+        // Two points before what is under it.
+        const Rect frame = index ? Rect{frames[index - 1].origin.x - 2,
+                                        0,
+                                        frames[index - 1].size.width ? frames[index - 1].size.width + 6 : 0,
+                                        headerHeight}
+                                 : Rect{start, 0, std::max(0.0, nameEnd(size.width, way_) - start), headerHeight};
+        title.control->setHidden(!hasTitles || frame.size.width <= 0);
         title.control->setFrame(frame);
-        const double text = std::ceil(title.label->sizeThatFits({}).width);
-        const bool isRight = title.order == FileOrder::Size;
-        const double x = isRight ? frame.size.width - text : 0;
-        title.label->setFrame({x, 0, text, headerHeight});
-        title.arrow->setFrame({isRight ? x - 14 : text + 4, 0, 10, headerHeight});
+        title.label->setFrame({0, 0, std::ceil(title.label->sizeThatFits({}).width), headerHeight});
+        title.arrow->setFrame({frame.size.width - 10, 0, 10, headerHeight});
+        // At its end.
+        const double end = index + 1 < titles_.size() && frames[index].size.width > 0
+                               ? frames[index].origin.x - columnStart
+                               : size.width - rowInset;
+        title.line->setHidden(title.control->isHidden());
+        title.line->setFrame({end - 0.5, (headerHeight - columnLine) / 2, 1, columnLine});
     }
     const double hairline = 1 / std::max(1.0, traitCollection().displayScale);
     line_->setHidden(!hasTitles);
-    line_->setFrame(
-        {rowInset, top + headerHeight - hairline, std::max(0.0, size.width - 2 * rowInset), hairline}
-    );
+    line_->setFrame({0, headerHeight - 2 * hairline, size.width, 2 * hairline});
     if (isRow()) {
-        layout_->setItemSize({std::max(1.0, size.width), rowHeight});
+        layout_->setItemSize({std::max(1.0, size.width), rowHeight(way_)});
         layout_->setMinimumLineSpacing(0);
-        layout_->setSectionInset({4, 0, 10, 0});
+        layout_->setSectionInset({rowTop, 0, 10, 0});
     } else if (way_ == FilesWay::Gallery) {
         layout_->setItemSize({stripTile, std::max(1.0, size.height)});
         layout_->setMinimumLineSpacing(0);
-        layout_->setSectionInset({0, tileMargin, 0, tileMargin});
+        layout_->setSectionInset({0, stripMargin, 0, stripMargin});
     } else {
-        const double room = std::max(tileWidth, size.width - 2 * tileMargin);
-        layout_->setItemSize({std::floor(room / std::floor(room / tileWidth)), tileHeight});
-        layout_->setMinimumLineSpacing(4);
-        layout_->setSectionInset({tileTop, tileMargin, tileMargin, tileMargin});
+        // As many as fit, from the left. The rest of the room stays at the right.
+        const double room = std::max(tileWidth, size.width - tileMargin);
+        layout_->setItemSize({tileWidth, tileHeight});
+        layout_->setMinimumLineSpacing(0);
+        layout_->setSectionInset({tileTop, tileMargin, tileMargin, std::fmod(room, tileWidth)});
     }
-    const double begin = hasTitles ? top + headerHeight : 0;
+    const double begin = hasTitles ? headerHeight : 0;
     grid_->setFrame({0, begin, size.width, std::max(0.0, size.height - begin)});
+    placeStripes();
     placeField();
 }
 

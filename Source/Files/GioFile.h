@@ -16,6 +16,9 @@ namespace dewmorph {
 // Of `user.xdg.tags`, with commas between them.
 inline constexpr const char *tagsAttribute = "xattr::xdg.tags";
 
+// Not by way of GIO, which writes what is not ASCII in another way.
+inline constexpr const char *commentAttribute = "user.xdg.comment";
+
 struct Release {
     void operator()(gpointer object) const {
         g_object_unref(object);
@@ -62,8 +65,9 @@ inline std::string uriOf(const File &file) {
 }
 
 inline std::string attribute(const Info &info, const char *name) {
-    const char *text =
-        g_file_info_has_attribute(info.get(), name) ? g_file_info_get_attribute_string(info.get(), name) : nullptr;
+    const char *text = g_file_info_has_attribute(info.get(), name)
+                           ? g_file_info_get_attribute_string(info.get(), name)
+                           : nullptr;
     return text ? text : "";
 }
 

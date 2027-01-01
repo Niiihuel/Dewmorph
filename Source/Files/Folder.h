@@ -116,6 +116,13 @@ struct FileDetails {
     int64_t opened = 0;
     // Who may do what with it.
     std::vector<std::pair<std::string, std::string>> access{};
+    // Whether who asks may read it, and change it.
+    bool canRead = true;
+    bool canWrite = true;
+    // What the user wrote about it.
+    std::string comment{};
+    // What it takes in the disk.
+    uint64_t room = 0;
     std::string problem{};
 };
 

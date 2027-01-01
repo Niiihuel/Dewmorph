@@ -13,6 +13,7 @@
 #include <deque>
 #include <gio/gdesktopappinfo.h>
 #include <sstream>
+#include <sys/xattr.h>
 #include <tuple>
 
 namespace dewmorph {
@@ -20,6 +21,8 @@ namespace {
 
 // One that is larger takes longer to open than to look at its icon.
 constexpr uint64_t largestPicture = 64ULL << 20;
+
+constexpr size_t mostComment = 4096;
 
 constexpr const char *attributes =
     "standard::name,standard::display-name,standard::edit-name,standard::type,standard::is-hidden,"
@@ -307,7 +310,10 @@ FileDetails readDetails(const std::string &uri) {
     Error error;
     const Info info(g_file_query_info(
         file.get(),
-        (std::string(attributes) + ",time::created,time::access,unix::mode,owner::user,owner::group").c_str(),
+        (std::string(attributes) +
+         ",time::created,time::access,unix::mode,owner::user,owner::group,access::can-read,access::can-write,"
+         "standard::allocated-size")
+            .c_str(),
         G_FILE_QUERY_INFO_NONE,
         nullptr,
         &error.error
@@ -338,6 +344,21 @@ FileDetails readDetails(const std::string &uri) {
             {attribute(info, G_FILE_ATTRIBUTE_OWNER_GROUP), access(3)},
             {"everyone", access(0)}
         };
+    }
+    details.room = g_file_info_get_attribute_uint64(info.get(), G_FILE_ATTRIBUTE_STANDARD_ALLOCATED_SIZE);
+    const auto can = [&](const char *name) {
+        return !g_file_info_has_attribute(info.get(), name) ||
+               g_file_info_get_attribute_boolean(info.get(), name);
+    };
+    details.canRead = can(G_FILE_ATTRIBUTE_ACCESS_CAN_READ);
+    details.canWrite = can(G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE);
+    if (const std::string path = taken(g_file_get_path(file.get())); !path.empty()) {
+        std::string comment(mostComment, '\0');
+        const ssize_t size = getxattr(path.c_str(), commentAttribute, comment.data(), comment.size());
+        comment.resize(static_cast<size_t>(std::max<ssize_t>(0, size)));
+        if (g_utf8_validate(comment.data(), static_cast<gssize>(comment.size()), nullptr)) {
+            details.comment = std::move(comment);
+        }
     }
     return details;
 }
@@ -386,9 +407,9 @@ std::vector<FolderPlace> usualFolders() {
     };
 
     for (const auto &[folder, symbol] :
-         {Usual{G_USER_DIRECTORY_DESKTOP, "dock.rectangle"},
+         {Usual{G_USER_DIRECTORY_DESKTOP, "menubar.dock.rectangle"},
           Usual{G_USER_DIRECTORY_DOCUMENTS, "doc"},
-          Usual{G_USER_DIRECTORY_DOWNLOAD, "tray"},
+          Usual{G_USER_DIRECTORY_DOWNLOAD, "arrow.down.circle"},
           Usual{G_USER_DIRECTORY_PICTURES, "photo"},
           Usual{G_USER_DIRECTORY_MUSIC, "music.note"},
           Usual{G_USER_DIRECTORY_VIDEOS, "video.fill"}}) {

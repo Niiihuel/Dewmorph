@@ -6,10 +6,13 @@
 #include "Files/FileChanges.h"
 #include "Files/Folder.h"
 #include "Files/GioFile.h"
+#include "Images/Orientation.h"
 #include "Language/Language.h"
+#include <cerrno>
 #include <filesystem>
 #include <map>
 #include <optional>
+#include <sys/xattr.h>
 #include <utility>
 
 namespace dewmorph {
@@ -251,7 +254,8 @@ std::map<std::string, std::string> trashedPlaces() {
 FileMeasure measure(GFile *file, const FileTask &task) {
     const Info info(g_file_query_info(
         file,
-        G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE,
+        G_FILE_ATTRIBUTE_STANDARD_TYPE "," G_FILE_ATTRIBUTE_STANDARD_SIZE
+                                       "," G_FILE_ATTRIBUTE_STANDARD_ALLOCATED_SIZE,
         G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
         nullptr,
         nullptr
@@ -260,7 +264,11 @@ FileMeasure measure(GFile *file, const FileTask &task) {
         return {};
     }
     if (g_file_info_get_file_type(info.get()) != G_FILE_TYPE_DIRECTORY) {
-        return {static_cast<uint64_t>(std::max<goffset>(0, g_file_info_get_size(info.get()))), 1};
+        return {
+            static_cast<uint64_t>(std::max<goffset>(0, g_file_info_get_size(info.get()))),
+            g_file_info_get_attribute_uint64(info.get(), G_FILE_ATTRIBUTE_STANDARD_ALLOCATED_SIZE),
+            1
+        };
     }
     FileMeasure all;
     std::vector<File> children;
@@ -268,6 +276,7 @@ FileMeasure measure(GFile *file, const FileTask &task) {
     for (const File &child : children) {
         const FileMeasure one = measure(child.get(), task);
         all.size += one.size;
+        all.room += one.room;
         all.count += one.count;
     }
     return all;
@@ -306,6 +315,7 @@ FileMeasure measureFiles(const std::vector<std::string> &uris, const FileTask &t
     for (const std::string &uri : uris) {
         const FileMeasure one = measure(fileOf(uri).get(), task);
         all.size += one.size;
+        all.room += one.room;
         all.count += one.count;
     }
     return all;
@@ -446,7 +456,62 @@ FileOutcome renameFile(const std::string &uri, const std::string &name) {
                    : FileOutcome{.problem = error.text()};
 }
 
+bool canTurn(const std::string &type) {
+    return type == "image/jpeg" || type == "image/png";
+}
+
+FileOutcome turnPictures(const std::vector<std::string> &uris, bool isLeft) {
+    FileOutcome outcome{.change = {.kind = FileChange::Kind::Turn}};
+    for (const std::string &uri : uris) {
+        const File file = fileOf(uri);
+        Error error;
+        g_autofree char *bytes = nullptr;
+        g_autofree char *tag = nullptr;
+        gsize size = 0;
+        // Another file takes its place, so its tags would go.
+        const Info kept(g_file_query_info(file.get(), "xattr::*", G_FILE_QUERY_INFO_NONE, nullptr, nullptr));
+        if (g_file_load_contents(file.get(), nullptr, &bytes, &size, &tag, &error.error)) {
+            const std::string picture(bytes, size);
+            auto turned = withOrientation(picture, turnedOrientation(orientationOf(picture), isLeft));
+            turned = turned ? turned : turnedPng(picture, isLeft);
+            if (!turned) {
+                g_set_error_literal(
+                    &error.error, G_IO_ERROR, G_IO_ERROR_NOT_SUPPORTED, tr("This picture can’t be rotated.")
+                );
+            } else if (
+                g_file_replace_contents(
+                    file.get(),
+                    turned->data(),
+                    turned->size(),
+                    tag,
+                    false,
+                    G_FILE_CREATE_NONE,
+                    nullptr,
+                    nullptr,
+                    &error.error
+                )
+            ) {
+                if (kept) {
+                    g_file_set_attributes_from_info(
+                        file.get(), kept.get(), G_FILE_QUERY_INFO_NONE, nullptr, nullptr
+                    );
+                }
+                outcome.change.places.push_back({uri, uri});
+            }
+        }
+        outcome.problem = outcome.problem.empty() ? error.text() : outcome.problem;
+    }
+    return outcome;
+}
+
 FileOutcome undoChange(const FileChange &change) {
+    if (change.kind == FileChange::Kind::Turn) {
+        std::vector<std::string> turned;
+        for (const FileChange::Place &place : change.places) {
+            turned.push_back(place.to);
+        }
+        return turnPictures(turned, false);
+    }
     if (change.kind == FileChange::Kind::Make) {
         std::vector<std::string> made;
         for (const FileChange::Place &place : change.places) {
@@ -476,6 +541,14 @@ FileOutcome undoChange(const FileChange &change) {
         outcome.problem = outcome.problem.empty() ? error.text() : outcome.problem;
     }
     return outcome;
+}
+
+std::string setComment(const std::string &uri, const std::string &comment) {
+    const std::string path = taken(g_file_get_path(fileOf(uri).get()));
+    const int result = comment.empty()
+                           ? removexattr(path.c_str(), commentAttribute)
+                           : setxattr(path.c_str(), commentAttribute, comment.data(), comment.size(), 0);
+    return result == 0 || (comment.empty() && errno == ENODATA) ? "" : g_strerror(errno);
 }
 
 std::string setTags(const std::string &uri, const std::vector<std::string> &tags) {

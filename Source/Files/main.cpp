@@ -21,5 +21,8 @@ int main(int count, char **arguments) {
     if (word == "--choose") {
         return dewmorph::answerFileChooser();
     }
+    if (count == 3 && std::string_view(arguments[1]) == dewmorph::infoWord) {
+        return dewmorph::showFileInfo(arguments[2]);
+    }
     return dewmorph::showFiles(count > 1 ? arguments[1] : nullptr);
 }

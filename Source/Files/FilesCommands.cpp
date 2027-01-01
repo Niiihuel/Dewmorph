@@ -4,7 +4,6 @@
 //
 
 #include "Files/Archives.h"
-#include "Files/FileInfo.h"
 #include "Files/FilesController.h"
 #include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
@@ -13,8 +12,10 @@
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <array>
+#include <ranges>
 
 // What the user does with the files, and the menus for it.
 namespace dewmorph {
@@ -23,6 +24,8 @@ using namespace morphglass;
 using Elements = std::vector<std::shared_ptr<MenuElement>>;
 
 constexpr size_t mostUndone = 50;
+// Each one is a window.
+constexpr size_t mostInfo = 10;
 
 struct Order {
     FileOrder order;
@@ -150,7 +153,7 @@ void FilesController::openSelected() {
         }
         return;
     }
-    if (chooser_) {
+    if (chooseButton_) {
         choose();
         return;
     }
@@ -363,6 +366,12 @@ void FilesController::trashSelected() {
     });
 }
 
+void FilesController::turnSelected() {
+    change(tr("Rotate"), tr("Not every picture was rotated"), "", [uris = selectedUris()](FileTask &) {
+        return turnPictures(uris, true);
+    });
+}
+
 void FilesController::toggleTag(const std::string &tag) {
     const auto selected = files()->selected();
     // As in the Finder: all of them get it, unless they all have it.
@@ -384,67 +393,13 @@ void FilesController::toggleTag(const std::string &tag) {
 }
 
 void FilesController::showInfo() {
-    const auto selected = files()->selected();
-    if (selected.empty() && !takesFiles()) {
-        return;
+    auto uris = selectedUris();
+    if (uris.empty() && takesFiles()) {
+        uris.push_back(folder().uri);
     }
-    const std::string uri = selected.empty() ? folder().uri : selected.front().uri;
-    const auto details = std::make_shared<FileDetails>();
-    actions_.perform(
-        FilesQueue::Read,
-        [details, uri] { *details = readDetails(uri); },
-        [this, details, uri] {
-            if (!details->problem.empty()) {
-                tell(tr("There is no information"), details->problem);
-                return;
-            }
-            const FileEntry entry = details->entry;
-            const auto info = std::make_shared<FileInfo>(
-                std::move(*details),
-                programs(entry.type),
-                lookOf(entry, false),
-                [this, type = entry.type](const std::string &program) {
-                    programs_.erase(type);
-                    const auto problem = std::make_shared<std::string>();
-                    actions_.perform(
-                        FilesQueue::Read,
-                        [problem, type, program] { *problem = setUsualProgram(type, program); },
-                        [this, problem] {
-                            if (!problem->empty()) {
-                                tell(tr("It stays with the one before"), *problem);
-                            }
-                        }
-                    );
-                }
-            );
-            const auto sheet = FileInfo::withBar(info);
-            info_ = sheet;
-            // The keys would go on to the file, under it.
-            if (const auto owner = view()->window()) {
-                owner->focusSystem().focus(nullptr);
-            }
-            present(sheet);
-            if (!entry.isFolder) {
-                return;
-            }
-            // What is in it may take long to add up, and no one may be looking any longer.
-            const auto measure = std::make_shared<FileMeasure>();
-            const auto task = std::make_shared<FileTask>();
-            actions_.perform(
-                FilesQueue::Search,
-                [measure, task, uri, info = std::weak_ptr(info)] {
-                    if (!info.expired()) {
-                        *measure = measureFiles({uri}, *task);
-                    }
-                },
-                [measure, info = std::weak_ptr(info)] {
-                    if (const auto own = info.lock()) {
-                        own->setMeasure(*measure);
-                    }
-                }
-            );
-        }
-    );
+    for (const std::string &uri : uris | std::views::take(mostInfo)) {
+        actions_.openInfo(uri);
+    }
 }
 
 // MARK: Choosing
@@ -458,41 +413,75 @@ bool FilesController::isOffered(const FileEntry &entry) const {
            (request->filters.empty() || request->filters[filter_].has(entry));
 }
 
-void FilesController::addChooser() {
-    const FileRequest &request = *actions_.request;
-    filter_ = request.filter;
-    std::vector<std::string> filters;
-    for (const FileFilter &filter : request.filters) {
-        filters.push_back(filter.name);
+void FilesController::updateFilters() {
+    std::vector<std::shared_ptr<MenuElement>> all;
+    const auto &filters = actions_.request->filters;
+    for (size_t index = 0; index < filters.size(); ++index) {
+        const auto each = Action::create(filters[index].name, [this, index](Action &) {
+            filter_ = index;
+            updateFilters();
+            updateAll();
+        });
+        each->setState(index == filter_ ? MenuElementState::On : MenuElementState::Off);
+        all.push_back(each);
     }
-    chooser_ = ChooserBar::create(
-        {.button = request.button,
-         .name = request.kind == FileRequest::Kind::Save ? std::optional(request.name) : std::nullopt,
-         .filters = std::move(filters),
-         .filter = filter_,
-         .makesFolders = request.kind != FileRequest::Kind::Open},
-        {.choose = [this] { choose(); },
-         .cancel = actions_.close,
-         .change = [this] { updateChooser(); },
-         .makeFolder = [this] { newFolder(); },
-         .filter =
-             [this](size_t filter) {
-                 filter_ = filter;
-                 updateAll();
-             }}
-    );
-    view()->addSubview(chooser_);
+    filterButton_->setMenu(Menu::create(std::move(all)));
 }
 
 void FilesController::viewDidAppear(bool animated) {
     ViewController::viewDidAppear(animated);
-    if (chooser_) {
-        chooser_->beginEditing();
+    askNameAtFirst();
+}
+
+void FilesController::askNameAtFirst() {
+    if (!isNameAsked_ && isSaving() && view()->window() && !folder().title.empty() && takesFiles()) {
+        isNameAsked_ = true;
+        askName();
     }
 }
 
+bool FilesController::isSaving() const {
+    return actions_.request && actions_.request->kind == FileRequest::Kind::Save;
+}
+
+void FilesController::askName() {
+    const auto alert = AlertController::create(tr("Save in “") + folder().title + "”", "");
+    const auto field = alert->addTextField([this](const std::shared_ptr<TextField> &field) {
+        field->setPlaceholder(tr("Name"));
+        field->setAccessibilityLabel(tr("Name"));
+        field->setText(name_);
+    });
+    const auto save =
+        AlertAction::create(actions_.request->button, AlertAction::Style::Default, [this](AlertAction &) {
+            chooseName(name_);
+        });
+    save->setEnabled(!name_.empty());
+    field->addAction(
+        [this, save = std::weak_ptr(save), field = field.get()](const auto &) {
+            name_ = field->text();
+            if (const auto button = save.lock()) {
+                button->setEnabled(!name_.empty());
+            }
+        },
+        ControlEvent::EditingChanged
+    );
+    alert->addAction(save);
+    alert->setPreferredAction(save);
+    // The window is under it, to go to another one and save there.
+    alert->addAction(AlertAction::create(tr("Choose Another Folder"), AlertAction::Style::Default));
+    alert->addAction(AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel, [this](AlertAction &) {
+        actions_.close();
+    }));
+    present(alert, true, [field](bool) {
+        // All of it but for what tells its kind.
+        const std::string text = field->text();
+        const size_t dot = text.rfind('.');
+        field->setSelectedTextRange({0, dot == std::string::npos || dot == 0 ? text.size() : dot});
+    });
+}
+
 void FilesController::updateChooser() {
-    if (!chooser_) {
+    if (!chooseButton_) {
         return;
     }
     const FileRequest &request = *actions_.request;
@@ -509,19 +498,24 @@ void FilesController::updateChooser() {
             canChoose = selected.empty() ? takesFiles() : isOne || request.isMultiple;
             break;
         case FileRequest::Kind::Save:
-            canChoose = takesFiles() && !chooser_->name().empty();
+            canChoose = takesFiles();
     }
-    chooser_->setEnabled(canChoose, takesFiles());
+    chooseButton_->setEnabled(canChoose);
+    // Its words are not read on the blue while it is disabled.
+    chooseButton_->setProminent(canChoose);
+    if (folderButton_) {
+        folderButton_->setEnabled(takesFiles());
+    }
 }
 
 void FilesController::choose() {
-    if (!chooser_->isEnabled()) {
+    if (!chooseButton_->isEnabled()) {
         return;
     }
     const FileRequest &request = *actions_.request;
     const auto selected = files()->selected();
-    if (request.kind == FileRequest::Kind::Save) {
-        chooseName(chooser_->name());
+    if (isSaving()) {
+        askName();
     } else if (request.kind == FileRequest::Kind::Open && selected.front().isFolder) {
         openSelected();
     } else {
@@ -534,7 +528,7 @@ void FilesController::chooseName(const std::string &name) {
         tell(
             "“" + name + tr("” cannot be its name"),
             tr("A name has no slashes, and is not only dots."),
-            [this] { chooser_->beginEditing(); }
+            [this] { askName(); }
         );
         return;
     }
@@ -573,7 +567,7 @@ void FilesController::chooseName(const std::string &name) {
             );
             alert->addAction(
                 AlertAction::create(tr("Cancel"), AlertAction::Style::Cancel, [this](AlertAction &) {
-                    chooser_->beginEditing();
+                    askName();
                 })
             );
             alert->addAction(
@@ -603,7 +597,7 @@ DropOperation FilesController::propose(const std::string &to, const DragSession 
         return DropOperation::Cancel;
     }
     // Those of another program may be known only once they are let go of. They stay where they are.
-    if (!session.isLocal() && chooser_) {
+    if (!session.isLocal() && chooseButton_) {
         return DropOperation::Cancel;
     }
     if (!session.isLocal()) {
@@ -740,6 +734,24 @@ std::shared_ptr<Menu> FilesController::tagMenu(const std::vector<FileEntry> &ent
     return Menu::create(tr("Tags"), symbol("tag"), "", MenuOptions::None, std::move(all));
 }
 
+std::shared_ptr<Menu> FilesController::shareMenu(const std::vector<FileEntry> &entries) {
+    Elements all;
+    const bool areFiles = std::ranges::all_of(entries, [](const FileEntry &entry) {
+        return !entry.isFolder && entry.uri.starts_with("file:");
+    });
+    if (areFiles && canMail()) {
+        all.push_back(action(tr("Mail"), "envelope", [this] {
+            std::vector<std::string> paths;
+            for (const std::string &uri : selectedUris()) {
+                paths.push_back(pathText(uri));
+            }
+            mail(paths);
+        }));
+    }
+    all.push_back(action(tr("Copy"), "doc.on.doc", [this] { copySelected(false); }));
+    return Menu::create(std::move(all));
+}
+
 std::shared_ptr<Menu> FilesController::trashMenu() {
     if (files()->selected().empty()) {
         const auto empty = destructive(tr("Empty Trash"), [this] {
@@ -850,6 +862,9 @@ std::shared_ptr<Menu> FilesController::menu() {
     Elements changing;
     if (isOne && first.canRename && shownWay() != FilesWay::Gallery) {
         changing.push_back(action(tr("Rename"), "pencil", [this] { files()->beginRenaming(); }));
+    }
+    if (std::ranges::all_of(selected, [](const FileEntry &entry) { return canTurn(entry.type); })) {
+        changing.push_back(action(tr("Rotate Left"), "rotate.left", [this] { turnSelected(); }));
     }
     if (takesFiles()) {
         changing.push_back(action(tr("Duplicate"), "plus.square.on.square", [this] { duplicate(); }));

@@ -58,8 +58,11 @@ struct FilesActions {
     std::function<void(const std::string &drive)> ejectDrive;
     std::function<void(const FilesLook &look)> keep;
     std::function<void(const std::string &uri)> openWindow;
+    // What there is to know of it, in one.
+    std::function<void(const std::string &uri)> openInfo;
     // To other programs, with a picture that goes with the pointer.
-    std::function<void(const std::vector<std::string> &uris, std::shared_ptr<const morphglass::Image> picture)>
+    std::function<
+        void(const std::vector<std::string> &uris, std::shared_ptr<const morphglass::Image> picture)>
         dragOut;
     // Whether the key is held with which what is dragged is copied.
     std::function<bool()> isCopying;
@@ -75,7 +78,7 @@ inline constexpr const char *tagScheme = "tag:";
 // The files of the user, as in the Finder: the places at the side, and a folder with its bar.
 class FilesController final : public morphglass::ViewController, public morphglass::SearchResultsUpdating {
     public:
-    static constexpr lightmorph::Size usualSize{940, 580};
+    static constexpr lightmorph::Size usualSize{920, 560};
     static constexpr lightmorph::Size leastSize{700, 340};
 
     // The window: the controller with the places at its side.
@@ -168,8 +171,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
     }
 
     // Null when there is nothing to choose.
-    const std::shared_ptr<ChooserBar> &chooser() const {
-        return chooser_;
+    const std::shared_ptr<morphglass::BarButtonItem> &chooseButton() const {
+        return chooseButton_;
     }
 
     const std::shared_ptr<ViewSwitch> &views() const {
@@ -329,7 +332,15 @@ class FilesController final : public morphglass::ViewController, public morphgla
     // Folders are always there, to go into them.
     bool isOffered(const FileEntry &entry) const;
 
-    void addChooser();
+    void updateFilters();
+
+    bool isSaving() const;
+
+    // Of what is to be written, in a dialog over the folder.
+    void askName();
+
+    // As the window opens, once the folder is known.
+    void askNameAtFirst();
 
     void updateChooser();
 
@@ -414,6 +425,13 @@ class FilesController final : public morphglass::ViewController, public morphgla
 
     void trashSelected();
 
+    void turnSelected();
+
+    void markUpSelected();
+
+    // All that is in a folder, for the quick look.
+    void measureFolder(const FileEntry &entry, std::function<void(const std::string &text)> done);
+
     // Asks first.
     void deleteForGood(std::vector<std::string> uris, const std::string &question);
 
@@ -443,6 +461,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::shared_ptr<morphglass::Menu> programMenu(const FileEntry &entry);
 
     std::shared_ptr<morphglass::Menu> tagMenu(const std::vector<FileEntry> &entries);
+
+    std::shared_ptr<morphglass::Menu> shareMenu(const std::vector<FileEntry> &entries);
 
     std::shared_ptr<morphglass::Menu> orderMenu();
 
@@ -475,6 +495,7 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::vector<Done> undo_;
     std::vector<std::shared_ptr<Job>> jobs_;
     std::map<std::string, std::vector<FileProgram>> programs_;
+    std::shared_ptr<FileTask> measuring_;
     std::vector<Drive> drives_;
     // Where the disks that were opened are.
     std::map<std::string, std::string> driveFolders_;
@@ -487,18 +508,20 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::shared_ptr<PlacesView> places_;
     // Of the columns, and the lines between them.
+    std::shared_ptr<ContentSheet> ground_;
     std::shared_ptr<morphglass::ScrollView> columns_;
     std::vector<std::shared_ptr<morphglass::View>> lines_;
     std::shared_ptr<FilePreview> preview_;
     // The one at the end of the columns.
     std::shared_ptr<FilePreview> columnPreview_;
     std::shared_ptr<QuickLook> quickLook_;
-    std::weak_ptr<morphglass::ViewController> info_;
     std::shared_ptr<TabStrip> strip_;
     std::shared_ptr<ProgressCard> card_;
     std::shared_ptr<PathBar> pathBar_;
-    std::shared_ptr<ChooserBar> chooser_;
     size_t filter_ = 0;
+    // What is to be written, and whether it was asked as the window opened.
+    std::string name_;
+    bool isNameAsked_ = false;
     std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;
@@ -507,7 +530,13 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::shared_ptr<morphglass::BarButtonItem> forwardButton_;
     std::shared_ptr<morphglass::BarButtonItem> viewsButton_;
     std::shared_ptr<morphglass::BarButtonItem> orderButton_;
+    std::shared_ptr<morphglass::BarButtonItem> tagsButton_;
+    std::shared_ptr<morphglass::BarButtonItem> shareButton_;
     std::shared_ptr<morphglass::BarButtonItem> menuButton_;
+    // Null when there is nothing to choose, and the others when they are of no use.
+    std::shared_ptr<morphglass::BarButtonItem> chooseButton_;
+    std::shared_ptr<morphglass::BarButtonItem> filterButton_;
+    std::shared_ptr<morphglass::BarButtonItem> folderButton_;
 };
 
 } // namespace dewmorph

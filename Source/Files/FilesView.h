@@ -28,13 +28,16 @@ class TextField;
 
 namespace dewmorph {
 
-// As icons, as a list with their dates, sizes and kinds, as one of the columns of a path, or in a line under what
-// is in the one that is selected.
+// As icons, as a list with their dates, sizes and kinds, as one of the columns of a path, or in a line under
+// what is in the one that is selected.
 enum class FilesWay { Icons, List, Columns, Gallery };
 
 // The files of a folder.
 class FilesView final : public morphglass::View {
     public:
+    // Of the titles over a list.
+    static constexpr double headerHeight = 27;
+
     struct Handlers {
         // Those that are selected.
         std::function<void()> open;
@@ -55,8 +58,10 @@ class FilesView final : public morphglass::View {
         std::function<bool()> leave;
         // Return, when it is not for the name. Whether it was for something else.
         std::function<bool()> enter;
-        // What would happen to what is dragged to a folder, which is empty for the one that is seen, and to do it.
-        std::function<morphglass::DropOperation(const std::string &folder, const morphglass::DragSession &session)>
+        // What would happen to what is dragged to a folder, which is empty for the one that is seen, and to
+        // do it.
+        std::function<
+            morphglass::DropOperation(const std::string &folder, const morphglass::DragSession &session)>
             propose;
         std::function<void(const std::string &folder, const morphglass::DragSession &session)> drop;
         // What is dragged leaves the window.
@@ -114,8 +119,6 @@ class FilesView final : public morphglass::View {
     protected:
     void layoutSubviews() override;
 
-    void safeAreaInsetsDidChange() override;
-
     private:
     class Cell;
     class Content;
@@ -126,6 +129,7 @@ class FilesView final : public morphglass::View {
         std::shared_ptr<morphglass::Control> control;
         std::shared_ptr<morphglass::Label> label;
         std::shared_ptr<morphglass::ImageView> arrow;
+        std::shared_ptr<morphglass::View> line;
     };
 
     FilesView() = default;
@@ -148,6 +152,8 @@ class FilesView final : public morphglass::View {
     void find(const std::string &letters);
 
     void placeField();
+
+    void placeStripes();
 
     bool isRow() const {
         return way_ == FilesWay::List || way_ == FilesWay::Columns;
@@ -175,6 +181,7 @@ class FilesView final : public morphglass::View {
     std::shared_ptr<morphglass::CollectionViewFlowLayout> layout_;
     std::shared_ptr<morphglass::CollectionView> grid_;
     std::shared_ptr<morphglass::View> line_;
+    std::shared_ptr<morphglass::View> stripes_;
     std::vector<Title> titles_;
     std::shared_ptr<morphglass::TextField> field_;
 };

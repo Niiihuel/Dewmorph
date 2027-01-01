@@ -24,6 +24,8 @@ namespace morphglass {
 class Button;
 class BarButtonItem;
 class BarButtonItemGroup;
+class HoverGestureRecognizer;
+class Menu;
 class ImageView;
 class Label;
 class ProgressView;
@@ -38,6 +40,9 @@ namespace dewmorph {
 
 // Those that a Mac has, which are only names for whom does not know them.
 inline constexpr std::array fileTags{"Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Gray"};
+
+// That of the folders in the path bar, which do not follow the accent.
+morphglass::Color folderColor();
 
 morphglass::Color tagColor(const std::string &tag);
 
@@ -122,6 +127,7 @@ class PlacesView final : public morphglass::View {
 class ViewSwitch final : public morphglass::View {
     public:
     struct Way {
+        // Without one, its name is there instead.
         const char *symbol;
         const char *name;
     };
@@ -143,12 +149,15 @@ class ViewSwitch final : public morphglass::View {
     ViewSwitch() = default;
 
     std::vector<std::shared_ptr<morphglass::Control>> ways_;
+    std::vector<std::shared_ptr<morphglass::View>> lines_;
+    double step_ = 0;
+    double plate_ = 0;
 };
 
 // The folders that are open in the window, one of which is seen.
 class TabStrip final : public morphglass::View {
     public:
-    static constexpr double height = 38;
+    static constexpr double height = 36;
 
     struct Handlers {
         std::function<void(size_t tab)> choose;
@@ -186,7 +195,7 @@ class TabStrip final : public morphglass::View {
 // too.
 class PathBar final : public morphglass::View, public morphglass::ContextMenuInteractionDelegate {
     public:
-    static constexpr double height = 32;
+    static constexpr double height = 28;
 
     struct Handlers {
         std::function<void(const std::string &uri)> open;
@@ -229,6 +238,8 @@ class PathBar final : public morphglass::View, public morphglass::ContextMenuInt
     private:
     PathBar() = default;
 
+    void hovered(morphglass::HoverGestureRecognizer &gesture);
+
     Handlers handlers_;
     std::vector<FolderPlace> path_;
     std::string text_;
@@ -240,73 +251,6 @@ class PathBar final : public morphglass::View, public morphglass::ContextMenuInt
     // Null while it is not being written.
     std::shared_ptr<morphglass::TextField> field_;
     std::shared_ptr<morphglass::ContextMenuInteraction> interaction_;
-};
-
-// At the foot of the window when another program wants something chosen: the name to write it with, which
-// files are seen, and the buttons.
-class ChooserBar final : public morphglass::View {
-    public:
-    static constexpr double height = 52;
-
-    struct Content {
-        std::string button;
-        // None when nothing is to be written.
-        std::optional<std::string> name{};
-        std::vector<std::string> filters{};
-        size_t filter = 0;
-        bool makesFolders = false;
-    };
-
-    struct Handlers {
-        std::function<void()> choose;
-        std::function<void()> cancel;
-        // The name is another.
-        std::function<void()> change;
-        std::function<void()> makeFolder;
-        std::function<void(size_t filter)> filter;
-    };
-
-    static std::shared_ptr<ChooserBar> create(Content content, Handlers handlers);
-
-    std::string name() const;
-
-    void setName(const std::string &name);
-
-    // The keyboard goes to the name, all of it selected but for what tells its kind.
-    void beginEditing();
-
-    // Whether there is something to choose, and whether the folder takes another in it.
-    void setEnabled(bool canChoose, bool canMakeFolder);
-
-    bool isEnabled() const;
-
-    const std::shared_ptr<morphglass::TextField> &field() const {
-        return field_;
-    }
-
-    const std::shared_ptr<morphglass::Button> &button() const {
-        return choose_;
-    }
-
-    protected:
-    void layoutSubviews() override;
-
-    private:
-    ChooserBar() = default;
-
-    void showFilter();
-
-    Content content_;
-    Handlers handlers_;
-    std::shared_ptr<morphglass::View> line_;
-    // Null when nothing is to be written.
-    std::shared_ptr<morphglass::Label> label_;
-    std::shared_ptr<morphglass::TextField> field_;
-    // Null with less than two.
-    std::shared_ptr<morphglass::Button> filter_;
-    std::shared_ptr<morphglass::Button> folder_;
-    std::shared_ptr<morphglass::Button> cancel_;
-    std::shared_ptr<morphglass::Button> choose_;
 };
 
 // What takes long, how far it is, and a way to stop it.
@@ -336,6 +280,10 @@ class ProgressCard final : public morphglass::View {
     std::shared_ptr<morphglass::Control> cancel_;
 };
 
+// What the button of the places has in it. Without one it only takes them away and brings them back, and is
+// not seen while they are there, as in the Finder.
+using PlacesMenu = std::function<std::shared_ptr<morphglass::Menu>()>;
+
 // A window in the way of the files: the places at its side, or something else that scrolls, and beside them
 // what they open.
 void setColumns(
@@ -343,12 +291,37 @@ void setColumns(
     const std::shared_ptr<morphglass::View> &places,
     const std::shared_ptr<morphglass::ScrollView> &scroll,
     const std::shared_ptr<morphglass::ViewController> &content,
-    std::function<void()> close
+    const PlacesMenu &menu = {}
 );
 
-// Whether the places let through what is behind the window, blurred, as in a Mac: they have no material of
-// their own then.
+// What the places open, in the room that the bar leaves. It is solid from the top of the window down, and
+// nothing that is in it goes under the bar.
+class ContentSheet final : public morphglass::View {
+    public:
+    static std::shared_ptr<ContentSheet> create();
+
+    // In the room that the bar and the places leave in the content.
+    void place(const morphglass::View &content);
+
+    // What of it is a bar, under that of the window: the titles over a list. Without it there is none, and
+    // that of the window is as the rest. Before it is placed.
+    void setBar(std::optional<double> height);
+
+    private:
+    ContentSheet() = default;
+
+    std::optional<double> barHeight_;
+    std::shared_ptr<morphglass::View> bar_;
+
+    std::shared_ptr<morphglass::View> ground_;
+};
+
+// The surface of the places, which lets through what is behind the window, blurred, if it can.
+// Once the window has its view.
 void showBehindPlaces(morphglass::SplitViewController &window, bool isClear);
+
+// A line between this button of a bar and the next one in its glass. After each layout: the bar makes them.
+void divide(morphglass::BarButtonItem &item);
 
 void togglePlaces(morphglass::SplitViewController &window);
 
@@ -356,8 +329,8 @@ void togglePlaces(morphglass::SplitViewController &window);
 bool isGripOfColumns(morphglass::SplitViewController &window, lightmorph::Point point);
 
 // The leading side of the bar beside the places: the buttons of the content and its title, which in the
-// Finder is not in the middle. While the places are away it has what closes the window and what brings them
-// back. Without a window of columns there are none.
+// Finder is not in the middle. While the places are away it leaves room for the buttons of the window, and
+// has what brings them back.
 class ContentBar {
     public:
     using Groups = std::vector<std::shared_ptr<morphglass::BarButtonItemGroup>>;
@@ -365,16 +338,16 @@ class ContentBar {
     ContentBar(
         morphglass::ViewController &content,
         const std::shared_ptr<morphglass::SplitViewController> &window,
-        std::function<void()> close,
-        const Groups &own = {}
+        const Groups &own = {},
+        const PlacesMenu &menu = {}
     );
 
     // With a smaller line under it, if there is something to tell in it.
     void setTitle(const std::string &title, const std::string &subtitle = "");
 
     // After each layout of the content, since the places can be dragged away too, and as a search begins or
-    // ends: in a small window its field takes the room of the title.
-    void update();
+    // ends: in a small window its field takes the room of the title, as those of the content do.
+    void update(bool isNarrow = false);
 
     private:
     class Title;
@@ -386,6 +359,8 @@ class ContentBar {
     std::shared_ptr<Title> title_;
     // The same ones always: what is in a group that goes would go with it.
     Groups groups_;
+    // Those that are only there while the places are not.
+    size_t count_ = 0;
     bool isBeside_ = false;
     bool hidesTitle_ = false;
 };

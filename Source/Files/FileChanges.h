@@ -17,8 +17,8 @@ typedef struct _GCancellable GCancellable;
 
 namespace dewmorph {
 
-// What changes the files. As with what reads them, all of it waits for the disk, so none of it is for the main
-// thread, and nothing here ever writes over a file that was there.
+// What changes the files. As with what reads them, all of it waits for the disk, so none of it is for the
+// main thread, and nothing here ever writes over a file that was there.
 
 // Something long, for others to see how far it is and to stop it, from any thread.
 class FileTask final {
@@ -66,9 +66,10 @@ class FileTask final {
 
 // What was done, to undo it.
 struct FileChange {
-    enum class Kind { Move, Make, Trash };
+    enum class Kind { Move, Make, Trash, Turn };
 
-    // Where each was, and where it is now: nowhere before it was made, and in the trash its place is not known.
+    // Where each was, and where it is now: nowhere before it was made, and in the trash its place is not
+    // known.
     struct Place {
         std::string from;
         std::string to;
@@ -108,14 +109,26 @@ FileOutcome makeFolder(const std::string &parent);
 
 FileOutcome renameFile(const std::string &uri, const std::string &name);
 
-// What was moved goes back, what was made goes to the trash, and what is in the trash comes back.
+// A quarter of a turn, as the same file. Their pixels stay as they are, or only change places.
+FileOutcome turnPictures(const std::vector<std::string> &uris, bool isLeft);
+
+// Whether it is one of those that are turned.
+bool canTurn(const std::string &type);
+
+// What was moved goes back, what was turned too, what was made goes to the trash, and what is in the trash
+// comes back.
 FileOutcome undoChange(const FileChange &change);
 
 // As the file managers of KDE keep them, so they see each other's. None takes them all away.
 std::string setTags(const std::string &uri, const std::vector<std::string> &tags);
 
+// What the user writes about it, as KDE keeps it too. None takes it away.
+std::string setComment(const std::string &uri, const std::string &comment);
+
 struct FileMeasure {
     uint64_t size = 0;
+    // What it takes in the disk.
+    uint64_t room = 0;
     // Without the folders.
     uint64_t count = 0;
 };

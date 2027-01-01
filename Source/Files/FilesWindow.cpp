@@ -6,9 +6,12 @@
 #include "Files/FilesWindow.h"
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
+#include "Applications/ApplicationIcon.h"
 #include "Files/Archives.h"
+#include "Files/FileInfo.h"
 #include "Files/FilesController.h"
 #include "Files/FilesParts.h"
+#include "Images/ImageFile.h"
 #include "Language/Language.h"
 #include "Menus/MenuController.h"
 #include "Morphglass/Application/Window.h"
@@ -182,6 +185,24 @@ Beginning beginningOf(const char *word) {
     return {folder, uri};
 }
 
+// In pixels, for a screen with two in each point.
+constexpr int largeLook = 256;
+constexpr int smallLook = 64;
+
+std::shared_ptr<const morphglass::Image> lookOf(const FileEntry &entry, int side) {
+    if (!entry.picture.empty()) {
+        if (auto picture = shrunk(loadImage(entry.picture), side)) {
+            return picture;
+        }
+    }
+    for (const std::string &name : entry.icons) {
+        if (auto icon = themeIcon(name, "", side)) {
+            return icon;
+        }
+    }
+    return morphglass::Image::systemNamed(entry.isFolder ? "folder.fill" : "doc");
+}
+
 } // namespace
 
 int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer) {
@@ -255,6 +276,7 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
                 // There is one to choose in.
                 request ? files->go(uri) : openOwnWindow(uri.c_str());
             },
+        .openInfo = [](const std::string &uri) { openOwnWindow(infoWord, uri.c_str()); },
         .dragOut =
             [&](const std::vector<std::string> &uris, std::shared_ptr<const morphglass::Image> picture) {
                 if (dragging.begin({.uris = uris}, picture)) {
@@ -284,6 +306,7 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
             [&files](auto point) { return files->isGrip(point); }
         );
         showBehindPlaces(*root, frame->isClear());
+        frame->addButtons(*root->view());
         return root;
     });
     if (!host) {
@@ -314,6 +337,182 @@ int showFiles(const char *folder, const FileRequest *request, FileAnswer *answer
     host->run();
     // What is being copied is finished first, without a window that does not answer.
     SDL_HideWindow(window->window());
+    for (ServiceLoop &loop : loops) {
+        loop.stop();
+    }
+    return EXIT_SUCCESS;
+}
+
+int showFileInfo(const char *uri) {
+    SDL_SetHint(SDL_HINT_APP_ID, filesIdentifier);
+    const auto window = BareWindow::create(tr("Info"), 1, true, true);
+    if (!window) {
+        return EXIT_FAILURE;
+    }
+    std::shared_ptr<morphglass::SDLHost> host;
+    std::shared_ptr<FileInfo> info;
+    std::optional<WindowFrame> frame;
+    AppearanceService appearance([&](const Appearance &now) {
+        setAccent(now.accent);
+        info->view()->setTintColor(accentColor());
+        info->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
+    });
+    // What may take long is apart from what the user waits for.
+    std::array<ServiceLoop, 3> loops;
+    auto &[reading, drawing, adding] = loops;
+    const auto perform = [](ServiceLoop &loop, std::function<void()> work, std::function<void()> done) {
+        loop.perform([work = std::move(work), done = std::move(done)] {
+            work();
+            performOnMainThread(done);
+        });
+    };
+    std::string place = uri;
+    // The large one and the small one.
+    std::array<std::shared_ptr<const morphglass::Image>, 2> looks;
+    const std::function<void()> read = [&] {
+        const auto details = std::make_shared<FileDetails>();
+        perform(
+            reading,
+            [details, place] { *details = readDetails(place); },
+            [&, details] {
+                if (!details->problem.empty()) {
+                    info->tell(tr("There is no information"), details->problem);
+                    return;
+                }
+                const auto drawn = std::make_shared<decltype(looks)>();
+                perform(
+                    drawing,
+                    [drawn, entry = details->entry] {
+                        *drawn = {lookOf(entry, largeLook), lookOf(entry, smallLook)};
+                    },
+                    [&, drawn] {
+                        looks = *drawn;
+                        info->updateLook();
+                    }
+                );
+                SDL_SetWindowTitle(window->window(), tr("%1 Info", {details->entry.name}).c_str());
+                info->setDetails(std::move(*details));
+            }
+        );
+    };
+    const auto change = [&](std::function<std::string()> work, const char *title) {
+        const auto problem = std::make_shared<std::string>();
+        perform(
+            reading,
+            [problem, work = std::move(work)] { *problem = work(); },
+            [&, problem, title] {
+                if (!problem->empty()) {
+                    info->tell(title, *problem);
+                }
+                read();
+            }
+        );
+    };
+    FileInfo::Actions actions{
+        .setTags =
+            [&](const std::vector<std::string> &tags) {
+                change([place, tags] { return setTags(place, tags); }, tr("Not everything has the tag"));
+            },
+        .setProgram =
+            [&](const std::string &program) {
+                change(
+                    [place, program] { return setUsualProgram(readDetails(place).entry.type, program); },
+                    tr("It stays with the one before")
+                );
+            },
+        .rename =
+            [&](const std::string &name) {
+                const auto outcome = std::make_shared<FileOutcome>();
+                perform(
+                    reading,
+                    [outcome, place, name] { *outcome = renameFile(place, name); },
+                    [&, outcome] {
+                        if (outcome->problem.empty()) {
+                            place = outcome->change.places.front().to;
+                        } else {
+                            info->tell(tr("It keeps its name"), outcome->problem);
+                        }
+                        read();
+                    }
+                );
+            },
+        .setComment =
+            [&](const std::string &comment) {
+                change(
+                    [place, comment] { return setComment(place, comment); }, tr("The comment is not kept")
+                );
+            },
+        .resize =
+            [&](double height) {
+                // It is of this size and no other, so the compositors that put windows side by side leave it.
+                const int width = static_cast<int>(FileInfo::width);
+                SDL_SetWindowMinimumSize(window->window(), width, static_cast<int>(height));
+                SDL_SetWindowMaximumSize(window->window(), width, static_cast<int>(height));
+                SDL_SetWindowSize(window->window(), width, static_cast<int>(height));
+            },
+        .close = [&] { host->close(); }
+    };
+    const lightmorph::Size size{FileInfo::width, 520};
+    SDL_SetWindowSize(window->window(), static_cast<int>(size.width), static_cast<int>(size.height));
+    morphglass::SDLHost::Options options;
+    options.window = window->window();
+    host = morphglass::SDLHost::create(options, [&] {
+        info = std::make_shared<FileInfo>(
+            std::move(actions),
+            FilePreview::Handlers{
+                .load =
+                    [&](const FileEntry &entry, auto done) {
+                        const auto content = std::make_shared<FilePreview::Content>();
+                        perform(
+                            drawing,
+                            [content, entry] {
+                                *content = entry.isFolder ? *content : FilePreview::read(entry);
+                            },
+                            [content, done = std::move(done)] { done(std::move(*content)); }
+                        );
+                    },
+                .look = [&](const FileEntry &, bool isSmall) { return looks[isSmall ? 1 : 0]; }
+            }
+        );
+        frame.emplace(window->window(), size, *info->view(), windowContent(), [&](auto point) {
+            return info->isGrip(point);
+        });
+        frame->addButtons(*info->view(), WindowButtons::besideTitle, false);
+        return info;
+    });
+    if (!host) {
+        return EXIT_FAILURE;
+    }
+    const auto session =
+        std::make_unique<SystemBus>(std::vector<SystemService *>{&appearance}, G_BUS_TYPE_SESSION);
+    for (ServiceLoop &loop : loops) {
+        loop.start([] { return true; }, [] {});
+    }
+    read();
+    const auto programs = std::make_shared<std::vector<FileProgram>>();
+    const auto measure = std::make_shared<std::optional<FileMeasure>>();
+    FileTask task;
+    perform(
+        adding,
+        [&task, programs, measure, place] {
+            const auto entry = readDetails(place).entry;
+            if (entry.isFolder) {
+                *measure = measureFiles({place}, task);
+            } else {
+                *programs = programsFor(entry.type);
+            }
+        },
+        [&, programs, measure] {
+            if (*measure) {
+                info->setMeasure(**measure);
+            } else {
+                info->setPrograms(std::move(*programs));
+            }
+        }
+    );
+    host->run();
+    SDL_HideWindow(window->window());
+    task.cancel();
     for (ServiceLoop &loop : loops) {
         loop.stop();
     }

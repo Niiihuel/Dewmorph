@@ -12,6 +12,7 @@
 #include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Controllers/SplitViewController/SplitViewController.h"
 #include "Morphglass/Events/KeyCommand/KeyCommand.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Interactions/DropInteraction/DropInteraction.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
@@ -25,10 +26,10 @@
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Morphglass/VisualEffects/GlassEffect.h"
-#include "Notifications/NotificationCard.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace dewmorph {
 namespace {
@@ -39,42 +40,51 @@ using lightmorph::Size;
 constexpr double rowHeight = 32;
 constexpr double rowInset = 10;
 constexpr double rowRadius = 8;
-constexpr double iconCenter = 20;
-constexpr double iconRoom = 24;
-constexpr double textStart = 37;
-constexpr double headerHeight = 31;
-constexpr double headerStart = 17;
+constexpr double iconCenter = 19;
+constexpr double iconRoom = 28;
+constexpr double textStart = 36;
+constexpr double headerHeight = 32;
+// Its words are at the foot of that.
+constexpr double headerGap = 13;
+constexpr double headerStart = 16;
 constexpr double ejectSide = 24;
-constexpr double topMargin = 4;
+constexpr double topMargin = -barExcess;
 
 constexpr double waySide = barItemHeight - 8;
 constexpr double wayWidth = 34;
+constexpr double wayStep = 39.7;
+// Those with words.
+constexpr double wordStep = 73.6;
+constexpr double wordWidth = 68;
+// The glass around them is nearer than what the kit leaves for its buttons.
+constexpr double waysOut = 3;
+constexpr double wayLine = 20;
 
 // Of the width of the window.
 constexpr double mostTitle = 0.22;
+// After the buttons before it.
+constexpr double titleStart = 5;
 
 // Of the room beside the places, with the field of the search in it.
 constexpr double leastWithTitle = 600;
 
 constexpr double tabHeight = 28;
-constexpr double tabMargin = 10;
+constexpr double tabMargin = 7.5;
+constexpr double tabGap = 4;
+constexpr double tabInset = 2;
 constexpr double tabClose = 20;
 
-constexpr double chooserControl = 28;
-constexpr double chooserInset = 12;
-constexpr double chooserGap = 8;
-
-class NameField final : public TextField {
-    public:
-    using TextField::setContentInsets;
-};
-
 constexpr double pathMargin = 14;
-constexpr double stepIcon = 16;
-constexpr double stepGap = 5;
-constexpr double stepArrow = 16;
+constexpr double stepIcon = 15;
+constexpr double stepGap = 4;
+constexpr double stepArrow = 15;
 constexpr double copySide = 24;
 constexpr double copiedTime = 0.9;
+
+// Of what the bar leaves for the buttons of the window, with its own margins around it.
+constexpr double lightsRoom = 80.5;
+// With only the title after it.
+constexpr double lightsRoomAlone = 88;
 
 constexpr double cardRadius = 18;
 constexpr double cardMargin = 14;
@@ -91,6 +101,10 @@ std::shared_ptr<ImageView> makeSymbol(const std::string &name, double size, cons
     return icon;
 }
 
+Color folderColor() {
+    return Color(0.36F, 0.76F, 0.95F);
+}
+
 Color tagColor(const std::string &tag) {
     const std::array colors{
         Color::systemRed(),
@@ -105,9 +119,22 @@ Color tagColor(const std::string &tag) {
 }
 
 std::string fileSizeText(uint64_t size) {
-    return size == 1     ? "1 byte"
-           : size < 1024 ? std::to_string(size) + " bytes"
-                         : sizeText(static_cast<double>(size));
+    if (size < 1000) {
+        return std::to_string(size) + (size == 1 ? " byte" : " bytes");
+    }
+    // As the Finder, which counts in thousands and is more exact with what is larger.
+    constexpr std::array units{"KB", "MB", "GB", "TB"};
+    double value = static_cast<double>(size) / 1000;
+    size_t unit = 0;
+    while (value >= 999.5 && unit + 1 < units.size()) {
+        value /= 1000;
+        ++unit;
+    }
+    std::array<char, 32> text{};
+    std::snprintf(
+        text.data(), text.size(), "%.*f %s", static_cast<int>(std::min<size_t>(unit, 2)), value, units[unit]
+    );
+    return text.data();
 }
 
 std::string fileCountText(size_t count) {
@@ -126,7 +153,7 @@ class PlacesView::Row final : public Control {
         }
         icon_ = makeSymbol(
             row.tag.empty() ? row.symbol : "circle.fill",
-            row.tag.empty() ? 14 : 9,
+            row.tag.empty() ? 16 : 11,
             !row.tag.empty() ? tagColor(row.tag)
             : row.isTinted   ? accentColor()
                              : Color::secondaryLabel()
@@ -134,7 +161,12 @@ class PlacesView::Row final : public Control {
         addSubview(icon_);
         name_ = std::make_shared<Label>();
         name_->setFont(Font::systemFont(13, row.isSelected ? FontWeight::Semibold : FontWeight::Regular));
-        name_->setTextColor(row.isEjecting ? Color::tertiaryLabel() : Color::label());
+        name_->setTextColor(
+            row.isEjecting ? Color::tertiaryLabel() : Color::dynamic([](const TraitCollection &traits) {
+                return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color::white()
+                                                                             : Color::black();
+            })
+        );
         name_->setText(row.title);
         addSubview(name_);
         detail_ = std::make_shared<Label>();
@@ -312,7 +344,10 @@ void PlacesView::layoutSubviews() {
     for (size_t index = 0; index < views_.size(); ++index) {
         if (!rows_[index].header.empty()) {
             headers_[index]->setFrame(
-                {headerStart, top, std::max(0.0, size.width - headerStart), headerHeight}
+                {headerStart,
+                 top + headerGap,
+                 std::max(0.0, size.width - headerStart),
+                 headerHeight - headerGap}
             );
             top += headerHeight;
         }
@@ -325,14 +360,34 @@ void PlacesView::layoutSubviews() {
 std::shared_ptr<ViewSwitch>
 ViewSwitch::create(std::vector<Way> ways, std::function<void(size_t way)> choose) {
     std::shared_ptr<ViewSwitch> all(new ViewSwitch);
+    const bool isOfWords = !ways.front().symbol;
+    all->step_ = isOfWords ? wordStep : wayStep;
+    all->plate_ = isOfWords ? wordWidth : wayWidth;
     for (size_t index = 0; index < ways.size(); ++index) {
         const auto way = std::make_shared<Control>();
-        way->layer()->setCornerRadius(waySide / 2);
         way->setAccessibilityLabel(tr(ways[index].name));
-        way->addSubview(makeSymbol(ways[index].symbol, barSymbolSize, Color::label()));
+        const auto plate = std::make_shared<View>();
+        plate->setUserInteractionEnabled(false);
+        plate->layer()->setCornerRadius(waySide / 2);
+        way->addSubview(plate);
+        if (isOfWords) {
+            const auto name = std::make_shared<Label>();
+            name->setText(tr(ways[index].name));
+            name->setFont(Font::systemFont(12.5, FontWeight::Medium));
+            name->setTextAlignment(TextAlignment::Center);
+            way->addSubview(name);
+        } else {
+            way->addSubview(makeSymbol(ways[index].symbol, 15, Color::label()));
+        }
         way->addAction([choose, index](const auto &) { choose(index); }, ControlEvent::TouchUpInside);
         all->addSubview(way);
         all->ways_.push_back(way);
+        if (index > 0 && !isOfWords) {
+            const auto line = std::make_shared<View>();
+            line->setBackgroundColor(Color::separator());
+            all->addSubview(line);
+            all->lines_.push_back(line);
+        }
     }
     all->setFrame({0, 0, all->sizeThatFits({}).width, waySide});
     return all;
@@ -341,26 +396,39 @@ ViewSwitch::create(std::vector<Way> ways, std::function<void(size_t way)> choose
 void ViewSwitch::setChosen(size_t chosen) {
     for (size_t index = 0; index < ways_.size(); ++index) {
         const bool isChosen = index == chosen;
-        ways_[index]->setBackgroundColor(isChosen ? Color::tertiarySystemFill() : Color::clear());
+        ways_[index]->subviews().front()->setBackgroundColor(
+            isChosen ? Color::tertiarySystemFill() : Color::clear()
+        );
         ways_[index]->setAccessibilityTraits(
             isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
                      : AccessibilityTraits::Button
         );
     }
+    // None beside the one that is on.
+    for (size_t index = 0; index < lines_.size(); ++index) {
+        lines_[index]->setHidden(index == chosen || index + 1 == chosen);
+    }
 }
 
 Size ViewSwitch::sizeThatFits(Size) const {
-    return {wayWidth * static_cast<double>(ways_.size()), waySide};
+    return {step_ * static_cast<double>(ways_.size()) - 2 * waysOut, waySide};
 }
 
 void ViewSwitch::layoutSubviews() {
     View::layoutSubviews();
-    const double height = bounds().size.height;
+    const double top = (bounds().size.height - waySide) / 2;
     for (size_t index = 0; index < ways_.size(); ++index) {
-        ways_[index]->setFrame(
-            {wayWidth * static_cast<double>(index), (height - waySide) / 2, wayWidth, waySide}
+        ways_[index]->setFrame({step_ * static_cast<double>(index) - waysOut, top, step_, waySide});
+        ways_[index]->subviews().front()->setFrame({(step_ - plate_) / 2, 0, plate_, waySide});
+        ways_[index]->subviews().back()->setFrame(ways_[index]->bounds());
+    }
+    for (size_t index = 0; index < lines_.size(); ++index) {
+        lines_[index]->setFrame(
+            {step_ * static_cast<double>(index + 1) - waysOut - 0.5,
+             top + (waySide - wayLine) / 2,
+             1,
+             wayLine}
         );
-        ways_[index]->subviews().front()->setFrame(ways_[index]->bounds());
     }
 }
 
@@ -368,7 +436,7 @@ std::shared_ptr<TabStrip> TabStrip::create(Handlers handlers) {
     std::shared_ptr<TabStrip> strip(new TabStrip);
     strip->handlers_ = std::move(handlers);
     strip->track_ = std::make_shared<View>();
-    strip->track_->setBackgroundColor(Color::quaternarySystemFill());
+    strip->track_->setBackgroundColor(Color::tertiarySystemFill());
     strip->track_->layer()->setCornerRadius(tabHeight / 2);
     strip->addSubview(strip->track_);
     strip->add_ = std::make_shared<Control>();
@@ -391,11 +459,11 @@ void TabStrip::setTabs(const std::vector<std::string> &titles, size_t chosen) {
     while (tabs_.size() < titles.size()) {
         const size_t index = tabs_.size();
         Tab tab{std::make_shared<Control>(), std::make_shared<Label>(), std::make_shared<Control>()};
-        tab.control->layer()->setCornerRadius(tabHeight / 2);
+        tab.control->layer()->setCornerRadius(tabHeight / 2 - tabInset);
         tab.control->addAction(
             [this, index](const auto &) { handlers_.choose(index); }, ControlEvent::TouchUpInside
         );
-        tab.title->setFont(Font::systemFont(12, FontWeight::Medium));
+        tab.title->setFont(Font::systemFont(11));
         tab.title->setTextAlignment(TextAlignment::Center);
         tab.title->setLineBreakMode(LineBreakMode::TruncatingMiddle);
         tab.control->addSubview(tab.title);
@@ -412,7 +480,12 @@ void TabStrip::setTabs(const std::vector<std::string> &titles, size_t chosen) {
         const bool isChosen = index == chosen;
         tab.title->setText(titles[index]);
         tab.title->setTextColor(isChosen ? Color::label() : Color::secondaryLabel());
-        tab.control->setBackgroundColor(isChosen ? Color::tertiarySystemFill() : Color::clear());
+        tab.control->setBackgroundColor(
+            !isChosen ? Color::clear() : Color::dynamic([](const TraitCollection &traits) {
+                return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(1, 1, 1, 0.14F)
+                                                                             : Color(1, 1, 1);
+            })
+        );
         tab.control->setAccessibilityLabel(titles[index]);
         tab.control->setAccessibilityTraits(
             isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
@@ -425,19 +498,20 @@ void TabStrip::setTabs(const std::vector<std::string> &titles, size_t chosen) {
 
 void TabStrip::layoutSubviews() {
     View::layoutSubviews();
-    const auto size = bounds().size;
-    const double top = (size.height - tabHeight) / 2;
-    const double width = std::max(0.0, size.width - 2 * tabMargin - tabHeight - 6);
-    track_->setFrame({tabMargin, top, width, tabHeight});
-    add_->setFrame({tabMargin + width + 6, top, tabHeight, tabHeight});
+    const double width = std::max(0.0, bounds().size.width - 2 * tabMargin - tabHeight - tabGap);
+    track_->setFrame({tabMargin, 0, width, tabHeight});
+    add_->setFrame({tabMargin + width + tabGap, 0, tabHeight, tabHeight});
     add_->subviews().front()->setFrame(add_->bounds());
-    const double each = width / static_cast<double>(std::max<size_t>(1, tabs_.size()));
+    const double each = (width - 2 * tabInset) / static_cast<double>(std::max<size_t>(1, tabs_.size()));
+    const double high = tabHeight - 2 * tabInset;
     for (size_t index = 0; index < tabs_.size(); ++index) {
         const Tab &tab = tabs_[index];
-        tab.control->setFrame({tabMargin + each * static_cast<double>(index), top, each, tabHeight});
-        tab.close->setFrame({4, (tabHeight - tabClose) / 2, tabClose, tabClose});
+        tab.control->setFrame(
+            {tabMargin + tabInset + each * static_cast<double>(index), tabInset, std::max(0.0, each), high}
+        );
+        tab.close->setFrame({2, (high - tabClose) / 2, tabClose, tabClose});
         tab.close->subviews().front()->setFrame(tab.close->bounds());
-        tab.title->setFrame({tabClose + 6, 0, std::max(0.0, each - 2 * tabClose - 12), tabHeight});
+        tab.title->setFrame({tabClose + 4, 0, std::max(0.0, each - 2 * tabClose - 8), high});
     }
 }
 
@@ -445,7 +519,7 @@ std::shared_ptr<PathBar> PathBar::create(Handlers handlers) {
     std::shared_ptr<PathBar> bar(new PathBar);
     auto *self = bar.get();
     self->handlers_ = std::move(handlers);
-    self->setBackgroundColor(MenuController::formBackground());
+    self->setBackgroundColor(windowContent());
     self->room_ = std::make_shared<Control>();
     self->room_->setAccessibilityLabel(tr("Edit Path"));
     self->room_->addAction([self](const auto &) { self->beginEditing(); }, ControlEvent::TouchUpInside);
@@ -477,13 +551,23 @@ std::shared_ptr<PathBar> PathBar::create(Handlers handlers) {
         },
         ControlEvent::TouchUpInside
     );
+    // A Mac has none, so it is only there with the pointer.
+    self->copy_->setAlpha(0);
     self->addSubview(self->copy_);
+    const auto hover = std::make_shared<HoverGestureRecognizer>();
+    hover->addTarget(bar, &PathBar::hovered);
+    self->addGestureRecognizer(hover);
     self->line_ = std::make_shared<View>();
-    self->line_->setBackgroundColor(Color::separator());
+    self->line_->setBackgroundColor(windowLine());
     self->addSubview(self->line_);
     self->interaction_ = std::make_shared<ContextMenuInteraction>(bar);
     self->addInteraction(self->interaction_);
     return bar;
+}
+
+void PathBar::hovered(HoverGestureRecognizer &gesture) {
+    const bool isOver = gesture.state() != GestureState::Ended && gesture.state() != GestureState::Cancelled;
+    View::animate(0.15, [&] { copy_->setAlpha(isOver ? 1 : 0); });
 }
 
 void PathBar::show(std::vector<FolderPlace> path, const std::string &text) {
@@ -508,10 +592,10 @@ void PathBar::show(std::vector<FolderPlace> path, const std::string &text) {
         const auto step = std::make_shared<Control>();
         step->setAccessibilityLabel(place.title);
         step->addSubview(makeSymbol(
-            place.symbol, 11, place.symbol == "folder.fill" ? accentColor() : Color::secondaryLabel()
+            place.symbol, 11, place.symbol == "folder.fill" ? folderColor() : Color::secondaryLabel()
         ));
         const auto name = std::make_shared<Label>();
-        name->setFont(Font::systemFont(12));
+        name->setFont(Font::systemFont(11));
         name->setTextColor(Color::secondaryLabel());
         name->setLineBreakMode(LineBreakMode::TruncatingMiddle);
         name->setText(place.title);
@@ -525,7 +609,7 @@ void PathBar::show(std::vector<FolderPlace> path, const std::string &text) {
             ControlEvent::TouchUpInside
         );
         if (!steps_.empty()) {
-            arrows_.push_back(makeSymbol("chevron.right", 7, Color::tertiaryLabel()));
+            arrows_.push_back(makeSymbol("chevron.forward", 7, Color::label().withAlphaComponent(0.6F)));
             addSubview(arrows_.back());
         }
         addSubview(step);
@@ -628,143 +712,6 @@ void PathBar::layoutSubviews() {
     }
 }
 
-std::shared_ptr<ChooserBar> ChooserBar::create(Content content, Handlers handlers) {
-    std::shared_ptr<ChooserBar> bar(new ChooserBar);
-    auto *self = bar.get();
-    self->content_ = std::move(content);
-    self->handlers_ = std::move(handlers);
-    self->setBackgroundColor(MenuController::formBackground());
-    self->line_ = std::make_shared<View>();
-    self->line_->setBackgroundColor(Color::separator());
-    self->addSubview(self->line_);
-    if (self->content_.name) {
-        self->label_ = std::make_shared<Label>();
-        self->label_->setFont(Font::systemFont(13));
-        self->label_->setTextColor(Color::secondaryLabel());
-        self->label_->setText(tr("Name"));
-        self->addSubview(self->label_);
-        const auto field = std::make_shared<NameField>();
-        field->setContentInsets(chooserInset, chooserControl);
-        field->setBorderStyle(TextFieldBorderStyle::None);
-        field->setFont(Font::systemFont(13));
-        field->setAccessibilityLabel(tr("Name"));
-        field->setBackgroundColor(Color::tertiarySystemFill());
-        field->layer()->setCornerRadius(chooserControl / 2);
-        field->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-        field->setText(*self->content_.name);
-        field->addAction([self](const auto &) { self->handlers_.change(); }, ControlEvent::EditingChanged);
-        field->addAction(
-            [self](const auto &) { self->handlers_.choose(); }, ControlEvent::EditingDidEndOnExit
-        );
-        self->field_ = field;
-        self->addSubview(field);
-    }
-    const auto add = [&](const std::string &title, const Color &color, auto act) {
-        const auto button = makeCapsule(title, chooserControl / 2, color);
-        button->addAction([self, act](const auto &) { act(self->handlers_); }, ControlEvent::TouchUpInside);
-        self->addSubview(button);
-        return button;
-    };
-    if (self->content_.filters.size() > 1) {
-        self->filter_ = std::make_shared<Button>();
-        self->filter_->setShowsMenuAsPrimaryAction(true);
-        self->filter_->setAccessibilityLabel(tr("Kind of File"));
-        self->addSubview(self->filter_);
-        self->showFilter();
-    }
-    if (self->content_.makesFolders) {
-        self->folder_ =
-            add(tr("New Folder"), Color::tertiarySystemFill(), [](const Handlers &all) { all.makeFolder(); });
-    }
-    self->cancel_ = add(tr("Cancel"), Color::tertiarySystemFill(), [](const Handlers &all) { all.cancel(); });
-    self->choose_ = add(self->content_.button, accentColor(), [](const Handlers &all) { all.choose(); });
-    auto look = *self->choose_->configuration();
-    look.foregroundColor = Color::white();
-    self->choose_->setConfiguration(look);
-    return bar;
-}
-
-void ChooserBar::showFilter() {
-    ButtonConfiguration look;
-    look.title = content_.filters[content_.filter];
-    look.titleFont = Font::systemFont(13);
-    look.foregroundColor = Color::label();
-    look.contentInsets = {3, 8, 3, 6};
-    look.indicator = ButtonConfiguration::Indicator::Popup;
-    filter_->setConfiguration(look);
-    filter_->setAccessibilityValue(look.title.value_or(""));
-    std::vector<std::shared_ptr<MenuElement>> all;
-    for (size_t index = 0; index < content_.filters.size(); ++index) {
-        const auto each = Action::create(content_.filters[index], [this, index](Action &) {
-            content_.filter = index;
-            showFilter();
-            handlers_.filter(index);
-        });
-        each->setState(index == content_.filter ? MenuElementState::On : MenuElementState::Off);
-        all.push_back(each);
-    }
-    filter_->setMenu(Menu::create(std::move(all)));
-    setNeedsLayout();
-}
-
-std::string ChooserBar::name() const {
-    return field_ ? field_->text() : "";
-}
-
-void ChooserBar::setName(const std::string &name) {
-    if (field_ && name != field_->text()) {
-        field_->setText(name);
-        handlers_.change();
-    }
-}
-
-void ChooserBar::beginEditing() {
-    if (!field_) {
-        return;
-    }
-    field_->becomeFirstResponder();
-    const std::string text = field_->text();
-    const size_t dot = text.rfind('.');
-    field_->setSelectedTextRange({0, dot == std::string::npos || dot == 0 ? text.size() : dot});
-}
-
-void ChooserBar::setEnabled(bool canChoose, bool canMakeFolder) {
-    choose_->setEnabled(canChoose);
-    if (folder_) {
-        folder_->setEnabled(canMakeFolder);
-    }
-}
-
-bool ChooserBar::isEnabled() const {
-    return choose_->isEnabled();
-}
-
-void ChooserBar::layoutSubviews() {
-    View::layoutSubviews();
-    const auto size = bounds().size;
-    line_->setFrame({0, 0, size.width, 1 / std::max(1.0, traitCollection().displayScale)});
-    const double top = (size.height - chooserControl) / 2;
-    double end = size.width - pathMargin;
-    const auto place = [&](const std::shared_ptr<Button> &button, double least, double most) {
-        if (button) {
-            const double width = std::clamp(std::ceil(button->sizeThatFits({}).width), least, most);
-            end -= width;
-            button->setFrame({end, top, width, chooserControl});
-            end -= chooserGap;
-        }
-    };
-    place(choose_, 76, 150);
-    place(cancel_, 76, 100);
-    place(folder_, 76, 120);
-    place(filter_, 60, field_ ? 130 : 260);
-    if (field_) {
-        const double label = std::ceil(label_->sizeThatFits({}).width);
-        label_->setFrame({pathMargin, top, label, chooserControl});
-        const double start = pathMargin + label + chooserGap;
-        field_->setFrame({start, top, std::max(0.0, end - start), chooserControl});
-    }
-}
-
 std::shared_ptr<ProgressCard> ProgressCard::create(std::function<void()> cancel) {
     std::shared_ptr<ProgressCard> card(new ProgressCard);
     card->glass_ =
@@ -818,23 +765,26 @@ void ProgressCard::layoutSubviews() {
 
 namespace {
 
-// The places, and over them the buttons that close the window and take them away.
+std::shared_ptr<BarButtonItem>
+placesButton(const std::weak_ptr<SplitViewController> &window, const PlacesMenu &menu);
+
+// The places, and over them the room of the buttons of the window.
 class Side final : public ViewController {
     public:
     Side(
         std::shared_ptr<View> places,
         std::shared_ptr<ScrollView> scroll,
-        std::function<void()> close,
-        std::shared_ptr<BarButtonItem> button
+        std::weak_ptr<SplitViewController> window,
+        PlacesMenu menu
     )
-        : places_(std::move(places)), scroll_(std::move(scroll)), close_(std::move(close)),
-          button_(std::move(button)) {}
+        : places_(std::move(places)), scroll_(std::move(scroll)), window_(std::move(window)),
+          menu_(std::move(menu)) {}
 
     protected:
     void viewDidLoad() override {
         ViewController::viewDidLoad();
-        navigationItem()->setLeftBarButtonItem(BarButtonItem::systemItem(BarButtonSystemItem::Close, close_));
-        navigationItem()->setRightBarButtonItem(button_);
+        // A bar with nothing in it is not as high as the one beside it.
+        navigationItem()->setTitleView(std::make_shared<View>());
         view()->addSubview(places_);
         setContentScrollView(scroll_, ScreenEdge::Top);
     }
@@ -842,18 +792,25 @@ class Side final : public ViewController {
     void viewDidLayoutSubviews() override {
         ViewController::viewDidLayoutSubviews();
         places_->setFrame(view()->bounds());
+        // Alone in a small window, they are left from here.
+        const auto window = window_.lock();
+        const bool hasButton = menu_ || (window && window->isCollapsed());
+        if (hasButton != !navigationItem()->rightBarButtonItems().empty()) {
+            navigationItem()->setRightBarButtonItem(hasButton ? placesButton(window_, menu_) : nullptr);
+        }
     }
 
     private:
     const std::shared_ptr<View> places_;
     const std::shared_ptr<ScrollView> scroll_;
-    const std::function<void()> close_;
-    const std::shared_ptr<BarButtonItem> button_;
+    const std::weak_ptr<SplitViewController> window_;
+    const PlacesMenu menu_;
 };
 
 using Column = SplitViewController::Column;
 
-std::shared_ptr<BarButtonItem> placesButton(const std::weak_ptr<SplitViewController> &window) {
+std::shared_ptr<BarButtonItem>
+placesButton(const std::weak_ptr<SplitViewController> &window, const PlacesMenu &menu) {
     const auto button = std::make_shared<BarButtonItem>(tr("Sidebar"), [window] {
         if (const auto own = window.lock()) {
             togglePlaces(*own);
@@ -861,9 +818,14 @@ std::shared_ptr<BarButtonItem> placesButton(const std::weak_ptr<SplitViewControl
     });
     button->setImage(
         Image::systemNamed(
-            "sidebar.left", ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
+            menu ? "sidebar.menu" : "sidebar.left",
+            ImageSymbolConfiguration::withPointSize(menu ? 12 : barSymbolSize, ImageSymbolWeight::Medium)
         )
     );
+    if (menu) {
+        button->setPrimaryAction(nullptr);
+        button->setMenu(menu());
+    }
     return button;
 }
 
@@ -874,16 +836,14 @@ void setColumns(
     const std::shared_ptr<View> &places,
     const std::shared_ptr<ScrollView> &scroll,
     const std::shared_ptr<ViewController> &content,
-    std::function<void()> close
+    const PlacesMenu &menu
 ) {
     SplitViewController &window = *split;
-    window.setViewController(
-        std::make_shared<Side>(places, scroll, std::move(close), placesButton(split)), Column::Primary
-    );
+    window.setViewController(std::make_shared<Side>(places, scroll, split, menu), Column::Primary);
     window.setViewController(content, Column::Secondary);
     window.setPreferredSplitBehavior(SplitViewController::SplitBehavior::Tile);
     window.setPreferredDisplayMode(SplitViewController::DisplayMode::OneBesideSecondary);
-    window.setColumnWidth({.minimum = 150, .preferred = 190, .maximum = 280}, Column::Primary);
+    window.setColumnWidth({.minimum = 150, .preferred = 177, .maximum = 280}, Column::Primary);
     window.setDisplayModeButtonVisibility(SplitViewController::ButtonVisibility::Never);
     for (const auto column : {Column::Primary, Column::Secondary}) {
         setUpBar(*window.navigationController(column));
@@ -894,16 +854,47 @@ void setColumns(
     window.addKeyCommand(std::move(key));
 }
 
+std::shared_ptr<ContentSheet> ContentSheet::create() {
+    std::shared_ptr<ContentSheet> sheet(new ContentSheet);
+    sheet->ground_ = std::make_shared<View>();
+    sheet->ground_->setBackgroundColor(windowContent());
+    sheet->addSubview(sheet->ground_);
+    sheet->bar_ = std::make_shared<View>();
+    sheet->bar_->setBackgroundColor(windowBar());
+    sheet->bar_->setHidden(true);
+    sheet->addSubview(sheet->bar_);
+    return sheet;
+}
+
+void ContentSheet::place(const View &content) {
+    const auto size = content.bounds().size;
+    const auto safe = content.safeAreaInsets();
+    const double width = std::max(0.0, size.width - safe.left);
+    const double top = std::max(0.0, safe.top - barExcess);
+    setFrame({safe.left, top, width, std::max(0.0, size.height - top)});
+    ground_->setFrame({0, -top, width, size.height});
+    bar_->setFrame({0, -top, width, top + barHeight_.value_or(0)});
+}
+
+void ContentSheet::setBar(std::optional<double> height) {
+    barHeight_ = height;
+    bar_->setHidden(!height);
+}
+
 void showBehindPlaces(SplitViewController &window, bool isClear) {
-    using Style = SplitViewController::BackgroundStyle;
-    window.setPrimaryBackgroundStyle(isClear ? Style::None : Style::Sidebar);
-    if (isClear) {
-        // What is beside them has its own, so this is only seen there. Less of it over a dark one, or nothing
-        // is seen.
-        window.view()->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
-            return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color(0.157F, 0.157F, 0.157F, 0.6F)
-                                                                         : Color(0.95F, 0.955F, 0.97F, 0.7F);
-        }));
+    window.setPrimaryBackgroundStyle(SplitViewController::BackgroundStyle::None);
+    // Less of it over a dark one, or nothing is seen.
+    window.view()->setBackgroundColor(Color::dynamic([isClear](const TraitCollection &traits) {
+        const bool isDark = traits.userInterfaceStyle == UserInterfaceStyle::Dark;
+        const Color side = windowSide().resolvedColor(traits);
+        return isClear ? side.withAlphaComponent(isDark ? 0.93F : 0.96F) : side;
+    }));
+    // shortcut: the line at the end of the places is found by its shape, ask the kit for a way to hide it.
+    for (const auto &view : window.view()->subviews()) {
+        if (view->gestureRecognizers().size() == 1 && view->subviews().size() == 1 &&
+            view->subviews().front()->subviews().empty()) {
+            view->subviews().front()->setHidden(true);
+        }
     }
 }
 
@@ -918,6 +909,18 @@ bool isGripOfColumns(SplitViewController &window, lightmorph::Point point) {
         }
     }
     return false;
+}
+
+void divide(BarButtonItem &item) {
+    const auto button = item.view();
+    if (button && (button->subviews().empty() || button->subviews().back()->bounds().size.width != 1)) {
+        const auto line = std::make_shared<View>();
+        line->setBackgroundColor(Color::separator());
+        line->setUserInteractionEnabled(false);
+        // Four points of the glass are around each of them.
+        line->setFrame({barItemHeight - 4.5, (barItemHeight - 8 - wayLine) / 2, 1, wayLine});
+        button->addSubview(line);
+    }
 }
 
 void togglePlaces(SplitViewController &window) {
@@ -935,7 +938,7 @@ class ContentBar::Title final : public View {
     public:
     static std::shared_ptr<Title> create() {
         const auto view = std::make_shared<Title>();
-        view->title_->setTextColor(Color::label());
+        view->title_->setTextColor(windowTitle());
         view->subtitle_->setFont(Font::systemFont(11));
         view->subtitle_->setTextColor(Color::secondaryLabel());
         for (const auto &label : {view->title_, view->subtitle_}) {
@@ -956,7 +959,7 @@ class ContentBar::Title final : public View {
     Size sizeThatFits(Size size) const override {
         const double width =
             std::ceil(std::max(title_->sizeThatFits({}).width, subtitle_->sizeThatFits({}).width));
-        return {size.width > 0 ? std::min(width, size.width * mostTitle) : width, size.height};
+        return {titleStart + (size.width > 0 ? std::min(width, size.width * mostTitle) : width), size.height};
     }
 
     protected:
@@ -965,8 +968,9 @@ class ContentBar::Title final : public View {
         const double above = std::ceil(title_->sizeThatFits({}).height);
         const double below = subtitle_->text().empty() ? 0 : std::ceil(subtitle_->sizeThatFits({}).height);
         const double top = std::round((bounds().size.height - above - below) / 2);
-        title_->setFrame({0, top, bounds().size.width, above});
-        subtitle_->setFrame({0, top + above, bounds().size.width, below});
+        const double room = std::max(0.0, bounds().size.width - titleStart);
+        title_->setFrame({titleStart, top, room, above});
+        subtitle_->setFrame({titleStart, top + above, room, below});
     }
 
     private:
@@ -977,17 +981,18 @@ class ContentBar::Title final : public View {
 ContentBar::ContentBar(
     ViewController &content,
     const std::shared_ptr<SplitViewController> &window,
-    std::function<void()> close,
-    const Groups &own
+    const Groups &own,
+    const PlacesMenu &menu
 )
     : content_(content), window_(window), title_(Title::create()) {
     const auto alone = [](std::shared_ptr<BarButtonItem> item) {
         return std::make_shared<BarButtonItemGroup>(std::vector{std::move(item)});
     };
-    groups_ = {alone(BarButtonItem::systemItem(BarButtonSystemItem::Close, std::move(close)))};
+    groups_ = {roomForButtons(window ? lightsRoom : lightsRoomAlone)};
     if (window) {
-        groups_.push_back(alone(placesButton(window)));
+        groups_.push_back(alone(placesButton(window, menu)));
     }
+    count_ = groups_.size();
     groups_.insert(groups_.end(), own.begin(), own.end());
     const auto title = std::make_shared<BarButtonItem>("", std::function<void()>());
     title->setCustomView(title_);
@@ -1006,13 +1011,13 @@ void ContentBar::setTitle(const std::string &title, const std::string &subtitle)
     }
 }
 
-void ContentBar::update() {
+void ContentBar::update(bool isNarrow) {
     const auto window = window_.lock();
     const bool isBeside = window && !window->isCollapsed() && window->isShowing(Column::Primary);
     const auto search = content_.navigationItem()->searchController();
     const auto view = content_.view();
     const double room = view->bounds().size.width - view->safeAreaInsets().left;
-    const bool hidesTitle = search && search->isActive() && room < leastWithTitle;
+    const bool hidesTitle = isNarrow || (search && search->isActive() && room < leastWithTitle);
     if (isBeside != isBeside_ || hidesTitle != hidesTitle_) {
         isBeside_ = isBeside;
         hidesTitle_ = hidesTitle;
@@ -1022,7 +1027,8 @@ void ContentBar::update() {
 
 void ContentBar::place() {
     content_.navigationItem()->setLeadingItemGroups(
-        {groups_.begin() + (isBeside_ ? 2 : 0), groups_.end() - (hidesTitle_ ? 1 : 0)}
+        {groups_.begin() + static_cast<std::ptrdiff_t>(isBeside_ ? count_ : 0),
+         groups_.end() - (hidesTitle_ ? 1 : 0)}
     );
 }
 

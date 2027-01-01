@@ -20,6 +20,7 @@
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
+#include <ranges>
 #include <array>
 #include <cmath>
 #include <utility>
@@ -32,24 +33,25 @@ using lightmorph::Point;
 constexpr const char *computerFolder = "file:///";
 constexpr double margin = 24;
 // In pixels, for a screen of twice the points.
-constexpr int iconPixels = 128;
+constexpr int iconPixels = 512;
 constexpr int smallIconPixels = 36;
 constexpr double pictureSide = 128;
 // One that is seen as large as the window.
-constexpr double previewSide = 1600;
-constexpr size_t previewText = 64 << 10;
 
-constexpr double columnWidth = 220;
+constexpr double columnWidth = 228;
 constexpr double leastPreview = 260;
-constexpr double stripHeight = 86;
+// Up to the foot of the window, or to the path. The files are in its middle.
+constexpr double stripHeight = 83;
+constexpr double stripTiles = 68;
+constexpr double stripGap = 8;
 constexpr double cardGap = 18;
 
 // In the order of `FilesWay`.
 constexpr std::array ways{
-    ViewSwitch::Way{"square.grid.2x2", "Icons"},
-    ViewSwitch::Way{"list.bullet", "List"},
-    ViewSwitch::Way{"rectangle.split.3x1", "Columns"},
-    ViewSwitch::Way{"photo", "Gallery"}
+    ViewSwitch::Way{"view.icons", "Icons"},
+    ViewSwitch::Way{"view.list", "List"},
+    ViewSwitch::Way{"view.columns", "Columns"},
+    ViewSwitch::Way{"view.gallery", "Gallery"}
 };
 
 // Those of the way back that its menu has.
@@ -107,7 +109,7 @@ std::shared_ptr<SplitViewController> FilesController::create(const std::shared_p
                  ) { self->drop(self->rows_[index].place.uri, session); }}
     );
     files->updatePlaces();
-    setColumns(window, files->places_, files->places_->scroll(), files, files->actions_.close);
+    setColumns(window, files->places_, files->places_->scroll(), files);
     files->addKeys(*window);
     return window;
 }
@@ -119,12 +121,9 @@ bool FilesController::isCovered() const {
 
 void FilesController::addKeys(ViewController &window) {
     const auto add = [&](KeyCommand key, std::function<void()> act) {
-        const bool isLeaving = key.key == Key::Escape || key.input == "w";
-        key.handler = [this, isLeaving, act = std::move(act)] {
+        key.handler = [this, act = std::move(act)] {
             if (!isCovered()) {
                 act();
-            } else if (const auto info = info_.lock(); info && isLeaving) {
-                info->dismiss();
             }
         };
         window.addKeyCommand(std::move(key));
@@ -143,7 +142,7 @@ void FilesController::addKeys(ViewController &window) {
             leavePeek();
         } else if (pathBar_->endEditing()) {
             return;
-        } else if (chooser_ && !search_->isActive()) {
+        } else if (chooseButton_ && !search_->isActive()) {
             actions_.close();
         } else {
             search_->setActive(false);
@@ -193,14 +192,19 @@ void FilesController::addKeys(ViewController &window) {
 
 void FilesController::viewDidLoad() {
     ViewController::viewDidLoad();
+    ground_ = ContentSheet::create();
+    view()->addSubview(ground_);
     columns_ = std::make_shared<ScrollView>();
     columns_->setAlwaysBounceHorizontal(true);
     columns_->setHidden(true);
-    view()->addSubview(columns_);
-    preview_ = FilePreview::create(previewHandlers(), FilePreview::Facts::Beside);
+    ground_->addSubview(columns_);
+    const FilePreview::Actions actions{
+        .markup = [this] { markUpSelected(); }, .info = [this] { showInfo(); }
+    };
+    preview_ = FilePreview::create(previewHandlers(), FilePreview::Facts::Beside, actions);
     preview_->setHidden(true);
-    view()->addSubview(preview_);
-    columnPreview_ = FilePreview::create(previewHandlers(), FilePreview::Facts::Below);
+    ground_->addSubview(preview_);
+    columnPreview_ = FilePreview::create(previewHandlers(), FilePreview::Facts::Below, actions);
     columnPreview_->setHidden(true);
     columns_->addSubview(columnPreview_);
     panes_.front().id = ++lastPane_;
@@ -210,7 +214,7 @@ void FilesController::viewDidLoad() {
     nothing_->setTextAlignment(TextAlignment::Center);
     nothing_->setNumberOfLines(0);
     nothing_->setHidden(true);
-    view()->addSubview(nothing_);
+    ground_->addSubview(nothing_);
     strip_ = TabStrip::create(
         {.choose = [this](size_t index) { chooseTab(index); },
          .close = [this](size_t index) { closeTab(index); },
@@ -224,17 +228,14 @@ void FilesController::viewDidLoad() {
          .copy = [this] { copyPath(); },
          .go = [this](const std::string &text) { goTo(text); }}
     );
-    view()->addSubview(pathBar_);
-    if (actions_.request) {
-        addChooser();
-    }
+    ground_->addSubview(pathBar_);
     card_ = ProgressCard::create([this] {
         if (!jobs_.empty()) {
             jobs_.front()->task->cancel();
         }
     });
     card_->setHidden(true);
-    view()->addSubview(card_);
+    ground_->addSubview(card_);
     addBar();
     showLook();
 }
@@ -250,7 +251,6 @@ void FilesController::addBar() {
     bar_.emplace(
         *this,
         window_.lock(),
-        actions_.close,
         ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{backButton_, forwardButton_})}
     );
     views_ = ViewSwitch::create({ways.begin(), ways.end()}, [this](size_t way) {
@@ -259,14 +259,37 @@ void FilesController::addBar() {
     const auto viewsItem = std::make_shared<BarButtonItem>(tr("View"), std::function<void()>());
     viewsItem->setCustomView(views_);
     // It stands for them where there is no room.
-    viewsButton_ = button("square.grid.2x2", tr("View"), {});
+    viewsButton_ = button("view.icons", tr("View"), {});
     updateViewsButton();
-    orderButton_ = button("arrow.up.arrow.down", tr("Sort"), {});
+    orderButton_ = button("view.group.menu", tr("Sort"), {});
+    orderButton_->setImage(symbol("view.group.menu", 12));
     menuButton_ = button("ellipsis", tr("Actions"), {});
-    navigationItem()->setTrailingItemGroups(
-        {std::make_shared<BarButtonItemGroup>(std::vector{viewsItem}, viewsButton_),
-         std::make_shared<BarButtonItemGroup>(std::vector{orderButton_, menuButton_})}
-    );
+    tagsButton_ = button("tag", tr("Tags"), {});
+    shareButton_ = button("square.and.arrow.up", tr("Share"), {});
+    std::vector tools{shareButton_, tagsButton_, menuButton_};
+    std::vector groups{std::make_shared<BarButtonItemGroup>(std::vector{viewsItem}, viewsButton_)};
+    if (actions_.request) {
+        filter_ = actions_.request->filter;
+        name_ = actions_.request->name;
+        tools = {menuButton_};
+        if (actions_.request->filters.size() > 1) {
+            filterButton_ = button("line.3.horizontal.decrease", tr("Kind of File"), {});
+            updateFilters();
+            tools.insert(tools.begin(), filterButton_);
+        }
+        if (actions_.request->kind != FileRequest::Kind::Open) {
+            folderButton_ = button("folder.badge.plus", tr("New Folder"), [this] { newFolder(); });
+            tools.insert(tools.begin(), folderButton_);
+        }
+        chooseButton_ = std::make_shared<BarButtonItem>(actions_.request->button, [this] { choose(); });
+        chooseButton_->setProminent(true);
+    }
+    groups.push_back(std::make_shared<BarButtonItemGroup>(std::vector{orderButton_}));
+    groups.push_back(std::make_shared<BarButtonItemGroup>(std::move(tools)));
+    if (chooseButton_) {
+        groups.push_back(std::make_shared<BarButtonItemGroup>(std::vector{chooseButton_}));
+    }
+    navigationItem()->setTrailingItemGroups(std::move(groups));
     search_ = SearchController::create();
     search_->setSearchResultsUpdater(std::static_pointer_cast<FilesController>(shared_from_this()));
     search_->setHidesNavigationBarDuringPresentation(false);
@@ -295,42 +318,35 @@ void FilesController::updateViewsButton() {
 void FilesController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     bar_->update();
-    auto size = view()->bounds().size;
-    const double left = view()->safeAreaInsets().left;
-    if (chooser_) {
-        size.height -= ChooserBar::height;
-        chooser_->setFrame({left, size.height, std::max(0.0, size.width - left), ChooserBar::height});
-    }
-    if (!pathBar_->isHidden()) {
-        size.height -= PathBar::height;
-        pathBar_->setFrame({left, size.height, std::max(0.0, size.width - left), PathBar::height});
-    }
-    // The bar and the places are over the rest of it.
-    const auto safe = view()->safeAreaInsets();
-    const double start = safe.left;
-    const double top = safe.top;
-    const double width = std::max(0.0, size.width - start);
-    const double room = std::max(0.0, size.height - top);
-    strip_->setFrame({start, top - TabStrip::height, width, TabStrip::height});
-    columns_->setFrame({start, top, width, room});
-    preview_->setFrame({start, top, width, std::max(0.0, room - stripHeight)});
+    divide(*backButton_);
+    ground_->setBar(shownWay() == FilesWay::List ? std::optional(FilesView::headerHeight) : std::nullopt);
+    ground_->place(*view());
+    const auto place = ground_->frame();
+    strip_->setFrame({place.origin.x, place.origin.y - TabStrip::height, place.size.width, TabStrip::height});
+    const double width = place.size.width;
+    const double whole = place.size.height;
+    const double height = pathBar_->isHidden() ? whole : std::max(0.0, whole - PathBar::height);
+    columns_->setFrame({0, 0, width, height});
+    const bool isGallery = shownWay() == FilesWay::Gallery;
+    preview_->setFrame({0, 0, width, whole});
+    preview_->setEdges(place.origin.y, whole - height + stripHeight + stripGap);
+    // What is told of the file is beside them both.
+    const double beside = isGallery ? width - preview_->paneWidth() : width;
+    pathBar_->setFrame({0, height, beside, PathBar::height});
     switch (shownWay()) {
         case FilesWay::Columns:
-            layoutColumns(room);
+            layoutColumns(height);
             break;
         case FilesWay::Gallery:
-            files()->setFrame({start, size.height - stripHeight, width, stripHeight});
+            files()->setFrame({0, height - stripHeight, beside, stripTiles});
             break;
         default:
-            files()->setFrame({start, 0, width, size.height});
+            files()->setFrame({0, 0, width, height});
     }
-    nothing_->setFrame({start + margin, 0, std::max(0.0, width - 2 * margin), size.height});
+    nothing_->setFrame({margin, 0, std::max(0.0, width - 2 * margin), height});
     const auto [cardWidth, cardHeight] = ProgressCard::usualSize;
     card_->setFrame(
-        {std::max(start, size.width - cardWidth - cardGap),
-         size.height - cardHeight - cardGap,
-         cardWidth,
-         cardHeight}
+        {std::max(0.0, width - cardWidth - cardGap), height - cardHeight - cardGap, cardWidth, cardHeight}
     );
     if (quickLook_) {
         quickLook_->setFrame(quickLook_->superview()->bounds());
@@ -385,17 +401,17 @@ std::shared_ptr<FilesView> FilesController::makeFiles(size_t id) {
              [this] {
                  const bool isPeeking = quickLook_ != nullptr;
                  leavePeek();
-                 if (chooser_ && !isPeeking) {
+                 if (chooseButton_ && !isPeeking) {
                      actions_.close();
                  }
-                 return isPeeking || chooser_;
+                 return isPeeking || chooseButton_;
              },
          .enter =
              [this] {
-                 if (chooser_) {
+                 if (chooseButton_) {
                      choose();
                  }
-                 return chooser_ != nullptr;
+                 return chooseButton_ != nullptr;
              },
          .propose =
              [this, id](const std::string &folder, const DragSession &session) {
@@ -415,8 +431,6 @@ std::shared_ptr<FilesView> FilesController::makeFiles(size_t id) {
                  actions_.dragOut(uris, entry ? lookOf(*entry, false) : nullptr);
              }}
     );
-    // For the bar to fade what goes under it, into the window's own background.
-    files->grid()->setBackgroundColor(MenuController::formBackground());
     files->setOrder(look_.order, look_.isAscending);
     return files;
 }
@@ -484,11 +498,11 @@ void FilesController::selectionChanged(size_t id) {
             watch();
         }
     }
-    if (chooser_ && actions_.request->kind == FileRequest::Kind::Save) {
+    if (isSaving()) {
         // To write over it, or for one with nearly the same name.
         const auto selected = files()->selected();
         if (selected.size() == 1 && !selected.front().isFolder) {
-            chooser_->setName(selected.front().name);
+            name_ = selected.front().name;
         }
     }
     updateBar();
@@ -669,6 +683,7 @@ void FilesController::show(Pane &pane, FolderContent folder) {
         // There is always one that is seen.
         files->focus();
     }
+    askNameAtFirst();
 }
 
 void FilesController::showName() {
@@ -729,6 +744,13 @@ void FilesController::updateBar() {
     backButton_->setMenu(stepsMenu(back_, forward_));
     forwardButton_->setMenu(stepsMenu(forward_, back_));
     menuButton_->setMenu(menu());
+    preview_->setMenu(menu());
+    columnPreview_->setMenu(menu());
+    const auto selected = files()->selected();
+    shareButton_->setEnabled(!selected.empty() && !isTrash());
+    shareButton_->setMenu(shareMenu(selected));
+    tagsButton_->setEnabled(takesFiles() && !selected.empty());
+    tagsButton_->setMenu(tagMenu(selected));
     updatePath();
     updateChooser();
 }
@@ -737,9 +759,12 @@ void FilesController::updatePath() {
     const auto uris = pathUris();
     const std::string uri = uris.size() == 1 ? uris.front() : folder().uri;
     const bool isPlace = !uri.empty() && !uri.starts_with(tagScheme);
-    pathBar_->show(
-        isPlace ? pathOf(uri) : std::vector<FolderPlace>{}, isPlace && !uris.empty() ? pathText(uri) : ""
-    );
+    auto path = isPlace ? pathOf(uri) : std::vector<FolderPlace>{};
+    const auto selected = files()->selected();
+    if (!path.empty() && selected.size() == 1 && selected.front().uri == uri && !selected.front().isFolder) {
+        path.back().symbol = "doc.fill";
+    }
+    pathBar_->show(std::move(path), isPlace && !uris.empty() ? pathText(uri) : "");
 }
 
 void FilesController::updatePreview() {
@@ -813,14 +838,13 @@ void FilesController::placeViews() {
         lines_[index]->setHidden(index >= panes_.size());
     }
     for (const Pane &pane : panes_) {
-        const auto parent = isColumns ? std::shared_ptr<View>(columns_) : view();
+        const auto parent = isColumns ? columns_ : std::shared_ptr<View>(ground_);
         if (pane.files->superview() != parent) {
             pane.files->removeFromSuperview();
-            // What is over them stays so.
-            parent->insertSubview(pane.files, 0);
+            // What is over them stays so, and the ground under them.
+            parent->insertSubview(pane.files, isColumns ? 0 : 2);
         }
     }
-    setContentScrollView(isColumns ? nullptr : files()->grid(), ScreenEdge::Top);
     view()->setNeedsLayout();
     view()->layoutIfNeeded();
     for (const Pane &pane : panes_) {
@@ -1003,10 +1027,12 @@ void FilesController::setDrives(std::vector<Drive> drives) {
 void FilesController::updatePlaces() {
     rows_ = {{{tr("Recents"), "clock", recentFolder}, ""}};
     const size_t favorites = rows_.size();
-    for (const FolderPlace &place : usual_) {
+    // The first one is the home, which the Finder has among the disks.
+    for (const FolderPlace &place : usual_ | std::views::drop(1)) {
         rows_.push_back({place, ""});
     }
     const size_t locations = rows_.size();
+    rows_.push_back({usual_.front(), ""});
     rows_.push_back({{tr("Computer"), "laptopcomputer", computerFolder}, ""});
     for (const Drive &drive : drives_) {
         const auto folder = driveFolders_.find(drive.path);
@@ -1123,14 +1149,7 @@ void FilesController::loadPreview(
     const auto content = std::make_shared<FilePreview::Content>();
     actions_.perform(
         FilesQueue::Draw,
-        [content, entry] {
-            if (!entry.picture.empty()) {
-                content->picture = shrunk(loadImage(entry.picture, previewSide), previewSide);
-            }
-            if (!content->picture) {
-                content->text = readText(entry.uri, previewText);
-            }
-        },
+        [content, entry] { *content = FilePreview::read(entry); },
         [content, done = std::move(done)] { done(std::move(*content)); }
     );
 }
@@ -1167,7 +1186,16 @@ void FilesController::peek() {
                  leavePeek();
                  openSelected();
              },
-         .close = [this] { leavePeek(); }}
+         .close = [this] { leavePeek(); },
+         .markup = [this] { markUpSelected(); },
+         .turn = [this] { turnSelected(); },
+         .share = [this] { return shareMenu(files()->selected()); },
+         .program =
+             [this](const FileEntry &entry) {
+                 const auto &all = programs(entry.type);
+                 return all.empty() ? std::string() : all.front().name;
+             },
+         .measure = [this](const FileEntry &entry, auto done) { measureFolder(entry, std::move(done)); }}
     );
     quickLook_->setFrame(window->bounds());
     window->addSubview(quickLook_);
@@ -1175,7 +1203,39 @@ void FilesController::peek() {
     quickLook_->appear(selectedFrame());
 }
 
+void FilesController::measureFolder(
+    const FileEntry &entry, std::function<void(const std::string &text)> done
+) {
+    if (measuring_) {
+        measuring_->cancel();
+    }
+    measuring_.reset();
+    if (!entry.isFolder) {
+        return;
+    }
+    measuring_ = std::make_shared<FileTask>();
+    const auto measure = std::make_shared<FileMeasure>();
+    actions_.perform(
+        FilesQueue::Search,
+        [task = measuring_, measure, uri = entry.uri] { *measure = measureFiles({uri}, *task); },
+        [task = measuring_, measure, done = std::move(done)] {
+            if (!task->isCancelled()) {
+                done(fileSizeText(measure->size) + ", " + fileCountText(measure->count));
+            }
+        }
+    );
+}
+
+void FilesController::markUpSelected() {
+    if (const auto selected = files()->selected(); !selected.empty()) {
+        openInMarkup(pathText(selected.front().uri));
+    }
+}
+
 void FilesController::leavePeek() {
+    if (measuring_) {
+        measuring_->cancel();
+    }
     if (const auto look = std::exchange(quickLook_, nullptr)) {
         look->disappear(selectedFrame(), [look] { look->removeFromSuperview(); });
     }
