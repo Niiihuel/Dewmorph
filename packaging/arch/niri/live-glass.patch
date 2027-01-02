@@ -1,0 +1,613 @@
+diff --git a/resources/dewmorph-backdrop-v1.xml b/resources/dewmorph-backdrop-v1.xml
+new file mode 100644
+index 0000000..d92a4ab
+--- /dev/null
++++ b/resources/dewmorph-backdrop-v1.xml
+@@ -0,0 +1,51 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="dewmorph_backdrop_v1">
++  <copyright>
++    Copyright (c) 2027 niihuel. All rights reserved.
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <interface name="dewmorph_backdrop_manager_v1" version="1">
++    <description summary="what is behind a layer surface, as it changes">
++      For a client that draws glass: with it, a frame of wlr-screencopy has only
++      what is beneath one of its own surfaces, and so the client can show it
++      through that surface without seeing itself.
++    </description>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the manager">
++        Frames that were asked for with it stay as they are.
++      </description>
++    </request>
++
++    <request name="show_beneath">
++      <description summary="leave a surface, and what is over it, out of a frame">
++        To be sent before the copy of the frame, and without effect after it.
++        The frame has what is beneath the layer surface, or all of the screen if
++        the surface is not on it. A frame that is copied with damage waits for
++        damage beneath the surface, and what changes in the surface or over it
++        is none.
++      </description>
++      <arg name="frame" type="object" interface="zwlr_screencopy_frame_v1"/>
++      <arg name="surface" type="object" interface="wl_surface"/>
++    </request>
++  </interface>
++</protocol>
+diff --git a/src/handlers/layer_shell.rs b/src/handlers/layer_shell.rs
+index d9edfe3..c48eddb 100644
+--- a/src/handlers/layer_shell.rs
++++ b/src/handlers/layer_shell.rs
+@@ -115,6 +115,7 @@ impl State {
+         let layer = map
+             .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
+             .unwrap();
++        let mut came_to_layer = None;
+ 
+         if is_mapped(surface) {
+             let was_unmapped = self.niri.unmapped_layer_surfaces.remove(surface);
+@@ -152,6 +153,7 @@ impl State {
+                 if let Some(mapped) = self.niri.mapped_layer_surfaces.get_mut(layer) {
+                     // Check if the layer changed.
+                     if mapped.take_recompute_rules_on_commit() {
++                        came_to_layer = Some(layer.clone());
+                         let config = self.niri.config.borrow();
+                         if mapped
+                             .recompute_layer_rules(&config.layer_rules, self.niri.is_at_startup)
+@@ -225,6 +227,12 @@ impl State {
+             }
+         }
+ 
++        // It goes over those that were in the layer, as one that is mapped does.
++        if let Some(layer) = came_to_layer {
++            map.unmap_layer(&layer);
++            map.map_layer(&layer).unwrap();
++        }
++
+         drop(map);
+ 
+         // This will call queue_redraw() inside.
+diff --git a/src/handlers/mod.rs b/src/handlers/mod.rs
+index 0fba3e7..69edaab 100644
+--- a/src/handlers/mod.rs
++++ b/src/handlers/mod.rs
+@@ -808,6 +808,11 @@ impl ScreencopyHandler for State {
+         // If with_damage then push it onto the queue for redraw of the output,
+         // otherwise render it immediately.
+         if screencopy.with_damage() {
++            if screencopy.beneath().is_some() {
++                // What changed while the client drew the one before would wait for the next change
++                // otherwise.
++                self.niri.queue_redraw(&screencopy.output().clone());
++            }
+             self.niri.screencopy_state.push(manager, screencopy);
+         } else {
+             self.backend.with_primary_renderer(|renderer| {
+diff --git a/src/niri.rs b/src/niri.rs
+index cf56a1f..8800563 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -333,6 +333,9 @@ pub struct Niri {
+     pub foreign_toplevel_state: ForeignToplevelManagerState,
+     pub ext_workspace_state: ExtWorkspaceManagerState,
+     pub screencopy_state: ScreencopyManagerState,
++    /// While a picture is taken of what is beneath a layer surface, and until that surface is
++    /// reached.
++    pub leaves_out_above: RefCell<Option<WlSurface>>,
+     pub image_capture_source_state: ImageCaptureSourceState,
+     pub output_capture_source_state: OutputCaptureSourceState,
+     pub image_copy_capture_state: ImageCopyCaptureState,
+@@ -2859,6 +2862,10 @@ impl Niri {
+         output_management_state.on_config_changed(config_.outputs.clone());
+         let screencopy_state =
+             ScreencopyManagerState::new::<State, _>(&display_handle, client_is_unrestricted);
++        crate::protocols::backdrop::create_global::<State, _>(
++            &display_handle,
++            client_is_unrestricted,
++        );
+         let image_capture_source_state = ImageCaptureSourceState::new();
+         let output_capture_source_state = OutputCaptureSourceState::new_with_filter::<State, _>(
+             &display_handle,
+@@ -3118,6 +3125,7 @@ impl Niri {
+             ext_workspace_state,
+             output_management_state,
+             screencopy_state,
++            leaves_out_above: RefCell::new(None),
+             image_capture_source_state,
+             output_capture_source_state,
+             image_copy_capture_state,
+@@ -5440,6 +5448,11 @@ impl Niri {
+             let loc = geo.loc.to_f64();
+             let xray_pos = xray_pos.offset(loc);
+             mapped.render_normal(ctx.r(), ns, loc, xray_pos, push);
++
++            let mut above = self.leaves_out_above.borrow_mut();
++            if above.as_ref() == Some(mapped.surface().wl_surface()) {
++                *above = None;
++            }
+         }
+     }
+ 
+@@ -6354,6 +6367,50 @@ impl Niri {
+         feedback
+     }
+ 
++    /// All that is seen in the output or, with a layer surface of it, only what is beneath that
++    /// one.
++    pub fn elements_beneath<R: NiriRenderer>(
++        &self,
++        ctx: RenderCtx<R>,
++        output: &Output,
++        include_pointer: bool,
++        beneath: Option<WlSurface>,
++    ) -> Vec<OutputRenderElements<R>> {
++        let on_output = |surface: &WlSurface| {
++            layer_map_for_output(output)
++                .layer_for_surface(surface, WindowSurfaceType::TOPLEVEL)
++                .is_some()
++        };
++        *self.leaves_out_above.borrow_mut() = beneath.filter(on_output);
++
++        let mut elements = Vec::new();
++        self.render(ctx, output, include_pointer, &mut |elem| {
++            if self.leaves_out_above.borrow().is_none() {
++                elements.push(elem);
++            }
++        });
++        *self.leaves_out_above.borrow_mut() = None;
++        elements
++    }
++
++    /// What a screencopy shows, from its corner.
++    fn screencopy_elements<R: NiriRenderer>(
++        &self,
++        ctx: RenderCtx<R>,
++        screencopy: &Screencopy,
++    ) -> Vec<RelocateRenderElement<OutputRenderElements<R>>> {
++        let offset = screencopy.region_loc().upscale(-1);
++        self.elements_beneath(
++            ctx,
++            screencopy.output(),
++            screencopy.overlay_cursor(),
++            screencopy.beneath().cloned(),
++        )
++        .into_iter()
++        .map(|elem| RelocateRenderElement::from_element(elem, offset, Relocate::Relative))
++        .collect()
++    }
++
+     pub fn render_for_screencopy_with_damage(
+         &mut self,
+         renderer: &mut GlesRenderer,
+@@ -6372,13 +6429,7 @@ impl Niri {
+                         target: RenderTarget::ScreenCapture,
+                         xray: None,
+                     };
+-                    let offset = screencopy.region_loc().upscale(-1);
+-                    let mut elements = Vec::new();
+-                    self.render(ctx, output, screencopy.overlay_cursor(), &mut |elem| {
+-                        let elem =
+-                            RelocateRenderElement::from_element(elem, offset, Relocate::Relative);
+-                        elements.push(elem);
+-                    });
++                    let elements = self.screencopy_elements(ctx, screencopy);
+ 
+                     let (damages, states) = Self::damage_screencopy_internal(
+                         output,
+@@ -6447,12 +6498,7 @@ impl Niri {
+             target: RenderTarget::ScreenCapture,
+             xray: None,
+         };
+-        let offset = screencopy.region_loc().upscale(-1);
+-        let mut elements = Vec::new();
+-        self.render(ctx, output, screencopy.overlay_cursor(), &mut |elem| {
+-            let elem = RelocateRenderElement::from_element(elem, offset, Relocate::Relative);
+-            elements.push(elem);
+-        });
++        let elements = self.screencopy_elements(ctx, &screencopy);
+ 
+         let Some(damage_tracker) = self.screencopy_state.damage_tracker(manager) else {
+             error!("screencopy queue must not be deleted as long as frames exist");
+diff --git a/src/protocols/backdrop.rs b/src/protocols/backdrop.rs
+new file mode 100644
+index 0000000..dc1f6de
+--- /dev/null
++++ b/src/protocols/backdrop.rs
+@@ -0,0 +1,74 @@
++//! What is behind a layer surface, as it changes, for a client that draws glass.
++
++use dewmorph_backdrop_manager_v1::{DewmorphBackdropManagerV1, Request};
++use smithay::reexports::wayland_server::{
++    Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
++};
++use smithay::wayland::{Dispatch2, GlobalDispatch2};
++
++use super::raw::dewmorph_backdrop::v1::server::dewmorph_backdrop_manager_v1;
++use super::screencopy::ScreencopyFrameState;
++use super::EmptyData;
++
++const VERSION: u32 = 1;
++
++pub struct BackdropGlobalData {
++    filter: Box<dyn for<'c> Fn(&'c Client) -> bool + Send + Sync>,
++}
++
++pub fn create_global<D, F>(display: &DisplayHandle, filter: F)
++where
++    D: GlobalDispatch<DewmorphBackdropManagerV1, BackdropGlobalData>,
++    D: 'static,
++    F: for<'c> Fn(&'c Client) -> bool + Send + Sync + 'static,
++{
++    let global_data = BackdropGlobalData {
++        filter: Box::new(filter),
++    };
++    display.create_global::<D, DewmorphBackdropManagerV1, _>(VERSION, global_data);
++}
++
++impl<D> GlobalDispatch2<DewmorphBackdropManagerV1, D> for BackdropGlobalData
++where
++    D: Dispatch<DewmorphBackdropManagerV1, EmptyData>,
++    D: 'static,
++{
++    fn bind(
++        &self,
++        _state: &mut D,
++        _dh: &DisplayHandle,
++        _client: &Client,
++        manager: New<DewmorphBackdropManagerV1>,
++        data_init: &mut DataInit<'_, D>,
++    ) {
++        data_init.init(manager, EmptyData);
++    }
++
++    fn can_view(&self, client: &Client) -> bool {
++        (self.filter)(client)
++    }
++}
++
++impl<D> Dispatch2<DewmorphBackdropManagerV1, D> for EmptyData
++where
++    D: 'static,
++{
++    fn request(
++        &self,
++        _state: &mut D,
++        _client: &Client,
++        _manager: &DewmorphBackdropManagerV1,
++        request: Request,
++        _display: &DisplayHandle,
++        _data_init: &mut DataInit<'_, D>,
++    ) {
++        match request {
++            Request::ShowBeneath { frame, surface } => {
++                if let Some(state) = frame.data::<ScreencopyFrameState>() {
++                    state.show_beneath(surface);
++                }
++            }
++            Request::Destroy => (),
++        }
++    }
++}
+diff --git a/src/protocols/mod.rs b/src/protocols/mod.rs
+index c86627a..7f19b6f 100644
+--- a/src/protocols/mod.rs
++++ b/src/protocols/mod.rs
+@@ -1,3 +1,4 @@
++pub mod backdrop;
+ pub mod ext_workspace;
+ pub mod foreign_toplevel;
+ pub mod gamma_control;
+diff --git a/src/protocols/raw.rs b/src/protocols/raw.rs
+index 14712c7..3d6a630 100644
+--- a/src/protocols/raw.rs
++++ b/src/protocols/raw.rs
+@@ -69,3 +69,53 @@ pub mod xx_hotkey {
+         }
+     }
+ }
++
++pub mod dewmorph_backdrop {
++    pub mod v1 {
++        #[cfg(test)]
++        pub use self::generated::client;
++        pub use self::generated::server;
++
++        mod generated {
++            #[cfg(test)]
++            pub mod client {
++                #![allow(dead_code, non_camel_case_types, unused_unsafe, unused_variables)]
++                #![allow(non_upper_case_globals, non_snake_case, unused_imports)]
++                #![allow(missing_docs, clippy::all)]
++
++                use smithay::reexports::wayland_protocols_wlr::screencopy::v1::client::*;
++                use wayland_client;
++                use wayland_client::protocol::*;
++
++                pub mod __interfaces {
++                    use smithay::reexports::wayland_protocols_wlr::screencopy::v1::client::__interfaces::*;
++                    use wayland_client::protocol::__interfaces::*;
++                    wayland_scanner::generate_interfaces!("resources/dewmorph-backdrop-v1.xml");
++                }
++                use self::__interfaces::*;
++
++                wayland_scanner::generate_client_code!("resources/dewmorph-backdrop-v1.xml");
++            }
++
++            pub mod server {
++                #![allow(dead_code, non_camel_case_types, unused_unsafe, unused_variables)]
++                #![allow(non_upper_case_globals, non_snake_case, unused_imports)]
++                #![allow(missing_docs, clippy::all)]
++
++                use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::*;
++                use smithay::reexports::wayland_server;
++                use wayland_server::protocol::*;
++
++                pub mod __interfaces {
++                    use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::__interfaces::*;
++                    use smithay::reexports::wayland_server;
++                    use wayland_server::protocol::__interfaces::*;
++                    wayland_scanner::generate_interfaces!("resources/dewmorph-backdrop-v1.xml");
++                }
++                use self::__interfaces::*;
++
++                wayland_scanner::generate_server_code!("resources/dewmorph-backdrop-v1.xml");
++            }
++        }
++    }
++}
+diff --git a/src/protocols/screencopy.rs b/src/protocols/screencopy.rs
+index 9911cf6..17a2d13 100644
+--- a/src/protocols/screencopy.rs
++++ b/src/protocols/screencopy.rs
+@@ -1,6 +1,6 @@
+ use std::collections::{HashMap, HashSet};
+ use std::sync::atomic::{AtomicBool, Ordering};
+-use std::sync::Arc;
++use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+ 
+ use calloop::generic::Generic;
+@@ -13,6 +13,7 @@ use smithay::reexports::wayland_protocols_wlr::screencopy::v1::server::{
+     zwlr_screencopy_frame_v1, zwlr_screencopy_manager_v1,
+ };
+ use smithay::reexports::wayland_server::protocol::wl_shm::Format;
++use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
+ use smithay::reexports::wayland_server::{
+     Client, DataInit, Dispatch, DisplayHandle, GlobalDispatch, New, Resource,
+ };
+@@ -129,7 +130,9 @@ impl ScreencopyQueue {
+             error!("only screencopy with damage can be pushed in the queue");
+         }
+ 
+-        if let Some(cast) = &mut self.cast {
++        if screencopy.beneath().is_some() {
++            // Nobody watches the screen in the glass of a panel.
++        } else if let Some(cast) = &mut self.cast {
+             // Update cast output when pushing a new front screencopy.
+             if self.screencopies.is_empty() {
+                 cast.update_output(screencopy.output());
+@@ -146,7 +149,9 @@ impl ScreencopyQueue {
+     pub fn pop(&mut self) -> Screencopy {
+         let rv = self.screencopies.remove(0);
+ 
+-        let cast = self.cast.as_mut().unwrap();
++        let Some(cast) = self.cast.as_mut() else {
++            return rv;
++        };
+         if let Some(first) = self.screencopies.first() {
+             // Update cast output (most of the time we expect this to be the same).
+             cast.update_output(first.output());
+@@ -411,6 +416,7 @@ where
+                 manager: manager.clone(),
+                 info,
+                 copied: Arc::new(AtomicBool::new(false)),
++                beneath: Mutex::new(None),
+             },
+         );
+ 
+@@ -494,9 +500,19 @@ pub enum ScreencopyFrameState {
+         manager: ZwlrScreencopyManagerV1,
+         info: ScreencopyFrameInfo,
+         copied: Arc<AtomicBool>,
++        /// The surface that is left out, with what is over it.
++        beneath: Mutex<Option<WlSurface>>,
+     },
+ }
+ 
++impl ScreencopyFrameState {
++    pub fn show_beneath(&self, surface: WlSurface) {
++        if let Self::Pending { beneath, .. } = self {
++            *beneath.lock().unwrap() = Some(surface);
++        }
++    }
++}
++
+ impl<D> Dispatch2<ZwlrScreencopyFrameV1, D> for ScreencopyFrameState
+ where
+     D: ScreencopyHandler,
+@@ -519,6 +535,7 @@ where
+             manager,
+             info,
+             copied,
++            beneath,
+         } = self
+         else {
+             return;
+@@ -578,6 +595,7 @@ where
+                 buffer,
+                 frame: frame.clone(),
+                 info: info.clone(),
++                beneath: beneath.lock().unwrap().clone(),
+                 with_damage,
+                 submitted: false,
+             },
+@@ -623,6 +641,7 @@ where
+ pub struct Screencopy {
+     info: ScreencopyFrameInfo,
+     frame: ZwlrScreencopyFrameV1,
++    beneath: Option<WlSurface>,
+     buffer: CaptureBuffer,
+     with_damage: bool,
+     submitted: bool,
+@@ -658,6 +677,11 @@ impl Screencopy {
+         self.info.overlay_cursor
+     }
+ 
++    /// The surface that is left out, with what is over it.
++    pub fn beneath(&self) -> Option<&WlSurface> {
++        self.beneath.as_ref()
++    }
++
+     pub fn with_damage(&self) -> bool {
+         self.with_damage
+     }
+diff --git a/src/tests/layer_shell.rs b/src/tests/layer_shell.rs
+index 8f81740..d66c649 100644
+--- a/src/tests/layer_shell.rs
++++ b/src/tests/layer_shell.rs
+@@ -1,12 +1,16 @@
+ use insta::assert_snapshot;
+ use niri_config::Config;
+ use smithay::backend::input::{InputEvent, InputTime, KeyState};
++use smithay::backend::renderer::gles::GlesRenderer;
++use smithay::desktop::layer_map_for_output;
+ use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_shell_v1::Layer;
+ use smithay::reexports::wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1::{
+     Anchor, KeyboardInteractivity,
+ };
++use smithay::wayland::shell::wlr_layer::Layer as WlrLayer;
+ 
+ use super::*;
++use crate::render_helpers::{RenderCtx, RenderTarget};
+ use crate::tests::client::{LayerConfigureProps, LayerMargin};
+ use crate::tests::test_input_backend::{TestInputBackend, TestKeyboardKeyEvent};
+ 
+@@ -538,3 +542,107 @@ fn focus_on_type_in_overview() {
+     key released: 16
+     ");
+ }
++
++// EGL, like the other tests that need a renderer.
++#[test]
++fn egl_beneath_a_surface_there_is_neither_it_nor_what_is_above() {
++    let mut f = Fixture::new();
++    f.niri_state().backend.headless().add_renderer().unwrap();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++
++    for (layer, height) in [(Layer::Bottom, 30), (Layer::Top, 40), (Layer::Overlay, 50)] {
++        let layer = f.client(id).create_layer(None, layer, "");
++        let surface = layer.surface.clone();
++        layer.set_configure_props(LayerConfigureProps {
++            anchor: Some(Anchor::Left | Anchor::Right | Anchor::Top),
++            size: Some((0, height)),
++            ..Default::default()
++        });
++        layer.commit();
++        f.roundtrip(id);
++
++        let layer = f.client(id).layer(&surface);
++        layer.attach_new_buffer();
++        layer.set_size(1920, height as u16);
++        layer.ack_last_and_commit();
++        f.double_roundtrip(id);
++    }
++
++    let output = f.niri_output(1);
++    let niri_state = f.niri_state();
++    niri_state.niri.update_render_elements(Some(&output));
++    let niri = &niri_state.niri;
++    let surface = |wanted: WlrLayer| {
++        let map = layer_map_for_output(&output);
++        let layer = map.layers().find(|layer| layer.layer() == wanted).unwrap();
++        layer.wl_surface().clone()
++    };
++    let beneath = |renderer: &mut GlesRenderer, layer: WlrLayer| {
++        let ctx = RenderCtx {
++            renderer,
++            target: RenderTarget::ScreenCapture,
++            xray: None,
++        };
++        niri.elements_beneath(ctx, &output, false, Some(surface(layer)))
++            .len()
++    };
++    let (overlay, top, bottom) = niri_state
++        .backend
++        .headless()
++        .with_primary_renderer(|renderer| {
++            (
++                beneath(renderer, WlrLayer::Overlay),
++                beneath(renderer, WlrLayer::Top),
++                beneath(renderer, WlrLayer::Bottom),
++            )
++        })
++        .unwrap();
++    // Each one leaves itself out too.
++    assert_eq!((overlay - top, top - bottom), (1, 1));
++    assert!(niri.leaves_out_above.borrow().is_none());
++}
++
++#[test]
++fn surface_that_comes_to_a_layer_goes_over_the_others() {
++    let mut f = Fixture::new();
++    f.add_output(1, (1920, 1080));
++    let id = f.add_client();
++
++    let mut surfaces = Vec::new();
++    for layer in [Layer::Top, Layer::Overlay] {
++        let layer = f.client(id).create_layer(None, layer, "");
++        let surface = layer.surface.clone();
++        layer.set_configure_props(LayerConfigureProps {
++            size: Some((100, 100)),
++            ..Default::default()
++        });
++        layer.commit();
++        f.roundtrip(id);
++
++        let layer = f.client(id).layer(&surface);
++        layer.attach_new_buffer();
++        layer.set_size(100, 100);
++        layer.ack_last_and_commit();
++        f.double_roundtrip(id);
++        surfaces.push(surface);
++    }
++
++    let output = f.niri_output(1);
++    let first = |layer| {
++        let map = layer_map_for_output(&output);
++        let first = map.layers_on(layer).next().unwrap().wl_surface().clone();
++        first
++    };
++    let earlier = first(WlrLayer::Top);
++
++    let layer = f.client(id).layer(&surfaces[0]);
++    layer.layer_surface.set_layer(Layer::Overlay);
++    layer.commit();
++    f.double_roundtrip(id);
++
++    let map = layer_map_for_output(&output);
++    let last = map.layers_on(WlrLayer::Overlay).last().unwrap();
++    assert_eq!(map.layers_on(WlrLayer::Overlay).count(), 2);
++    assert_eq!(last.wl_surface(), &earlier);
++}

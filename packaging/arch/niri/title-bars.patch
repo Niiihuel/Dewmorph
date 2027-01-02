@@ -421,6 +421,23 @@ index dec1638..671a752 100644
                                  self.niri
                                      .cursor_manager
                                      .set_cursor_image(CursorImageStatus::Named(icon));
+diff --git a/src/layout/closing_window.rs b/src/layout/closing_window.rs
+index 4fc21df..3155fea 100644
+--- a/src/layout/closing_window.rs
++++ b/src/layout/closing_window.rs
+@@ -202,7 +202,11 @@ impl ClosingWindow {
+     }
+ 
+     /// Where it is in the output.
+-    fn place(&self, view_rect: Rectangle<f64, Logical>, scale: Scale<f64>) -> Rectangle<f64, Logical> {
++    fn place(
++        &self,
++        view_rect: Rectangle<f64, Logical>,
++        scale: Scale<f64>,
++    ) -> Rectangle<f64, Logical> {
+         let pos = (self.pos - view_rect.loc)
+             .to_physical_precise_round(scale)
+             .to_logical(scale);
 diff --git a/src/layout/floating.rs b/src/layout/floating.rs
 index c1c8733..ff595e8 100644
 --- a/src/layout/floating.rs
@@ -492,8 +509,90 @@ index c1c8733..ff595e8 100644
      ))
      .to_i32_floor()
  }
+diff --git a/src/layout/glass_edge.rs b/src/layout/glass_edge.rs
+index 82afddf..6caab83 100644
+--- a/src/layout/glass_edge.rs
++++ b/src/layout/glass_edge.rs
+@@ -3,7 +3,6 @@ use std::iter::zip;
+ use niri_config::CornerRadius;
+ use smithay::utils::{Logical, Point, Rectangle, Size};
+ 
+-use crate::animation::{Animation, Clock, Curve};
+ use crate::render_helpers::background_effect::RenderParams;
+ use crate::render_helpers::framebuffer_effect::{
+     FramebufferEffect, FramebufferEffectElement, GlassEdgeLevel,
+@@ -13,9 +12,6 @@ use crate::render_helpers::framebuffer_effect::{
+ const OUTSIDE: f64 = 14.;
+ /// How far inside of it the light still shows.
+ const INSIDE: f64 = 6.;
+-/// Of the light, in a window without the focus.
+-const INACTIVE: f64 = 0.4;
+-const FADE_MS: u64 = 200;
+ 
+ /// The light on the edge of a window, as if it was a pane of glass.
+ ///
+@@ -27,8 +23,6 @@ pub struct GlassEdge {
+     radius: CornerRadius,
+     scale: f64,
+     level: GlassEdgeLevel,
+-    is_active: Option<bool>,
+-    fade: Option<Animation>,
+     rects: Vec<Rectangle<f64, Logical>>,
+     parts: Vec<FramebufferEffect>,
+ }
+@@ -40,49 +34,16 @@ impl GlassEdge {
+         }
+     }
+ 
+-    pub fn is_fading(&self) -> bool {
+-        self.fade.as_ref().is_some_and(|fade| !fade.is_done())
+-    }
+-
+     pub fn update_render_elements(
+         &mut self,
+         win_size: Size<f64, Logical>,
+-        is_active: bool,
+         radius: CornerRadius,
+         scale: f64,
+         alpha: f32,
+-        clock: &Clock,
+     ) {
+-        let target = if is_active { 1. } else { INACTIVE };
+-        let light = self.fade.as_ref().map_or(target, |fade| fade.value());
+-        if self.is_active.replace(is_active) == Some(!is_active) {
+-            let from = if self.fade.is_some() {
+-                light
+-            } else if is_active {
+-                INACTIVE
+-            } else {
+-                1.
+-            };
+-            let curve = Curve::EaseOutQuad;
+-            self.fade = Some(Animation::ease(
+-                clock.clone(),
+-                from,
+-                target,
+-                0.,
+-                FADE_MS,
+-                curve,
+-            ));
+-        } else if !self.is_fading() {
+-            self.fade = None;
+-        }
+-        let light = self.fade.as_ref().map_or(target, |fade| fade.value());
+-
+         let window = Rectangle::from_size(win_size);
+         let radius = radius.fit_to(win_size.w as f32, win_size.h as f32);
+-        let level = GlassEdgeLevel {
+-            light: light as f32,
+-            alpha,
+-        };
++        let level = GlassEdgeLevel { light: 1., alpha };
+         if (self.window, self.radius, self.scale, self.level) == (window, radius, scale, level) {
+             return;
+         }
 diff --git a/src/layout/mod.rs b/src/layout/mod.rs
-index 5f61013..f7f90ce 100644
+index 5f61013..80ad1f1 100644
 --- a/src/layout/mod.rs
 +++ b/src/layout/mod.rs
 @@ -55,6 +55,7 @@ use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
@@ -512,7 +611,19 @@ index 5f61013..f7f90ce 100644
  pub mod workspace;
  
  #[cfg(test)]
-@@ -244,6 +246,15 @@ pub trait LayoutElement {
+@@ -215,6 +217,11 @@ pub trait LayoutElement {
+     ) {
+     }
+ 
++    /// Whether that effect has the shape of the element, and not one that the element asks for.
++    fn is_all_blurred(&self) -> bool {
++        false
++    }
++
+     /// Requests the element to change its size.
+     ///
+     /// The size request is stored and will be continuously sent to the element on any further
+@@ -244,6 +251,15 @@ pub trait LayoutElement {
      fn set_active_in_column(&mut self, active: bool);
      fn set_floating(&mut self, floating: bool);
      fn set_minimized(&mut self, minimized: bool);
@@ -528,7 +639,7 @@ index 5f61013..f7f90ce 100644
      fn set_bounds(&self, bounds: Size<i32, Logical>);
      fn is_ignoring_opacity_window_rule(&self) -> bool;
  
-@@ -551,6 +562,8 @@ pub enum HitType {
+@@ -551,6 +567,8 @@ pub enum HitType {
          /// Whether the hit was on the tab indicator.
          is_tab_indicator: bool,
      },
@@ -537,7 +648,7 @@ index 5f61013..f7f90ce 100644
  }
  
  #[derive(Debug)]
-@@ -642,7 +655,7 @@ impl HitType {
+@@ -642,7 +660,7 @@ impl HitType {
      pub fn offset_win_pos(mut self, offset: Point<f64, Logical>) -> Self {
          match &mut self {
              HitType::Input { win_pos } => *win_pos += offset,
@@ -546,7 +657,7 @@ index 5f61013..f7f90ce 100644
          }
          self
      }
-@@ -659,7 +672,7 @@ impl HitType {
+@@ -659,7 +677,7 @@ impl HitType {
  
      pub fn to_activate(self) -> Self {
          match self {
@@ -555,7 +666,7 @@ index 5f61013..f7f90ce 100644
                  is_tab_indicator: false,
              },
              HitType::Activate { .. } => self,
-@@ -668,6 +681,15 @@ impl HitType {
+@@ -668,6 +686,15 @@ impl HitType {
  }
  
  impl Options {
@@ -571,7 +682,7 @@ index 5f61013..f7f90ce 100644
      fn from_config(config: &Config) -> Self {
          Self {
              layout: config.layout.clone(),
-@@ -690,6 +712,8 @@ impl Options {
+@@ -690,6 +717,8 @@ impl Options {
  
      fn adjusted_for_scale(mut self, scale: f64) -> Self {
          self.layout.gaps = round_logical_in_physical_max1(scale, self.layout.gaps);
@@ -744,7 +855,7 @@ index 0a0fc73..e3474e7 100644
 +    assert_eq!(state(&layout), (692, 720., 28., Some(close)));
 +}
 diff --git a/src/layout/tile.rs b/src/layout/tile.rs
-index 65775dc..fbb8045 100644
+index 65775dc..63347eb 100644
 --- a/src/layout/tile.rs
 +++ b/src/layout/tile.rs
 @@ -13,6 +13,7 @@ use super::glass_edge::GlassEdge;
@@ -784,17 +895,18 @@ index 65775dc..fbb8045 100644
              window,
              border: FocusRing::new(border_config.into()),
              focus_ring: FocusRing::new(focus_ring_config),
-@@ -270,6 +277,9 @@ impl<W: LayoutElement> Tile<W> {
+@@ -270,6 +277,10 @@ impl<W: LayoutElement> Tile<W> {
          let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
          self.shadow.update_config(shadow_config);
  
 +        self.title_bar
 +            .set_height(self.options.title_bar_height(rules));
++        self.title_bar.update_config(self.options.blur);
 +
          self.window.update_config(self.options.blur);
      }
  
-@@ -278,6 +288,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -278,9 +289,11 @@ impl<W: LayoutElement> Tile<W> {
          self.focus_ring.update_shaders();
          self.glass_edge.update_shaders();
          self.shadow.update_shaders();
@@ -802,7 +914,11 @@ index 65775dc..fbb8045 100644
      }
  
      pub fn update_window(&mut self) {
-@@ -306,6 +317,9 @@ impl<W: LayoutElement> Tile<W> {
++        self.title_bar.window_changed();
+         let prev_sizing_mode = self.sizing_mode;
+         self.sizing_mode = self.window.sizing_mode();
+ 
+@@ -306,6 +319,9 @@ impl<W: LayoutElement> Tile<W> {
                      tile_size.w += width * 2.;
                      tile_size.h += width * 2.;
                  }
@@ -812,7 +928,7 @@ index 65775dc..fbb8045 100644
  
                  tile_size.w = tile_size_from.w + (tile_size.w - tile_size_from.w) * val;
                  tile_size.h = tile_size_from.h + (tile_size.h - tile_size_from.h) * val;
-@@ -345,6 +359,9 @@ impl<W: LayoutElement> Tile<W> {
+@@ -345,6 +361,9 @@ impl<W: LayoutElement> Tile<W> {
                      tile_size.w += width * 2.;
                      tile_size.h += width * 2.;
                  }
@@ -822,7 +938,7 @@ index 65775dc..fbb8045 100644
  
                  let fullscreen_from = if prev_sizing_mode.is_fullscreen() {
                      1.
-@@ -421,10 +438,12 @@ impl<W: LayoutElement> Tile<W> {
+@@ -421,10 +440,12 @@ impl<W: LayoutElement> Tile<W> {
          let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
          self.shadow.update_config(shadow_config);
  
@@ -837,7 +953,16 @@ index 65775dc..fbb8045 100644
              .fit_to(window_size.w as f32, window_size.h as f32);
          self.rounded_corner_damage.set_corner_radius(radius);
      }
-@@ -542,6 +561,15 @@ impl<W: LayoutElement> Tile<W> {
+@@ -462,7 +483,7 @@ impl<W: LayoutElement> Tile<W> {
+ 
+     pub fn are_animations_ongoing(&self) -> bool {
+         self.are_transitions_ongoing()
+-            || self.glass_edge.is_fading()
++            || self.title_bar.is_changing()
+             || self.window.rules().baba_is_float == Some(true)
+     }
+ 
+@@ -542,13 +563,22 @@ impl<W: LayoutElement> Tile<W> {
                  .geometry_corner_radius()
                  .scaled_by(1. - expanded_progress as f32)
          };
@@ -849,11 +974,20 @@ index 65775dc..fbb8045 100644
 +                .scaled_by(1. - expanded_progress as f32),
 +            self.scale,
 +            self.window_alpha() * (1. - self.fullscreen_progress() as f32),
++            self.window.is_all_blurred(),
++            &self.clock,
 +        );
          self.glass_edge.update_render_elements(
              animated_tile_size,
-             is_active,
-@@ -806,6 +834,24 @@ impl<W: LayoutElement> Tile<W> {
+-            is_active,
+             radius,
+             self.scale,
+             1. - expanded_progress as f32,
+-            &self.clock,
+         );
+         self.shadow.update_render_elements(
+             animated_tile_size,
+@@ -806,6 +836,24 @@ impl<W: LayoutElement> Tile<W> {
          Some(self.border.width())
      }
  
@@ -878,7 +1012,7 @@ index 65775dc..fbb8045 100644
      /// Returns the location of the window's visual geometry within this Tile.
      pub fn window_loc(&self) -> Point<f64, Logical> {
          let mut loc = Point::from((0., 0.));
-@@ -822,7 +868,9 @@ impl<W: LayoutElement> Tile<W> {
+@@ -822,7 +870,9 @@ impl<W: LayoutElement> Tile<W> {
          // - During animations, the window remains centered within the tile; this is important for
          //   the to/from fullscreen animation.
          loc.x += (target_size.w - window_size.w) / 2.;
@@ -889,7 +1023,7 @@ index 65775dc..fbb8045 100644
  
          // Round to physical pixels.
          loc = loc
-@@ -847,6 +895,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -847,6 +897,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w += width * 2.;
              size.h += width * 2.;
          }
@@ -897,7 +1031,7 @@ index 65775dc..fbb8045 100644
  
          size
      }
-@@ -866,6 +915,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -866,6 +917,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w += width * 2.;
              size.h += width * 2.;
          }
@@ -905,7 +1039,7 @@ index 65775dc..fbb8045 100644
  
          size
      }
-@@ -951,6 +1001,19 @@ impl<W: LayoutElement> Tile<W> {
+@@ -951,6 +1003,19 @@ impl<W: LayoutElement> Tile<W> {
          activation_region.contains(point)
      }
  
@@ -925,7 +1059,7 @@ index 65775dc..fbb8045 100644
      pub fn hit(&self, point: Point<f64, Logical>) -> Option<HitType> {
          let offset = self.bob_offset();
          let point = point - offset;
-@@ -958,6 +1021,8 @@ impl<W: LayoutElement> Tile<W> {
+@@ -958,6 +1023,8 @@ impl<W: LayoutElement> Tile<W> {
          if self.is_in_input_region(point) {
              let win_pos = self.buf_loc() + offset;
              Some(HitType::Input { win_pos })
@@ -934,7 +1068,7 @@ index 65775dc..fbb8045 100644
          } else if self.is_in_activation_region(point) {
              Some(HitType::Activate {
                  is_tab_indicator: false,
-@@ -979,6 +1044,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -979,6 +1046,7 @@ impl<W: LayoutElement> Tile<W> {
              size.w = f64::max(1., size.w - width * 2.);
              size.h = f64::max(1., size.h - width * 2.);
          }
@@ -942,7 +1076,7 @@ index 65775dc..fbb8045 100644
  
          // The size request has to be i32 unfortunately, due to Wayland. We floor here instead of
          // round to avoid situations where proportionally-sized columns don't fit on the screen
-@@ -1000,6 +1066,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1000,6 +1068,7 @@ impl<W: LayoutElement> Tile<W> {
      }
  
      pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
@@ -950,7 +1084,7 @@ index 65775dc..fbb8045 100644
          if self.border.is_off() {
              size
          } else {
-@@ -1016,6 +1083,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1016,6 +1085,7 @@ impl<W: LayoutElement> Tile<W> {
      }
  
      pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
@@ -958,7 +1092,7 @@ index 65775dc..fbb8045 100644
          if self.border.is_off() {
              size
          } else {
-@@ -1025,10 +1093,11 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1025,10 +1095,11 @@ impl<W: LayoutElement> Tile<W> {
  
      pub fn request_maximized(
          &mut self,
@@ -971,7 +1105,7 @@ index 65775dc..fbb8045 100644
          let size = size.to_i32_round();
          let rules = self.window.rules();
          let size = rules.apply_max_size(size);
-@@ -1062,6 +1131,10 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1062,6 +1133,10 @@ impl<W: LayoutElement> Tile<W> {
              size.h += width * 2.;
          }
  
@@ -982,7 +1116,7 @@ index 65775dc..fbb8045 100644
          size
      }
  
-@@ -1080,6 +1153,10 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1080,6 +1155,10 @@ impl<W: LayoutElement> Tile<W> {
              }
          }
  
@@ -993,7 +1127,7 @@ index 65775dc..fbb8045 100644
          size
      }
  
-@@ -1093,6 +1170,18 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1093,6 +1172,18 @@ impl<W: LayoutElement> Tile<W> {
          Point::from((0., y))
      }
  
@@ -1012,7 +1146,7 @@ index 65775dc..fbb8045 100644
      fn render_inner<R: NiriRenderer>(
          &self,
          mut ctx: RenderCtx<R>,
-@@ -1107,15 +1196,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1107,15 +1198,7 @@ impl<W: LayoutElement> Tile<W> {
          let fullscreen_progress = self.fullscreen_progress();
          let expanded_progress = self.expanded_progress();
  
@@ -1029,7 +1163,7 @@ index 65775dc..fbb8045 100644
  
          // This is here rather than in render_offset() because render_offset() is currently assumed
          // by the code to be temporary. So, for example, interactive move will try to "grab" the
-@@ -1142,8 +1223,7 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1142,8 +1225,7 @@ impl<W: LayoutElement> Tile<W> {
          // that submit a full-sized buffer before acking the fullscreen state (Firefox).
          let clip_to_geometry = fullscreen_progress < 1. && rules.clip_to_geometry == Some(true);
          let radius = self
@@ -1039,17 +1173,28 @@ index 65775dc..fbb8045 100644
              .scaled_by(1. - expanded_progress as f32);
  
          // Popups go on top, whether it's resize or not.
-@@ -1167,6 +1247,22 @@ impl<W: LayoutElement> Tile<W> {
+@@ -1167,6 +1249,33 @@ impl<W: LayoutElement> Tile<W> {
              });
          }
  
 +        // Once the window is fullscreen there is no bar.
-+        if self.title_bar.height() > 0. && fullscreen_progress < 1. {
++        let has_title_bar = self.title_bar.height() > 0. && fullscreen_progress < 1.;
++        let title_bar_loc = window_render_loc - Point::from((0., self.title_bar.height()));
++        if has_title_bar {
 +            let is_blocked_out = ctx.target.should_block_out(rules.block_out_from);
 +            let title = (!is_blocked_out).then(|| self.window.title()).flatten();
++            if !is_blocked_out && self.title_bar.needs_window(ctx.renderer.as_gles_renderer()) {
++                let mut elements = Vec::new();
++                let origin = Point::from((0., 0.));
++                let mut ctx = ctx.as_gles();
++                self.window
++                    .render_normal(ctx.r(), origin, scale, 1., &mut |elem| elements.push(elem));
++                self.title_bar
++                    .read_window(ctx.renderer, window_size.w, self.scale, &elements);
++            }
 +            self.title_bar.render(
 +                ctx.renderer,
-+                window_render_loc - Point::from((0., self.title_bar.height())),
++                title_bar_loc,
 +                animated_window_size.w,
 +                self.window.title_bar_pointer(),
 +                title,
@@ -1062,15 +1207,57 @@ index 65775dc..fbb8045 100644
          // If we're resizing, try to render a shader, or a fallback.
          let mut pushed_resize = false;
          if let Some(resize) = &self.resize_animation {
+@@ -1385,16 +1494,39 @@ impl<W: LayoutElement> Tile<W> {
+         }
+ 
+         let surface_anim_scale = animated_window_size / window_size;
++        // One glass for the window and its bar, without a seam between them.
++        let mut glass_area = area;
++        let mut glass_radius = radius;
++        if has_title_bar && self.window.is_all_blurred() {
++            let bar = self.title_bar.height();
++            glass_area.loc.y -= bar;
++            glass_area.size.h += bar;
++            glass_radius = self
++                .window
++                .geometry_corner_radius()
++                .scaled_by(1. - expanded_progress as f32);
++            xray_pos = xray_pos.offset(Point::from((0., -bar)));
++        }
+         self.window.render_background_effect(
+             ctx.as_gles(),
+-            area,
++            glass_area,
+             self.scale,
+             clip_to_geometry,
+             surface_anim_scale,
+-            radius,
++            glass_radius,
+             xray_pos,
+             &mut |elem| push(elem.into()),
+         );
++
++        // Under that of the window, to see what is behind both.
++        if has_title_bar {
++            self.title_bar.render_glass(
++                title_bar_loc,
++                animated_window_size.w,
++                self.scale,
++                &mut |elem| push(elem.into()),
++            );
++        }
+     }
+ 
+     pub fn render<R: NiriRenderer>(
 diff --git a/src/layout/title_bar.rs b/src/layout/title_bar.rs
 new file mode 100644
-index 0000000..c319506
+index 0000000..886cf23
 --- /dev/null
 +++ b/src/layout/title_bar.rs
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,731 @@
 +//! The bar over a window that leaves its decorations to the compositor.
 +
-+use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
 +use std::f64::consts::TAU;
 +use std::sync::atomic::{AtomicBool, Ordering};
 +
@@ -1079,14 +1266,22 @@ index 0000000..c319506
 +use pango::FontDescription;
 +use pangocairo::cairo::{self, Context, ImageSurface, LinearGradient, RadialGradient};
 +use smithay::backend::allocator::Fourcc;
-+use smithay::backend::renderer::element::Kind;
++use smithay::backend::renderer::element::utils::{Relocate, RelocateRenderElement};
++use smithay::backend::renderer::element::{Kind, RenderElement};
 +use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
-+use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
++use smithay::utils::{Logical, Physical, Point, Rectangle, Scale, Size, Transform};
 +
 +use super::focus_ring::{FocusRing, FocusRingRenderElement};
++use crate::animation::{Animation, Clock, Curve};
 +use crate::niri_render_elements;
++use crate::render_helpers::background_effect::RenderParams;
++use crate::render_helpers::blur::BlurOptions;
++use crate::render_helpers::framebuffer_effect::{
++    luma, ColorProbe, FramebufferEffect, FramebufferEffectElement,
++};
 +use crate::render_helpers::gradient_fade_texture::GradientFadeTextureRenderElement;
 +use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
++use crate::render_helpers::render_and_download;
 +use crate::render_helpers::renderer::NiriRenderer;
 +use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
 +use crate::utils::to_physical_precise_round;
@@ -1104,7 +1299,14 @@ index 0000000..c319506
 +const TITLE_GAP: f64 = 12.;
 +const FONT: &str = "Inter, sans-serif semi-bold 13px";
 +
-+/// Whether the desktop is dark, which is the same for every window.
++/// How light what is behind is for a bar to change its look, apart so that it does not go back and forth.
++const LIGHT_FROM: f32 = 0.55;
++const DARK_UNTIL: f32 = 0.45;
++const FADE_MS: u64 = 200;
++/// A window that covers more than this is not of glass.
++const OPAQUE_FROM: f32 = 0.98;
++
++/// The look that a bar begins with: that of the desktop, or of the last one that saw what is behind it.
 +static IS_DARK: AtomicBool = AtomicBool::new(true);
 +
 +/// Returns whether it has changed.
@@ -1139,7 +1341,28 @@ index 0000000..c319506
 +#[derive(Debug)]
 +pub struct TitleBar {
 +    height: f64,
++    /// The glass: what is behind, blurred unless the window does it for both, and its color over it.
++    effect: FramebufferEffect,
 +    background: FocusRing,
++    blur: niri_config::Blur,
++    radius: CornerRadius,
++    /// Whether the glass of the window reaches under the bar.
++    is_over_glass: bool,
++    probe: ColorProbe,
++    /// How light what is behind is, when it was just read.
++    measured: Cell<Option<f32>>,
++    behind: Option<f32>,
++    window_probe: ColorProbe,
++    /// Whether the window has drawn since it was read.
++    has_window_changed: Cell<bool>,
++    /// None until it is read, and nothing inside for an opaque window.
++    window_color: Cell<Option<Option<[f32; 4]>>>,
++    /// None until it is known what is behind.
++    is_dark: Option<bool>,
++    /// From the light look to the dark one, and where it goes.
++    darkness: f64,
++    target: f64,
++    fade: Option<Animation>,
 +    is_active: bool,
 +    lights: RefCell<Cached<LightsLook>>,
 +    title: RefCell<Cached<TitleLook>>,
@@ -1148,7 +1371,7 @@ index 0000000..c319506
 +#[derive(Debug, PartialEq)]
 +struct LightsLook {
 +    scale: f64,
-+    is_dark: bool,
++    ink: u8,
 +    is_colored: bool,
 +    pointer: TitleBarPointer,
 +}
@@ -1156,8 +1379,7 @@ index 0000000..c319506
 +#[derive(Debug, PartialEq)]
 +struct TitleLook {
 +    scale: f64,
-+    is_dark: bool,
-+    is_active: bool,
++    ink: u8,
 +    text: String,
 +}
 +
@@ -1167,6 +1389,7 @@ index 0000000..c319506
 +
 +niri_render_elements! {
 +    TitleBarRenderElement => {
++        Glass = FramebufferEffectElement,
 +        Background = FocusRingRenderElement,
 +        Texture = PrimaryGpuTextureRenderElement,
 +        FadingTexture = GradientFadeTextureRenderElement,
@@ -1223,9 +1446,24 @@ index 0000000..c319506
 +            ..Default::default()
 +        });
 +
++        let darkness = f64::from(u8::from(IS_DARK.load(Ordering::Relaxed)));
 +        Self {
 +            height,
++            effect: FramebufferEffect::new(),
 +            background,
++            blur: niri_config::Blur::default(),
++            radius: CornerRadius::default(),
++            is_over_glass: false,
++            probe: ColorProbe::default(),
++            measured: Cell::new(None),
++            behind: None,
++            window_probe: ColorProbe::default(),
++            has_window_changed: Cell::new(true),
++            window_color: Cell::new(None),
++            is_dark: None,
++            darkness,
++            target: darkness,
++            fade: None,
 +            is_active: false,
 +            lights: RefCell::new(Cached(None)),
 +            title: RefCell::new(Cached(None)),
@@ -1242,7 +1480,129 @@ index 0000000..c319506
 +    }
 +
 +    pub fn update_shaders(&mut self) {
++        self.effect.damage();
 +        self.background.update_shaders();
++    }
++
++    pub fn update_config(&mut self, blur: niri_config::Blur) {
++        if self.blur != blur {
++            self.blur = blur;
++            self.effect.damage();
++        }
++    }
++
++    /// Whether its look is changing, or what is behind is being read for it.
++    pub fn is_changing(&self) -> bool {
++        self.height > 0.
++            && (self.probe.is_reading()
++                || self.window_probe.is_reading()
++                || self.fade.as_ref().is_some_and(|fade| !fade.is_done()))
++    }
++
++    pub fn window_changed(&mut self) {
++        self.has_window_changed.set(true);
++    }
++
++    /// Whether `read_window` is to be called.
++    pub fn needs_window(&self, renderer: &mut GlesRenderer) -> bool {
++        if let Some(color) = self.window_probe.take(renderer) {
++            self.set_window_color(color);
++        }
++        self.has_window_changed.get() && !self.window_probe.is_reading()
++    }
++
++    fn set_window_color(&self, color: [f32; 4]) {
++        let color = (color[3] < OPAQUE_FROM).then_some(color);
++        self.window_color.set(Some(color));
++    }
++
++    /// Reads the color at the top of the window, for the bar to be of the same glass.
++    ///
++    /// The elements are those of the window, from its corner.
++    pub fn read_window(
++        &self,
++        renderer: &mut GlesRenderer,
++        width: f64,
++        scale: f64,
++        elements: &[impl RenderElement<GlesRenderer>],
++    ) {
++        self.has_window_changed.set(false);
++
++        let scale = Scale::from(scale);
++        // Not the first row, which is of two colors where the scale is not whole.
++        let top = Point::<i32, Physical>::from((0, 1));
++        let size = Size::from((to_physical_precise_round(scale.x, width), 1));
++        let row = Rectangle::new(top, size);
++        let is_opaque = elements.iter().any(|elem| {
++            let loc = elem.geometry(scale).loc;
++            let mut regions = elem.opaque_regions(scale).into_iter();
++            regions.any(|region| Rectangle::new(region.loc + loc, region.size).contains_rect(row))
++        });
++        if is_opaque {
++            self.window_color.set(Some(None));
++            return;
++        }
++
++        let elements = elements.iter().rev().map(|elem| {
++            RelocateRenderElement::from_element(elem, top.upscale(-1), Relocate::Relative)
++        });
++        let pixels = render_and_download(
++            renderer,
++            size,
++            scale,
++            Transform::Normal,
++            Fourcc::Abgr8888,
++            elements,
++        );
++        match pixels {
++            Ok(pixels) => self.window_probe.wait_for(pixels),
++            Err(err) => {
++                warn!("error reading the color of a window: {err:?}");
++                return;
++            }
++        }
++        // The first time it is waited for, so that the bar does not change as the window opens.
++        if self.window_color.get().is_none() {
++            if let Some(color) = self.window_probe.take_now(renderer) {
++                self.set_window_color(color);
++            }
++        }
++    }
++
++    fn update_look(&mut self, clock: &Clock) {
++        let measured = self.measured.take();
++        self.behind = measured.or(self.behind);
++        let window = self.window_color.get().flatten();
++        if let Some(behind) = self.behind {
++            // What the title is read over.
++            let level = window.map_or(behind, |color| behind * (1. - color[3]) + luma(color));
++            let before = self.is_dark.unwrap_or(self.target == 1.);
++            let is_dark = level < DARK_UNTIL || (before && level <= LIGHT_FROM);
++            self.is_dark = Some(is_dark);
++            if measured.is_some() && window.is_none() {
++                IS_DARK.store(is_dark, Ordering::Relaxed);
++            }
++        }
++
++        let is_dark = self
++            .is_dark
++            .unwrap_or_else(|| IS_DARK.load(Ordering::Relaxed));
++        let target = f64::from(u8::from(is_dark));
++        if self.target != target {
++            self.target = target;
++            self.fade = Some(Animation::ease(
++                clock.clone(),
++                self.darkness,
++                target,
++                0.,
++                FADE_MS,
++                Curve::EaseOutQuad,
++            ));
++        }
++        self.darkness = match &self.fade {
++            Some(fade) if !fade.is_done() => fade.clamped_value(),
++            _ => target,
++        };
 +    }
 +
 +    pub fn update_render_elements(
@@ -1252,21 +1612,27 @@ index 0000000..c319506
 +        radius: CornerRadius,
 +        scale: f64,
 +        alpha: f32,
++        is_over_glass: bool,
++        clock: &Clock,
 +    ) {
 +        if self.height == 0. {
 +            return;
 +        }
 +
++        self.update_look(clock);
 +        self.is_active = is_active;
-+        let color = match (IS_DARK.load(Ordering::Relaxed), is_active) {
-+            (true, true) => 0x2d2d30,
-+            (true, false) => 0x262629,
-+            (false, true) => 0xf2f2f4,
-+            (false, false) => 0xf8f8fa,
-+        };
-+        let [_, r, g, b] = u32::to_be_bytes(color);
++        if self.is_over_glass != is_over_glass {
++            self.is_over_glass = is_over_glass;
++            self.effect.damage();
++        }
++        // Little enough of it for what is behind to be seen, and enough to read over what is not even.
++        let mix = |light: f64, dark: f64| (light + (dark - light) * self.darkness) as f32;
++        let level = mix(1., 0.1);
 +        let mut config = *self.background.config();
-+        config.active_color = Color::from_rgba8_unpremul(r, g, b, 255);
++        config.active_color = match self.window_color.get().flatten() {
++            Some(color) => Color::from_array_premul(color),
++            None => Color::new_unpremul(level, level, level, mix(0.4, 0.45)),
++        };
 +        config.inactive_color = config.active_color;
 +        self.background.update_config(config);
 +
@@ -1275,6 +1641,7 @@ index 0000000..c319506
 +            bottom_right: 0.,
 +            ..radius
 +        };
++        self.radius = radius;
 +        let size = Size::from((width, self.height));
 +        let rect = Rectangle::from_size(size);
 +        self.background
@@ -1298,19 +1665,21 @@ index 0000000..c319506
 +            return;
 +        }
 +
-+        let is_dark = IS_DARK.load(Ordering::Relaxed);
-+        let is_active = self.is_active;
++        let ink = (self.darkness * 255.).round() as u8;
 +        let round =
 +            |point: Point<f64, Logical>| point.to_physical_precise_round(scale).to_logical(scale);
 +        let gles = renderer.as_gles_renderer();
++        if let Some(color) = self.probe.take(gles).filter(|color| color[3] > 0.) {
++            self.measured.set(Some(luma(color) / color[3]));
++        }
 +
 +        // A narrow window has its lights cut, and not over the one beside it.
 +        let lights_left = f64::max(width - (MARGIN - BLEED), 0.);
 +        let look = LightsLook {
 +            scale,
-+            is_dark,
++            ink,
 +            // The pointer brings the colors back to those of another window.
-+            is_colored: is_active || pointer.is_over_lights,
++            is_colored: self.is_active || pointer.is_over_lights,
 +            pointer,
 +        };
 +        let lights = self
@@ -1336,12 +1705,7 @@ index 0000000..c319506
 +        let room = width - start - TITLE_GAP;
 +        let title = title.filter(|title| !title.trim().is_empty() && room >= 1.);
 +        let texture = title.and_then(|text| {
-+            let look = TitleLook {
-+                scale,
-+                is_dark,
-+                is_active,
-+                text,
-+            };
++            let look = TitleLook { scale, ink, text };
 +            self.title
 +                .borrow_mut()
 +                .get(look, |look| draw_title(gles, look))
@@ -1371,6 +1735,32 @@ index 0000000..c319506
 +
 +        self.background
 +            .render(renderer, location, &mut |elem| push(elem.into()));
++    }
++
++    /// What is behind it all.
++    pub fn render_glass(
++        &self,
++        location: Point<f64, Logical>,
++        width: f64,
++        scale: f64,
++        push: &mut dyn FnMut(TitleBarRenderElement),
++    ) {
++        let geometry = Rectangle::new(location, Size::from((width, self.height)));
++        // As that of a window, it goes a little beyond the corners to leave no gap in them.
++        let radius = self.radius.expanded_by(1.);
++        let params = RenderParams {
++            geometry,
++            subregion: None,
++            clip: Some((geometry, radius.fit_to(width as f32, self.height as f32))),
++            scale,
++        };
++        let blur = (!self.blur.off && !self.is_over_glass).then(|| BlurOptions::from(self.blur));
++        let (noise, saturation) = match blur {
++            Some(_) => (self.blur.noise as f32, self.blur.saturation as f32),
++            None => (0., 1.),
++        };
++        let glass = self.effect.render(None, params, blur, noise, saturation);
++        push(glass.with_probe(self.probe.clone()).into());
 +    }
 +}
 +
@@ -1418,8 +1808,8 @@ index 0000000..c319506
 +    let (width, height) = (width.min(16383), height.min(16383));
 +    let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
 +    let cr = Context::new(&surface)?;
-+    let ink = if look.is_dark { 1. } else { 0. };
-+    cr.set_source_rgba(ink, ink, ink, if look.is_active { 0.85 } else { 0.4 });
++    let ink = f64::from(look.ink) / 255.;
++    cr.set_source_rgba(ink, ink, ink, 0.85);
 +    pangocairo::functions::show_layout(&cr, &prepare(&cr));
 +    drop(cr);
 +    upload(renderer, surface, look.scale)
@@ -1465,7 +1855,8 @@ index 0000000..c319506
 +            f64::from(b) / 255.,
 +        )
 +    };
-+    let dark = look.is_dark;
++    let ink = f64::from(look.ink) / 255.;
++    let dark = look.ink > 127;
 +
 +    let pixels = |size: f64| (size * look.scale).ceil() as i32;
 +    let surface = ImageSurface::create(
@@ -1490,7 +1881,6 @@ index 0000000..c319506
 +        cr.set_line_width(0.5);
 +
 +        if !look.is_colored {
-+            let ink = if dark { 1. } else { 0. };
 +            cr.set_source_rgba(ink, ink, ink, if dark { 0.2 } else { 0.13 });
 +            disc();
 +            cr.fill()?;
@@ -1699,19 +2089,231 @@ index aef2f03..cf56a1f 100644
      pub fn refresh_window_rules(&mut self) {
          let _span = tracy_client::span!("Niri::refresh_window_rules");
  
+diff --git a/src/render_helpers/framebuffer_effect.rs b/src/render_helpers/framebuffer_effect.rs
+index 2eef297..3f6b91e 100644
+--- a/src/render_helpers/framebuffer_effect.rs
++++ b/src/render_helpers/framebuffer_effect.rs
+@@ -1,15 +1,19 @@
+-use std::cell::RefCell;
++use std::cell::{Cell, RefCell};
++use std::rc::Rc;
+ use std::sync::Once;
++use std::time::{Duration, Instant};
+ 
+ use glam::{Mat3, Vec2};
+ use niri_config::CornerRadius;
+ use smithay::backend::allocator::Fourcc;
+ use smithay::backend::renderer::element::{Element, Id, RenderElement};
+ use smithay::backend::renderer::gles::{
+-    ffi, Capability, GlesError, GlesFrame, GlesRenderer, GlesTexture, Uniform,
++    ffi, Capability, GlesError, GlesFrame, GlesMapping, GlesRenderer, GlesTexture, Uniform,
+ };
+ use smithay::backend::renderer::utils::CommitCounter;
+-use smithay::backend::renderer::{Frame as _, FrameContext, Offscreen, Texture as _};
++use smithay::backend::renderer::{
++    ExportMem as _, Frame as _, FrameContext, Offscreen, Texture as _,
++};
+ use smithay::gpu_span_location;
+ use smithay::utils::user_data::UserDataMap;
+ use smithay::utils::{Buffer, Logical, Physical, Rectangle, Scale, Transform};
+@@ -54,6 +58,22 @@ enum Glass {
+     Pour(PourGlass),
+ }
+ 
++/// What was captured takes this long to come back from the GPU, so as not to wait for it.
++const PROBE_DELAY: Duration = Duration::from_millis(40);
++/// What is not seen is not read, and frames are not asked for it beyond this.
++const PROBE_LIMIT: Duration = Duration::from_millis(200);
++
++/// Tells the color of what an effect has captured, or of other pixels that are on their way.
++#[derive(Debug, Default, Clone)]
++pub struct ColorProbe(Rc<ColorProbeInner>);
++
++#[derive(Debug, Default)]
++struct ColorProbeInner {
++    /// The first one is on its way, and the last one is of the latest capture.
++    readings: RefCell<[Option<(Instant, GlesMapping)>; 2]>,
++    latest: Cell<Option<Instant>>,
++}
++
+ #[derive(Debug)]
+ pub struct FramebufferEffectElement {
+     id: Id,
+@@ -67,6 +87,7 @@ pub struct FramebufferEffectElement {
+     noise: f32,
+     saturation: f32,
+     glass: Option<Glass>,
++    probe: Option<ColorProbe>,
+ }
+ 
+ #[derive(Debug)]
+@@ -119,6 +140,7 @@ impl FramebufferEffect {
+             noise,
+             saturation,
+             glass: None,
++            probe: None,
+         }
+     }
+ 
+@@ -145,7 +167,86 @@ impl FramebufferEffect {
+     }
+ }
+ 
++impl ColorProbe {
++    fn begin(&self, renderer: &mut GlesRenderer, texture: &GlesTexture) {
++        // A line through the middle is enough of what is long, and turned with the output.
++        let size = texture.size();
++        let line = if size.w >= size.h {
++            Rectangle::new((0, size.h / 2).into(), (size.w, 1).into())
++        } else {
++            Rectangle::new((size.w / 2, 0).into(), (1, size.h).into())
++        };
++        match renderer.copy_texture(texture, line, Fourcc::Abgr8888) {
++            Ok(mapping) => self.wait_for(mapping),
++            Err(err) => warn!("error reading what is behind: {err:?}"),
++        }
++    }
++
++    /// The pixels are in Abgr8888.
++    pub fn wait_for(&self, mapping: GlesMapping) {
++        let now = Instant::now();
++        let mut readings = self.0.readings.borrow_mut();
++        let place = usize::from(readings[0].is_some());
++        readings[place] = Some((now, mapping));
++        self.0.latest.set(Some(now));
++    }
++
++    /// Whether frames are needed for it.
++    pub fn is_reading(&self) -> bool {
++        let latest = self.0.latest.get();
++        latest.is_some_and(|latest| latest.elapsed() < PROBE_LIMIT)
++    }
++
++    /// Premultiplied RGBA from 0 to 1, once for each reading.
++    pub fn take(&self, renderer: &mut GlesRenderer) -> Option<[f32; 4]> {
++        self.take_after(renderer, PROBE_DELAY)
++    }
++
++    /// The same, waiting for the GPU.
++    pub fn take_now(&self, renderer: &mut GlesRenderer) -> Option<[f32; 4]> {
++        self.take_after(renderer, Duration::ZERO)
++    }
++
++    fn take_after(&self, renderer: &mut GlesRenderer, delay: Duration) -> Option<[f32; 4]> {
++        let mut readings = self.0.readings.borrow_mut();
++        let (_, mapping) = readings[0].take_if(|(begun, _)| begun.elapsed() >= delay)?;
++        readings[0] = readings[1].take();
++        if readings[0].is_none() {
++            self.0.latest.set(None);
++        }
++
++        match renderer.map_texture(&mapping) {
++            Ok(pixels) => average(pixels),
++            Err(err) => {
++                warn!("error reading what is behind: {err:?}");
++                None
++            }
++        }
++    }
++}
++
++fn average(pixels: &[u8]) -> Option<[f32; 4]> {
++    let pixels = pixels.as_chunks::<4>().0;
++    let mut sum = [0u32; 4];
++    for pixel in pixels {
++        for (sum, value) in sum.iter_mut().zip(pixel) {
++            *sum += u32::from(*value);
++        }
++    }
++    (!pixels.is_empty()).then(|| sum.map(|sum| sum as f32 / (pixels.len() as f32 * 255.)))
++}
++
++/// Of a premultiplied color, as it is over black.
++pub fn luma([r, g, b, _]: [f32; 4]) -> f32 {
++    0.2126 * r + 0.7152 * g + 0.0722 * b
++}
++
+ impl FramebufferEffectElement {
++    pub fn with_probe(mut self, probe: ColorProbe) -> Self {
++        self.probe = Some(probe);
++        self
++    }
++
+     fn compute_uniforms(
+         &self,
+         crop: Rectangle<f64, Logical>,
+@@ -379,10 +480,7 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
+             // If blur is off, use the unblurred texture.
+             if self.blur_options.is_none() {
+                 inner.intermediate = Some(framebuffer.clone());
+-                return Ok(());
+-            }
+-
+-            if let Some((blur, options)) = blur {
++            } else if let Some((blur, options)) = blur {
+                 let mut guard = frame.renderer();
+                 let renderer = guard.as_mut();
+                 match blur.render(renderer, framebuffer, options) {
+@@ -393,6 +491,10 @@ impl RenderElement<GlesRenderer> for FramebufferEffectElement {
+                 }
+             }
+ 
++            if let Some((probe, texture)) = Option::zip(self.probe.as_ref(), inner.intermediate.as_ref()) {
++                probe.begin(frame.renderer().as_mut(), texture);
++            }
++
+             Ok(())
+         })
+     }
+@@ -548,3 +650,19 @@ impl Inner {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn color_of_what_is_read() {
++        assert_eq!(average(&[]), None);
++        assert_eq!(
++            average(&[255, 0, 0, 255, 0, 0, 0, 255]),
++            Some([0.5, 0., 0., 1.])
++        );
++        assert!(luma([1.; 4]) > 0.99);
++        assert!(luma([0., 0., 0., 1.]) < 0.01);
++    }
++}
+diff --git a/src/render_helpers/shaders/mod.rs b/src/render_helpers/shaders/mod.rs
+index b776c13..a7e3033 100644
+--- a/src/render_helpers/shaders/mod.rs
++++ b/src/render_helpers/shaders/mod.rs
+@@ -167,8 +167,7 @@ impl Shaders {
+ 
+         let pour_glass = renderer
+             .compile_custom_texture_shader(
+-                include_str!("pour_glass.frag")
+-                    .replace("//_FUNNEL_", include_str!("funnel.glsl")),
++                include_str!("pour_glass.frag").replace("//_FUNNEL_", include_str!("funnel.glsl")),
+                 &[
+                     UniformName::new("niri_scale", UniformType::_1f),
+                     UniformName::new("geo_size", UniformType::_2f),
 diff --git a/src/window/mapped.rs b/src/window/mapped.rs
-index 2ef57ae..14052d5 100644
+index 2ef57ae..653d20f 100644
 --- a/src/window/mapped.rs
 +++ b/src/window/mapped.rs
-@@ -26,6 +26,7 @@ use wayland_backend::server::Credentials;
+@@ -25,7 +25,9 @@ use smithay::wayland::shell::xdg::{
+ use wayland_backend::server::Credentials;
  
  use super::{ResolvedWindowRules, WindowRef};
++use crate::handlers::background_effect::get_cached_blur_region;
  use crate::handlers::KdeDecorationsModeState;
 +use crate::layout::title_bar::TitleBarPointer;
  use crate::layout::{
      ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
      LayoutElementRenderSnapshot, SizingMode,
-@@ -106,6 +107,9 @@ pub struct Mapped {
+@@ -106,6 +108,9 @@ pub struct Mapped {
      /// Whether this window is minimized.
      is_minimized: bool,
  
@@ -1721,7 +2323,7 @@ index 2ef57ae..14052d5 100644
      /// Whether this window is a target of a window cast.
      is_window_cast_target: bool,
  
-@@ -317,6 +321,7 @@ impl Mapped {
+@@ -317,6 +322,7 @@ impl Mapped {
              is_active_in_column: true,
              is_floating: false,
              is_minimized: false,
@@ -1729,7 +2331,7 @@ index 2ef57ae..14052d5 100644
              is_window_cast_target: false,
              ignore_opacity_window_rule: false,
              block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
-@@ -404,6 +409,11 @@ impl Mapped {
+@@ -404,6 +410,11 @@ impl Mapped {
          self.is_active_in_column
      }
  
@@ -1741,7 +2343,21 @@ index 2ef57ae..14052d5 100644
      pub fn is_minimized(&self) -> bool {
          self.is_minimized
      }
-@@ -1124,6 +1134,14 @@ impl LayoutElement for Mapped {
+@@ -886,6 +897,13 @@ impl LayoutElement for Mapped {
+         );
+     }
+ 
++    fn is_all_blurred(&self) -> bool {
++        self.rules.background_effect.blur == Some(true)
++            && with_states(self.toplevel().wl_surface(), |states| {
++                get_cached_blur_region(states).is_none()
++            })
++    }
++
+     fn request_size(
+         &mut self,
+         size: Size<i32, Logical>,
+@@ -1124,6 +1142,14 @@ impl LayoutElement for Mapped {
          self.is_minimized = minimized;
      }
  

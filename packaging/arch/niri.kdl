@@ -17,16 +17,9 @@ layout {
         spread 0
         offset x=0 y=6
         color "#000000a0"
-        inactive-color "#00000048"
+        // Only the lights tell which window is in use: the others are as it.
+        inactive-color "#000000a0"
     }
-}
-
-// The window in use stands out: the others let more of what is behind through.
-window-rule {
-    match is-focused=false
-    // Not what is watched from another window.
-    exclude app-id="^(zen|chromium|com\\.obsproject\\.Studio|mpv|io\\.github\\.niiihuel\\.Dewmorph\\.(Player|Viewer|Markup))"
-    opacity 0.7
 }
 
 window-rule {
