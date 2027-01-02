@@ -1,0 +1,6 @@
+# What the desktop starts with in niri; what the user chooses goes before it.
+[org.gnome.desktop.wm.preferences:niri]
+button-layout='close,minimize,maximize:'
+
+[org.gnome.desktop.interface:niri]
+gtk-theme='Dewmorph'

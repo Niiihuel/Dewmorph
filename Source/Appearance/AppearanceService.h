@@ -90,4 +90,11 @@ void chooseWallpaper(const std::filesystem::path &file);
 // "Name" and "Name-dark". It is the same when there is no other in the folders.
 std::string themeFor(bool isDark, const std::string &theme, const std::vector<std::string> &folders);
 
+// The programs of GTK 4 take the lights of their windows only from the folder of the user. What another one
+// wrote there stays.
+void keepToolkitStyle(const std::filesystem::path &source, const std::filesystem::path &target);
+
+// The same, with the one that is installed, if it is.
+void keepToolkitStyle();
+
 } // namespace dewmorph

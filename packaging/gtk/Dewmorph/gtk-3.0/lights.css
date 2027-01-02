@@ -1,0 +1,52 @@
+/* The lights of WindowButtons in Morphglass. A box of GTK 3 does not know that the pointer is over it, so each
+   light shows its own sign and not that of the three. */
+.titlebar button.titlebutton.close, .titlebar button.titlebutton.minimize, .titlebar button.titlebutton.maximize,
+headerbar button.titlebutton.close, headerbar button.titlebutton.minimize, headerbar button.titlebutton.maximize {
+  min-width: 14px;
+  min-height: 14px;
+  /* With the 6 that the bar leaves between two, 23 from one to the next. */
+  margin: 0 2px 0 1px;
+  padding: 0;
+  border: none;
+  border-radius: 100%;
+  transition: none;
+  -gtk-icon-shadow: none;
+}
+
+/* The icon is of 16, and would make the light larger. */
+.titlebar button.titlebutton:not(.appmenu) image, headerbar button.titlebutton:not(.appmenu) image {
+  margin: -1px;
+  opacity: 0;
+  -gtk-icon-transform: scale(0.6);
+}
+.titlebar button.titlebutton:not(.appmenu):hover image, headerbar button.titlebutton:not(.appmenu):hover image { opacity: 1; }
+
+.titlebar button.titlebutton.close, .titlebar button.titlebutton.close:hover, .titlebar button.titlebutton.close:backdrop:hover,
+headerbar button.titlebutton.close, headerbar button.titlebutton.close:hover, headerbar button.titlebutton.close:backdrop:hover {
+  background: linear-gradient(to bottom, @close_top 5%, @close_middle 45%, @close_foot);
+  box-shadow: inset 0 0 0 0.5px alpha(@close_edge, 0.5);
+}
+.titlebar button.titlebutton.minimize, .titlebar button.titlebutton.minimize:hover, .titlebar button.titlebutton.minimize:backdrop:hover,
+headerbar button.titlebutton.minimize, headerbar button.titlebutton.minimize:hover, headerbar button.titlebutton.minimize:backdrop:hover {
+  background: linear-gradient(to bottom, @minimize_top 5%, @minimize_middle 45%, @minimize_foot);
+  box-shadow: inset 0 0 0 0.5px alpha(@minimize_edge, 0.5);
+}
+.titlebar button.titlebutton.maximize, .titlebar button.titlebutton.maximize:hover, .titlebar button.titlebutton.maximize:backdrop:hover,
+headerbar button.titlebutton.maximize, headerbar button.titlebutton.maximize:hover, headerbar button.titlebutton.maximize:backdrop:hover {
+  background: linear-gradient(to bottom, @zoom_top 5%, @zoom_middle 45%, @zoom_foot);
+  box-shadow: inset 0 0 0 0.5px alpha(@zoom_edge, 0.5);
+}
+
+.titlebar button.titlebutton.close:hover, headerbar button.titlebutton.close:hover { color: #6b0d08; }
+.titlebar button.titlebutton.minimize:hover, headerbar button.titlebutton.minimize:hover { color: #7a4500; }
+/* Two corners, in place of the square of the icon. */
+.titlebar button.titlebutton.maximize:hover image, headerbar button.titlebutton.maximize:hover image {
+  color: transparent;
+  background: linear-gradient(135deg, #085403 38%, transparent 38%, transparent 62%, #085403 62%) center / 6px 6px no-repeat;
+}
+
+.titlebar button.titlebutton.close:backdrop:not(:hover), .titlebar button.titlebutton.minimize:backdrop:not(:hover), .titlebar button.titlebutton.maximize:backdrop:not(:hover),
+headerbar button.titlebutton.close:backdrop:not(:hover), headerbar button.titlebutton.minimize:backdrop:not(:hover), headerbar button.titlebutton.maximize:backdrop:not(:hover) {
+  background: @light_away;
+  box-shadow: inset 0 0 0 0.5px @light_away_edge;
+}

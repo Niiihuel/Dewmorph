@@ -6,7 +6,9 @@
 #include "Appearance/AppearanceService.h"
 #include "Status/Clock.h"
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
+#include <string_view>
 #include <utility>
 
 namespace dewmorph {
@@ -128,6 +130,40 @@ std::string themeFor(bool isDark, const std::string &theme, const std::vector<st
         return std::filesystem::is_directory(folder / other, error);
     });
     return isInstalled ? other : theme;
+}
+
+void keepToolkitStyle(const std::filesystem::path &source, const std::filesystem::path &target) {
+    constexpr std::string_view mark = "/* Dewmorph writes this file whole";
+    g_autofree char *wanted = nullptr;
+    if (!g_file_get_contents(source.c_str(), &wanted, nullptr, nullptr)) {
+        return;
+    }
+    std::error_code error;
+    if (std::filesystem::symlink_status(target, error).type() != std::filesystem::file_type::not_found) {
+        g_autofree char *before = nullptr;
+        // Also one that cannot be read is of another.
+        if (!g_file_get_contents(target.c_str(), &before, nullptr, nullptr) ||
+            !std::string_view(before).starts_with(mark) || std::string_view(before) == wanted) {
+            return;
+        }
+    }
+    std::filesystem::create_directories(target.parent_path(), error);
+    g_autoptr(GError) failure = nullptr;
+    if (!g_file_set_contents(target.c_str(), wanted, -1, &failure)) {
+        std::fprintf(stderr, "Dewmorph: the style of GTK 4 cannot be written: %s\n", failure->message);
+    }
+}
+
+void keepToolkitStyle() {
+    const std::filesystem::path target = std::filesystem::path(g_get_user_config_dir()) / "gtk-4.0/gtk.css";
+    for (const char *const *folder = g_get_system_data_dirs(); *folder; ++folder) {
+        const auto source = std::filesystem::path(*folder) / "dewmorph/gtk-4.0.css";
+        std::error_code error;
+        if (std::filesystem::exists(source, error)) {
+            keepToolkitStyle(source, target);
+            return;
+        }
+    }
 }
 
 void AppearanceService::open(GDBusConnection *) {

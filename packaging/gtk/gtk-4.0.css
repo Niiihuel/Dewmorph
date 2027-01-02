@@ -1,0 +1,64 @@
+/* Dewmorph writes this file whole: without this line it is yours, and stays as it is. */
+/* The lights of WindowButtons in Morphglass. */
+windowcontrols {
+  --close: linear-gradient(to bottom, #fe6f64 5%, #fa7269 45%, #f79088);
+  --close-edge: #c50a0b80;
+  --minimize: linear-gradient(to bottom, #fcbb2a 5%, #fec32f 45%, #ffd445);
+  --minimize-edge: #9e0a0a80;
+  --zoom: linear-gradient(to bottom, #61cf29 5%, #78d34b 45%, #9ddf7d);
+  --zoom-edge: #0a540a80;
+  --away: rgba(0,0,0,0.13);
+  --away-edge: rgba(0,0,0,0.05);
+}
+@media (prefers-color-scheme: dark) {
+  windowcontrols {
+    --close: linear-gradient(to bottom, #f9665b 5%, #f45047 45%, #ef6962);
+    --close-edge: #ea574c80;
+    --minimize: linear-gradient(to bottom, #fbb401 5%, #fcb400 45%, #fecf34);
+    --minimize-edge: #f4b70280;
+    --zoom: linear-gradient(to bottom, #4bc621 5%, #00bc00 45%, #52c43d);
+    --zoom-edge: #15b80380;
+    --away: rgba(255,255,255,0.2);
+    --away-edge: rgba(255,255,255,0.12);
+  }
+}
+
+/* 23 from one to the next. */
+windowcontrols.start:not(.empty) { border-spacing: 6px; margin: 0 6px; }
+windowcontrols > button.close, windowcontrols > button.minimize, windowcontrols > button.maximize {
+  min-width: 17px;
+  min-height: 17px;
+  padding: 0;
+  margin: 0;
+  background: none;
+  box-shadow: none;
+}
+windowcontrols > button.close > image, windowcontrols > button.minimize > image, windowcontrols > button.maximize > image {
+  min-width: 14px;
+  min-height: 14px;
+  margin: 1.5px;
+  padding: 0;
+  border-radius: 100%;
+  color: transparent;
+  transition: none;
+  -gtk-icon-size: 14px;
+  -gtk-icon-transform: scale(0.65);
+}
+windowcontrols > button.close > image { background: var(--close); box-shadow: inset 0 0 0 0.5px var(--close-edge); }
+windowcontrols > button.minimize > image { background: var(--minimize); box-shadow: inset 0 0 0 0.5px var(--minimize-edge); }
+windowcontrols > button.maximize > image { background: var(--zoom); box-shadow: inset 0 0 0 0.5px var(--zoom-edge); }
+
+/* The pointer over one shows the signs of the three. */
+windowcontrols:hover > button.close > image { color: #6b0d08; }
+windowcontrols:hover > button.minimize > image { color: #7a4500; }
+/* Two corners, in place of the square of the icon. */
+windowcontrols:hover > button.maximize > image {
+  background: linear-gradient(135deg, #085403 38%, transparent 38%, transparent 62%, #085403 62%) center / 6px 6px no-repeat, var(--zoom);
+}
+
+windowcontrols:backdrop:not(:hover) > button.close > image,
+windowcontrols:backdrop:not(:hover) > button.minimize > image,
+windowcontrols:backdrop:not(:hover) > button.maximize > image {
+  background: var(--away);
+  box-shadow: inset 0 0 0 0.5px var(--away-edge);
+}

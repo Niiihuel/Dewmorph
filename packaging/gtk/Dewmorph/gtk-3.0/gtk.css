@@ -1,0 +1,17 @@
+@import url("../../adw-gtk3/gtk-3.0/gtk.css");
+@import url("lights.css");
+
+@define-color close_top #fe6f64;
+@define-color close_middle #fa7269;
+@define-color close_foot #f79088;
+@define-color close_edge #c50a0b;
+@define-color minimize_top #fcbb2a;
+@define-color minimize_middle #fec32f;
+@define-color minimize_foot #ffd445;
+@define-color minimize_edge #9e0a0a;
+@define-color zoom_top #61cf29;
+@define-color zoom_middle #78d34b;
+@define-color zoom_foot #9ddf7d;
+@define-color zoom_edge #0a540a;
+@define-color light_away rgba(0,0,0,0.13);
+@define-color light_away_edge rgba(0,0,0,0.05);
