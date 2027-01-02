@@ -10,10 +10,11 @@
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-0088ff?logo=cplusplus&logoColor=white)](CMakeLists.txt)
 [![Wayland](https://img.shields.io/badge/Wayland-niri%20%7C%20Hyprland%20%7C%20Sway-6155f5?logo=wayland&logoColor=white)](#build-and-run)
 [![MIT License](https://img.shields.io/github/license/Niiihuel/Dewmorph?color=34c759)](LICENSE)
+[![Sponsor](https://img.shields.io/badge/sponsor-%E2%9D%A4-ff2d55?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/Niiihuel)
 
 [![Play the film of Dewmorph, seven minutes long](Documentation/Images/Film.webp)](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dewmorph.mp4)
 
-**[Watch the whole film](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dewmorph.mp4)** · **[Install it](#arch)** · **[Build it](#build-and-run)**
+**[Website](https://dewmorph.pages.dev)** · **[Watch the whole film](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dewmorph.mp4)** · **[Install it](#arch)** · **[Build it](#build-and-run)**
 
 </div>
 
@@ -292,6 +293,14 @@ Tests/headless.sh .build/bar.png 3024 600 2    # pictures of the bar in a compos
 | `Protocols` | Wayland protocols that `wayland-protocols` does not bring |
 
 What any application could use goes in Morphglass; what only a desktop needs goes here. [Noctalia](https://github.com/noctalia-dev/noctalia) (MIT) is the reference for how a shell is put together, and how `Source/Audio`, `Source/Media`, `Source/Network`, `Source/Bluetooth` and `Source/Battery` talk to the system comes from it.
+
+## Contributing
+
+Bug reports, fixes, plugins and trials in other compositors are welcome, in English or Spanish. So are AI tools, as long as a person understands the work, says that they were used and answers for it. Read [CONTRIBUTING.md](CONTRIBUTING.md) ([en español](CONTRIBUTING.es.md)) before opening a pull request.
+
+## Support
+
+If Dewmorph is useful to you, a star helps others find it, and [a sponsorship](https://github.com/sponsors/Niiihuel) helps me keep working on it.
 
 ## License
 
