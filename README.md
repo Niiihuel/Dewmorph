@@ -20,13 +20,13 @@
 
 ## A look at it
 
-| ![Light](Documentation/Images/Desktop.jpg)<br>**Light**. Glass over any wallpaper | ![Dark](Documentation/Images/Dark.jpg)<br>**Dark**. Every window at once |
+| ![Light](Documentation/Images/Desktop.jpg)<br>**Light**. The windows side by side, as niri puts them | ![Dark](Documentation/Images/Dark.jpg)<br>**Dark**. Every window at once |
 |:-:|:-:|
 | ![Dynamic island](Documentation/Images/Island.jpg)<br>**Dynamic island**. The player, the volume, timers and a search | ![Calls](Documentation/Images/Call.jpg)<br>**Calls**. Of Discord and others, to answer there |
-| ![Control Center](Documentation/Images/ControlCenter.jpg)<br>**Control Center**. Its controls are moved, added and resized | ![Notifications](Documentation/Images/Notifications.jpg)<br>**Notifications**. In piles, one for each application |
+| ![Control Center](Documentation/Images/ControlCenter.jpg)<br>**Control Center**. Its controls are moved, added and resized | ![Notifications](Documentation/Images/Notifications.jpg)<br>**Notifications**. In piles, with widgets under them |
 | ![Screenshots](Documentation/Images/Screenshot.jpg)<br>**Screenshots**. The screen, a window or a part, in a picture or a video | ![Dragged to the island](Documentation/Images/DragToIsland.jpg)<br>**Dragged to the island**. It keeps a capture, or any file, at hand |
 | ![Markup](Documentation/Images/Markup.jpg)<br>**Markup**. What is drawn by hand becomes a clean shape | ![Files](Documentation/Images/Files.jpg)<br>**Files**. Icons, list, columns and gallery |
-| ![Storage](Documentation/Images/Storage.jpg)<br>**Storage**. What takes room in the disk | ![Settings](Documentation/Images/Settings.jpg)<br>**Settings**. All of them in one window |
+| ![Storage](Documentation/Images/Storage.jpg)<br>**Storage**. What takes room in the disk, beside Activity | ![Settings](Documentation/Images/Settings.jpg)<br>**Settings**. All of them in one window |
 | ![Wallpapers](Documentation/Images/Wallpapers.jpg)<br>**Wallpapers**. Chosen on the desktop itself | ![Face ID](Documentation/Images/FaceID.jpg)<br>**Face ID**. The lock screen, with an infrared camera |
 
 The film and the pictures are of a session made for them, in niri: the user, the files, the devices and the call are made up, and so is the answer of the camera in Face ID.
