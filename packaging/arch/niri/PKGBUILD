@@ -4,7 +4,7 @@
 # so the same configuration goes for both.
 pkgname=dewmorph-niri
 pkgver=26.12
-pkgrel=3
+pkgrel=4
 pkgdesc='niri with the light of glass on the edge of its windows, and with windows that go into a Dock'
 arch=(x86_64)
 url=https://github.com/niri-wm/niri
@@ -18,7 +18,7 @@ provides=("niri=$pkgver" wayland-compositor)
 conflicts=(niri)
 source=("niri::git+$url.git#tag=v$pkgver" glass-edge.patch dock.patch)
 sha256sums=(SKIP f08c27fbdbcf30dbbd031ae3b7ec90e5720f351d9f4449b82bcbad0d9c89df0f
-    a9056e56cb1e79a21419fe003fa544173ba30bc68a8f47aeabc6ee7a32d49da9)
+    e23732d3236839d2306be4a8759da184bf578a8e0ec9ae2767c4fbd7e1647be2)
 
 prepare() {
     cd niri
