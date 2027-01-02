@@ -1,0 +1,1812 @@
+diff --git a/niri-config/src/layout.rs b/niri-config/src/layout.rs
+index dad9520..626dbae 100644
+--- a/niri-config/src/layout.rs
++++ b/niri-config/src/layout.rs
+@@ -22,6 +22,8 @@ pub struct Layout {
+     pub empty_workspace_above_first: bool,
+     pub default_column_display: ColumnDisplay,
+     pub gaps: f64,
++    /// Of the bar over the windows that leave theirs to the compositor, or zero for none.
++    pub title_bar_height: f64,
+     pub struts: Struts,
+     pub background_color: Color,
+     pub fullscreen_backdrop_color: Color,
+@@ -46,6 +48,7 @@ impl Default for Layout {
+             empty_workspace_above_first: false,
+             default_column_display: ColumnDisplay::Normal,
+             gaps: 16.,
++            title_bar_height: 28.,
+             struts: Struts::default(),
+             preset_window_heights: vec![
+                 PresetSize::Proportion(1. / 3.),
+@@ -70,6 +73,7 @@ impl MergeWith<LayoutPart> for Layout {
+             always_center_single_column,
+             empty_workspace_above_first,
+             gaps,
++            title_bar_height,
+         );
+ 
+         merge_clone!(
+@@ -125,6 +129,8 @@ pub struct LayoutPart {
+     pub default_column_display: Option<ColumnDisplay>,
+     #[knuffel(child, unwrap(argument))]
+     pub gaps: Option<FloatOrInt<0, 65535>>,
++    #[knuffel(child, unwrap(argument))]
++    pub title_bar_height: Option<FloatOrInt<0, 65535>>,
+     #[knuffel(child)]
+     pub struts: Option<Struts>,
+     #[knuffel(child)]
+diff --git a/niri-config/src/lib.rs b/niri-config/src/lib.rs
+index 9f4933c..017ad45 100644
+--- a/niri-config/src/lib.rs
++++ b/niri-config/src/lib.rs
+@@ -1295,6 +1295,7 @@ mod tests {
+                 default-column-width { proportion 0.25; }
+ 
+                 gaps 8
++                title-bar-height 28
+ 
+                 struts {
+                     left 1
+@@ -1972,6 +1973,7 @@ mod tests {
+                 empty_workspace_above_first: false,
+                 default_column_display: Tabbed,
+                 gaps: 8.0,
++                title_bar_height: 28.0,
+                 struts: Struts {
+                     left: FloatOrInt(
+                         1.0,
+@@ -2384,6 +2386,7 @@ mod tests {
+                     opacity: None,
+                     geometry_corner_radius: None,
+                     clip_to_geometry: None,
++                    title_bar: None,
+                     baba_is_float: None,
+                     block_out_from: None,
+                     variable_refresh_rate: Some(
+diff --git a/niri-config/src/window_rule.rs b/niri-config/src/window_rule.rs
+index 824bcc3..d66933e 100644
+--- a/niri-config/src/window_rule.rs
++++ b/niri-config/src/window_rule.rs
+@@ -67,6 +67,8 @@ pub struct WindowRule {
+     #[knuffel(child, unwrap(argument))]
+     pub clip_to_geometry: Option<bool>,
+     #[knuffel(child, unwrap(argument))]
++    pub title_bar: Option<bool>,
++    #[knuffel(child, unwrap(argument))]
+     pub baba_is_float: Option<bool>,
+     #[knuffel(child)]
+     pub block_out_from: Option<BlockOutFrom>,
+diff --git a/src/dbus/freedesktop_appearance.rs b/src/dbus/freedesktop_appearance.rs
+new file mode 100644
+index 0000000..7127568
+--- /dev/null
++++ b/src/dbus/freedesktop_appearance.rs
+@@ -0,0 +1,102 @@
++//! Follows whether the desktop is dark, as the settings portal tells it.
++
++use futures_util::stream::{select, StreamExt};
++use zbus::proxy::MethodFlags;
++use zbus::{zvariant, Proxy};
++
++const NAMESPACE: &str = "org.freedesktop.appearance";
++const KEY: &str = "color-scheme";
++
++pub enum AppearanceToNiri {
++    IsDark(bool),
++}
++
++enum Event {
++    Owner(bool),
++    Setting(zbus::Message),
++}
++
++pub fn start(
++    to_niri: calloop::channel::Sender<AppearanceToNiri>,
++) -> anyhow::Result<zbus::blocking::Connection> {
++    let conn = zbus::blocking::Connection::session()?;
++
++    let async_conn = conn.inner().clone();
++    let future = async move {
++        if let Err(err) = follow(&async_conn, to_niri).await {
++            warn!("error following the appearance of the desktop: {err:?}");
++        }
++    };
++    let task = conn
++        .inner()
++        .executor()
++        .spawn(future, "monitor desktop appearance");
++    task.detach();
++
++    Ok(conn)
++}
++
++async fn follow(
++    conn: &zbus::Connection,
++    to_niri: calloop::channel::Sender<AppearanceToNiri>,
++) -> anyhow::Result<()> {
++    let proxy: Proxy = zbus::proxy::Builder::new(conn)
++        .destination("org.freedesktop.portal.Desktop")?
++        .path("/org/freedesktop/portal/desktop")?
++        .interface("org.freedesktop.portal.Settings")?
++        .cache_properties(zbus::proxy::CacheProperties::No)
++        .build()
++        .await?;
++
++    let owners = proxy.receive_owner_changed().await?;
++    let settings = proxy.receive_signal("SettingChanged").await?;
++    let mut events = select(
++        owners.map(|owner| Event::Owner(owner.is_some())),
++        settings.map(Event::Setting),
++    );
++
++    // The portal may already be there.
++    let mut is_read_due = true;
++    loop {
++        if is_read_due {
++            is_read_due = false;
++            // Must not start the portal, which would come up before there is a session for it. When it
++            // is not there yet, its owner will change.
++            let value: zbus::Result<Option<zvariant::OwnedValue>> = proxy
++                .call_with_flags(
++                    "ReadOne",
++                    MethodFlags::NoAutoStart.into(),
++                    &(NAMESPACE, KEY),
++                )
++                .await;
++            match value {
++                Ok(Some(value)) => send(&to_niri, &value)?,
++                Ok(None) => (),
++                Err(err) => debug!("the appearance of the desktop is not known yet: {err:?}"),
++            }
++        }
++
++        match events.next().await {
++            Some(Event::Owner(is_there)) => is_read_due = is_there,
++            Some(Event::Setting(message)) => {
++                let body = message.body();
++                let (namespace, key, value): (&str, &str, zvariant::Value) = body.deserialize()?;
++                if namespace == NAMESPACE && key == KEY {
++                    send(&to_niri, &value)?;
++                }
++            }
++            None => return Ok(()),
++        }
++    }
++}
++
++fn send(
++    to_niri: &calloop::channel::Sender<AppearanceToNiri>,
++    value: &zvariant::Value,
++) -> anyhow::Result<()> {
++    // 1 is for dark, 2 for light, and 0 for no preference, which is light everywhere.
++    if let zvariant::Value::U32(scheme) = value {
++        to_niri.send(AppearanceToNiri::IsDark(*scheme == 1))?;
++    }
++    Ok(())
++}
+diff --git a/src/dbus/mod.rs b/src/dbus/mod.rs
+index 71cac01..4ded0b2 100644
+--- a/src/dbus/mod.rs
++++ b/src/dbus/mod.rs
+@@ -9,6 +9,7 @@ use zbus::zvariant::NoneValue as _;
+ use crate::niri::State;
+ 
+ pub mod freedesktop_a11y;
++pub mod freedesktop_appearance;
+ pub mod freedesktop_locale1;
+ pub mod freedesktop_login1;
+ pub mod freedesktop_screensaver;
+@@ -44,6 +45,7 @@ pub struct DBusServers {
+     pub conn_screen_cast: Option<Connection>,
+     pub conn_login1: Option<Connection>,
+     pub conn_locale1: Option<Connection>,
++    pub conn_appearance: Option<Connection>,
+     pub conn_a11y_manager: Option<Connection>,
+ }
+ 
+@@ -202,6 +204,24 @@ impl DBusServers {
+             }
+         }
+ 
++        if is_session_instance || config.debug.dbus_interfaces_in_non_session_instances {
++            let (to_niri, from_appearance) = calloop::channel::channel();
++            niri.event_loop
++                .insert_source(from_appearance, move |event, _, state| match event {
++                    calloop::channel::Event::Msg(msg) => state.on_appearance_msg(msg),
++                    calloop::channel::Event::Closed => (),
++                })
++                .unwrap();
++            match freedesktop_appearance::start(to_niri) {
++                Ok(conn) => {
++                    dbus.conn_appearance = Some(conn);
++                }
++                Err(err) => {
++                    warn!("error starting appearance watcher: {err:?}");
++                }
++            }
++        }
++
+         niri.dbus = Some(dbus);
+     }
+ }
+diff --git a/src/handlers/xdg_shell.rs b/src/handlers/xdg_shell.rs
+index 6418394..a6ed9f1 100644
+--- a/src/handlers/xdg_shell.rs
++++ b/src/handlers/xdg_shell.rs
+@@ -40,7 +40,7 @@ use crate::input::move_grab::MoveGrab;
+ use crate::input::resize_grab::ResizeGrab;
+ use crate::input::{AnyStartData, DOUBLE_CLICK_TIME};
+ use crate::layout::pour::PourKind;
+-use crate::layout::ActivateWindow;
++use crate::layout::{ActivateWindow, LayoutElement as _};
+ use crate::niri::{CastTarget, PopupGrabState, State};
+ use crate::utils::transaction::Transaction;
+ use crate::utils::{
+@@ -973,6 +973,18 @@ impl XdgShellHandler for State {
+ 
+     fn title_changed(&mut self, toplevel: ToplevelSurface) {
+         self.update_window_rules(&toplevel);
++
++        // The bar over the window shows it.
++        let window = self
++            .niri
++            .layout
++            .find_window_and_output(toplevel.wl_surface());
++        if let Some((mapped, Some(output))) = window {
++            if mapped.rules().title_bar {
++                let output = output.clone();
++                self.niri.queue_redraw(&output);
++            }
++        }
+     }
+ 
+     fn parent_changed(&mut self, toplevel: ToplevelSurface) {
+@@ -1024,6 +1036,9 @@ impl XdgDecorationHandler for State {
+                 toplevel.send_configure();
+             }
+         }
++
++        // Whether the window has a bar over it depends on the mode.
++        self.update_window_rules(&toplevel);
+     }
+ 
+     fn unset_mode(&mut self, toplevel: ToplevelSurface) {
+@@ -1043,11 +1058,17 @@ impl XdgDecorationHandler for State {
+                 toplevel.send_configure();
+             }
+         }
++
++        // Whether the window has a bar over it depends on the mode.
++        self.update_window_rules(&toplevel);
+     }
+ 
+-    fn decoration_destroyed(&mut self, _toplevel: ToplevelSurface) {
+-        // We rely on Smithay's decoration_mode (which it resets on its own), and don't track any
+-        // state on our own. Nothing to do here.
++    fn decoration_destroyed(&mut self, toplevel: ToplevelSurface) {
++        // We rely on Smithay's decoration_mode, which it resets on its own. The bar over the window
++        // goes with it.
++        if toplevel.alive() {
++            self.update_window_rules(&toplevel);
++        }
+     }
+ }
+ 
+diff --git a/src/input/mod.rs b/src/input/mod.rs
+index dec1638..671a752 100644
+--- a/src/input/mod.rs
++++ b/src/input/mod.rs
+@@ -58,7 +58,8 @@ use crate::dbus::freedesktop_a11y::KbMonBlock;
+ use crate::dbus::gnome_shell::GlobalShortcutsPortalBinds;
+ use crate::input::click_grab::ClickGrab;
+ use crate::layout::scrolling::ScrollDirection;
+-use crate::layout::{ActivateWindow, LayoutElement as _};
++use crate::layout::title_bar::{TitleBarButton, TitleBarPart};
++use crate::layout::{ActivateWindow, HitType, LayoutElement as _};
+ use crate::niri::{CastTarget, Niri, PointerVisibility, State};
+ use crate::protocols::xx_hotkey::XxHotkeyManagerState;
+ use crate::ui::mru::{WindowMru, WindowMruUi};
+@@ -3462,6 +3463,22 @@ impl State {
+         find_configured_bind(bindings, mod_key, trigger, mods)
+     }
+ 
++    fn press_title_bar_button(
++        &mut self,
++        window: &smithay::desktop::Window,
++        button: TitleBarButton,
++    ) {
++        match button {
++            TitleBarButton::Close => window.toplevel().unwrap().send_close(),
++            TitleBarButton::Minimize => self.minimize_window(window),
++            TitleBarButton::Maximize => {
++                self.niri.layout.toggle_maximized(window);
++                // FIXME: granular.
++                self.niri.queue_redraw_all();
++            }
++        }
++    }
++
+     fn on_pointer_button<I: InputBackend>(&mut self, event: I::PointerButtonEvent) {
+         let pointer = self.niri.seat.get_pointer().unwrap();
+ 
+@@ -3487,6 +3504,18 @@ impl State {
+             }
+         }
+ 
++        if ButtonState::Released == button_state && button == Some(MouseButton::Left) {
++            if let Some((window, pressed)) = self.niri.title_bar_press.take() {
++                // Only where it was pressed, so that it can still be left.
++                let under = self.niri.contents_under(pointer.current_location()).window;
++                let part = TitleBarPart::Button(pressed);
++                if under == Some((window.clone(), HitType::TitleBar(part))) {
++                    self.press_title_bar_button(&window, pressed);
++                }
++                return;
++            }
++        }
++
+         if self.niri.suppressed_buttons.remove(&button_code) {
+             return;
+         }
+@@ -3627,12 +3656,42 @@ impl State {
+                 }
+             }
+ 
++            let under = self.niri.contents_under(pointer.current_location()).window;
++            let mut is_on_title_bar = false;
++            if let Some((window, HitType::TitleBar(part))) = under {
++                if button == Some(MouseButton::Left)
++                    && !pointer.is_grabbed()
++                    && !is_overview_open
++                    && !mod_down
++                    && !self.niri.screenshot_ui.is_open()
++                {
++                    if let TitleBarPart::Button(pressed) = part {
++                        // As on a Mac, this does not bring the window to the front.
++                        self.niri.title_bar_press = Some((window, pressed));
++                        return;
++                    }
++
++                    let time = get_monotonic_time();
++                    let last = self.niri.title_bar_click.take();
++                    if last.is_some_and(|(last_window, last_time)| {
++                        last_window == window && time.saturating_sub(last_time) <= DOUBLE_CLICK_TIME
++                    }) {
++                        self.niri.layout.activate_window(&window);
++                        self.press_title_bar_button(&window, TitleBarButton::Maximize);
++                        self.niri.suppressed_buttons.insert(button_code);
++                        return;
++                    }
++                    self.niri.title_bar_click = Some((window, time));
++                    is_on_title_bar = true;
++                }
++            }
++
+             if let Some(mapped) = self.niri.window_under_cursor() {
+                 let window = mapped.window.clone();
+ 
+                 // Check if we need to start an interactive move.
+                 if button == Some(MouseButton::Left) && !pointer.is_grabbed() {
+-                    if is_overview_open || mod_down {
++                    if is_overview_open || mod_down || is_on_title_bar {
+                         let location = pointer.current_location();
+ 
+                         if !is_overview_open {
+@@ -3646,9 +3705,15 @@ impl State {
+                         };
+                         let start_data = AnyStartData::Pointer(start_data);
+                         let icon = CursorIcon::Grabbing;
+-                        if let Some(grab) =
+-                            MoveGrab::new(self, start_data, window.clone(), false, Some(icon))
+-                        {
++                        // A bar of ours moves its window as one that the window draws does.
++                        let move_icon = (!is_on_title_bar).then_some(icon);
++                        if let Some(grab) = MoveGrab::new(
++                            self,
++                            start_data,
++                            window.clone(),
++                            is_on_title_bar,
++                            move_icon,
++                        ) {
+                             pointer.set_grab(self, grab, serial, Focus::Clear);
+ 
+                             // Set the cursor to Grabbing right away for Mod+LMB since it doesn't
+@@ -3656,7 +3721,7 @@ impl State {
+                             //
+                             // In the overview, we click to activate window and close the overview,
+                             // in this case setting the cursor right away would be distracting.
+-                            if !is_overview_open {
++                            if !is_overview_open && !is_on_title_bar {
+                                 self.niri
+                                     .cursor_manager
+                                     .set_cursor_image(CursorImageStatus::Named(icon));
+diff --git a/src/layout/floating.rs b/src/layout/floating.rs
+index c1c8733..ff595e8 100644
+--- a/src/layout/floating.rs
++++ b/src/layout/floating.rs
+@@ -354,7 +354,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+     pub fn new_window_toplevel_bounds(&self, rules: &ResolvedWindowRules) -> Size<i32, Logical> {
+         let border_config = self.options.layout.border.merged_with(&rules.border);
+-        compute_toplevel_bounds(border_config, self.working_area.size)
++        let bar = self.options.title_bar_height(rules);
++        compute_toplevel_bounds(border_config, bar, self.working_area.size)
+     }
+ 
+     /// Returns the geometry of the active window relative to and clamped to the working area.
+@@ -1220,7 +1221,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
+             win.set_interactive_resize(resize_data);
+ 
+             let border_config = self.options.layout.border.merged_with(&win.rules().border);
+-            let bounds = compute_toplevel_bounds(border_config, self.working_area.size);
++            let bar = self.options.title_bar_height(win.rules());
++            let bounds = compute_toplevel_bounds(border_config, bar, self.working_area.size);
+             win.set_bounds(bounds);
+ 
+             // If transactions are disabled, also disable combined throttling, for more
+@@ -1285,14 +1287,16 @@ impl<W: LayoutElement> FloatingSpace<W> {
+     ) -> Size<i32, Logical> {
+         let border = self.options.layout.border.merged_with(&rules.border);
+ 
+-        let resolve = |size: Option<PresetSize>, working_area_size: f64| {
++        let bar = self.options.title_bar_height(rules);
++
++        let resolve = |size: Option<PresetSize>, working_area_size: f64, bar: f64| {
+             if let Some(size) = size {
+                 let size = match resolve_preset_size(size, working_area_size) {
+                     ResolvedSize::Tile(mut size) => {
+                         if !border.off {
+                             size -= border.width * 2.;
+                         }
+-                        size
++                        size - bar
+                     }
+                     ResolvedSize::Window(size) => size,
+                 };
+@@ -1303,8 +1307,8 @@ impl<W: LayoutElement> FloatingSpace<W> {
+             }
+         };
+ 
+-        let width = resolve(width, self.working_area.size.w);
+-        let height = resolve(height, self.working_area.size.h);
++        let width = resolve(width, self.working_area.size.w, 0.);
++        let height = resolve(height, self.working_area.size.h, bar);
+ 
+         Size::from((width, height))
+     }
+@@ -1427,6 +1431,7 @@ impl<W: LayoutElement> FloatingSpace<W> {
+ 
+ fn compute_toplevel_bounds(
+     border_config: niri_config::Border,
++    title_bar_height: f64,
+     working_area_size: Size<f64, Logical>,
+ ) -> Size<i32, Logical> {
+     let mut border = 0.;
+@@ -1436,7 +1441,7 @@ fn compute_toplevel_bounds(
+ 
+     Size::from((
+         f64::max(working_area_size.w - border, 1.),
+-        f64::max(working_area_size.h - border, 1.),
++        f64::max(working_area_size.h - border - title_bar_height, 1.),
+     ))
+     .to_i32_floor()
+ }
+diff --git a/src/layout/mod.rs b/src/layout/mod.rs
+index 5f61013..f7f90ce 100644
+--- a/src/layout/mod.rs
++++ b/src/layout/mod.rs
+@@ -55,6 +55,7 @@ use workspace::{WorkspaceAddWindowTarget, WorkspaceId};
+ 
+ pub use self::monitor::MonitorRenderElement;
+ use self::monitor::{Monitor, WorkspaceSwitch};
++use self::title_bar::{TitleBarPart, TitleBarPointer};
+ use self::workspace::{OutputId, Workspace};
+ use crate::animation::{Animation, Clock};
+ use crate::input::swipe_tracker::SwipeTracker;
+@@ -88,6 +89,7 @@ pub mod scrolling;
+ pub mod shadow;
+ pub mod tab_indicator;
+ pub mod tile;
++pub mod title_bar;
+ pub mod workspace;
+ 
+ #[cfg(test)]
+@@ -244,6 +246,15 @@ pub trait LayoutElement {
+     fn set_active_in_column(&mut self, active: bool);
+     fn set_floating(&mut self, floating: bool);
+     fn set_minimized(&mut self, minimized: bool);
++
++    /// What the bar over the window says.
++    fn title(&self) -> Option<String> {
++        None
++    }
++    /// What the pointer does to the lights of that bar.
++    fn title_bar_pointer(&self) -> TitleBarPointer {
++        TitleBarPointer::default()
++    }
+     fn set_bounds(&self, bounds: Size<i32, Logical>);
+     fn is_ignoring_opacity_window_rule(&self) -> bool;
+ 
+@@ -551,6 +562,8 @@ pub enum HitType {
+         /// Whether the hit was on the tab indicator.
+         is_tab_indicator: bool,
+     },
++    /// The hit is on the bar that the compositor draws over the window.
++    TitleBar(TitleBarPart),
+ }
+ 
+ #[derive(Debug)]
+@@ -642,7 +655,7 @@ impl HitType {
+     pub fn offset_win_pos(mut self, offset: Point<f64, Logical>) -> Self {
+         match &mut self {
+             HitType::Input { win_pos } => *win_pos += offset,
+-            HitType::Activate { .. } => (),
++            HitType::Activate { .. } | HitType::TitleBar(_) => (),
+         }
+         self
+     }
+@@ -659,7 +672,7 @@ impl HitType {
+ 
+     pub fn to_activate(self) -> Self {
+         match self {
+-            HitType::Input { .. } => HitType::Activate {
++            HitType::Input { .. } | HitType::TitleBar(_) => HitType::Activate {
+                 is_tab_indicator: false,
+             },
+             HitType::Activate { .. } => self,
+@@ -668,6 +681,15 @@ impl HitType {
+ }
+ 
+ impl Options {
++    /// Of the bar over a window with these rules, or zero when it has none.
++    pub fn title_bar_height(&self, rules: &ResolvedWindowRules) -> f64 {
++        if rules.title_bar {
++            self.layout.title_bar_height
++        } else {
++            0.
++        }
++    }
++
+     fn from_config(config: &Config) -> Self {
+         Self {
+             layout: config.layout.clone(),
+@@ -690,6 +712,8 @@ impl Options {
+ 
+     fn adjusted_for_scale(mut self, scale: f64) -> Self {
+         self.layout.gaps = round_logical_in_physical_max1(scale, self.layout.gaps);
++        self.layout.title_bar_height =
++            round_logical_in_physical_max1(scale, self.layout.title_bar_height);
+         self
+     }
+ }
+diff --git a/src/layout/scrolling.rs b/src/layout/scrolling.rs
+index e43e14e..4b2b566 100644
+--- a/src/layout/scrolling.rs
++++ b/src/layout/scrolling.rs
+@@ -508,6 +508,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+ 
+         compute_toplevel_bounds(
+             border_config,
++            self.options.title_bar_height(rules),
+             self.working_area.size,
+             extra_size,
+             self.options.layout.gaps,
+@@ -554,6 +555,8 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+         if !border.off {
+             full_height -= border.width * 2.;
+         }
++        let bar = self.options.title_bar_height(rules);
++        full_height -= bar;
+ 
+         let height = if let Some(height) = height {
+             let height = match resolve_preset_size(height, &self.options, working_size.h, extra.h) {
+@@ -561,7 +564,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+                     if !border.off {
+                         size -= border.width * 2.;
+                     }
+-                    size
++                    size - bar
+                 }
+                 ResolvedSize::Window(size) => size,
+             };
+@@ -3799,6 +3802,7 @@ impl<W: LayoutElement> ScrollingSpace<W> {
+                 let border_config = self.options.layout.border.merged_with(&win.rules().border);
+                 let bounds = compute_toplevel_bounds(
+                     border_config,
++                    self.options.title_bar_height(win.rules()),
+                     self.working_area.size,
+                     extra_size,
+                     self.options.layout.gaps,
+@@ -4152,6 +4156,7 @@ impl<W: LayoutElement> Column<W> {
+ 
+         if self.options.layout.border.off != options.layout.border.off
+             || self.options.layout.border.width != options.layout.border.width
++            || self.options.layout.title_bar_height != options.layout.title_bar_height
+         {
+             update_sizes = true;
+         }
+@@ -5730,6 +5735,7 @@ fn compute_working_area(
+ 
+ fn compute_toplevel_bounds(
+     border_config: niri_config::Border,
++    title_bar_height: f64,
+     working_area_size: Size<f64, Logical>,
+     extra_size: Size<f64, Logical>,
+     gaps: f64,
+@@ -5741,7 +5747,10 @@ fn compute_toplevel_bounds(
+ 
+     Size::from((
+         f64::max(working_area_size.w - gaps * 2. - extra_size.w - border, 1.),
+-        f64::max(working_area_size.h - gaps * 2. - extra_size.h - border, 1.),
++        f64::max(
++            working_area_size.h - gaps * 2. - extra_size.h - border - title_bar_height,
++            1.,
++        ),
+     ))
+     .to_i32_floor()
+ }
+diff --git a/src/layout/tests.rs b/src/layout/tests.rs
+index 0a0fc73..e3474e7 100644
+--- a/src/layout/tests.rs
++++ b/src/layout/tests.rs
+@@ -352,10 +352,12 @@ prop_compose! {
+     fn arbitrary_rules()(
+         focus_ring in arbitrary_focus_ring(),
+         border in arbitrary_border(),
++        title_bar in any::<bool>(),
+     ) -> ResolvedWindowRules {
+         ResolvedWindowRules {
+             focus_ring,
+             border,
++            title_bar,
+             ..ResolvedWindowRules::default()
+         }
+     }
+@@ -4936,9 +4938,11 @@ prop_compose! {
+         center_focused_column in prop::option::of(arbitrary_center_focused_column()),
+         always_center_single_column in prop::option::of(any::<bool>().prop_map(Flag)),
+         empty_workspace_above_first in prop::option::of(any::<bool>().prop_map(Flag)),
++        title_bar_height in prop::option::of(arbitrary_spacing().prop_map(FloatOrInt)),
+     ) -> niri_config::LayoutPart {
+         niri_config::LayoutPart {
+             gaps,
++            title_bar_height,
+             struts,
+             center_focused_column,
+             always_center_single_column,
+@@ -5024,3 +5028,67 @@ fn minimized_window_comes_back_to_its_place() {
+     check_ops_on_layout(&mut layout, [Op::MinimizeWindow(2), Op::CloseWindow(2)]);
+     assert!(!layout.has_window(&2));
+ }
++
++#[test]
++fn title_bar_is_over_the_window_and_not_in_fullscreen() {
++    use super::title_bar::{TitleBarButton, TitleBarPart};
++
++    let with_bar = TestWindowParams {
++        rules: Some(ResolvedWindowRules {
++            title_bar: true,
++            ..Default::default()
++        }),
++        ..TestWindowParams::new(1)
++    };
++    let options = Options {
++        layout: niri_config::Layout {
++            gaps: 0.,
++            title_bar_height: 28.,
++            ..Default::default()
++        },
++        ..Default::default()
++    };
++
++    let ops = [
++        Op::AddOutput(1),
++        Op::AddWindow { params: with_bar },
++        Op::Communicate(1),
++    ];
++    let mut layout = check_ops_with_options(options, ops);
++
++    // Returns the heights of the window and of its tile, where the window is, and the hit of the red light.
++    let state = |layout: &Layout<TestWindow>| {
++        let tile = layout.active_workspace().unwrap().tiles().next().unwrap();
++        (
++            tile.window().size().h,
++            tile.tile_size().h,
++            tile.window_loc().y,
++            tile.hit(Point::from((19., 14.))),
++        )
++    };
++    let close = HitType::TitleBar(TitleBarPart::Button(TitleBarButton::Close));
++
++    assert_eq!(state(&layout), (692, 720., 28., Some(close)));
++
++    let maximize = [
++        Op::MaximizeWindowToEdges { id: None },
++        Op::Communicate(1),
++        Op::CompleteAnimations,
++    ];
++    check_ops_on_layout(&mut layout, maximize.clone());
++    assert_eq!(state(&layout), (692, 720., 28., Some(close)));
++    check_ops_on_layout(&mut layout, maximize);
++
++    let fullscreen = [
++        Op::FullscreenWindow(1),
++        Op::Communicate(1),
++        Op::CompleteAnimations,
++    ];
++    check_ops_on_layout(&mut layout, fullscreen.clone());
++    let (window, tile, loc, hit) = state(&layout);
++    assert_eq!((window, tile, loc), (720, 720., 0.));
++    assert!(!matches!(hit, Some(HitType::TitleBar(_))));
++
++    check_ops_on_layout(&mut layout, fullscreen);
++    assert_eq!(state(&layout), (692, 720., 28., Some(close)));
++}
+diff --git a/src/layout/tile.rs b/src/layout/tile.rs
+index 65775dc..fbb8045 100644
+--- a/src/layout/tile.rs
++++ b/src/layout/tile.rs
+@@ -13,6 +13,7 @@ use super::glass_edge::GlassEdge;
+ use super::opening_window::{OpenAnimation, OpeningWindowRenderElement};
+ use super::pour::Pour;
+ use super::shadow::Shadow;
++use super::title_bar::{TitleBar, TitleBarPart, TitleBarRenderElement};
+ use super::{
+     HitType, LayoutElement, LayoutElementRenderElement, LayoutElementRenderSnapshot, Options,
+     SizeFrac, RESIZE_ANIMATION_THRESHOLD,
+@@ -55,6 +56,9 @@ pub struct Tile<W: LayoutElement> {
+     /// The shadow around the window.
+     shadow: Shadow,
+ 
++    /// The bar over the window, when it leaves its decorations to us.
++    title_bar: TitleBar,
++
+     /// This tile's current sizing mode.
+     ///
+     /// This will update only when the `window` actually goes maximized or fullscreen, rather than
+@@ -141,6 +145,7 @@ niri_render_elements! {
+         Offscreen = OffscreenRenderElement,
+         ExtraDamage = ExtraDamage,
+         BackgroundEffect = BackgroundEffectElement,
++        TitleBar = TitleBarRenderElement,
+     }
+ }
+ 
+@@ -200,8 +205,10 @@ impl<W: LayoutElement> Tile<W> {
+         let shadow_config = options.layout.shadow.merged_with(&rules.shadow);
+         let sizing_mode = window.sizing_mode();
+         let fullscreen_backdrop_color = options.layout.fullscreen_backdrop_color;
++        let title_bar = TitleBar::new(options.title_bar_height(rules));
+ 
+         Self {
++            title_bar,
+             window,
+             border: FocusRing::new(border_config.into()),
+             focus_ring: FocusRing::new(focus_ring_config),
+@@ -270,6 +277,9 @@ impl<W: LayoutElement> Tile<W> {
+         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
+         self.shadow.update_config(shadow_config);
+ 
++        self.title_bar
++            .set_height(self.options.title_bar_height(rules));
++
+         self.window.update_config(self.options.blur);
+     }
+ 
+@@ -278,6 +288,7 @@ impl<W: LayoutElement> Tile<W> {
+         self.focus_ring.update_shaders();
+         self.glass_edge.update_shaders();
+         self.shadow.update_shaders();
++        self.title_bar.update_shaders();
+     }
+ 
+     pub fn update_window(&mut self) {
+@@ -306,6 +317,9 @@ impl<W: LayoutElement> Tile<W> {
+                     tile_size.w += width * 2.;
+                     tile_size.h += width * 2.;
+                 }
++                if !prev_sizing_mode.is_fullscreen() {
++                    tile_size.h += self.title_bar.height();
++                }
+ 
+                 tile_size.w = tile_size_from.w + (tile_size.w - tile_size_from.w) * val;
+                 tile_size.h = tile_size_from.h + (tile_size.h - tile_size_from.h) * val;
+@@ -345,6 +359,9 @@ impl<W: LayoutElement> Tile<W> {
+                     tile_size.w += width * 2.;
+                     tile_size.h += width * 2.;
+                 }
++                if !prev_sizing_mode.is_fullscreen() {
++                    tile_size.h += self.title_bar.height();
++                }
+ 
+                 let fullscreen_from = if prev_sizing_mode.is_fullscreen() {
+                     1.
+@@ -421,10 +438,12 @@ impl<W: LayoutElement> Tile<W> {
+         let shadow_config = self.options.layout.shadow.merged_with(&rules.shadow);
+         self.shadow.update_config(shadow_config);
+ 
++        self.title_bar
++            .set_height(self.options.title_bar_height(rules));
++
+         let window_size = self.window_size();
+         let radius = self
+-            .window
+-            .geometry_corner_radius()
++            .window_corner_radius()
+             .fit_to(window_size.w as f32, window_size.h as f32);
+         self.rounded_corner_damage.set_corner_radius(radius);
+     }
+@@ -542,6 +561,15 @@ impl<W: LayoutElement> Tile<W> {
+                 .geometry_corner_radius()
+                 .scaled_by(1. - expanded_progress as f32)
+         };
++        self.title_bar.update_render_elements(
++            self.animated_window_size().w,
++            is_active,
++            self.window
++                .geometry_corner_radius()
++                .scaled_by(1. - expanded_progress as f32),
++            self.scale,
++            self.window_alpha() * (1. - self.fullscreen_progress() as f32),
++        );
+         self.glass_edge.update_render_elements(
+             animated_tile_size,
+             is_active,
+@@ -806,6 +834,24 @@ impl<W: LayoutElement> Tile<W> {
+         Some(self.border.width())
+     }
+ 
++    /// What of the bar is on the screen, as it goes away in the fullscreen animation.
++    fn visual_title_bar_height(&self) -> f64 {
++        self.title_bar.height() * (1. - self.fullscreen_progress())
++    }
++
++    /// The corners of the window itself, whose top ones are straight under a bar.
++    fn window_corner_radius(&self) -> CornerRadius {
++        let radius = self.window.geometry_corner_radius();
++        if self.title_bar.height() == 0. || self.sizing_mode.is_fullscreen() {
++            return radius;
++        }
++        CornerRadius {
++            top_left: 0.,
++            top_right: 0.,
++            ..radius
++        }
++    }
++
+     /// Returns the location of the window's visual geometry within this Tile.
+     pub fn window_loc(&self) -> Point<f64, Logical> {
+         let mut loc = Point::from((0., 0.));
+@@ -822,7 +868,9 @@ impl<W: LayoutElement> Tile<W> {
+         // - During animations, the window remains centered within the tile; this is important for
+         //   the to/from fullscreen animation.
+         loc.x += (target_size.w - window_size.w) / 2.;
+-        loc.y += (target_size.h - window_size.h) / 2.;
++        // The bar is only over the window, so it does not count for the middle.
++        let bar = self.visual_title_bar_height();
++        loc.y += bar + (target_size.h - bar - window_size.h) / 2.;
+ 
+         // Round to physical pixels.
+         loc = loc
+@@ -847,6 +895,7 @@ impl<W: LayoutElement> Tile<W> {
+             size.w += width * 2.;
+             size.h += width * 2.;
+         }
++        size.h += self.title_bar.height();
+ 
+         size
+     }
+@@ -866,6 +915,7 @@ impl<W: LayoutElement> Tile<W> {
+             size.w += width * 2.;
+             size.h += width * 2.;
+         }
++        size.h += self.title_bar.height();
+ 
+         size
+     }
+@@ -951,6 +1001,19 @@ impl<W: LayoutElement> Tile<W> {
+         activation_region.contains(point)
+     }
+ 
++    fn title_bar_part(&self, point: Point<f64, Logical>) -> Option<TitleBarPart> {
++        let height = self.title_bar.height();
++        if height == 0. || self.sizing_mode.is_fullscreen() {
++            return None;
++        }
++
++        let loc = self.window_loc() - Point::from((0., height));
++        let size = Size::from((self.animated_window_size().w, height));
++        Rectangle::new(loc, size)
++            .contains(point)
++            .then(|| TitleBarPart::at(point - loc, height))
++    }
++
+     pub fn hit(&self, point: Point<f64, Logical>) -> Option<HitType> {
+         let offset = self.bob_offset();
+         let point = point - offset;
+@@ -958,6 +1021,8 @@ impl<W: LayoutElement> Tile<W> {
+         if self.is_in_input_region(point) {
+             let win_pos = self.buf_loc() + offset;
+             Some(HitType::Input { win_pos })
++        } else if let Some(part) = self.title_bar_part(point) {
++            Some(HitType::TitleBar(part))
+         } else if self.is_in_activation_region(point) {
+             Some(HitType::Activate {
+                 is_tab_indicator: false,
+@@ -979,6 +1044,7 @@ impl<W: LayoutElement> Tile<W> {
+             size.w = f64::max(1., size.w - width * 2.);
+             size.h = f64::max(1., size.h - width * 2.);
+         }
++        size.h = f64::max(1., size.h - self.title_bar.height());
+ 
+         // The size request has to be i32 unfortunately, due to Wayland. We floor here instead of
+         // round to avoid situations where proportionally-sized columns don't fit on the screen
+@@ -1000,6 +1066,7 @@ impl<W: LayoutElement> Tile<W> {
+     }
+ 
+     pub fn tile_height_for_window_height(&self, size: f64) -> f64 {
++        let size = size + self.title_bar.height();
+         if self.border.is_off() {
+             size
+         } else {
+@@ -1016,6 +1083,7 @@ impl<W: LayoutElement> Tile<W> {
+     }
+ 
+     pub fn window_height_for_tile_height(&self, size: f64) -> f64 {
++        let size = size - self.title_bar.height();
+         if self.border.is_off() {
+             size
+         } else {
+@@ -1025,10 +1093,11 @@ impl<W: LayoutElement> Tile<W> {
+ 
+     pub fn request_maximized(
+         &mut self,
+-        size: Size<f64, Logical>,
++        mut size: Size<f64, Logical>,
+         animate: bool,
+         transaction: Option<Transaction>,
+     ) {
++        size.h = f64::max(1., size.h - self.title_bar.height());
+         let size = size.to_i32_round();
+         let rules = self.window.rules();
+         let size = rules.apply_max_size(size);
+@@ -1062,6 +1131,10 @@ impl<W: LayoutElement> Tile<W> {
+             size.h += width * 2.;
+         }
+ 
++        if self.title_bar.height() > 0. {
++            size.h = f64::max(1., size.h) + self.title_bar.height();
++        }
++
+         size
+     }
+ 
+@@ -1080,6 +1153,10 @@ impl<W: LayoutElement> Tile<W> {
+             }
+         }
+ 
++        if size.h > 0. {
++            size.h += self.title_bar.height();
++        }
++
+         size
+     }
+ 
+@@ -1093,6 +1170,18 @@ impl<W: LayoutElement> Tile<W> {
+         Point::from((0., y))
+     }
+ 
++    fn window_alpha(&self) -> f32 {
++        if self.window.is_ignoring_opacity_window_rule() {
++            return 1.;
++        }
++
++        let alpha = self.window.rules().opacity.unwrap_or(1.).clamp(0., 1.);
++
++        // Interpolate towards alpha = 1. at fullscreen.
++        let p = self.fullscreen_progress() as f32;
++        alpha * (1. - p) + 1. * p
++    }
++
+     fn render_inner<R: NiriRenderer>(
+         &self,
+         mut ctx: RenderCtx<R>,
+@@ -1107,15 +1196,7 @@ impl<W: LayoutElement> Tile<W> {
+         let fullscreen_progress = self.fullscreen_progress();
+         let expanded_progress = self.expanded_progress();
+ 
+-        let win_alpha = if self.window.is_ignoring_opacity_window_rule() {
+-            1.
+-        } else {
+-            let alpha = self.window.rules().opacity.unwrap_or(1.).clamp(0., 1.);
+-
+-            // Interpolate towards alpha = 1. at fullscreen.
+-            let p = fullscreen_progress as f32;
+-            alpha * (1. - p) + 1. * p
+-        };
++        let win_alpha = self.window_alpha();
+ 
+         // This is here rather than in render_offset() because render_offset() is currently assumed
+         // by the code to be temporary. So, for example, interactive move will try to "grab" the
+@@ -1142,8 +1223,7 @@ impl<W: LayoutElement> Tile<W> {
+         // that submit a full-sized buffer before acking the fullscreen state (Firefox).
+         let clip_to_geometry = fullscreen_progress < 1. && rules.clip_to_geometry == Some(true);
+         let radius = self
+-            .window
+-            .geometry_corner_radius()
++            .window_corner_radius()
+             .scaled_by(1. - expanded_progress as f32);
+ 
+         // Popups go on top, whether it's resize or not.
+@@ -1167,6 +1247,22 @@ impl<W: LayoutElement> Tile<W> {
+             });
+         }
+ 
++        // Once the window is fullscreen there is no bar.
++        if self.title_bar.height() > 0. && fullscreen_progress < 1. {
++            let is_blocked_out = ctx.target.should_block_out(rules.block_out_from);
++            let title = (!is_blocked_out).then(|| self.window.title()).flatten();
++            self.title_bar.render(
++                ctx.renderer,
++                window_render_loc - Point::from((0., self.title_bar.height())),
++                animated_window_size.w,
++                self.window.title_bar_pointer(),
++                title,
++                self.scale,
++                win_alpha * (1. - fullscreen_progress as f32),
++                &mut |elem| push(elem.into()),
++            );
++        }
++
+         // If we're resizing, try to render a shader, or a fallback.
+         let mut pushed_resize = false;
+         if let Some(resize) = &self.resize_animation {
+diff --git a/src/layout/title_bar.rs b/src/layout/title_bar.rs
+new file mode 100644
+index 0000000..c319506
+--- /dev/null
++++ b/src/layout/title_bar.rs
+@@ -0,0 +1,528 @@
++//! The bar over a window that leaves its decorations to the compositor.
++
++use std::cell::RefCell;
++use std::f64::consts::TAU;
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use anyhow::ensure;
++use niri_config::{Color, CornerRadius};
++use pango::FontDescription;
++use pangocairo::cairo::{self, Context, ImageSurface, LinearGradient, RadialGradient};
++use smithay::backend::allocator::Fourcc;
++use smithay::backend::renderer::element::Kind;
++use smithay::backend::renderer::gles::{GlesRenderer, GlesTexture};
++use smithay::utils::{Logical, Point, Rectangle, Size, Transform};
++
++use super::focus_ring::{FocusRing, FocusRingRenderElement};
++use crate::niri_render_elements;
++use crate::render_helpers::gradient_fade_texture::GradientFadeTextureRenderElement;
++use crate::render_helpers::primary_gpu_texture::PrimaryGpuTextureRenderElement;
++use crate::render_helpers::renderer::NiriRenderer;
++use crate::render_helpers::texture::{TextureBuffer, TextureRenderElement};
++use crate::utils::to_physical_precise_round;
++
++// The sizes and the colors are those of WindowButtons in Morphglass.
++const LIGHT: f64 = 14.;
++const STEP: f64 = 23.;
++/// From the side of the window to the first light.
++const MARGIN: f64 = 12.;
++/// Around the lights in their texture, as one grows under a press.
++const BLEED: f64 = 2.;
++const PRESSED_SCALE: f64 = 1.12;
++const LIGHTS_WIDTH: f64 = STEP * 2. + LIGHT;
++/// From the lights to the title, and from the title to the other side.
++const TITLE_GAP: f64 = 12.;
++const FONT: &str = "Inter, sans-serif semi-bold 13px";
++
++/// Whether the desktop is dark, which is the same for every window.
++static IS_DARK: AtomicBool = AtomicBool::new(true);
++
++/// Returns whether it has changed.
++pub fn set_dark(is_dark: bool) -> bool {
++    IS_DARK.swap(is_dark, Ordering::Relaxed) != is_dark
++}
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TitleBarButton {
++    Close,
++    Minimize,
++    Maximize,
++}
++
++/// What is under the pointer.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum TitleBarPart {
++    /// Where the window is taken to move it.
++    Bar,
++    /// Between two lights, which already shows their signs.
++    Lights,
++    Button(TitleBarButton),
++}
++
++/// What the pointer does to the lights.
++#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
++pub struct TitleBarPointer {
++    pub is_over_lights: bool,
++    pub pressed: Option<TitleBarButton>,
++}
++
++#[derive(Debug)]
++pub struct TitleBar {
++    height: f64,
++    background: FocusRing,
++    is_active: bool,
++    lights: RefCell<Cached<LightsLook>>,
++    title: RefCell<Cached<TitleLook>>,
++}
++
++#[derive(Debug, PartialEq)]
++struct LightsLook {
++    scale: f64,
++    is_dark: bool,
++    is_colored: bool,
++    pointer: TitleBarPointer,
++}
++
++#[derive(Debug, PartialEq)]
++struct TitleLook {
++    scale: f64,
++    is_dark: bool,
++    is_active: bool,
++    text: String,
++}
++
++/// A texture, and what it was drawn for.
++#[derive(Debug)]
++struct Cached<Look>(Option<(Look, Option<TextureBuffer<GlesTexture>>)>);
++
++niri_render_elements! {
++    TitleBarRenderElement => {
++        Background = FocusRingRenderElement,
++        Texture = PrimaryGpuTextureRenderElement,
++        FadingTexture = GradientFadeTextureRenderElement,
++    }
++}
++
++impl<Look: PartialEq> Cached<Look> {
++    fn get(
++        &mut self,
++        look: Look,
++        draw: impl FnOnce(&Look) -> anyhow::Result<TextureBuffer<GlesTexture>>,
++    ) -> Option<TextureBuffer<GlesTexture>> {
++        if self.0.as_ref().is_none_or(|(before, _)| *before != look) {
++            let texture = draw(&look)
++                .map_err(|err| warn!("error drawing a title bar: {err:?}"))
++                .ok();
++            self.0 = Some((look, texture));
++        }
++        self.0.as_ref().unwrap().1.clone()
++    }
++}
++
++impl TitleBarPart {
++    /// The point is from the corner of the bar.
++    pub fn at(point: Point<f64, Logical>, height: f64) -> Self {
++        // As much at the sides of a light as there is between two, and from top to bottom.
++        let around = (STEP - LIGHT) / 2.;
++        let x = point.x - MARGIN;
++        if x < -around || x >= LIGHTS_WIDTH + around || point.y < 0. || point.y >= height {
++            return Self::Bar;
++        }
++
++        let index = ((x + around) / STEP).floor();
++        if (point.y - height / 2.).abs() > LIGHT / 2. + 1. {
++            return Self::Lights;
++        }
++        if !(-1. ..=LIGHT + 1.).contains(&(x - index * STEP)) {
++            return Self::Lights;
++        }
++        Self::Button(match index as i32 {
++            0 => TitleBarButton::Close,
++            1 => TitleBarButton::Minimize,
++            _ => TitleBarButton::Maximize,
++        })
++    }
++}
++
++impl TitleBar {
++    pub fn new(height: f64) -> Self {
++        let background = FocusRing::new(niri_config::FocusRing {
++            off: false,
++            width: 0.,
++            active_gradient: None,
++            ..Default::default()
++        });
++
++        Self {
++            height,
++            background,
++            is_active: false,
++            lights: RefCell::new(Cached(None)),
++            title: RefCell::new(Cached(None)),
++        }
++    }
++
++    /// Zero when the window has none.
++    pub fn height(&self) -> f64 {
++        self.height
++    }
++
++    pub fn set_height(&mut self, height: f64) {
++        self.height = height;
++    }
++
++    pub fn update_shaders(&mut self) {
++        self.background.update_shaders();
++    }
++
++    pub fn update_render_elements(
++        &mut self,
++        width: f64,
++        is_active: bool,
++        radius: CornerRadius,
++        scale: f64,
++        alpha: f32,
++    ) {
++        if self.height == 0. {
++            return;
++        }
++
++        self.is_active = is_active;
++        let color = match (IS_DARK.load(Ordering::Relaxed), is_active) {
++            (true, true) => 0x2d2d30,
++            (true, false) => 0x262629,
++            (false, true) => 0xf2f2f4,
++            (false, false) => 0xf8f8fa,
++        };
++        let [_, r, g, b] = u32::to_be_bytes(color);
++        let mut config = *self.background.config();
++        config.active_color = Color::from_rgba8_unpremul(r, g, b, 255);
++        config.inactive_color = config.active_color;
++        self.background.update_config(config);
++
++        let radius = CornerRadius {
++            bottom_left: 0.,
++            bottom_right: 0.,
++            ..radius
++        };
++        let size = Size::from((width, self.height));
++        let rect = Rectangle::from_size(size);
++        self.background
++            .update_render_elements(size, true, false, false, rect, radius, scale, alpha);
++    }
++
++    /// Without a title, only what does not tell of the window is drawn.
++    #[allow(clippy::too_many_arguments)]
++    pub fn render<R: NiriRenderer>(
++        &self,
++        renderer: &mut R,
++        location: Point<f64, Logical>,
++        width: f64,
++        pointer: TitleBarPointer,
++        title: Option<String>,
++        scale: f64,
++        alpha: f32,
++        push: &mut dyn FnMut(TitleBarRenderElement),
++    ) {
++        if self.height == 0. {
++            return;
++        }
++
++        let is_dark = IS_DARK.load(Ordering::Relaxed);
++        let is_active = self.is_active;
++        let round =
++            |point: Point<f64, Logical>| point.to_physical_precise_round(scale).to_logical(scale);
++        let gles = renderer.as_gles_renderer();
++
++        // A narrow window has its lights cut, and not over the one beside it.
++        let lights_left = f64::max(width - (MARGIN - BLEED), 0.);
++        let look = LightsLook {
++            scale,
++            is_dark,
++            // The pointer brings the colors back to those of another window.
++            is_colored: is_active || pointer.is_over_lights,
++            pointer,
++        };
++        let lights = self
++            .lights
++            .borrow_mut()
++            .get(look, |look| draw_lights(gles, look));
++        if let Some(texture) = lights.filter(|_| lights_left >= 1.) {
++            let mut size = texture.logical_size();
++            let y = (self.height - size.h) / 2.;
++            size.w = f64::min(size.w, lights_left);
++            let elem = TextureRenderElement::from_texture_buffer(
++                texture,
++                round(location + Point::from((MARGIN - BLEED, y))),
++                alpha,
++                Some(Rectangle::from_size(size)),
++                None,
++                Kind::Unspecified,
++            );
++            push(PrimaryGpuTextureRenderElement(elem).into());
++        }
++
++        let start = MARGIN + LIGHTS_WIDTH + TITLE_GAP;
++        let room = width - start - TITLE_GAP;
++        let title = title.filter(|title| !title.trim().is_empty() && room >= 1.);
++        let texture = title.and_then(|text| {
++            let look = TitleLook {
++                scale,
++                is_dark,
++                is_active,
++                text,
++            };
++            self.title
++                .borrow_mut()
++                .get(look, |look| draw_title(gles, look))
++        });
++        if let Some(texture) = texture {
++            let mut size = texture.logical_size();
++            let is_cut = size.w > room;
++            size.w = f64::min(size.w, room);
++            // In the middle of the window, unless that is over the lights.
++            let x = f64::max((width - size.w) / 2., start);
++            let x = f64::min(x, width - TITLE_GAP - size.w);
++            let y = (self.height - size.h) / 2.;
++            let elem = TextureRenderElement::from_texture_buffer(
++                texture,
++                round(location + Point::from((x, y))),
++                alpha,
++                Some(Rectangle::from_size(size)),
++                None,
++                Kind::Unspecified,
++            );
++            let program = GradientFadeTextureRenderElement::shader(gles).filter(|_| is_cut);
++            push(match program {
++                Some(program) => GradientFadeTextureRenderElement::new(elem, program).into(),
++                None => PrimaryGpuTextureRenderElement(elem).into(),
++            });
++        }
++
++        self.background
++            .render(renderer, location, &mut |elem| push(elem.into()));
++    }
++}
++
++fn upload(
++    renderer: &mut GlesRenderer,
++    surface: ImageSurface,
++    scale: f64,
++) -> anyhow::Result<TextureBuffer<GlesTexture>> {
++    let size = (surface.width(), surface.height());
++    let data = surface.take_data()?;
++    Ok(TextureBuffer::from_memory(
++        renderer,
++        &data,
++        Fourcc::Argb8888,
++        size,
++        false,
++        scale,
++        Transform::Normal,
++        Vec::new(),
++    )?)
++}
++
++fn draw_title(
++    renderer: &mut GlesRenderer,
++    look: &TitleLook,
++) -> anyhow::Result<TextureBuffer<GlesTexture>> {
++    let _span = tracy_client::span!("title_bar::draw_title");
++
++    let mut font = FontDescription::from_string(FONT);
++    font.set_absolute_size(to_physical_precise_round(look.scale, font.size()));
++
++    let prepare = |cr: &Context| {
++        let layout = pangocairo::functions::create_layout(cr);
++        layout.context().set_round_glyph_positions(false);
++        layout.set_single_paragraph_mode(true);
++        layout.set_font_description(Some(&font));
++        layout.set_text(&look.text);
++        layout
++    };
++    let probe = Context::new(ImageSurface::create(cairo::Format::ARgb32, 0, 0)?)?;
++    let (width, height) = prepare(&probe).pixel_size();
++    ensure!(width > 0 && height > 0);
++
++    // Against titles that are too long for a texture.
++    let (width, height) = (width.min(16383), height.min(16383));
++    let surface = ImageSurface::create(cairo::Format::ARgb32, width, height)?;
++    let cr = Context::new(&surface)?;
++    let ink = if look.is_dark { 1. } else { 0. };
++    cr.set_source_rgba(ink, ink, ink, if look.is_active { 0.85 } else { 0.4 });
++    pangocairo::functions::show_layout(&cr, &prepare(&cr));
++    drop(cr);
++    upload(renderer, surface, look.scale)
++}
++
++/// The glass of a light: at its top, its middle, its foot, its sides and its rim.
++type Glass = [u32; 5];
++
++fn draw_lights(
++    renderer: &mut GlesRenderer,
++    look: &LightsLook,
++) -> anyhow::Result<TextureBuffer<GlesTexture>> {
++    let _span = tracy_client::span!("title_bar::draw_lights");
++    upload(renderer, lights_surface(look)?, look.scale)
++}
++
++fn lights_surface(look: &LightsLook) -> anyhow::Result<ImageSurface> {
++    const LIGHTS: [(TitleBarButton, Glass, Glass, u32); 3] = [
++        (
++            TitleBarButton::Close,
++            [0xfe6f64, 0xfa7269, 0xf79088, 0xc50a0b, 0xf2766e],
++            [0xf9665b, 0xf45047, 0xef6962, 0xea574c, 0xf6c4ba],
++            0x6b0d08,
++        ),
++        (
++            TitleBarButton::Minimize,
++            [0xfcbb2a, 0xfec32f, 0xffd445, 0x9e0a0a, 0xf1b736],
++            [0xfbb401, 0xfcb400, 0xfecf34, 0xf4b702, 0xf6f574],
++            0x7a4500,
++        ),
++        (
++            TitleBarButton::Maximize,
++            [0x61cf29, 0x78d34b, 0x9ddf7d, 0x0a540a, 0x70c848],
++            [0x4bc621, 0x00bc00, 0x52c43d, 0x15b803, 0xabf68e],
++            0x085403,
++        ),
++    ];
++    let rgb = |color: u32| {
++        let [_, r, g, b] = color.to_be_bytes();
++        (
++            f64::from(r) / 255.,
++            f64::from(g) / 255.,
++            f64::from(b) / 255.,
++        )
++    };
++    let dark = look.is_dark;
++
++    let pixels = |size: f64| (size * look.scale).ceil() as i32;
++    let surface = ImageSurface::create(
++        cairo::Format::ARgb32,
++        pixels(LIGHTS_WIDTH + BLEED * 2.),
++        pixels(LIGHT + BLEED * 2.),
++    )?;
++    let cr = Context::new(&surface)?;
++    cr.scale(look.scale, look.scale);
++
++    for (index, (button, on_light, on_dark, sign)) in LIGHTS.into_iter().enumerate() {
++        cr.save()?;
++        // From the middle of each one.
++        let x = BLEED + LIGHT / 2. + STEP * index as f64;
++        cr.translate(x, BLEED + LIGHT / 2.);
++        if look.pointer.pressed == Some(button) {
++            cr.scale(PRESSED_SCALE, PRESSED_SCALE);
++        }
++        let radius = LIGHT / 2.;
++        let disc = || cr.arc(0., 0., radius, 0., TAU);
++        let edge = || cr.arc(0., 0., radius - 0.25, 0., TAU);
++        cr.set_line_width(0.5);
++
++        if !look.is_colored {
++            let ink = if dark { 1. } else { 0. };
++            cr.set_source_rgba(ink, ink, ink, if dark { 0.2 } else { 0.13 });
++            disc();
++            cr.fill()?;
++            cr.set_source_rgba(ink, ink, ink, if dark { 0.12 } else { 0.05 });
++            edge();
++            cr.stroke()?;
++            cr.restore()?;
++            continue;
++        }
++
++        let [top, middle, foot, side, rim] = if dark { on_dark } else { on_light };
++        let add = |gradient: &cairo::Gradient, at: f64, color: u32, alpha: f64| {
++            let (r, g, b) = rgb(color);
++            gradient.add_color_stop_rgba(at, r, g, b, alpha);
++        };
++
++        let down = LinearGradient::new(0., -radius, 0., radius);
++        add(&down, 0.05, top, 1.);
++        add(&down, 0.45, middle, 1.);
++        cr.set_source(&down)?;
++        disc();
++        cr.fill()?;
++
++        let (at, size, full) = if dark {
++            (0.8, 0.42, 0.2)
++        } else {
++            (0.9, 0.6, 0.35)
++        };
++        let y = (at - 0.5) * LIGHT;
++        let glow = RadialGradient::new(0., y, 0., 0., y, size * LIGHT);
++        add(&glow, full, foot, 1.);
++        add(&glow, 1., foot, 0.);
++        cr.set_source(&glow)?;
++        disc();
++        cr.fill()?;
++
++        let around = LinearGradient::new(0., -radius, 0., radius);
++        let (from, to) = if dark { (0.35, 0.65) } else { (0.5, 0.5) };
++        add(&around, 0., rim, 1.);
++        add(&around, from, side, 1.);
++        add(&around, to, side, 1.);
++        add(&around, 1., rim, 1.);
++        cr.set_source(&around)?;
++        edge();
++        cr.stroke()?;
++
++        if look.pointer.is_over_lights {
++            let (r, g, b) = rgb(sign);
++            cr.set_source_rgb(r, g, b);
++            cr.set_line_width(1.5);
++            cr.set_line_cap(cairo::LineCap::Round);
++            match button {
++                TitleBarButton::Close => {
++                    for side in [-1., 1.] {
++                        cr.move_to(-2.4 * side, -2.4);
++                        cr.line_to(2.4 * side, 2.4);
++                    }
++                    cr.stroke()?;
++                }
++                TitleBarButton::Minimize => {
++                    cr.move_to(-3.3, 0.);
++                    cr.line_to(3.3, 0.);
++                    cr.stroke()?;
++                }
++                TitleBarButton::Maximize => {
++                    for side in [-1., 1.] {
++                        cr.move_to(3. * side, 3. * side);
++                        cr.line_to(-1.6 * side, 3. * side);
++                        cr.line_to(3. * side, -1.6 * side);
++                        cr.close_path();
++                    }
++                    cr.fill()?;
++                }
++            }
++        }
++        cr.restore()?;
++    }
++
++    drop(cr);
++    Ok(surface)
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn parts_under_the_pointer() {
++        let at = |x: f64, y: f64| TitleBarPart::at(Point::from((x, y)), 28.);
++        let middle = MARGIN + LIGHT / 2.;
++        assert_eq!(at(middle, 14.), TitleBarPart::Button(TitleBarButton::Close));
++        assert_eq!(
++            at(middle + STEP, 14.),
++            TitleBarPart::Button(TitleBarButton::Minimize)
++        );
++        assert_eq!(
++            at(middle + STEP * 2., 14.),
++            TitleBarPart::Button(TitleBarButton::Maximize)
++        );
++        assert_eq!(at(middle + STEP / 2., 14.), TitleBarPart::Lights);
++        assert_eq!(at(middle, 1.), TitleBarPart::Lights);
++        assert_eq!(at(1., 14.), TitleBarPart::Bar);
++        assert_eq!(at(300., 14.), TitleBarPart::Bar);
++    }
++}
+diff --git a/src/niri.rs b/src/niri.rs
+index aef2f03..cf56a1f 100644
+--- a/src/niri.rs
++++ b/src/niri.rs
+@@ -130,6 +130,8 @@ use crate::backend::tty::SurfaceDmabufFeedback;
+ use crate::backend::{Backend, Headless, RenderResult, Tty, Winit};
+ use crate::cursor::{CursorManager, CursorTextureCache, RenderCursor, XCursor};
+ #[cfg(feature = "dbus")]
++use crate::dbus::freedesktop_appearance::AppearanceToNiri;
++#[cfg(feature = "dbus")]
+ use crate::dbus::freedesktop_locale1::Locale1ToNiri;
+ #[cfg(feature = "dbus")]
+ use crate::dbus::freedesktop_login1::Login1ToNiri;
+@@ -159,6 +161,7 @@ use crate::layer::mapped::LayerSurfaceRenderElement;
+ use crate::layer::MappedLayer;
+ use crate::layout::pour::{Pour, PourKind};
+ use crate::layout::tile::TileRenderElement;
++use crate::layout::title_bar::{self, TitleBarButton, TitleBarPart, TitleBarPointer};
+ use crate::layout::workspace::{Workspace, WorkspaceId};
+ use crate::layout::{
+     HitType, Layout, LayoutElement as _, LayoutElementRenderElement, MonitorRenderElement,
+@@ -434,6 +437,10 @@ pub struct Niri {
+     /// taking grabs into account is expected, because we pass the information to pointer.motion()
+     /// which passes it down through grabs, which decide what to do with it as they see fit.
+     pub pointer_contents: PointContents,
++    /// The light of a title bar that is held down, and its window.
++    pub title_bar_press: Option<(Window, TitleBarButton)>,
++    /// The last press on a title bar, for the second one of a double click.
++    pub title_bar_click: Option<(Window, Duration)>,
+     pub pointer_visibility: PointerVisibility,
+     pub pointer_inactivity_timer: Option<RegistrationToken>,
+     /// Whether the pointer inactivity timer got reset this event loop iteration.
+@@ -920,6 +927,7 @@ impl State {
+         self.niri.global_space.refresh();
+         self.niri.refresh_idle_inhibit();
+         self.refresh_pointer_contents();
++        self.niri.refresh_title_bars();
+         foreign_toplevel::refresh(self);
+         ext_workspace::refresh(self);
+         self.refresh_image_copy_capture();
+@@ -2678,6 +2686,14 @@ impl State {
+         }
+     }
+ 
++    #[cfg(feature = "dbus")]
++    pub fn on_appearance_msg(&mut self, msg: AppearanceToNiri) {
++        let AppearanceToNiri::IsDark(is_dark) = msg;
++        if title_bar::set_dark(is_dark) {
++            self.niri.queue_redraw_all();
++        }
++    }
++
+     #[cfg(feature = "dbus")]
+     pub fn on_locale1_msg(&mut self, msg: Locale1ToNiri) {
+         let Locale1ToNiri::XkbChanged(xkb) = msg;
+@@ -3165,6 +3181,8 @@ impl Niri {
+             dnd_icon: None,
+             outputs_overlapping_pointer: Vec::new(),
+             pointer_contents: PointContents::default(),
++            title_bar_press: None,
++            title_bar_click: None,
+             pointer_visibility: PointerVisibility::Visible,
+             pointer_inactivity_timer: None,
+             pointer_inactivity_timer_got_reset: false,
+@@ -4778,6 +4796,38 @@ impl Niri {
+         drop(config);
+     }
+ 
++    /// Shows what the pointer does to the lights of the title bars.
++    fn refresh_title_bars(&mut self) {
++        let under = self.pointer_contents.window.as_ref();
++        let under = under.and_then(|(window, hit)| match hit {
++            HitType::TitleBar(part) => Some((window, *part)),
++            _ => None,
++        });
++        let press = self.title_bar_press.as_ref();
++
++        let mut outputs = HashSet::new();
++        self.layout.with_windows_mut(|mapped, output| {
++            let part = under
++                .filter(|(window, _)| **window == mapped.window)
++                .map(|(_, part)| part);
++            let pressed = press
++                .filter(|(window, button)| {
++                    *window == mapped.window && part == Some(TitleBarPart::Button(*button))
++                })
++                .map(|(_, button)| *button);
++            let pointer = TitleBarPointer {
++                is_over_lights: part.is_some_and(|part| part != TitleBarPart::Bar),
++                pressed,
++            };
++            if mapped.set_title_bar_pointer(pointer) {
++                outputs.extend(output.cloned());
++            }
++        });
++        for output in outputs {
++            self.queue_redraw(&output);
++        }
++    }
++
+     pub fn refresh_window_rules(&mut self) {
+         let _span = tracy_client::span!("Niri::refresh_window_rules");
+ 
+diff --git a/src/window/mapped.rs b/src/window/mapped.rs
+index 2ef57ae..14052d5 100644
+--- a/src/window/mapped.rs
++++ b/src/window/mapped.rs
+@@ -26,6 +26,7 @@ use wayland_backend::server::Credentials;
+ 
+ use super::{ResolvedWindowRules, WindowRef};
+ use crate::handlers::KdeDecorationsModeState;
++use crate::layout::title_bar::TitleBarPointer;
+ use crate::layout::{
+     ConfigureIntent, InteractiveResizeData, LayoutElement, LayoutElementRenderElement,
+     LayoutElementRenderSnapshot, SizingMode,
+@@ -106,6 +107,9 @@ pub struct Mapped {
+     /// Whether this window is minimized.
+     is_minimized: bool,
+ 
++    /// What the pointer does to the lights of the bar over this window.
++    title_bar_pointer: TitleBarPointer,
++
+     /// Whether this window is a target of a window cast.
+     is_window_cast_target: bool,
+ 
+@@ -317,6 +321,7 @@ impl Mapped {
+             is_active_in_column: true,
+             is_floating: false,
+             is_minimized: false,
++            title_bar_pointer: TitleBarPointer::default(),
+             is_window_cast_target: false,
+             ignore_opacity_window_rule: false,
+             block_out_buffer: RefCell::new(SolidColorBuffer::new((0., 0.), [0., 0., 0., 1.])),
+@@ -404,6 +409,11 @@ impl Mapped {
+         self.is_active_in_column
+     }
+ 
++    /// Returns whether it has changed.
++    pub fn set_title_bar_pointer(&mut self, pointer: TitleBarPointer) -> bool {
++        std::mem::replace(&mut self.title_bar_pointer, pointer) != pointer
++    }
++
+     pub fn is_minimized(&self) -> bool {
+         self.is_minimized
+     }
+@@ -1124,6 +1134,14 @@ impl LayoutElement for Mapped {
+         self.is_minimized = minimized;
+     }
+ 
++    fn title(&self) -> Option<String> {
++        with_toplevel_role(self.toplevel(), |role| role.title.clone())
++    }
++
++    fn title_bar_pointer(&self) -> TitleBarPointer {
++        self.title_bar_pointer
++    }
++
+     fn set_bounds(&self, bounds: Size<i32, Logical>) {
+         self.toplevel().with_pending_state(|state| {
+             state.bounds = Some(bounds);
+diff --git a/src/window/mod.rs b/src/window/mod.rs
+index dfb5850..2392022 100644
+--- a/src/window/mod.rs
++++ b/src/window/mod.rs
+@@ -7,6 +7,7 @@ use niri_config::{
+     ResolvedPopupsRules, ShadowRule, TabIndicatorRule,
+ };
+ use niri_ipc::ColumnDisplay;
++use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1;
+ use smithay::reexports::wayland_protocols::xdg::shell::server::xdg_toplevel;
+ use smithay::utils::{Logical, Size};
+ use smithay::wayland::compositor::with_states;
+@@ -111,6 +112,11 @@ pub struct ResolvedWindowRules {
+     /// Whether to clip this window to its geometry, including the corner radius.
+     pub clip_to_geometry: Option<bool>,
+ 
++    /// Whether this window has a bar drawn over it.
++    ///
++    /// Only one that leaves its decorations to the compositor can have it.
++    pub title_bar: bool,
++
+     /// Whether to bob this window up and down.
+     pub baba_is_float: Option<bool>,
+ 
+@@ -205,6 +211,7 @@ impl ResolvedWindowRules {
+ 
+             let mut open_on_output = None;
+             let mut open_on_workspace = None;
++            let mut wants_title_bar = true;
+ 
+             for rule in rules {
+                 let matches = |m: &Match| {
+@@ -307,6 +314,9 @@ impl ResolvedWindowRules {
+                 if let Some(x) = rule.clip_to_geometry {
+                     resolved.clip_to_geometry = Some(x);
+                 }
++                if let Some(x) = rule.title_bar {
++                    wants_title_bar = x;
++                }
+                 if let Some(x) = rule.baba_is_float {
+                     resolved.baba_is_float = Some(x);
+                 }
+@@ -336,6 +346,11 @@ impl ResolvedWindowRules {
+                 resolved.popups.merge_with(&rule.popups);
+             }
+ 
++            // Not the KDE protocol, where GTK asks for decorations while it draws its own.
++            let mode = role.server_pending.as_ref().unwrap().decoration_mode;
++            resolved.title_bar =
++                wants_title_bar && mode == Some(zxdg_toplevel_decoration_v1::Mode::ServerSide);
++
+             resolved.open_on_output = open_on_output.into_iter().flatten().cloned().collect();
+             resolved.open_on_workspace = open_on_workspace.map(|x| x.to_owned());
+         });

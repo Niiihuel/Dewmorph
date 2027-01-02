@@ -1,11 +1,11 @@
-# niri with the edge of glass of Morphglass on its windows, and with windows that are put away in the Dock of Dewmorph, in place of the
-# niri of the repositories: makepkg -si
-# The patches are under the license of niri, GPL-3.0-or-later. The edge is drawn when the border and the focus ring are off, and adds no option,
-# so the same configuration goes for both.
+# niri with the edge of glass of Morphglass on its windows, with windows that are put away in the Dock of Dewmorph, and with a bar with the
+# lights of Morphglass over those that draw none, in place of the niri of the repositories: makepkg -si
+# The patches are under the license of niri, GPL-3.0-or-later. The edge is drawn when the border and the focus ring are off, and the bars
+# without asking for them, so the same configuration goes for both.
 pkgname=dewmorph-niri
 pkgver=26.12
-pkgrel=4
-pkgdesc='niri with the light of glass on the edge of its windows, and with windows that go into a Dock'
+pkgrel=5
+pkgdesc='niri with the light of glass on the edge of its windows, windows that go into a Dock, and title bars'
 arch=(x86_64)
 url=https://github.com/niri-wm/niri
 license=(GPL-3.0-or-later)
@@ -16,13 +16,14 @@ optdepends=('xwayland-satellite: for running X11 apps' 'xdg-desktop-portal-gnome
     'org.freedesktop.secrets: for apps that keep secrets')
 provides=("niri=$pkgver" wayland-compositor)
 conflicts=(niri)
-source=("niri::git+$url.git#tag=v$pkgver" glass-edge.patch dock.patch)
+source=("niri::git+$url.git#tag=v$pkgver" glass-edge.patch dock.patch title-bars.patch)
 sha256sums=(SKIP f08c27fbdbcf30dbbd031ae3b7ec90e5720f351d9f4449b82bcbad0d9c89df0f
-    e23732d3236839d2306be4a8759da184bf578a8e0ec9ae2767c4fbd7e1647be2)
+    e23732d3236839d2306be4a8759da184bf578a8e0ec9ae2767c4fbd7e1647be2
+    1a277981748de79d940b4511d608d74d0af8a6a17ee4b53544698595443e8fd4)
 
 prepare() {
     cd niri
-    git apply "$srcdir/glass-edge.patch" "$srcdir/dock.patch"
+    git apply "$srcdir/glass-edge.patch" "$srcdir/dock.patch" "$srcdir/title-bars.patch"
     cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 

@@ -250,6 +250,8 @@ WindowFrame::WindowFrame(
 )
     : window_(window), least_(least), isGrip_(std::move(isGrip)), isClear_(blurBehind(window)) {
     view.setBackgroundColor(isClear_ ? background.withAlphaComponent(clearness) : background);
+    // Its own lights are in the window, so the compositor must not put a bar over it.
+    SDL_SetWindowBordered(window, false);
     SDL_SetWindowHitTest(window, partAt, this);
     if (isSmall) {
         awaitFrame();
