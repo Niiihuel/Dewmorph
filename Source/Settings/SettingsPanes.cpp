@@ -4,8 +4,10 @@
 //
 
 #include "Settings/SettingsPanes.h"
+#include "Applications/ApplicationIcon.h"
 #include "Language/Language.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
+#include "Plugins/PluginView.h"
 #include "Updates/NotesView.h"
 #include <algorithm>
 #include <cmath>
@@ -64,6 +66,10 @@ MenuRow buttonRow(std::string title, std::function<void()> action) {
     return {
         .kind = Kind::Button, .id = std::move(id), .title = std::move(title), .action = std::move(action)
     };
+}
+
+MenuRow problemRow(const std::string &problem) {
+    return {.id = "problem", .title = tr("It could not be done"), .detail = problem, .isPlain = true};
 }
 
 // Where one of the rows of a menu has a mark, a menu of its own at the end of a single one.
@@ -225,6 +231,35 @@ barSections(const SettingsState &state, const SettingsActions &actions, const Pa
         std::move(shown)
     };
     return sections;
+}
+
+std::vector<MenuSection> pluginSections(const SettingsState &state, const SettingsActions &actions) {
+    MenuSection installed{.title = ""};
+    for (const PluginManifest &manifest : state.plugins) {
+        installed.rows.push_back(
+            {.id = "plugin " + manifest.id,
+             .title = tr(manifest.name),
+             .detail = isPluginEnabled(manifest, state.shell) ? tr("On") : tr("Off"),
+             // One that there is not would leave it empty.
+             .icon = morphglass::Image::systemNamed(manifest.symbol) ? manifest.symbol : "cube",
+             .tile = pluginToneColor(manifest.color),
+             .isPage = true,
+             .action = [open = actions.openPlugin, id = manifest.id] { open(id); }}
+        );
+    }
+    if (installed.rows.empty()) {
+        installed.rows.push_back(
+            {.id = "no plugins",
+             .title = tr("No Plugins"),
+             .detail = tr("Those that are installed are here, to turn them on and off."),
+             .isPlain = true}
+        );
+    }
+    MenuSection more{.title = "", .rows = {buttonRow(tr("Install Plugin…"), actions.addPlugin)}};
+    if (!state.pluginOffer.problem.empty()) {
+        more.rows.push_back(problemRow(state.pluginOffer.problem));
+    }
+    return {std::move(installed), std::move(more)};
 }
 
 std::vector<MenuSection> captureSections(const SettingsState &state, const SettingsActions &actions) {
@@ -516,10 +551,6 @@ std::string layoutId(const KeyboardLayout &layout) {
     return "layout " + layout.name + " " + layout.variant;
 }
 
-MenuRow problemRow(const std::string &problem) {
-    return {.id = "problem", .title = tr("It could not be done"), .detail = problem, .isPlain = true};
-}
-
 const std::vector<std::string> changingKinds{"grp:"};
 // Each of them says what the key does.
 const std::vector<std::string> capsKinds{"caps:", "ctrl:nocaps"};
@@ -697,6 +728,71 @@ std::vector<MenuSection> loginSections(const SettingsState &state, const Setting
     return {std::move(all)};
 }
 
+// How loud is all that is heard, what is heard of the user, and each application.
+std::vector<MenuSection>
+mixerSections(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
+    const AudioState &audio = state.audio;
+    const auto mute = [&](const char *title, const AudioStream &stream) {
+        return switchRow(
+            title, stream.muted, [set = actions.status.setMuted, nodes = stream.nodes](bool isMuted) {
+                set(nodes, isMuted);
+            }
+        );
+    };
+    MenuSection output{.title = "", .rows = {sliderRow(tr("Output volume"), views.slider)}};
+    if (audio.output) {
+        output.rows.push_back(mute(tr("Mute"), *audio.output));
+    }
+    std::vector<MenuSection> sections{std::move(output)};
+    if (audio.input) {
+        MenuSection input{.title = tr("Input")};
+        if (!audio.inputs.empty()) {
+            MenuRow device{.kind = Kind::PopUp, .id = "input device", .title = tr("Input device")};
+            for (const AudioInput &each : audio.inputs) {
+                device.options.push_back(each.name);
+                if (each.isDefault) {
+                    device.value = each.name;
+                }
+            }
+            device.choose = [set = actions.status.setInput, inputs = audio.inputs](size_t option) {
+                set(inputs.at(option).node);
+            };
+            input.rows.push_back(std::move(device));
+        }
+        input.rows.push_back(sliderRow(tr("Input volume"), views.input));
+        input.rows.push_back(mute(tr("Mute Microphone"), *audio.input));
+        sections.push_back(std::move(input));
+    }
+    MenuSection mixer{
+        .title = tr("Volume Mixer"),
+        .detail = tr("Each application that plays sound is here, with a volume of its own.")
+    };
+    for (const AudioStream &each : audio.applications) {
+        const auto slider = views.applications.find(each.name);
+        if (slider == views.applications.end()) {
+            continue;
+        }
+        MenuRow row = sliderRow(each.name, slider->second);
+        row.id = "application " + each.name;
+        row.image = applicationIcon(each.iconNames);
+        row.button = each.muted ? tr("Unmute") : tr("Mute");
+        row.action = [set = actions.status.setMuted, nodes = each.nodes, isMuted = each.muted] {
+            set(nodes, !isMuted);
+        };
+        mixer.rows.push_back(std::move(row));
+    }
+    if (mixer.rows.empty()) {
+        mixer.rows.push_back(
+            {.id = "no applications",
+             .title = tr("No application is playing sound"),
+             .isPlain = true,
+             .isEnabled = false}
+        );
+    }
+    sections.push_back(std::move(mixer));
+    return sections;
+}
+
 std::string stateOf(const Tunnel &tunnel) {
     return tunnel.isChanging  ? tunnel.isOn ? tr("Disconnecting…") : tr("Connecting…")
            : tunnel.hasFailed ? tr("Could not connect")
@@ -739,6 +835,19 @@ std::vector<MenuSection> connectionSections(const SettingsState &state, const Se
     return sections;
 }
 
+// Looks for more, with the spinner while it does.
+MenuRow searchRow(const char *title, bool isSearching, std::function<void()> search) {
+    return {
+        .id = "search",
+        .title = title,
+        .detail = isSearching ? tr("Searching…") : "",
+        .button = tr("Search"),
+        .mark = isSearching ? MenuRow::Mark::Progress : MenuRow::Mark::None,
+        .isEnabled = !isSearching,
+        .action = std::move(search)
+    };
+}
+
 std::vector<MenuSection> wifiSections(const SettingsState &state, const SettingsActions &actions) {
     auto sections = networkMenu(state.network, actions.status, actions.openNetwork);
     auto &first = sections.front().rows;
@@ -768,6 +877,7 @@ std::vector<MenuSection> wifiSections(const SettingsState &state, const Settings
         first.push_back(std::move(row));
         break;
     }
+    first.push_back(searchRow(tr("Search for Networks"), state.network.isScanning, actions.status.scan));
     std::erase_if(sections, [](const MenuSection &section) { return section.rows.empty(); });
     return sections;
 }
@@ -780,6 +890,18 @@ std::vector<MenuSection> bluetoothSections(const SettingsState &state, const Set
         tr("Connect to accessories you can use for activities such as streaming music, typing, and gaming."),
         title
     );
+    if (state.bluetooth.isOn) {
+        const bool isSearching = state.bluetooth.isSearching;
+        MenuRow row = searchRow(
+            tr("Search for Devices"), isSearching, [search = actions.status.search, isSearching] {
+                search(!isSearching);
+            }
+        );
+        // It goes on for as long as the pane is open.
+        row.button = isSearching ? tr("Stop") : tr("Search");
+        row.isEnabled = true;
+        sections.front().rows.push_back(std::move(row));
+    }
     return sections;
 }
 
@@ -1341,6 +1463,115 @@ removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function
     );
 }
 
+std::vector<MenuSection> pluginPage(
+    const SettingsState &state,
+    const std::string &id,
+    const SettingsActions &actions,
+    std::function<void()> back,
+    std::function<void()> remove
+) {
+    const auto plugin = std::ranges::find(state.plugins, id, &PluginManifest::id);
+    if (plugin == state.plugins.end()) {
+        return {};
+    }
+    MenuRow enabled = switchRow(
+        tr("Enabled"),
+        isPluginEnabled(*plugin, state.shell),
+        [change = actions.changeShell, id](bool isOn) {
+            change([&](ShellSettings &shell) { shell.plugins[id] = isOn; });
+        }
+    );
+    enabled.detail = tr(plugin->description);
+    std::vector<MenuSection> sections{
+        backSection(tr(plugin->name), std::move(back)), {.title = "", .rows = {std::move(enabled)}}
+    };
+    MenuSection own{.title = ""};
+    for (const PluginSetting &each : plugin->settings) {
+        const auto choose = [change = actions.changeShell, id, name = each.id](const std::string &value) {
+            change([&](ShellSettings &shell) { shell.pluginValues[id][name] = value; });
+        };
+        const std::string value = pluginValue(*plugin, each, state.shell);
+        MenuRow row;
+        if (each.kind == PluginSetting::Kind::Switch) {
+            row = switchRow(tr(each.title), value == "on", [choose](bool isOn) {
+                choose(isOn ? "on" : "off");
+            });
+        } else {
+            std::vector<std::pair<std::string, std::string>> choices;
+            for (const auto &option : each.options) {
+                choices.emplace_back(tr(option.title), option.value);
+            }
+            row = choiceRow<std::string>(tr(each.title), choices, nameOf(choices, value, value), choose);
+        }
+        row.id = "setting " + each.id;
+        row.detail = tr(each.detail);
+        own.rows.push_back(std::move(row));
+    }
+    if (!own.rows.empty()) {
+        sections.push_back(std::move(own));
+    }
+    MenuSection about{.title = ""};
+    for (const auto &[title, value] :
+         {std::pair(tr("Version"), plugin->version), std::pair(tr("Author"), plugin->author)}) {
+        if (!value.empty()) {
+            about.rows.push_back({.kind = Kind::Property, .id = title, .title = title, .value = value});
+        }
+    }
+    if (isOfUser(*plugin)) {
+        about.rows.push_back(buttonRow(tr("Remove Plugin…"), std::move(remove)));
+    }
+    if (!about.rows.empty()) {
+        sections.push_back(std::move(about));
+    }
+    return sections;
+}
+
+std::vector<MenuSection>
+removingPage(const PluginManifest &plugin, const SettingsActions &actions, std::function<void()> back) {
+    return confirmationPage(
+        tr("Remove “") + valid(tr(plugin.name)) + "”?",
+        tr("It goes to the trash, and what was chosen of it is forgotten."),
+        tr("Remove"),
+        [remove = actions.removePlugin, plugin] { remove(plugin); },
+        std::move(back)
+    );
+}
+
+std::vector<MenuSection>
+pluginOfferPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back) {
+    const auto &offered = state.pluginOffer.manifest;
+    if (!offered) {
+        return {};
+    }
+    std::string warning =
+        tr("A plugin is a program: it can read and change all that you can. Install only those of someone "
+           "that you trust.");
+    const auto before = std::ranges::find(state.plugins, offered->id, &PluginManifest::id);
+    if (before != state.plugins.end()) {
+        warning += tr(" It takes the place of the one that there is, version ") + before->version + ".";
+    }
+    auto sections = confirmationPage(
+        tr("Install “") + valid(offered->name) + "”?",
+        std::move(warning),
+        tr("Install"),
+        [install = actions.installPlugin, one = *offered] { install(one); },
+        std::move(back)
+    );
+    MenuSection about{.title = ""};
+    for (const auto &[title, value] :
+         {std::pair(tr("Description"), offered->description),
+          std::pair(tr("Version"), offered->version),
+          std::pair(tr("Author"), offered->author)}) {
+        if (!value.empty()) {
+            about.rows.push_back({.kind = Kind::Property, .id = title, .title = title, .value = valid(value)});
+        }
+    }
+    if (!about.rows.empty()) {
+        sections.insert(sections.end() - 1, std::move(about));
+    }
+    return sections;
+}
+
 std::vector<MenuSection>
 updatesPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back) {
     MenuSection all{.title = " "};
@@ -1450,6 +1681,7 @@ const std::vector<PaneLook> &allPanes() {
         {Pane::Dock, tr("Desktop & Dock"), "dock.rectangle", black, 1},
         {Pane::Display, tr("Displays"), "sun.max.fill", blue, 1},
         {Pane::Bar, tr("Menu Bar"), "switch.2", gray, 1},
+        {Pane::Plugins, tr("Plugins"), "cube", Color::systemIndigo(), 1},
         {Pane::Wallpaper, tr("Wallpaper"), "own.flower", Color::systemCyan(), 1},
         {Pane::Notifications, tr("Notifications"), "own.bell.badge", Color::systemRed(), 2},
         {Pane::Sound, tr("Sound"), "speaker.wave.3.fill", Color::systemPink(), 2},
@@ -1551,7 +1783,7 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             }
             std::erase_if(sound, [](const MenuSection &each) { return each.rows.empty(); });
             add(std::move(sound));
-            add({{.title = "", .rows = {sliderRow(tr("Output volume"), views.slider)}}});
+            add(mixerSections(state, actions, views));
             break;
         }
         case Pane::Display: {
@@ -1590,6 +1822,9 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             break;
         case Pane::Bar:
             add(barSections(state, actions, views));
+            break;
+        case Pane::Plugins:
+            add(pluginSections(state, actions));
             break;
         case Pane::Dock:
             add(dockSections(state, actions, views));

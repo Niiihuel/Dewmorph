@@ -116,6 +116,18 @@ std::string stateOf(const BluetoothDevice &device) {
                                 : "";
 }
 
+// Of a panel: what looks for more, and the spinner while it does.
+MenuRow searchRow(const char *title, bool isSearching, std::function<void()> search) {
+    return {
+        .id = "search",
+        .title = isSearching ? tr("Searching…") : title,
+        .isPlain = true,
+        .mark = isSearching ? Mark::Progress : Mark::None,
+        .isEnabled = !isSearching,
+        .action = std::move(search)
+    };
+}
+
 MenuRow deviceRow(const BluetoothDevice &device, std::function<void()> action) {
     return {
         .id = "device " + device.path,
@@ -458,6 +470,10 @@ std::vector<MenuSection> networkPanel(
             );
         }
     }
+    if (state.isOn) {
+        MenuRow row = searchRow(tr("Search for Networks"), state.isScanning, actions.scan);
+        sections.push_back({.title = "", .rows = {std::move(row)}});
+    }
     return sections;
 }
 
@@ -680,11 +696,6 @@ std::vector<MenuSection> bluetoothMenu(
     if (paired.rows.empty()) {
         paired.title = tr("No Paired Devices");
     }
-    if (near.rows.empty() && state.isSearching) {
-        near.rows.push_back(
-            {.id = "searching", .title = tr("Searching…"), .mark = Mark::Progress, .isEnabled = false}
-        );
-    }
     sections.push_back(std::move(paired));
     if (!near.rows.empty()) {
         sections.push_back(std::move(near));
@@ -698,8 +709,10 @@ std::vector<MenuSection> bluetoothPanel(
     const std::function<void(const std::string &device)> &open
 ) {
     auto own = state;
-    std::erase_if(own.devices, [](const BluetoothDevice &device) { return !device.isPaired; });
-    own.isSearching = false;
+    // Those that are near are for who looks for them.
+    if (!state.isSearching) {
+        std::erase_if(own.devices, [](const BluetoothDevice &device) { return !device.isPaired; });
+    }
     auto sections = bluetoothMenu(own, actions, open);
     for (MenuSection &section : sections | std::views::drop(1)) {
         for (MenuRow &row : section.rows) {
@@ -711,6 +724,12 @@ std::vector<MenuSection> bluetoothPanel(
                 row.detail.clear();
             }
         }
+    }
+    if (state.isOn) {
+        MenuRow row = searchRow(tr("Search for Devices"), state.isSearching, [search = actions.search] {
+            search(true);
+        });
+        sections.push_back({.title = "", .rows = {std::move(row)}});
     }
     return sections;
 }

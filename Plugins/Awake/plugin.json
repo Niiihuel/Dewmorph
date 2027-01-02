@@ -1,0 +1,23 @@
+{
+  "apiVersion": 1,
+  "id": "awake",
+  "name": "Awake",
+  "description": "Keep your computer awake, even with the lid closed",
+  "version": "1.0.0",
+  "author": "Dewmorph",
+  "symbol": "awake.laptop.active",
+  "color": "orange",
+  "exec": "dewmorph-plugin-awake",
+  "mode": "stream",
+  "intervalMs": 2000,
+  "enabledByDefault": true,
+  "settings": [
+    {"kind": "popup", "id": "duration", "title": "Session length", "default": "forever", "options": [{"value": "forever", "title": "Indefinitely"}, {"value": "30m", "title": "30 minutes"}, {"value": "1h", "title": "1 hour"}, {"value": "2h", "title": "2 hours"}, {"value": "4h", "title": "4 hours"}, {"value": "8h", "title": "8 hours"}, {"value": "12h", "title": "12 hours"}]},
+    {"kind": "switch", "id": "closed-mode", "title": "Run with lid closed", "detail": "While a session is active, it stays as it began.", "default": true},
+    {"kind": "switch", "id": "keep-display", "title": "Prevent display sleep", "default": false},
+    {"kind": "switch", "id": "automatic", "title": "Start when plugged in", "detail": "Unplugging only stops sessions that started automatically.", "default": false},
+    {"kind": "popup", "id": "cutoff", "title": "Stop when battery reaches", "default": "20", "options": [{"value": "5", "title": "5%"}, {"value": "10", "title": "10%"}, {"value": "15", "title": "15%"}, {"value": "20", "title": "20%"}, {"value": "25", "title": "25%"}, {"value": "30", "title": "30%"}]},
+    {"kind": "switch", "id": "hide", "title": "Hide icon when no session is active", "default": false},
+    {"kind": "switch", "id": "system-accent", "title": "Use system accent color", "default": false}
+  ]
+}

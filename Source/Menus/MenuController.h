@@ -23,6 +23,7 @@ class Image;
 class ListContentConfiguration;
 class Switch;
 class TextField;
+class Timer;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -84,6 +85,8 @@ struct MenuRow {
     // Of a form: the color of the tile that the symbol is on, white.
     std::optional<morphglass::Color> tile{};
     double tileSide = 22;
+    // Optional color override for a switch's on-tint or a note's text.
+    std::optional<morphglass::Color> tint{};
     // Of a form: a dot of this color before `detail`.
     std::optional<morphglass::Color> dot{};
     // Of a form: what the button at its end says, which is the one that does `action`.
@@ -120,6 +123,8 @@ struct MenuRow {
     bool isBare = false;
     // It begins where the others of its card with a box do.
     bool hasBoxRoom = false;
+    // Mini 36pt switch and subtle secondary leading icon inside a panel.
+    bool isCompact = false;
 };
 
 // A symbol in white on a tile of a color, as the settings of a Mac have them.
@@ -134,6 +139,8 @@ struct MenuSection {
     std::vector<MenuRow> rows{};
     // Of a form: under the title.
     std::string detail{};
+    // Optional stable identifier for untitled sections whose index may shift when sections expand/collapse.
+    std::string id{};
 };
 
 // What an icon of the header opens, in a popover: a list of the kit. One that begins with its name is
@@ -273,6 +280,7 @@ class MenuController final : public morphglass::ViewController, public morphglas
     std::shared_ptr<morphglass::CollectionView> list_;
     EdgeFade fade_;
     std::shared_ptr<DataSource> data_;
+    std::shared_ptr<morphglass::Timer> resizeTimer_;
     // They outlive the cells that show them: what is written, and the movement of the switches and the menus.
     std::map<std::string, std::shared_ptr<morphglass::Switch>> switches_;
     std::map<std::string, std::shared_ptr<morphglass::Button>> popUps_;

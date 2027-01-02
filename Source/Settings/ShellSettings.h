@@ -7,6 +7,7 @@
 
 #include "ControlCenter/ControlLayout.h"
 #include "Morphglass/Views/Dock/Dock.h"
+#include "Plugins/PluginTypes.h"
 #include "Notifications/CenterWidgets.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Status/StatusMenus.h"
@@ -78,10 +79,20 @@ struct ShellSettings {
     bool checksUpdates = true;
     // How many the last look found. Who looks keeps it, and not this.
     size_t updates = 0;
+    // Explicit user enable/disable overrides by plugin id.
+    std::map<std::string, bool> plugins{};
+    // What was chosen of each of them, by its id.
+    std::map<std::string, PluginValues> pluginValues{};
     DockSettings dock{};
 
     bool operator==(const ShellSettings &) const = default;
 };
+
+bool isPluginEnabled(const PluginManifest &manifest, const ShellSettings &settings);
+
+// What was chosen, or what it is until something is.
+std::string
+pluginValue(const PluginManifest &manifest, const PluginSetting &setting, const ShellSettings &settings);
 
 ShellSettings keptShellSettings(const std::filesystem::path &folder = keptFolder());
 

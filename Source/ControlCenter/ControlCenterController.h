@@ -124,6 +124,7 @@ class ControlCenterController final : public morphglass::ViewController,
         bool isPresent = true;
         // Takes it away, or puts it back.
         std::shared_ptr<morphglass::Button> badge{};
+        std::shared_ptr<morphglass::View> sign{};
         // Around it while it is edited.
         std::shared_ptr<morphglass::View> ring{};
         // What it is to look like, which a small one waits for.

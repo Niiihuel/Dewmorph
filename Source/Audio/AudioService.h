@@ -53,6 +53,7 @@ struct AudioInput {
     // Its name in PipeWire, which is the same the next time.
     std::string node{};
     std::string name{};
+    bool isDefault = false;
 
     bool operator==(const AudioInput &) const = default;
 };
@@ -117,6 +118,9 @@ class AudioService final {
 
     // For everything that sounds, and from now on.
     void setOutput(uint32_t node);
+
+    // For what hears a microphone and is not told of another, by its name in PipeWire.
+    void setInput(std::string node);
 
     // Hears only what this sound of a program has, or nothing. The program does not notice.
     void listen(std::optional<uint32_t> node);

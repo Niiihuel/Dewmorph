@@ -118,6 +118,7 @@ Widget calendarWidget() {
     static const auto icon =
         iconOf({"org.gnome.Calendar", "office-calendar", "x-office-calendar"}, "calendar");
     Widget result;
+    result.hasGlass = true;
     result.kind = "calendar";
     result.application = tr("Calendar");
     result.applicationImage = icon;
@@ -191,17 +192,13 @@ std::shared_ptr<View> makeFace(lightmorph::Size size, std::chrono::system_clock:
 Widget clockWidget() {
     static const auto icon = iconOf({"org.gnome.clocks", "preferences-system-time", "clock"}, "clock.fill");
     Widget result;
+    result.hasGlass = true;
     result.kind = "clock";
     result.application = tr("Clock");
     result.applicationImage = icon;
     result.name = tr("Clock");
     result.description = tr("The time on a face.");
     result.families = {WidgetFamily::Small};
-    result.makeBackground = [](const WidgetContext &) {
-        const auto view = std::make_shared<View>();
-        view->setBackgroundColor(Color(lightmorph::Color{0.11F, 0.11F, 0.12F, 1}));
-        return view;
-    };
     result.timeline = [](const WidgetContext &, const auto &answer) {
         WidgetTimeline timeline;
         const auto first = std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now());
@@ -280,6 +277,7 @@ Widget batteriesWidget(std::function<std::vector<Charge>()> charges) {
     static const auto icon =
         iconOf({"org.gnome.PowerStats", "preferences-system-power", "battery"}, "battery.100percent");
     Widget result;
+    result.hasGlass = true;
     result.kind = "batteries";
     result.application = tr("Batteries");
     result.applicationImage = icon;

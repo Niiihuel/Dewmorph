@@ -54,14 +54,6 @@ std::shared_ptr<Label> makeLabel(FontWeight weight, Color color) {
 
 } // namespace
 
-std::shared_ptr<SliderContent> SliderContent::create(std::shared_ptr<SliderRow> slider) {
-    const auto content = std::make_shared<SliderContent>();
-    slider->setForForm({});
-    content->addSubview(slider);
-    content->slider_ = std::move(slider);
-    return content;
-}
-
 lightmorph::Size SliderContent::sizeThatFits(lightmorph::Size available) const {
     return {available.width, sliderHeight};
 }

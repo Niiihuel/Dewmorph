@@ -36,6 +36,7 @@
 #include "Network/NetworkService.h"
 #include "Notifications/CenterWidgets.h"
 #include "Notifications/NotificationService.h"
+#include "Plugins/PluginService.h"
 #include "Privacy/CameraService.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Screenshots/MarkupWindow.h"
@@ -302,6 +303,9 @@ int runShell(const std::string &screen, bool isMain) {
             }
         );
     };
+    if (isMain) {
+        dewmorph::keepToolkitStyle();
+    }
     std::filesystem::path measured;
     dewmorph::AppearanceService appearance([&](const dewmorph::Appearance &now) {
         bar->setAppearance(now);
@@ -328,9 +332,17 @@ int runShell(const std::string &screen, bool isMain) {
         },
         settings.checksUpdates
     );
+    std::unique_ptr<dewmorph::PluginService> plugins;
     // The main one hears them all, for the screen in use.
     dewmorph::ActionService actions(
         [&](const std::string &word) {
+            if (word == "plugins") {
+                // Some were installed or removed in the settings.
+                if (plugins) {
+                    plugins->reload();
+                }
+                return;
+            }
             if (!isMain || word == lockWord || !compositor) {
                 bar->hear(word);
                 return;
@@ -490,6 +502,19 @@ int runShell(const std::string &screen, bool isMain) {
                 {.open = [&tray](uint32_t item) { tray.activate(item); },
                  .show = [&tray](uint32_t item, int row) { tray.show(item, row); },
                  .choose = [&tray](uint32_t item, int row) { tray.choose(item, row); }},
+            .plugins =
+                {.click = [&plugins](const std::string &id) {
+                     if (plugins) plugins->sendClick(id);
+                 },
+                 .invoke = [&plugins](const std::string &id, const std::string &action, const std::string &value) {
+                     if (plugins) plugins->sendAction(id, action, value);
+                 },
+                 .setPopoverOpen = [&plugins](const std::string &id, bool isOpen) {
+                     if (plugins) plugins->setPopoverOpen(id, isOpen);
+                 },
+                 .setEnabled = [keep](const std::string &id, bool isEnabled) {
+                     keep([&](auto &now) { now.plugins[id] = isEnabled; });
+                 }},
             .setDark = [&appearance](bool isDark) { appearance.setDark(isDark); },
             .setNightShift =
                 [&, keep](bool on) {
@@ -690,6 +715,22 @@ int runShell(const std::string &screen, bool isMain) {
     bar->setHidesHeader(settings.hidesHeader);
     bar->setHeaderBackground(settings.hasHeaderBackground);
     bar->status()->setControlsBackground(settings.hasControlsBackground);
+    // How many times each one had changed its own settings, the last time that they were kept.
+    std::map<std::string, uint32_t> pluginChanges;
+    plugins = std::make_unique<dewmorph::PluginService>([&](const auto &items) {
+        auto shown = items;
+        std::erase_if(shown, [](const auto &item) { return !item.visible || item.segments.empty(); });
+        bar->status()->setPlugins(std::move(shown));
+        for (const dewmorph::PluginItem &item : items) {
+            if (auto &known = pluginChanges[item.manifest.id]; known != item.changes) {
+                known = item.changes;
+                keep([&](auto &now) { now.pluginValues[item.manifest.id] = item.values; });
+                plugins->setValues(settings.pluginValues);
+            }
+        }
+    });
+    plugins->setValues(settings.pluginValues);
+    plugins->setEnabledOverrides(settings.plugins);
     // Dark at night, for who wants that. Who changes it by hand has it so until the next time.
     std::optional<bool> followedNight;
     const auto followNight = [&] {
@@ -790,6 +831,12 @@ int runShell(const std::string &screen, bool isMain) {
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);
         }
+        if (settings.plugins != before.plugins && plugins) {
+            plugins->setEnabledOverrides(settings.plugins);
+        }
+        if (settings.pluginValues != before.pluginValues && plugins) {
+            plugins->setValues(settings.pluginValues);
+        }
         if (settings.center != before.center) {
             bar->status()->setCenterLayout(settings.center);
         }
@@ -857,6 +904,7 @@ int runShell(const std::string &screen, bool isMain) {
         }
     }
     // Before the bar they tell. A video that was going on is kept.
+    plugins.reset();
     recorder.reset();
     sessionBus.reset();
     system.reset();

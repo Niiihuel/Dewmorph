@@ -55,7 +55,9 @@ PaneViews SettingsController::Parts::views() const {
         .list = list,
         .controls = controls,
         .progress = progress,
-        .search = search
+        .search = search,
+        .input = input,
+        .applications = {applications.begin(), applications.end()}
     };
 }
 
@@ -188,6 +190,9 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
     };
     actions_.openProgram = [this](const std::string &name) {
         openPage([this, name] { return programPage(state_, name, actions_, [this] { closePage(); }); });
+    };
+    actions_.openPlugin = [this](const std::string &id) {
+        openPage([this, id] { return pluginSections(id, false); });
     };
     actions_.openTunnel = [this](const std::string &path) {
         openPage([this, path] { return tunnelSections(path, false); });
@@ -415,6 +420,29 @@ std::vector<MenuSection> SettingsController::tunnelSections(const std::string &p
     );
 }
 
+std::vector<MenuSection> SettingsController::pluginSections(const std::string &id, bool isRemoving) {
+    const auto plugin = std::ranges::find(state_.plugins, id, &PluginManifest::id);
+    if (isRemoving && plugin != state_.plugins.end()) {
+        return removingPage(*plugin, actions_, [this] { closePage(); });
+    }
+    return pluginPage(
+        state_,
+        id,
+        actions_,
+        [this] { closePage(); },
+        [this, id] { openPage([this, id] { return pluginSections(id, true); }); }
+    );
+}
+
+void SettingsController::offerPlugin(PluginOffer offer) {
+    const bool isThere = offer.manifest.has_value();
+    change([&](SettingsState &state) { state.pluginOffer = std::move(offer); });
+    if (isThere) {
+        open(Pane::Plugins);
+        openPage([this] { return pluginOfferPage(state_, actions_, [this] { closePage(); }); });
+    }
+}
+
 std::vector<MenuSection> SettingsController::packageSections(const std::string &name, bool isRemoving) {
     if (isRemoving) {
         return removingPage(state_.packages, name, actions_, [this] { closePage(); });
@@ -498,6 +526,12 @@ std::shared_ptr<SettingsController::Parts> SettingsController::makeParts(Pane pa
             }
         });
         parts.slider->setForForm(evenly(7));
+        parts.input = SliderRow::microphone([this](double volume) {
+            if (state_.audio.input) {
+                actions_.status.setVolume(state_.audio.input->nodes, volume);
+            }
+        });
+        parts.input->setForForm({});
         parts.list = PickList::create(PickList::Row{tr("Name"), tr("Type")}, [&parts](size_t index) {
             parts.outputs.at(index)();
         });
@@ -644,6 +678,25 @@ void SettingsController::updateParts(Pane pane, Parts &parts) {
             }
         }
         parts.list->setRows(std::move(rows), chosen);
+        parts.input->setValue(heardVolume(state_.audio.input));
+        const auto &applications = state_.audio.applications;
+        std::erase_if(parts.applications, [&](const auto &each) {
+            return std::ranges::find(applications, each.first, &AudioStream::name) == applications.end();
+        });
+        for (const AudioStream &each : applications) {
+            auto &slider = parts.applications[each.name];
+            if (!slider) {
+                slider = SliderRow::volume(each.name.c_str(), [this, name = each.name](double volume) {
+                    const auto &now = state_.audio.applications;
+                    const auto stream = std::ranges::find(now, name, &AudioStream::name);
+                    if (stream != now.end()) {
+                        actions_.status.setVolume(stream->nodes, volume);
+                    }
+                });
+                slider->setForForm({});
+            }
+            slider->setValue(heardVolume(each));
+        }
     } else if (pane == Pane::Wallpaper) {
         const auto fill = [this](bool moves, auto &files, ChoiceGrid &grid) {
             std::vector<std::filesystem::path> now;

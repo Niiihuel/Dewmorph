@@ -140,6 +140,7 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.strength,
             row.icon,
             row.tile.has_value(),
+            row.tint,
             row.dot.has_value(),
             row.button,
             row.hidesIcon,
@@ -149,6 +150,7 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
             row.details != nullptr,
             row.kind != Kind::Title && row.kind != Kind::Switch && row.kind != Kind::Check && row.isOn,
             row.isEnabled,
+            row.isCompact,
             row.image,
             row.options,
             row.beside.size()
@@ -158,8 +160,11 @@ bool looksLike(const MenuRow &one, const MenuRow &other) {
 }
 
 // Of a section, whose title no menu starts like this.
-std::string identifierOf(const std::string &title, size_t index) {
-    return title.empty() ? "\n" + std::to_string(index) : title;
+std::string identifierOf(const MenuSection &section, size_t index) {
+    if (!section.title.empty()) {
+        return section.title;
+    }
+    return "\n" + (section.id.empty() ? std::to_string(index) : section.id);
 }
 
 bool hasTitle(const std::optional<std::string> &section) {
@@ -432,10 +437,17 @@ class MenuController::FormHeader final : public CollectionViewListCell {
 class MenuController::PanelCell final : public Cell {
     public:
     lightmorph::Size sizeThatFits(lightmorph::Size size) const override {
-        return height > 0 ? lightmorph::Size{size.width, height} : Cell::sizeThatFits(size);
+        if (height <= 0) {
+            return Cell::sizeThatFits(size);
+        }
+        if (growsToFit) {
+            return {size.width, std::max(height, Cell::sizeThatFits(size).height)};
+        }
+        return {size.width, height};
     }
 
     double height = 0;
+    bool growsToFit = false;
     std::function<void()> tell;
 
     protected:
@@ -809,11 +821,13 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         panel->tell = row.details;
         panel->height = row.height > 0                                                          ? row.height
                         : row.kind == Kind::View                                                ? 0
+                        : row.kind == Kind::Note && row.isCompact                               ? 0
                         : row.kind == Kind::Title                                               ? panelTitle
                         : row.kind == Kind::Note && row.isPlain                                 ? panelDetail
                         : row.kind == Kind::Note || row.kind == Kind::Disclosure || row.isPlain ? panelCommand
                         : row.detail.empty() ? panelRow
                                              : panelTallRow;
+        panel->growsToFit = row.isCompact && row.kind != Kind::View && row.kind != Kind::Note;
     }
     if (row.kind == Kind::View) {
         cell.setAccessories({});
@@ -905,7 +919,15 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
             content.textProperties.font = Font::systemFont(
                 panelSmallText, row.kind == Kind::Note ? FontWeight::Regular : FontWeight::Semibold
             );
-            content.textProperties.color = Color::secondaryLabel();
+            content.textProperties.color =
+                row.kind == Kind::Note && row.tint ? *row.tint : Color::secondaryLabel();
+            if (row.kind == Kind::Note && row.isCompact) {
+                content.textProperties.numberOfLines = 0;
+                content.directionalLayoutMargins = {2, 0, 4, 0};
+            }
+        } else if (row.isCompact && (row.kind == Kind::Switch || row.kind == Kind::PopUp)) {
+            content.textProperties.numberOfLines = 0;
+            content.directionalLayoutMargins = {4, 0, 4, 0};
         }
         if (row.kind == Kind::Note && !row.detailName.empty()) {
             AttributedString text(
@@ -921,12 +943,20 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         content.textProperties.font = Font::systemFont(commandText);
     }
     if (!row.icon.empty() && !row.tile) {
-        content.image = Image::systemNamed(row.icon, ImageSymbolConfiguration::withPointSize(iconSymbol));
+        auto symbolConfig = ImageSymbolConfiguration::withPointSize(iconSymbol);
+        if (row.icon.starts_with("header.")) {
+            symbolConfig = symbolConfig.applying(
+                ImageSymbolConfiguration::withRenderingMode(ImageSymbolRenderingMode::Hierarchical)
+            );
+        }
+        content.image = Image::systemNamed(row.icon, symbolConfig);
         if (row.icon == "checkmark") {
             content.imageProperties.preferredSymbolConfiguration =
                 ImageSymbolConfiguration::withPointSize(checkSymbol, ImageSymbolWeight::Semibold);
         }
-        content.imageProperties.tintColor = row.hidesIcon ? Color::clear() : Color::label();
+        content.imageProperties.tintColor = row.hidesIcon  ? Color::clear()
+                                            : row.isCompact ? Color::secondaryLabel()
+                                                            : Color::label();
         content.imageProperties.reservedLayoutSize = {isForm() ? formIconWidth : iconWidth, 0};
         content.imageToTextPadding = textAfterIcon;
     }
@@ -945,6 +975,8 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     } else if (row.kind == Kind::Button) {
         content.textProperties.font = Font::systemFont(commandText);
         content.textProperties.color = accentColor();
+    } else if (row.kind == Kind::Note && row.tint) {
+        content.textProperties.color = *row.tint;
     }
     if (!row.isEnabled) {
         content.textProperties.color = Color::tertiaryLabel();
@@ -1018,8 +1050,9 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
     }
     if ((row.kind == Kind::Title && row.action) || row.kind == Kind::Switch) {
         const auto toggle = makeSwitch(row);
+        const double scale = row.isCompact ? formSwitchScale : isForm() ? formSwitchScale : switchScale;
         add(toggle, CellAccessoryPlacement::Trailing).reservedLayoutWidth =
-            panel ? panelSwitch : toggle->sizeThatFits({}).width * (isForm() ? formSwitchScale : switchScale);
+            panel && !row.isCompact ? panelSwitch : toggle->sizeThatFits({}).width * scale;
         raise(toggle, formFirstLine);
     }
     switch (row.mark) {
@@ -1094,9 +1127,10 @@ std::shared_ptr<Switch> MenuController::makeSwitch(const MenuRow &row) {
         if (row.kind == Kind::Check) {
             toggle->setPreferredStyle(SwitchStyle::Checkbox);
         } else {
-            const double scale = isPanel()  ? panelSwitch / toggle->sizeThatFits({}).width
-                                 : isForm() ? formSwitchScale
-                                            : switchScale;
+            const double scale = row.isCompact ? formSwitchScale
+                                 : isPanel()   ? panelSwitch / toggle->sizeThatFits({}).width
+                                 : isForm()    ? formSwitchScale
+                                               : switchScale;
             toggle->setTransform(lightmorph::Transform3D::scale(scale, scale));
         }
         toggle->setOn(row.isOn);
@@ -1111,12 +1145,15 @@ std::shared_ptr<Switch> MenuController::makeSwitch(const MenuRow &row) {
             ControlEvent::ValueChanged
         );
     }
-    // As a Mac has them.
-    toggle->setOnTintColor(accentColor());
+    // As a Mac has them, with optional per-row tint override.
+    toggle->setOnTintColor(row.tint.value_or(accentColor()));
     if (isForm()) {
         toggle->setOffTintColor(Color::label().withAlphaComponent(0.1F));
+    } else if (row.isCompact) {
+        toggle->setOffTintColor(Color::label().withAlphaComponent(0.14F));
     }
     toggle->setEnabled(row.isEnabled);
+    toggle->setAlpha(row.isEnabled ? 1.0 : 0.55);
     return toggle;
 }
 
@@ -1286,6 +1323,9 @@ void MenuController::resize() {
     }
     // The list has its new size at the end of the animation, and its layout at once.
     const double height = list_->collectionViewLayout()->collectionViewContentSize().height;
+    if (height <= maximumHeight && list_->contentOffset().y != 0) {
+        list_->setContentOffset({0, 0}, false);
+    }
     setPreferredContentSize({width_, std::min(height, maximumHeight)});
     updateFade();
 }
@@ -1305,7 +1345,7 @@ void MenuController::setSections(const std::vector<MenuSection> &given) {
     auto sections = given;
     const auto first = given.empty() || given[0].rows.empty() ? MenuRow::Kind::Button : given[0].rows[0].kind;
     isPanel_ = first == MenuRow::Kind::Title || first == MenuRow::Kind::View;
-    if (isPanel()) {
+    if (isPanel() && first == MenuRow::Kind::Title) {
         list_->setLayoutMargins({0, panelMargin, 0, panelMargin});
         // Each line that tells of its name is a row of its own.
         auto &rows = sections[0].rows;
@@ -1323,6 +1363,8 @@ void MenuController::setSections(const std::vector<MenuSection> &given) {
                  .isPlain = true}
             );
         }
+    } else if (isPanel()) {
+        list_->setLayoutMargins({0, panelMargin, 0, panelMargin});
     }
     isPage_ =
         !sections.empty() && !sections[0].rows.empty() && sections[0].rows[0].kind == MenuRow::Kind::Back;
@@ -1333,11 +1375,12 @@ void MenuController::setSections(const std::vector<MenuSection> &given) {
     bareSections_.clear();
     for (size_t index = 0; index < sections.size(); ++index) {
         const MenuSection &section = sections[index];
-        snapshot.appendSections({identifierOf(section.title, index)});
+        const std::string sectionId = identifierOf(section, index);
+        snapshot.appendSections({sectionId});
         if (isForm() &&
             std::ranges::all_of(section.rows, [](const MenuRow &row) { return row.kind == Kind::Button; })) {
             std::ranges::transform(section.rows, std::inserter(bare_, bare_.end()), &MenuRow::id);
-            bareSections_.insert(identifierOf(section.title, index));
+            bareSections_.insert(sectionId);
         }
         if (!section.detail.empty()) {
             details_.emplace(section.title, section.detail);
@@ -1345,7 +1388,7 @@ void MenuController::setSections(const std::vector<MenuSection> &given) {
         for (const MenuRow &row : section.rows) {
             if (row.isBare) {
                 bare_.insert(row.id);
-                bareSections_.insert(identifierOf(section.title, index));
+                bareSections_.insert(sectionId);
             }
             snapshot.appendItems({row.id});
             const auto known = rows_.find(row.id);
@@ -1384,6 +1427,12 @@ void MenuController::setSections(const std::vector<MenuSection> &given) {
     const auto finish = [weak = weak_from_this()] {
         if (const auto menu = std::static_pointer_cast<MenuController>(weak.lock())) {
             menu->resize();
+            menu->resizeTimer_ = Timer::create(0, false, [weak](Timer &) {
+                if (const auto m = std::static_pointer_cast<MenuController>(weak.lock())) {
+                    m->list_->setNeedsLayout();
+                    m->resize();
+                }
+            });
         }
     };
     data_->apply(snapshot, isShown && !root->traitCollection().accessibilityReduceMotion, finish);

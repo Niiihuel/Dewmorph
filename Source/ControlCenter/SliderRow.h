@@ -23,6 +23,11 @@ class SliderRow final : public morphglass::View {
 
     static std::shared_ptr<SliderRow> volume(std::function<void(double)> changed);
 
+    // That of one application.
+    static std::shared_ptr<SliderRow> volume(const char *name, std::function<void(double)> changed);
+
+    static std::shared_ptr<SliderRow> microphone(std::function<void(double)> changed);
+
     // Without symbols.
     static std::shared_ptr<SliderRow> plain(const char *name, std::function<void(double)> changed);
 

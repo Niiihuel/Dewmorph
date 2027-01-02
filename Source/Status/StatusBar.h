@@ -12,6 +12,8 @@
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "Notifications/NotificationCenter.h"
+#include "Plugins/PluginMenuViews.h"
+#include "Plugins/PluginTypes.h"
 #include "Status/StatusMenus.h"
 
 namespace morphglass {
@@ -30,7 +32,7 @@ class BatteryIcon;
 class ControlsIcon;
 class DisplayContent;
 class MediaContent;
-class SliderContent;
+class MixerView;
 class SliderRow;
 class WiFiIcon;
 class WorkspacesView;
@@ -70,8 +72,10 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         ControlCenter,
         // Not in a popover: the notifications and the calendar, in a column at the edge of the screen.
         Clock,
+        // Out-of-process plugins: this one and its runtime number.
+        Plugin = 0x10000,
         // Those of the programs are this one and its number.
-        Program
+        Program = 0x80000000u
     };
 
     // What the panel of the desktop has to do for a menu.
@@ -171,6 +175,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // The icons that the programs add, the newest at the left. Those that would go under the island are not
     // there.
     void setTray(std::vector<TrayItem> items);
+
+    // Out-of-process declarative plugins shown in the trailing area of the bar.
+    void setPlugins(std::vector<PluginItem> items);
 
     // The page that there is on the screen, which may be on its way out, or null.
     const std::shared_ptr<MenuController> &menu() const {
@@ -272,6 +279,13 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     static std::optional<Control> controlOf(Menu menu);
 
     static bool isLeading(Menu menu);
+
+    static bool isPlugin(std::optional<Menu> menu) {
+        return menu && *menu >= Menu::Plugin && *menu < Menu::Program;
+    }
+
+    // Null when it is not one of a plugin, or that one is gone.
+    const PluginItem *plugin(std::optional<Menu> menu) const;
 
     // Null when it is not one of a program, or that one is gone.
     const TrayItem *program(std::optional<Menu> menu) const;
@@ -410,6 +424,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void showCenter(const std::shared_ptr<morphglass::View> &root);
 
+    // Notifies the owning plugin when its popover opens or closes.
+    void updatePluginPopover(std::optional<Menu> shown);
+
     // Puts what the screen shows now behind the glass of the menus.
     void takeDesktop();
 
@@ -439,6 +456,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::vector<Capture> captures_;
     ControlLayout layout_;
     std::vector<TrayItem> tray_;
+    std::vector<PluginItem> plugins_;
+    PluginMenuCache pluginMenuCache_;
+    std::string openPluginPopover_;
     // From left to right.
     std::vector<Item> icons_;
     bool isEditing_ = false;
@@ -457,7 +477,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     morphglass::CalendarLocale dates_;
     std::shared_ptr<BatteryIcon> batteryIcon_;
     std::shared_ptr<WiFiIcon> wifiIcon_;
-    std::shared_ptr<morphglass::View> bluetoothIcon_;
+    std::shared_ptr<morphglass::ImageView> bluetoothIcon_;
+    // While it looks for devices or connects one.
+    bool isBluetoothBusy_ = false;
     std::shared_ptr<morphglass::ImageView> soundIcon_;
     std::shared_ptr<ControlsIcon> controlsIcon_;
     std::optional<Menu> wanted_;
@@ -480,7 +502,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // While the menu is that of the sound or of the screen.
     std::shared_ptr<SliderRow> slider_;
     // What holds it in its menu.
-    std::shared_ptr<SliderContent> sliderContent_;
+    std::shared_ptr<MixerView> mixer_;
     std::shared_ptr<DisplayContent> display_;
     std::shared_ptr<MediaContent> playing_;
     // While there is a menu, where the screen can be seen.

@@ -21,6 +21,7 @@
 #include "Network/NetworkService.h"
 #include "Notifications/CenterWidgets.h"
 #include "Notifications/NotificationService.h"
+#include "Plugins/PluginTypes.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Session/SessionService.h"
 #include "Tray/TrayService.h"
@@ -72,9 +73,11 @@ struct StatusActions {
     std::function<void(const std::vector<uint32_t> &nodes, double volume)> setVolume;
     std::function<void(uint32_t node)> setOutput;
     std::function<void(const std::vector<uint32_t> &nodes, bool isMuted)> setMuted{};
+    std::function<void(const std::string &node)> setInput{};
     MediaActions media;
     NotificationActions notifications;
     TrayActions tray;
+    PluginActions plugins{};
     std::function<void(bool isDark)> setDark;
     std::function<void(bool on)> setNightShift;
     // The header does this one itself. What is here is told of it, to keep it.

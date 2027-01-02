@@ -20,7 +20,7 @@ sha256sums=(SKIP SKIP)
 build() {
     cmake -G Ninja -S "$startdir/../.." -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
         -DDEWMORPH_MORPHGLASS="$srcdir/morphglass" -DMORPHGLASS_LIGHTMORPH_SOURCE_DIR="$srcdir/lightmorph"
-    cmake --build build --target Dewmorph DewmorphFiles DewmorphPlayer DewmorphViewer DewmorphCalculator DewmorphEditor DewmorphStorage
+    cmake --build build --target Dewmorph DewmorphPluginStats DewmorphPluginAwake DewmorphAwakeCLI DewmorphFiles DewmorphPlayer DewmorphViewer DewmorphCalculator DewmorphEditor DewmorphStorage
 }
 
 package_dewmorph() {
@@ -35,6 +35,7 @@ package_dewmorph() {
     cmake --install build --prefix "$pkgdir/usr"
     install -d "$pkgdir/usr/bin"
     ln -s ../lib/dewmorph/dewmorph "$pkgdir/usr/bin/dewmorph"
+    ln -s ../lib/dewmorph/dewmorph-awake "$pkgdir/usr/bin/dewmorph-awake"
     install -Dm644 -t "$pkgdir/usr/share/applications" "$startdir/../io.github.niiihuel.Dewmorph."{Settings,Activity}.desktop
     # Those of all the programs, and the ones that only the Dock shows.
     install -Dm644 -t "$pkgdir/usr/share/icons/hicolor/scalable/apps" "$startdir/../icons/"*.svg
@@ -140,10 +141,17 @@ package_dewmorph-desktop() {
     pkgdesc='Dewmorph with its compositor, a terminal and an editor, and nothing else'
     arch=(any)
     # An older one would take a word that it does not know for another shell.
-    depends=("dewmorph>=$pkgver-$pkgrel" niri kitty neovim xwayland-satellite)
+    depends=("dewmorph>=$pkgver-$pkgrel" niri kitty neovim xwayland-satellite
+        adw-gtk-theme gsettings-desktop-schemas)
     backup=(etc/pinentry/preexec etc/xdg-desktop-portal/niri-portals.conf)
 
     install -Dm644 "$startdir/niri.kdl" "$pkgdir/usr/share/dewmorph/niri.kdl"
+    # The lights of the windows in the programs of GTK.
+    local gtk="$startdir/../gtk"
+    install -Dm644 "$gtk/gtk-4.0.css" "$pkgdir/usr/share/dewmorph/gtk-4.0.css"
+    install -Dm644 -t "$pkgdir/usr/share/glib-2.0/schemas" "$gtk/90_dewmorph.gschema.override"
+    install -d "$pkgdir/usr/share/themes"
+    cp -r --no-preserve=mode,ownership "$gtk/Dewmorph" "$gtk/Dewmorph-dark" "$pkgdir/usr/share/themes"
     install -Dm644 -t "$pkgdir/etc/xdg-desktop-portal" "$startdir/niri-portals.conf"
     install -Dm644 "$startdir/pinentry" "$pkgdir/etc/pinentry/preexec"
 }

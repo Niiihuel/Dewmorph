@@ -53,9 +53,15 @@ std::shared_ptr<SliderRow> SliderRow::brightness(std::function<void(double)> cha
 }
 
 std::shared_ptr<SliderRow> SliderRow::volume(std::function<void(double)> changed) {
-    return create(
-        tr("Sound"), {"speaker.fill", 21, 34}, {"speaker.wave.3.fill", 26.5, 43}, std::move(changed)
-    );
+    return volume(tr("Sound"), std::move(changed));
+}
+
+std::shared_ptr<SliderRow> SliderRow::volume(const char *name, std::function<void(double)> changed) {
+    return create(name, {"speaker.fill", 21, 34}, {"speaker.wave.3.fill", 26.5, 43}, std::move(changed));
+}
+
+std::shared_ptr<SliderRow> SliderRow::microphone(std::function<void(double)> changed) {
+    return create(tr("Input volume"), {"mic", 21, 34}, {"mic.fill", 26.5, 43}, std::move(changed));
 }
 
 std::shared_ptr<SliderRow> SliderRow::plain(const char *name, std::function<void(double)> changed) {

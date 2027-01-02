@@ -17,10 +17,13 @@
 #include "Bar/BarController.h"
 #include "Media/MediaSound.h"
 #include "Notifications/NotificationHistory.h"
+#include "Plugins/PluginService.h"
+#include "Plugins/PluginView.h"
 #include "Services/CapsLock.h"
 #include "Storage/StorageController.h"
 #include "Player/PlayerController.h"
 #include "Screenshots/MarkupView.h"
+#include "ControlCenter/MixerView.h"
 #include "ControlCenter/PanelContent.h"
 #include "ControlCenter/SliderRow.h"
 #include "Desktop/DesktopController.h"
@@ -50,6 +53,7 @@
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Images/Image.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/Canvas/Canvas.h"
@@ -57,6 +61,7 @@
 #include "Morphglass/Views/Gauge/Gauge.h"
 #include "Morphglass/Views/CollectionViewListCell/CollectionViewListCell.h"
 #include "Morphglass/Views/ContentUnavailable/ContentUnavailableView.h"
+#include "Morphglass/Views/ControlTile/ControlSlider.h"
 #include "Morphglass/Views/FaceScanView/FaceScanView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ControlTile/ControlTile.h"
@@ -207,6 +212,7 @@ struct Desktop : Hands {
     bool isSearching = false;
     bool isWatchingEnergy = false;
     std::string asked;
+    std::vector<std::string> pluginEvents;
     // A plus each time that the timer rings, and a minus once it no longer does.
     std::string rings;
     Quiet kept;
@@ -340,6 +346,29 @@ struct Desktop : Hands {
                          [this](uint32_t item, int row) {
                              asked = "choose " + std::to_string(item) + " " + std::to_string(row);
                              wasOpen = status().openMenu().has_value();
+                         }},
+                .plugins =
+                    {.click =
+                         [this](const std::string &id) {
+                             asked = "plugin-click " + id;
+                             pluginEvents.push_back(asked);
+                         },
+                     .invoke =
+                         [this](const std::string &id, const std::string &action, const std::string &value) {
+                             asked = "plugin-invoke " + id + " " + action +
+                                     (value.empty() ? "" : " " + value);
+                             pluginEvents.push_back(asked);
+                             wasOpen = status().openMenu().has_value();
+                         },
+                     .setPopoverOpen =
+                         [this](const std::string &id, bool isOpen) {
+                             asked = std::string(isOpen ? "popover-open " : "popover-close ") + id;
+                             pluginEvents.push_back(asked);
+                         },
+                     .setEnabled =
+                         [this](const std::string &id, bool isEnabled) {
+                             asked = std::string(isEnabled ? "plugin-enable " : "plugin-disable ") + id;
+                             pluginEvents.push_back(asked);
                          }},
                 .setDark = [this](bool isDark) { asked = isDark ? "dark" : "light"; },
                 .setNightShift = [this](bool on) { asked = on ? "night on" : "night off"; },
@@ -2230,6 +2259,25 @@ void networks() {
     open();
     desktop.requireMenu(StatusBar::Menu::WiFi, "after its icon is pressed");
     require(desktop.asked == "scan", "It does not look for networks");
+    // What looks for them again has a spinner while it does, as the icon tells it.
+    const auto isSearching = [&] {
+        return !morphglass::testing::all<morphglass::ActivityIndicatorView>(cell("search")).empty() &&
+               morphglass::testing::all<WiFiIcon>(status.icon(StatusBar::Menu::WiFi)).front()->isSearching();
+    };
+    require(!isSearching(), "It looks for networks from the start");
+    desktop.asked.clear();
+    desktop.tap(cell("search"));
+    require(desktop.asked == "scan", "It does not look for them again");
+    state.isScanning = true;
+    status.setNetwork(state);
+    desktop.scene.advance(0.6);
+    desktop.asked.clear();
+    desktop.tap(cell("search"));
+    require(isSearching() && desktop.asked.empty(), "It does not tell that it looks for networks");
+    state.isScanning = false;
+    status.setNetwork(state);
+    desktop.scene.advance(0.6);
+    require(!isSearching(), "It looks for networks forever");
     // Each network has a page with what can be done, and the popover goes to its size.
     const auto height = [&] { return status.menu()->view()->bounds().size.height; };
     const double whole = height();
@@ -3220,8 +3268,8 @@ void controls() {
     desktop.press(at(slider("Sound"), slider("Sound")->bounds().size.width + 56));
     desktop.scene.advance(1.2);
     desktop.requireMenu(Menu::ControlCenter, "after the outputs are asked for");
-    const auto shown = morphglass::testing::all<Slider>(status.menu()->view());
-    require(shown.size() == 1 && near(shown.front()->value(), 0.8), "The sound has no volume");
+    const auto mixer = morphglass::testing::all<MixerView>(status.menu()->view()).at(0);
+    require(near(mixer->slider("output")->value(), 0.8), "The sound has no volume");
     desktop.tap(status.menu()->cell("output 41"));
     require(desktop.asked == "output 41", "The output is not chosen: " + desktop.asked);
     std::swap(desktop.audio.outputs[0].isDefault, desktop.audio.outputs[1].isDefault);
@@ -3230,9 +3278,31 @@ void controls() {
     desktop.scene.advance(0.6);
     require(
         status.menu()->rows().at("output 41").isOn && !status.menu()->rows().at("output 40").isOn &&
-            near(shown.front()->value(), 0.3),
+            near(mixer->slider("output")->value(), 0.3),
         "The sound does not tell where it goes"
     );
+
+    // Each application has a slider of its own while it sounds, and what mutes it.
+    desktop.audio.applications = {{.nodes = {70, 71}, .name = "Radio", .volume = 0.2}};
+    status.setAudio(desktop.audio);
+    desktop.scene.advance(0.6);
+    const auto radio = mixer->slider("application Radio");
+    require(radio && near(radio->value(), 0.2), "An application is not in the mixer");
+    desktop.tap(radio);
+    require(
+        desktop.changedNodes == std::vector<uint32_t>{70, 71},
+        "The slider of an application is that of something else"
+    );
+    desktop.tap(mixer->muteButton("application Radio"));
+    require(desktop.asked == "mute 70", "An application cannot be muted: " + desktop.asked);
+    desktop.audio.applications[0].muted = true;
+    status.setAudio(desktop.audio);
+    desktop.scene.advance(0.6);
+    require(mixer->slider("application Radio") == radio && radio->value() == 0, "It is not seen muted");
+    desktop.audio.applications.clear();
+    status.setAudio(desktop.audio);
+    desktop.scene.advance(0.6);
+    require(!mixer->slider("application Radio"), "What no longer sounds stays in the mixer");
 
     // And where it could go.
     require(desktop.isSearching, "The sound does not look for what is near");
@@ -4554,6 +4624,13 @@ void movingAnywhere() {
     tapIcon(Menu::ControlCenter);
     press("Edit Controls");
     press("Remove Now Playing");
+    const auto signs = [&](const char *name) {
+        return morphglass::testing::all<morphglass::ImageView>(button(name)).size();
+    };
+    const size_t signsBefore = signs("Remove Wi-Fi");
+    press("Remove Wi-Fi");
+    press("Add Wi-Fi");
+    require(signs("Remove Wi-Fi") == signsBefore, "Its button keeps the sign that it had");
     press("Reset");
     require(isIn(Menu::SecondPanel) && button("Add Now Playing"), "It does not ask before it goes back");
     press("Reset");
@@ -5461,6 +5538,19 @@ void appearance() {
         themeFor(true, "Name", folders) == "Name-dark" && themeFor(false, "Name-dark", folders) == "Name" &&
         themeFor(true, "Name-dark", folders) == "Name-dark" && themeFor(false, "Name", folders) == "Name" &&
         themeFor(true, "Other", folders) == "Other" && themeFor(false, "Other-dark", folders) == "Other-dark";
+    std::ofstream(folder / "ours.css") << "/* Dewmorph writes this file whole */ new";
+    const auto styleAfter = [&](const char *text) {
+        const fs::path style = folder / "gtk/gtk.css";
+        if (text) {
+            std::ofstream(style) << text;
+        }
+        keepToolkitStyle(folder / "ours.css", style);
+        std::ifstream file(style);
+        return std::string(std::istreambuf_iterator<char>(file), {});
+    };
+    const bool isStyled = styleAfter(nullptr).ends_with("new") &&
+                          styleAfter("/* Dewmorph writes this file whole */ old").ends_with("new") &&
+                          styleAfter("of the user") == "of the user" && styleAfter("").empty();
     const int64_t before = kept("One", folder / "new");
     keep("One", untilTurnedOff.time_since_epoch().count(), folder / "new");
     keep("Two", 2, folder / "new");
@@ -5468,6 +5558,7 @@ void appearance() {
                         kept("One", folder / "new") == untilTurnedOff.time_since_epoch().count();
     fs::remove_all(folder);
     require(isPaired, "The theme of the older programs is not the other one");
+    require(isStyled, "The style of GTK 4 is not kept, or that of the user is lost");
     require(isKept, "What is asked for is not kept");
 
     const auto plain = colorTable(256, 0);
@@ -9499,6 +9590,54 @@ void settings() {
         "Escape does not end the search"
     );
 
+    // The plugins have a pane of their own, which also tells that there is none, and each one its page.
+    const auto pluginRows = [&] {
+        return paneSections(Pane::Plugins, controller->state(), SettingsActions{}, PaneViews{}).front().rows;
+    };
+    require(pluginRows().size() == 1 && !pluginRows()[0].action, "It does not tell that there is no plugin");
+    controller->change([](SettingsState &state) {
+        state.plugins = {
+            {.id = "one",
+             .name = "One",
+             .version = "1.0",
+             .settings =
+                 {{.id = "small", .title = "Small", .value = "off"},
+                  {.kind = PluginSetting::Kind::PopUp,
+                   .id = "every",
+                   .title = "Every",
+                   .value = "1",
+                   .options = {{"1", "One Second"}, {"2", "Two Seconds"}}}}},
+            {.id = "two", .name = "Two"}
+        };
+        state.shell.plugins["two"] = false;
+    });
+    require(
+        pluginRows().size() == 2 && pluginRows()[0].detail == "On" && pluginRows()[1].detail == "Off",
+        "The plugins are not in the settings"
+    );
+    controller->open(Pane::Plugins);
+    hands.scene.advance(1);
+    hands.tap(controller->page()->cell("plugin one"));
+    hands.scene.advance(1);
+    require(titleOf() == "One", "The page of a plugin does not open");
+    const auto ofPlugin = morphglass::testing::all<morphglass::Switch>(controller->page()->view());
+    require(ofPlugin.size() == 2 && ofPlugin[0]->isOn() && !ofPlugin[1]->isOn(), "It has not its settings");
+    hands.tap(ofPlugin[1]);
+    require(
+        controller->state().shell.pluginValues.at("one").at("small") == "on", "A setting of it is not chosen"
+    );
+    hands.tap(ofPlugin[0]);
+    require(!controller->state().shell.plugins.at("one"), "It is not turned off in its page");
+    hands.key(Key::Escape);
+    hands.scene.advance(1);
+    controller->offerPlugin({.problem = "No"});
+    require(!controller->state().pluginOffer.manifest && controller->page()->cell("problem"), "It is not told");
+    controller->offerPlugin({.manifest = PluginManifest{.id = "three", .name = "Three"}});
+    hands.scene.advance(1);
+    require(controller->page()->cell("confirm") != nullptr, "It does not ask before it installs one");
+    hands.key(Key::Escape);
+    hands.scene.advance(1);
+
     // As in the settings of a Mac: the name, and a slider that is not as wide as the row.
     controller->change([](SettingsState &state) { state.brightness = 0.5; });
     controller->open(Pane::Display);
@@ -11241,6 +11380,740 @@ void storageWindow() {
     require(storage->ring()->size() == "Empty" && !storage->button()->isEnabled(), "It is not told");
 }
 
+// Unit and integration tests for the out-of-process declarative plugin system.
+void plugins() {
+    namespace fs = std::filesystem;
+    const fs::path temp = fs::temp_directory_path() / ("dewmorph-plugin-tests-" + std::to_string(getpid()));
+    std::error_code ec;
+    fs::remove_all(temp, ec);
+    const fs::path userDir = temp / "user";
+    const fs::path sysDir = temp / "sys";
+    fs::create_directories(userDir / "demo");
+    fs::create_directories(sysDir / "demo");
+    fs::create_directories(sysDir / "bad-api");
+    fs::create_directories(sysDir / "traversal");
+
+    const auto writeExec = [](const fs::path &file, const std::string &body) {
+        std::ofstream out(file);
+        out << body;
+        out.close();
+        chmod(file.c_str(), 0755);
+    };
+    const auto writeFile = [](const fs::path &file, const std::string &body) {
+        std::ofstream out(file);
+        out << body;
+    };
+
+    // Priority override: user "demo" shadows system "demo".
+    writeExec(userDir / "demo" / "run.sh", "#!/bin/sh\necho '{\"visible\":true,\"segments\":[{\"kind\":\"text\",\"value\":\"USER\"}]}'\n");
+    writeFile(
+        userDir / "demo" / "plugin.json",
+        R"({"apiVersion":1,"id":"demo","name":"Demo User","exec":"run.sh","mode":"poll","intervalMs":500})"
+    );
+    writeExec(sysDir / "demo" / "run.sh", "#!/bin/sh\necho '{\"visible\":true,\"segments\":[{\"kind\":\"text\",\"value\":\"SYS\"}]}'\n");
+    writeFile(
+        sysDir / "demo" / "plugin.json",
+        R"({"apiVersion":1,"id":"demo","name":"Demo System","exec":"run.sh","mode":"poll","intervalMs":500})"
+    );
+    // Mismatched API version must be rejected.
+    writeExec(sysDir / "bad-api" / "run.sh", "#!/bin/sh\nexit 0\n");
+    writeFile(
+        sysDir / "bad-api" / "plugin.json",
+        R"({"apiVersion":99,"id":"bad-api","name":"Bad","exec":"run.sh"})"
+    );
+    // Path traversal escaping plugin directory must be rejected.
+    writeFile(
+        sysDir / "traversal" / "plugin.json",
+        R"({"apiVersion":1,"id":"traversal","name":"Bad","exec":"../demo/run.sh"})"
+    );
+
+    const auto discovered = discoverPlugins({userDir, sysDir});
+    require(discovered.size() == 1, "Expected 1 valid deduplicated plugin");
+    require(
+        discovered.front().id == "demo" && discovered.front().name == "Demo User",
+        "User plugin must shadow system plugin"
+    );
+
+    // Payload parser: all segment kinds, tones, hex RGB, menu rows, shellAction.
+    PluginItem parsed{.number = 1, .manifest = discovered.front()};
+    const std::string payload =
+        R"({"visible":true,"accessibility":"Stats","segments":[)"
+        R"({"kind":"stacked","label":"CPU","value":"19%","tone":"default","minWidth":28},)"
+        R"({"kind":"stacked","label":"GPU","value":"96%","tone":"red","minWidth":28},)"
+        R"({"kind":"pair","top":"↑155 kB/s","bottom":"↓3.4 MB/s","minWidth":62},)"
+        R"({"kind":"text","value":"OK","tone":"#00ff88"},)"
+        R"({"kind":"symbol","name":"cpu","tone":"blue"},)"
+        R"({"kind":"meter","progress":0.75,"tone":"green","minWidth":32})"
+        R"(],"menu":[{"title":"","rows":[)"
+        R"({"kind":"title","id":"t","title":"System Monitor","value":"1h"},)"
+        R"({"kind":"property","id":"cpu","title":"Processor","value":"19%"},)"
+        R"({"kind":"choice","id":"refresh","title":"Refresh"},)"
+        R"({"kind":"choice","id":"act","title":"Open Activity Monitor","icon":"chart.bar.fill","shellAction":"activity"})"
+        R"(]}]})";
+    require(parsePluginUpdate(payload, parsed), "Valid NDJSON payload failed to parse");
+    require(parsed.visible && parsed.accessibility == "Stats", "Visibility/accessibility mismatch");
+    require(parsed.segments.size() == 6, "Expected 6 parsed segments");
+    require(parsed.segments[1].valueColor.tone == PluginTone::Red, "GPU tone should be red");
+    require(
+        parsed.segments[2].kind == SegmentKind::Pair && parsed.segments[2].label == "↑155 kB/s",
+        "Pair segment mismatch"
+    );
+    require(parsed.segments[3].valueColor.rgb == 0x00ff88u, "Hex RGB color failed to parse");
+    require(parsed.segments[5].progress > 0.7 && parsed.segments[5].progress < 0.8, "Meter progress mismatch");
+    require(parsed.menu.size() == 1 && parsed.menu[0].rows.size() == 4, "Menu rows mismatch");
+    require(parsed.menu[0].rows[3].shellAction == "activity", "shellAction mismatch");
+
+    // Malformed & oversized inputs rejected safely.
+    require(!parsePluginUpdate("{bad json", parsed), "Malformed JSON must fail");
+    require(!parsePluginUpdate(std::string(300 * 1024, ' '), parsed), "Oversized line must fail");
+
+    // PluginView layout.
+    auto pv = PluginView::create();
+    pv->setSegments(parsed.segments);
+    const auto sz = pv->sizeThatFits({500, 24});
+    require(
+        sz.width >= 28 + 28 + 62 + 32 + 4 * PluginView::segmentGap,
+        "PluginView width smaller than minWidths + gaps"
+    );
+    require(near(sz.height, PluginView::viewHeight), "PluginView height mismatch");
+
+    // StatusBar integration: popover open/close, invoke, edit-mode drag-out disable.
+    Desktop desktop;
+    desktop.show();
+    StatusBar &status = desktop.status();
+    status.setPlugins({parsed});
+    desktop.scene.advance();
+    const auto pMenu =
+        static_cast<StatusBar::Menu>(static_cast<uint32_t>(StatusBar::Menu::Plugin) + parsed.number);
+    const auto pButton = status.icon(pMenu);
+    require(!pButton->isHidden(), "Plugin button should be visible");
+    require(
+        desktop.scene.centerOf(pButton).x < desktop.scene.centerOf(status.icon(StatusBar::Menu::Clock)).x,
+        "Plugin should appear to the left of Clock by default"
+    );
+
+    desktop.pluginEvents.clear();
+    desktop.tap(pButton);
+    desktop.requireMenu(pMenu, "after plugin button is pressed");
+    require(
+        desktop.pluginEvents == std::vector<std::string>{"popover-open demo"},
+        "Expected popover-open event, got: " + desktop.asked
+    );
+    require(status.menu()->rows().size() == 4, "Plugin popover should render 4 rows");
+
+    desktop.pluginEvents.clear();
+    desktop.tap(status.menu()->cell("refresh"));
+    desktop.scene.advance(0.6);
+    require(
+        desktop.pluginEvents == std::vector<std::string>{"plugin-invoke demo refresh", "popover-close demo"},
+        "Expected plugin-invoke then popover-close, got: " + desktop.asked
+    );
+
+    // Edit-mode drag-out disables plugin (hover first, as with a real mouse pointer).
+    status.open({});
+    desktop.scene.advance(0.6);
+    status.editControls();
+    desktop.scene.advance(0.6);
+    const auto start = desktop.scene.centerOf(pButton);
+    desktop.hover(start);
+    desktop.pluginEvents.clear();
+    desktop.scene.drag(start, {start.x, start.y + 80});
+    desktop.scene.advance(0.8);
+    require(
+        desktop.pluginEvents == std::vector<std::string>{"plugin-disable demo"},
+        "Dragging plugin out should disable it, got: " + desktop.asked
+    );
+
+    // What its author lets the user choose. What cannot be is left out.
+    writeFile(
+        sysDir / "demo" / "plugin.json",
+        R"({"apiVersion":1,"id":"demo","name":"Demo","exec":"run.sh","settings":[)"
+        R"({"kind":"switch","id":"small","title":"Small","default":true},)"
+        R"({"kind":"popup","id":"every","title":"Every","default":"9",)"
+        R"("options":[{"value":"1 s","title":"One"},{"value":"2 s"}]},)"
+        R"({"kind":"popup","id":"none","title":"None","options":[]},)"
+        R"({"kind":"switch","id":"small","title":"Twice"},{"kind":"switch","id":"a b","title":"Bad"}]})"
+    );
+    const auto chosen = parsePluginManifest(sysDir / "demo" / "plugin.json");
+    require(
+        chosen && chosen->settings.size() == 2 && chosen->settings[0].value == "on" &&
+            chosen->settings[1].value == "1 s" && chosen->settings[1].options[1].title == "2 s",
+        "The settings of a plugin are not read"
+    );
+    require(
+        chosen->valid({{"small", "off"}, {"every", "3 s"}, {"other", "on"}}) == PluginValues{{"small", "off"}},
+        "A setting can be what it cannot"
+    );
+
+    // ShellSettings persistence round-trip.
+    const fs::path keptDir = temp / "kept";
+    ShellSettings beforeSettings;
+    ShellSettings afterSettings;
+    afterSettings.plugins["system-stats"] = false;
+    afterSettings.plugins["custom-net"] = true;
+    afterSettings.pluginValues["demo"] = {{"small", "off"}, {"every", "2 s"}};
+    keep(afterSettings, beforeSettings, keptDir);
+    const auto reloaded = keptShellSettings(keptDir);
+    require(
+        reloaded.plugins.size() == 2 && reloaded.plugins.at("system-stats") == false &&
+            reloaded.plugins.at("custom-net") == true,
+        "ShellSettings plugin overrides round-trip failed"
+    );
+    require(
+        reloaded.pluginValues == afterSettings.pluginValues &&
+            pluginValue(*chosen, chosen->settings[1], reloaded) == "2 s" &&
+            pluginValue(*chosen, chosen->settings[1], {}) == "1 s",
+        "What was chosen of a plugin is not kept"
+    );
+
+    // One that is told of a setting, and that has another chosen in its own menu.
+    {
+        const fs::path root = temp / "told";
+        fs::create_directories(root / "t");
+        writeExec(
+            root / "t" / "t.sh",
+            "#!/bin/sh\n"
+            "while IFS= read -r line; do\n"
+            "  printf '%s\\n' \"$line\" >> heard\n"
+            "  case $line in *action*) echo '{\"settings\":{\"small\":\"on\",\"no\":\"x\"},\"visible\":true}';; esac\n"
+            "done\n"
+        );
+        writeFile(
+            root / "t" / "plugin.json",
+            R"({"apiVersion":1,"id":"t","name":"Told","exec":"t.sh",)"
+            R"("settings":[{"kind":"switch","id":"small","title":"Small"}]})"
+        );
+        std::mutex lock;
+        std::vector<PluginItem> last;
+        PluginService service(
+            [&](const auto &items) {
+                const std::scoped_lock guard(lock);
+                last = items;
+            },
+            {root}
+        );
+        service.setValues({{"t", {{"small", "off"}, {"other", "on"}}}});
+        service.setEnabledOverrides({});
+        const auto heard = [&] {
+            std::ifstream file(root / "t" / "heard");
+            return std::string(std::istreambuf_iterator<char>(file), {});
+        };
+        const auto waitFor = [](const auto &isDone) {
+            for (int turn = 0; turn < 200 && !isDone(); ++turn) {
+                g_main_context_iteration(nullptr, FALSE);
+                g_usleep(10000);
+            }
+            return isDone();
+        };
+        const std::string told = "{\"event\":\"setting\",\"id\":\"small\",\"value\":\"off\"}\n";
+        require(waitFor([&] { return heard() == told; }), "A plugin is not told what was chosen: " + heard());
+        service.sendAction("t", "turn");
+        waitFor([&] {
+            SDL_PumpEvents();
+            const std::scoped_lock guard(lock);
+            return !last.empty() && last[0].changes == 1;
+        });
+        {
+            const std::scoped_lock guard(lock);
+            require(
+                !last.empty() && last[0].changes == 1 && last[0].values == PluginValues{{"small", "on"}},
+                "What is chosen in its menu is not known"
+            );
+        }
+        // It knows that already.
+        const std::string before = heard();
+        service.setValues({{"t", {{"small", "on"}}}});
+        g_usleep(150000);
+        require(heard() == before, "It is told of what it said itself");
+    }
+
+    // One that the user brings.
+    {
+        const fs::path folder = temp / "data" / "plugins";
+        const fs::path made = temp / "made" / "brought";
+        fs::create_directories(made);
+        writeExec(made / "run.sh", "#!/bin/sh\n");
+        writeFile(
+            made / "plugin.json",
+            R"({"apiVersion":1,"id":"brought.one","name":"Brought","version":"2","exec":"run.sh"})"
+        );
+        FileTask task;
+        const auto uri = [](const fs::path &path) { return "file://" + path.string(); };
+        require(compressFiles({uri(made)}, task).problem.empty(), "The archive is not made");
+        const fs::path archive = temp / "made" / "brought.zip";
+        require(fs::exists(archive), "There is no archive");
+        const auto offer = openPlugin(archive, folder);
+        require(offer.manifest && offer.manifest->id == "brought.one", "It is not seen: " + offer.problem);
+        require(discoverPlugins({folder}).empty(), "It is there before the user says so");
+        require(installPlugin(*offer.manifest, folder).empty(), "It is not installed");
+        const auto there = discoverPlugins({folder});
+        require(
+            there.size() == 1 && isOfUser(there[0], folder) && !isOfUser(*chosen, folder) &&
+                !fs::exists(temp / "data" / "plugin-offer"),
+            "It is not in its place"
+        );
+        fs::create_directories(folder / "taken");
+        auto other = *openPlugin(archive, folder).manifest;
+        other.id = "taken";
+        require(
+            !installPlugin(other, folder).empty() && fs::exists(folder / "taken"),
+            "It takes the place of something else"
+        );
+        writeFile(temp / "made" / "no.zip", "nothing");
+        require(!openPlugin(temp / "made" / "no.zip", folder).problem.empty(), "Anything is a plugin");
+    }
+
+    // Stream plugin smoke test via PluginService (spawn, sendAction, clean teardown).
+    const fs::path streamDir = temp / "stream-root";
+    fs::create_directories(streamDir / "s");
+    writeExec(
+        streamDir / "s" / "stream.sh",
+        "#!/bin/sh\n"
+        "echo '{\"visible\":true,\"segments\":[{\"kind\":\"stacked\",\"label\":\"TEST\",\"value\":\"42%\"}]}'\n"
+        "while IFS= read -r line; do\n"
+        "  echo '{\"visible\":true,\"segments\":[{\"kind\":\"stacked\",\"label\":\"TEST\",\"value\":\"99%\"}]}'\n"
+        "done\n"
+    );
+    writeFile(
+        streamDir / "s" / "plugin.json",
+        R"({"apiVersion":1,"id":"s","name":"Stream Test","exec":"stream.sh","mode":"stream"})"
+    );
+    {
+        PluginService service([](const std::vector<PluginItem> &) {}, {streamDir});
+        service.setEnabledOverrides({});
+        g_usleep(120000);
+        service.sendAction("s", "ping");
+        g_usleep(80000);
+    }
+
+    // Verify bundled system-stats plugin binary emits valid parseable NDJSON.
+    const fs::path selfExe = fs::read_symlink("/proc/self/exe", ec);
+    const fs::path statsBin = selfExe.parent_path() / "plugins" / "system-stats" / "dewmorph-plugin-stats";
+    if (!ec && fs::exists(statsBin, ec)) {
+        const std::string cmd = "'" + statsBin.string() + "' --once";
+        if (FILE *pipe = popen(cmd.c_str(), "r")) {
+            std::string line;
+            std::array<char, 1024> buf{};
+            while (const size_t got = std::fread(buf.data(), 1, buf.size(), pipe)) {
+                line.append(buf.data(), got);
+            }
+            const int statusCode = pclose(pipe);
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            require(statusCode == 0, "dewmorph-plugin-stats --once exited with error");
+            PluginItem statsItem{.number = 2};
+            require(parsePluginUpdate(line, statsItem), "Failed to parse live system-stats JSON: " + line);
+            require(statsItem.visible && statsItem.segments.size() >= 3, "system-stats missing core segments");
+            require(
+                statsItem.segments[0].label == "CPU" && statsItem.segments[1].label == "MEM",
+                "system-stats first segments should be CPU and MEM"
+            );
+            require(!statsItem.menu.empty(), "system-stats missing popover menu");
+        }
+    }
+
+    // Verify bundled awake plugin binary emits valid v1.1 NDJSON (header, segmented, switches, footer).
+    const fs::path awakeBin = selfExe.parent_path() / "plugins" / "awake" / "dewmorph-plugin-awake";
+    if (!ec && fs::exists(awakeBin, ec)) {
+        const std::string cmd = "'" + awakeBin.string() + "' --once";
+        if (FILE *pipe = popen(cmd.c_str(), "r")) {
+            std::string line;
+            std::array<char, 1024> buf{};
+            while (const size_t got = std::fread(buf.data(), 1, buf.size(), pipe)) {
+                line.append(buf.data(), got);
+            }
+            const int statusCode = pclose(pipe);
+            while (!line.empty() && (line.back() == '\n' || line.back() == '\r')) {
+                line.pop_back();
+            }
+            require(statusCode == 0, "dewmorph-plugin-awake --once exited with error");
+            PluginItem awakeItem{.number = 3};
+            awakeItem.manifest.id = "awake";
+            awakeItem.manifest.name = "Awake";
+            awakeItem.manifest.mode = PluginMode::Stream;
+            require(parsePluginUpdate(line, awakeItem), "Failed to parse live awake JSON: " + line);
+            require(
+                awakeItem.segments.size() == 1 && awakeItem.segments[0].kind == SegmentKind::Symbol &&
+                    awakeItem.segments[0].value == "awake.laptop.idle",
+                "awake idle symbol segment mismatch"
+            );
+            require(awakeItem.menu.size() >= 4, "awake popover should have header, segmented, controls, footer");
+            require(awakeItem.menu[0].rows[0].kind == PluginMenuRow::Kind::Header, "awake row 0 must be Header");
+            require(
+                awakeItem.menu[1].rows[0].kind == PluginMenuRow::Kind::Segmented &&
+                    awakeItem.menu[1].rows[0].options.size() == 7,
+                "awake segmented picker must have 7 durations"
+            );
+            require(awakeItem.menu.back().rows[0].kind == PluginMenuRow::Kind::Footer, "awake last row must be Footer");
+            // Exit edit mode from the drag-out test above, then verify Awake popover mounts cleanly.
+            status.open({});
+            desktop.scene.advance(0.6);
+            status.setPlugins({parsed, awakeItem});
+            desktop.scene.advance();
+            const auto awakeMenu =
+                static_cast<StatusBar::Menu>(static_cast<uint32_t>(StatusBar::Menu::Plugin) + awakeItem.number);
+            const auto awakePluginViews = morphglass::testing::all<PluginView>(status.icon(awakeMenu));
+            require(awakePluginViews.size() == 1, "awake PluginView missing");
+            const auto idleImages = morphglass::testing::all<morphglass::ImageView>(awakePluginViews[0]);
+            require(idleImages.size() == 1 && idleImages[0]->image() != nullptr, "awake icon image missing");
+            const auto idleImage = idleImages[0]->image();
+
+            desktop.hover(desktop.scene.centerOf(status.icon(awakeMenu)));
+            desktop.tap(status.icon(awakeMenu));
+            desktop.requireMenu(awakeMenu, "after awake icon is pressed");
+
+            // Tap Start inside PluginHeaderView and verify it invokes toggle-session without closing popover.
+            const auto headerCell = status.menu()->cell("header");
+            require(headerCell != nullptr, "awake header cell missing");
+            const auto headerButtons = morphglass::testing::all<morphglass::Button>(headerCell);
+            require(!headerButtons.empty(), "awake Start button missing in header cell");
+            desktop.pluginEvents.clear();
+            desktop.tap(headerButtons[0]);
+            desktop.scene.advance(0.2);
+            require(
+                desktop.pluginEvents == std::vector<std::string>{"plugin-invoke awake toggle-session"},
+                "Expected Start button to invoke toggle-session without closing popover, got size=" +
+                    std::to_string(desktop.pluginEvents.size()) +
+                    (desktop.pluginEvents.empty() ? "" : " first=" + desktop.pluginEvents.front())
+            );
+            desktop.requireMenu(awakeMenu, "popover should stay open after clicking Start");
+
+            // Verify SegmentedControl has 7 duration segments.
+            const auto segCell = status.menu()->cell("duration");
+            require(segCell != nullptr, "awake duration cell missing");
+            const auto segControls = morphglass::testing::all<morphglass::SegmentedControl>(segCell);
+            require(
+                segControls.size() == 1 && segControls[0]->numberOfSegments() == 7,
+                "awake duration SegmentedControl should have 7 segments"
+            );
+
+            // End-to-end PluginService stream test with synthetic AC root (no D-Bus needed in sandbox).
+            const fs::path fakeRoot = temp / "awake-root";
+            fs::create_directories(fakeRoot / "sys/class/power_supply/AC");
+            writeFile(fakeRoot / "sys/class/power_supply/AC/type", "Mains\n");
+            writeFile(fakeRoot / "sys/class/power_supply/AC/online", "1\n");
+            const fs::path awakePluginDir = temp / "awake-plugin-root";
+            fs::create_directories(awakePluginDir / "awake");
+            writeExec(
+                awakePluginDir / "awake" / "run.sh",
+                "#!/bin/sh\nexport XDG_STATE_HOME='" + (temp / "state").string() + "'\nexec '" +
+                    awakeBin.string() + "' --root '" + fakeRoot.string() + "'\n"
+            );
+            writeFile(
+                awakePluginDir / "awake" / "plugin.json",
+                R"({"apiVersion":1,"id":"awake","name":"Awake","exec":"run.sh","mode":"stream"})"
+            );
+            std::vector<PluginItem> published;
+            PluginItem activeAwakeItem;
+            bool gotIdle = false;
+            bool gotActive = false;
+            {
+                PluginService service(
+                    [&](const std::vector<PluginItem> &items) {
+                        published = items;
+                        for (const auto &it : items) {
+                            if (it.manifest.id == "awake" && !it.segments.empty()) {
+                                if (it.segments[0].value == "awake.laptop.idle") {
+                                    gotIdle = true;
+                                } else if (it.segments[0].value == "awake.laptop.active") {
+                                    gotActive = true;
+                                    activeAwakeItem = it;
+                                }
+                            }
+                        }
+                    },
+                    {awakePluginDir}
+                );
+                service.setEnabledOverrides({});
+                for (int tries = 0; !gotIdle && tries < 200; ++tries) {
+                    SDL_PumpEvents();
+                    g_usleep(10'000);
+                }
+                require(gotIdle, "PluginService did not publish awake.laptop.idle");
+                service.sendAction("awake", "toggle-session", "");
+                for (int tries = 0; !gotActive && tries < 200; ++tries) {
+                    SDL_PumpEvents();
+                    g_usleep(10'000);
+                }
+                require(gotActive, "PluginService did not publish awake.laptop.active after toggle-session");
+                require(
+                    !activeAwakeItem.menu.empty() && !activeAwakeItem.menu[0].rows.empty() &&
+                        activeAwakeItem.menu[0].rows[0].title == "Closed-lid mode on" &&
+                        activeAwakeItem.menu[0].rows[0].buttonTitle == "Stop",
+                    "Active awake header state mismatch"
+                );
+            }
+
+            // Feed active state into StatusBar while popover is open and verify icon rasterizes filled!
+            activeAwakeItem.number = awakeItem.number;
+            status.setPlugins({parsed, activeAwakeItem});
+            desktop.scene.advance(0.2);
+            const auto activeImages = morphglass::testing::all<morphglass::ImageView>(awakePluginViews[0]);
+            require(activeImages.size() == 1 && activeImages[0]->image() != nullptr, "active icon image missing");
+            const auto activeImage = activeImages[0]->image();
+            require(activeImage != idleImage, "awake icon ImageView did not swap to awake.laptop.active");
+
+            const auto countFilled = [](const std::shared_ptr<const morphglass::Image> &img) {
+                const auto src = img->source();
+                const auto sz = src->pixelSize();
+                const size_t w = static_cast<size_t>(std::ceil(sz.width));
+                const size_t h = static_cast<size_t>(std::ceil(sz.height));
+                std::vector<uint8_t> pixels;
+                require(src->rasterize(w, h, sz, pixels), "Failed to rasterize awake symbol");
+                size_t filled = 0;
+                for (size_t i = 3; i < pixels.size(); i += 4) {
+                    if (pixels[i] > 128) {
+                        ++filled;
+                    }
+                }
+                return filled;
+            };
+            const size_t idleFilled = countFilled(idleImage);
+            const size_t activeFilled = countFilled(activeImage);
+            require(
+                idleFilled > 0 && activeFilled > idleFilled * 1.25,
+                "awake.laptop.active must be significantly more filled than idle (idle=" +
+                    std::to_string(idleFilled) + " active=" + std::to_string(activeFilled) + ")"
+            );
+
+            // Verify open popover header updated in place to Stop / Closed-lid mode on.
+            const auto updatedButtons =
+                morphglass::testing::all<morphglass::Button>(status.menu()->cell("header"));
+            require(
+                !updatedButtons.empty() && updatedButtons[0]->configuration() &&
+                    updatedButtons[0]->configuration()->title == "Stop",
+                "Open awake popover Start button did not update to Stop"
+            );
+            const auto updatedLabels =
+                morphglass::testing::all<morphglass::Label>(status.menu()->cell("header"));
+            bool sawActiveTitle = false;
+            for (const auto &lbl : updatedLabels) {
+                if (lbl->text() == "Closed-lid mode on") {
+                    sawActiveTitle = true;
+                }
+            }
+            require(sawActiveTitle, "Open awake popover title did not update to Closed-lid mode on");
+
+            // Expand / collapse Settings & multi-line note height recalculation with real Awake JSON
+            // on a full-height desktop surface (matching LayerWindow::setTall(true) on Wayland).
+            {
+                Desktop tall(1512, 900);
+                tall.show();
+                StatusBar &tallStatus = tall.status();
+                tallStatus.setPlugins({parsed, awakeItem});
+                tall.scene.advance();
+                tall.hover(tall.scene.centerOf(tallStatus.icon(awakeMenu)));
+                tall.tap(tallStatus.icon(awakeMenu));
+                tall.requireMenu(awakeMenu, "after awake icon is pressed on tall desktop");
+
+                std::vector<PluginItem> history;
+                PluginItem latest;
+                bool hasLatest = false;
+                auto waitFor = [&](const auto &pred, const char *label) {
+                    for (int tries = 0; tries < 200; ++tries) {
+                        SDL_PumpEvents();
+                        if (hasLatest && pred(latest)) {
+                            return latest;
+                        }
+                        g_usleep(10'000);
+                    }
+                    require(false, std::string("Timed out waiting for awake state: ") + label);
+                    return PluginItem{};
+                };
+                auto applyState = [&](PluginItem state) {
+                    state.number = awakeItem.number;
+                    tallStatus.setPlugins({parsed, state});
+                    tall.scene.advance(0.5);
+                    tall.scene.advance(0.1);
+                };
+                auto menuList = [&] {
+                    const auto lists = morphglass::testing::all<morphglass::CollectionView>(tallStatus.menu()->view());
+                    require(!lists.empty(), "awake menu CollectionView missing");
+                    return lists.front();
+                };
+                auto hasSection = [](const PluginItem &it, const std::string &id) {
+                    for (const auto &s : it.menu) {
+                        if (s.id == id) {
+                            return true;
+                        }
+                    }
+                    return false;
+                };
+                auto hasRow = [](const PluginItem &it, const std::string &id) {
+                    for (const auto &s : it.menu) {
+                        for (const auto &r : s.rows) {
+                            if (r.id == id) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                };
+
+                PluginService service(
+                    [&](const std::vector<PluginItem> &items) {
+                        for (const auto &it : items) {
+                            if (it.manifest.id == "awake") {
+                                latest = it;
+                                hasLatest = true;
+                                history.push_back(it);
+                            }
+                        }
+                    },
+                    {awakePluginDir}
+                );
+                service.setEnabledOverrides({});
+                const auto initialCollapsed = waitFor(
+                    [&](const PluginItem &it) { return !hasSection(it, "settings") && hasSection(it, "footer"); },
+                    "initial collapsed"
+                );
+                applyState(initialCollapsed);
+
+                const double hCollapsed = tallStatus.menu()->preferredContentSize().height;
+                const auto footerCollapsed = tallStatus.menu()->cell("toggle-settings");
+                require(footerCollapsed != nullptr, "collapsed footer cell missing");
+                const double footerYCollapsed = footerCollapsed->frame().origin.y;
+                require(
+                    footerYCollapsed + footerCollapsed->frame().size.height <=
+                        tallStatus.menu()->view()->bounds().size.height + 1.0,
+                    "collapsed footer clipped outside menu bounds"
+                );
+
+                // Tap Settings button inside PluginFooterView and verify it invokes toggle-settings.
+                const auto footerButtons = morphglass::testing::all<morphglass::Button>(footerCollapsed);
+                require(!footerButtons.empty(), "footer Settings button missing");
+                tall.pluginEvents.clear();
+                tall.tap(footerButtons[0]);
+                tall.scene.advance(0.1);
+                require(
+                    tall.pluginEvents == std::vector<std::string>{"plugin-invoke awake toggle-settings"},
+                    "Expected Settings button to invoke toggle-settings"
+                );
+
+                service.sendAction("awake", "toggle-settings", "");
+                const auto expanded = waitFor(
+                    [&](const PluginItem &it) { return hasSection(it, "settings") && !hasRow(it, "auto-note"); },
+                    "expanded settings"
+                );
+                applyState(expanded);
+                const double hExpanded = tallStatus.menu()->preferredContentSize().height;
+                require(
+                    hExpanded > hCollapsed + 90.0,
+                    "expanded popover height did not grow (collapsed=" + std::to_string(hCollapsed) +
+                        " expanded=" + std::to_string(hExpanded) + ")"
+                );
+                const auto autoCell = tallStatus.menu()->cell("automatic");
+                const auto cutoffCell = tallStatus.menu()->cell("cutoff");
+                const auto hideCell = tallStatus.menu()->cell("hide");
+                const auto accentCell = tallStatus.menu()->cell("system-accent");
+                const auto footerExpanded = tallStatus.menu()->cell("toggle-settings");
+                require(
+                    autoCell && cutoffCell && hideCell && accentCell && footerExpanded,
+                    std::string("expanded settings rows or footer missing:") +
+                        " auto=" + (autoCell ? "1" : "0") +
+                        " cutoff=" + (cutoffCell ? "1" : "0") +
+                        " hide=" + (hideCell ? "1" : "0") +
+                        " accent=" + (accentCell ? "1" : "0") +
+                        " footer=" + (footerExpanded ? "1" : "0") +
+                        " hC=" + std::to_string(hCollapsed) +
+                        " hE=" + std::to_string(hExpanded) +
+                        " listH=" + std::to_string(menuList()->bounds().size.height) +
+                        " viewH=" + std::to_string(tallStatus.menu()->view()->bounds().size.height) +
+                        " contentH=" + std::to_string(menuList()->collectionViewLayout()->collectionViewContentSize().height)
+                );
+                require(
+                    footerExpanded->frame().origin.y >=
+                        accentCell->frame().origin.y + accentCell->frame().size.height - 0.5,
+                    "expanded footer overlaps system-accent row"
+                );
+                const double layoutExpanded =
+                    std::min(menuList()->collectionViewLayout()->collectionViewContentSize().height,
+                             MenuController::maximumHeight);
+                require(
+                    near(hExpanded, layoutExpanded, 1.0),
+                    "expanded preferred height mismatches layout content height (" +
+                        std::to_string(hExpanded) + " vs " + std::to_string(layoutExpanded) + ")"
+                );
+
+                // Toggle automatic on -> adds multi-line auto-note and must self-size taller.
+                service.sendAction("awake", "automatic", "on");
+                const auto withNote = waitFor(
+                    [&](const PluginItem &it) { return hasSection(it, "settings") && hasRow(it, "auto-note"); },
+                    "expanded with auto-note"
+                );
+                applyState(withNote);
+                const double hWithNote = tallStatus.menu()->preferredContentSize().height;
+                require(
+                    hWithNote > hExpanded + 20.0,
+                    "multi-line auto-note did not grow popover (expanded=" + std::to_string(hExpanded) +
+                        " withNote=" + std::to_string(hWithNote) + ")"
+                );
+
+                // Collapse Settings -> exact height & footer Y recovery, contentOffset.y == 0.
+                service.sendAction("awake", "toggle-settings", "");
+                const auto collapsedAgain = waitFor(
+                    [&](const PluginItem &it) { return !hasSection(it, "settings") && hasSection(it, "footer"); },
+                    "collapsed again"
+                );
+                applyState(collapsedAgain);
+                const double hCollapsedAgain = tallStatus.menu()->preferredContentSize().height;
+                const auto footerCollapsedAgain = tallStatus.menu()->cell("toggle-settings");
+                require(footerCollapsedAgain != nullptr, "collapsed-again footer missing");
+                require(
+                    near(hCollapsedAgain, hCollapsed, 1.0),
+                    "collapsed popover did not recover exact height (" +
+                        std::to_string(hCollapsedAgain) + " vs " + std::to_string(hCollapsed) + ")"
+                );
+                require(
+                    near(footerCollapsedAgain->frame().origin.y, footerYCollapsed, 1.0),
+                    "collapsed footer Y drifted (" +
+                        std::to_string(footerCollapsedAgain->frame().origin.y) + " vs " +
+                        std::to_string(footerYCollapsed) + ")"
+                );
+                require(
+                    near(menuList()->contentOffset().y, 0.0, 0.5),
+                    "collapsed list contentOffset.y not reset to 0"
+                );
+
+                // Re-expand and collapse a second time.
+                service.sendAction("awake", "toggle-settings", "");
+                const auto expanded2 = waitFor(
+                    [&](const PluginItem &it) { return hasSection(it, "settings") && hasRow(it, "auto-note"); },
+                    "re-expanded with auto-note"
+                );
+                applyState(expanded2);
+                const double hExpanded2 = tallStatus.menu()->preferredContentSize().height;
+                require(
+                    near(hExpanded2, hWithNote, 1.0),
+                    "re-expanded height mismatch (" + std::to_string(hExpanded2) + " vs " +
+                        std::to_string(hWithNote) + ")"
+                );
+
+                service.sendAction("awake", "toggle-settings", "");
+                const auto collapsed3 = waitFor(
+                    [&](const PluginItem &it) { return !hasSection(it, "settings") && hasSection(it, "footer"); },
+                    "collapsed third"
+                );
+                applyState(collapsed3);
+                const double hCollapsed3 = tallStatus.menu()->preferredContentSize().height;
+                require(
+                    near(hCollapsed3, hCollapsed, 1.0),
+                    "second collapse height mismatch (" + std::to_string(hCollapsed3) + " vs " +
+                        std::to_string(hCollapsed) + ")"
+                );
+                tallStatus.open({});
+                tall.scene.advance(0.6);
+            }
+
+            status.open({});
+            desktop.scene.advance(0.6);
+        }
+    }
+
+    fs::remove_all(temp, ec);
+}
+
 int main(int count, char **words) {
     // Not the settings of who runs this.
     setenv("GSETTINGS_BACKEND", "memory", true);
@@ -11389,6 +12262,10 @@ int main(int count, char **words) {
             finding();
             return 0;
         }
+        if (count > 1 && std::string(words[1]) == "plugins") {
+            plugins();
+            return 0;
+        }
         if (count > 1 && std::string(words[1]) == "desktop") {
             dock();
             dockMenu();
@@ -11525,6 +12402,7 @@ int main(int count, char **words) {
         wallpaperPicker();
         tray();
         traySent();
+        plugins();
     } catch (const std::exception &error) {
         std::cerr << "FAILED: " << error.what() << '\n';
         return 1;

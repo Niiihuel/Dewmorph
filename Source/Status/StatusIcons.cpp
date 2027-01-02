@@ -166,6 +166,18 @@ void WiFiIcon::setOn(bool on) {
     setNeedsLayout();
 }
 
+void WiFiIcon::setSearching(bool isSearching) {
+    if (std::exchange(isSearching_, isSearching) == isSearching) {
+        return;
+    }
+    if (isSearching) {
+        all_->addSymbolEffect(SymbolEffect::variableColor());
+    } else {
+        all_->removeSymbolEffect(SymbolEffect::Kind::VariableColor);
+    }
+    setNeedsLayout();
+}
+
 void WiFiIcon::layoutSubviews() {
     View::layoutSubviews();
     const auto place = [this](View &view, lightmorph::Point middle) {
@@ -174,8 +186,8 @@ void WiFiIcon::layoutSubviews() {
     };
     const auto size = bounds().size;
     place(*all_, {size.width / 2, size.height / 2});
-    all_->setAlpha(isOn_ && strength_ < 3 ? dim : 1);
-    reach_->setHidden(!isOn_ || strength_ <= 0 || strength_ >= 3);
+    all_->setAlpha(isOn_ && strength_ < 3 && !isSearching_ ? dim : 1);
+    reach_->setHidden(!isOn_ || isSearching_ || strength_ <= 0 || strength_ >= 3);
     const double radius = pointSize_ * (strength_ == 1   ? firstReach
                                         : strength_ == 2 ? secondReach
                                                          : wholeReach);

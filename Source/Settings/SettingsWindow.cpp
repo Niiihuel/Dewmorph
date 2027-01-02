@@ -106,6 +106,7 @@ std::optional<Pane> paneOf(const std::string &part) {
         {"sound", Pane::Sound},
         {"focus", Pane::Focus},
         {"language", Pane::Language},
+        {"plugins", Pane::Plugins},
         {"updates", Pane::Updates},
         {"wallpaper", Pane::Wallpaper}
     };
@@ -353,6 +354,8 @@ int showSettings(const std::string &part) {
              .setBrightness = [&](double level) { brightness.setLevel(level); },
              .setVolume = [&](const auto &nodes, double volume) { audio->setVolume(nodes, volume); },
              .setOutput = [&](uint32_t node) { audio->setOutput(node); },
+             .setMuted = [&](const auto &nodes, bool isMuted) { audio->setMuted(nodes, isMuted); },
+             .setInput = [&](const std::string &node) { audio->setInput(node); },
              .setNightShift = [changeShell](
                                   bool isOn
                               ) { changeShell([&](ShellSettings &now) { now.isNightShift = isOn; }); },
@@ -430,6 +433,56 @@ int showSettings(const std::string &part) {
                         });
                     });
                 });
+            },
+        .addPlugin =
+            [&] {
+                chooseFile(
+                    window->window(),
+                    tr("Plugin"),
+                    "zip;tar;tar.gz;tgz;tar.xz;tar.zst;7z",
+                    [&](const std::string &file) {
+                        files.perform([&settings, file] {
+                            performOnMainThread([&settings, offer = openPlugin(file)] {
+                                settings->offerPlugin(offer);
+                            });
+                        });
+                    }
+                );
+            },
+        .installPlugin =
+            [&, changeShell](const PluginManifest &offered) {
+                files.perform([&, changeShell, offered] {
+                    const auto problem = installPlugin(offered);
+                    performOnMainThread([&, changeShell, offered, problem, all = discoverPlugins()] {
+                        change([&](SettingsState &state) {
+                            state.plugins = all;
+                            state.pluginOffer = {.problem = problem};
+                        });
+                        if (problem.empty()) {
+                            changeShell([&](ShellSettings &now) { now.plugins[offered.id] = true; });
+                            shell.say("plugins");
+                        }
+                    });
+                });
+            },
+        .removePlugin =
+            [&, changeShell](const PluginManifest &plugin) {
+                files.perform([&, changeShell, plugin] {
+                    const auto problem = removePlugin(plugin);
+                    performOnMainThread([&, changeShell, plugin, problem, all = discoverPlugins()] {
+                        change([&](SettingsState &state) {
+                            state.plugins = all;
+                            state.pluginOffer = {.problem = problem};
+                        });
+                        if (problem.empty()) {
+                            changeShell([&](ShellSettings &now) {
+                                now.plugins.erase(plugin.id);
+                                now.pluginValues.erase(plugin.id);
+                            });
+                            shell.say("plugins");
+                        }
+                    });
+                });
             }
     };
     morphglass::SDLHost::Options options;
@@ -440,6 +493,7 @@ int showSettings(const std::string &part) {
             state.shell = keptShellSettings();
             state.computer = thisComputer();
             state.hasStorage = !programBeside("dewmorph-storage").empty();
+            state.plugins = discoverPlugins();
         });
         root = SettingsController::create(settings);
         const auto view = root->view();
@@ -490,8 +544,12 @@ int showSettings(const std::string &part) {
         });
         auto wallpapers = allWallpapers();
         loadSmall(wallpapers, std::filesystem::path(g_get_user_cache_dir()) / "dewmorph" / "wallpapers");
-        performOnMainThread([&settings, wallpapers] {
-            settings->change([&](SettingsState &state) { state.wallpapers = wallpapers; });
+        auto plugins = discoverPlugins();
+        performOnMainThread([&settings, wallpapers, plugins] {
+            settings->change([&](SettingsState &state) {
+                state.wallpapers = wallpapers;
+                state.plugins = plugins;
+            });
         });
     });
     host->run();

@@ -50,6 +50,9 @@ constexpr unsigned opportunistic = 0x800 | 0x1000;
 constexpr guint32 saveToDisk = 0x1;
 // By then its connection is among the objects, or came and went.
 constexpr unsigned settlingTime = 1000;
+// A look that ends at once is seen too, and one that never ends is over by then.
+constexpr unsigned scanSeen = 1200;
+constexpr unsigned longestScan = 15000;
 
 std::string bytes(GVariant *value) {
     if (!value || !g_variant_is_of_type(value, G_VARIANT_TYPE_BYTESTRING)) {
@@ -69,6 +72,10 @@ std::vector<dbus::Value> itemsOf(const dbus::Value &list) {
         }
     }
     return items;
+}
+
+double lastScanOf(GDBusProxy *wireless) {
+    return dbus::number(dbus::property(wireless, "LastScan").get());
 }
 
 std::string textIn(GVariant *settings, const char *name) {
@@ -134,6 +141,14 @@ struct NetworkService::Connection {
     // The network of each settings, empty for what is not Wi-Fi.
     std::map<std::string, std::string> known;
     std::optional<Joining> joining;
+    struct Scan {
+        uint64_t number = 0;
+        // When the one before ended, as the device tells it.
+        double before = 0;
+        bool isEnding = false;
+    };
+    std::optional<Scan> scan;
+    uint64_t lastScan = 0;
     std::string failed;
 
     // The one that was asked for last, until it is on or is not.
@@ -271,6 +286,15 @@ void NetworkService::read() {
         });
         state.isPresent = wireless != nullptr;
         connection_->device = wireless ? g_dbus_proxy_get_object_path(wireless.get()) : "";
+        if (auto &scan = connection_->scan) {
+            if (!state.isOn || !wireless) {
+                scan.reset();
+            } else if (!scan->isEnding && lastScanOf(wireless.get()) != scan->before) {
+                scan->isEnding = true;
+                finishScan(scan->number, scanSeen);
+            }
+        }
+        state.isScanning = connection_->scan.has_value();
         const auto device = objects.find(connection_->device, deviceInterface);
         const double does = device ? dbus::number(dbus::property(device.get(), "State").get()) : 0;
         const std::string active =
@@ -779,10 +803,39 @@ void NetworkService::setOn(bool on) {
 
 void NetworkService::scan() {
     perform([this] {
-        if (connection_ && !connection_->device.empty()) {
-            call(connection_->device, wirelessInterface, "RequestScan", g_variant_new("(a{sv})", nullptr));
+        if (!connection_ || connection_->device.empty() || connection_->scan) {
+            return;
         }
+        const auto wireless = connection_->objects->find(connection_->device, wirelessInterface);
+        const uint64_t number = ++connection_->lastScan;
+        connection_->scan = {.number = number, .before = wireless ? lastScanOf(wireless.get()) : 0};
+        call(
+            connection_->device,
+            wirelessInterface,
+            "RequestScan",
+            g_variant_new("(a{sv})", nullptr),
+            [this, number](GVariant *reply) {
+                if (!reply) {
+                    // It has just looked, and what it knows is what there is.
+                    finishScan(number, scanSeen);
+                }
+            }
+        );
+        finishScan(number, longestScan);
+        read();
     });
+}
+
+void NetworkService::finishScan(uint64_t scan, unsigned delayInMilliseconds) {
+    perform(
+        [this, scan] {
+            if (connection_ && connection_->scan && connection_->scan->number == scan) {
+                connection_->scan.reset();
+                read();
+            }
+        },
+        delayInMilliseconds
+    );
 }
 
 void NetworkService::leave() {

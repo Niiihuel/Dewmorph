@@ -25,8 +25,6 @@ class SliderRow;
 // the name of what it changes.
 class SliderContent : public morphglass::View {
     public:
-    static std::shared_ptr<SliderContent> create(std::shared_ptr<SliderRow> slider);
-
     lightmorph::Size sizeThatFits(lightmorph::Size available) const override;
 
     protected:

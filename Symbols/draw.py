@@ -14,12 +14,22 @@ def box(x, y, width, height, radius):
     r = min(radius, width / 2, height / 2)
     c = r * (1 - CURVE)
     right, foot = x + width, y + height
-    return (
-        f"M{x + r} {y} L{right - r} {y} C{right - c} {y} {right} {y + c} {right} {y + r} "
-        f"L{right} {foot - r} C{right} {foot - c} {right - c} {foot} {right - r} {foot} "
-        f"L{x + r} {foot} C{x + c} {foot} {x} {foot - c} {x} {foot - r} "
-        f"L{x} {y + r} C{x} {y + c} {x + c} {y} {x + r} {y} Z"
-    )
+    straight_x = right - 2 * r > x + 1e-6 or (right - r) > (x + r) + 1e-6
+    straight_y = (foot - r) > (y + r) + 1e-6
+    parts = [f"M{x + r:.4f} {y:.4f}"]
+    if straight_x:
+        parts.append(f"L{right - r:.4f} {y:.4f}")
+    parts.append(f"C{right - c:.4f} {y:.4f} {right:.4f} {y + c:.4f} {right:.4f} {y + r:.4f}")
+    if straight_y:
+        parts.append(f"L{right:.4f} {foot - r:.4f}")
+    parts.append(f"C{right:.4f} {foot - c:.4f} {right - c:.4f} {foot:.4f} {right - r:.4f} {foot:.4f}")
+    if straight_x:
+        parts.append(f"L{x + r:.4f} {foot:.4f}")
+    parts.append(f"C{x + c:.4f} {foot:.4f} {x:.4f} {foot - c:.4f} {x:.4f} {foot - r:.4f}")
+    if straight_y:
+        parts.append(f"L{x:.4f} {y + r:.4f}")
+    parts.append(f"C{x:.4f} {y + c:.4f} {x + c:.4f} {y:.4f} {x + r:.4f} {y:.4f} Z")
+    return " ".join(parts)
 
 
 # Each is filled by itself, so that they can be one over another.
@@ -195,6 +205,26 @@ SYMBOLS = {
     ),
     "menubar.dock.rectangle": (
         (19, 15), [frame(0, 0, 19, 15, 2.8), box(0.7, 3.2, 17.6, 1.1, 0), box(3.6, 9.9, 11.8, 2.2, 0.5)]
+    ),
+    "awake.laptop.idle": (
+        (18.0, 12.6),
+        [
+            frame(1.6, 0.4, 14.8, 10.2, 2.2, 1.35),
+            box(0.0, 10.8, 18.0, 1.6, 0.8),
+            bar(5.3, 5.2, 2.6, 1.25),
+            bar(10.1, 5.2, 2.6, 1.25),
+        ],
+    ),
+    "awake.laptop.active": (
+        (18.0, 12.6),
+        [
+            box(1.6, 0.4, 14.8, 10.6, 2.2)
+            + " "
+            + box(5.4, 3.2, 2.2, 4.5, 1.1)
+            + " "
+            + box(10.4, 3.2, 2.2, 4.5, 1.1),
+            box(0.0, 10.8, 18.0, 1.6, 0.8),
+        ],
     ),
 }
 

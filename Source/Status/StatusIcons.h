@@ -35,6 +35,13 @@ class WiFiIcon final : public morphglass::View {
         return isOn_;
     }
 
+    // Its arcs light one after the other while it looks for networks, or joins one.
+    void setSearching(bool isSearching);
+
+    bool isSearching() const {
+        return isSearching_;
+    }
+
     lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
 
     protected:
@@ -46,6 +53,7 @@ class WiFiIcon final : public morphglass::View {
     double pointSize_ = 0;
     int strength_ = 3;
     bool isOn_ = true;
+    bool isSearching_ = false;
     std::shared_ptr<morphglass::ImageView> all_;
     std::shared_ptr<morphglass::View> reach_;
     std::shared_ptr<morphglass::ImageView> reached_;

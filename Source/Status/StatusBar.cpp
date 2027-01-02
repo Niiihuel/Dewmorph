@@ -4,6 +4,7 @@
 //
 
 #include "Status/StatusBar.h"
+#include "ControlCenter/MixerView.h"
 #include "ControlCenter/PanelContent.h"
 #include "ControlCenter/SliderRow.h"
 #include "Language/Language.h"
@@ -17,6 +18,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/TimelineView/TimelineView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
+#include "Plugins/PluginView.h"
 #include "Notifications/NotificationCard.h"
 #include "Status/Clock.h"
 #include "Status/HeaderButton.h"
@@ -54,6 +56,8 @@ constexpr double controlSize = 13;
 constexpr double titleSize = 13;
 // A longer name of an application ends in an ellipsis.
 constexpr double widestTitle = 240;
+constexpr double widestPlugin = 380;
+constexpr double pluginPadding = 8;
 constexpr const char *desktopGroup = "Desktop";
 constexpr double tallestScreen = 10000;
 constexpr double widestScreen = 10000;
@@ -290,6 +294,12 @@ void StatusBar::press(Menu menu) {
         actions_.tray.open(item->number);
         return;
     }
+    if (const PluginItem *item = plugin(menu); item && item->menu.empty()) {
+        if (actions_.plugins.click) {
+            actions_.plugins.click(item->manifest.id);
+        }
+        return;
+    }
     switch (menu) {
         case Menu::Recording:
             actions_.capture.stop();
@@ -323,6 +333,9 @@ bool StatusBar::hasMenu(Menu menu) const {
         case Menu::Clock:
             return false;
         default:
+            if (const PluginItem *item = plugin(menu)) {
+                return !item->menu.empty();
+            }
             const TrayItem *item = program(menu);
             return !item || !item->rows.empty();
     }
@@ -412,6 +425,9 @@ void StatusBar::setNetwork(NetworkState state) {
     const auto joined = std::ranges::find(network_.networks, true, &WiFiNetwork::isJoined);
     const bool isJoined = joined != network_.networks.end();
     wifiIcon_->setOn(network_.isOn);
+    wifiIcon_->setSearching(
+        network_.isOn && (network_.isScanning || std::ranges::any_of(network_.networks, &WiFiNetwork::isJoining))
+    );
     wifiIcon_->setStrength(isJoined ? joined->strength : 0);
     setItem(Menu::WiFi, network_.isPresent, !network_.isOn ? tr("Off") : isJoined ? joined->name : tr("On"));
     if (controls_) {
@@ -457,6 +473,15 @@ void StatusBar::setAppearance(const Appearance &appearance) {
 void StatusBar::setBluetooth(BluetoothState state) {
     bluetooth_ = std::move(state);
     bluetoothIcon_->setAlpha(bluetooth_.isOn ? 1 : offAlpha);
+    const bool isBusy = bluetooth_.isOn && (bluetooth_.isSearching ||
+                                            std::ranges::any_of(bluetooth_.devices, &BluetoothDevice::isConnecting));
+    if (std::exchange(isBluetoothBusy_, isBusy) != isBusy) {
+        if (isBusy) {
+            bluetoothIcon_->addSymbolEffect(SymbolEffect::breathe());
+        } else {
+            bluetoothIcon_->removeSymbolEffect(SymbolEffect::Kind::Breathe);
+        }
+    }
     setItem(Menu::Bluetooth, bluetooth_.isPresent, bluetooth_.isOn ? tr("On") : tr("Off"));
     if (controls_) {
         controls_->setBluetooth(bluetooth_);
@@ -503,8 +528,8 @@ void StatusBar::setAudio(const AudioState &audio) {
         controls_->setInput(audio_.input);
     }
     const double volume = heardVolume(audio_.output);
-    if (slider_ && listed_ == Menu::Sound) {
-        slider_->setValue(volume);
+    if (mixer_) {
+        mixer_->setAudio(audio_);
     }
     soundIcon_->setImage(
         (volume > 0
@@ -661,6 +686,74 @@ void StatusBar::setTray(std::vector<TrayItem> items) {
     }
 }
 
+const PluginItem *StatusBar::plugin(std::optional<Menu> menu) const {
+    if (!isPlugin(menu)) {
+        return nullptr;
+    }
+    const auto item = std::ranges::find_if(plugins_, [&](const PluginItem &each) {
+        return menu == static_cast<Menu>(static_cast<uint32_t>(Menu::Plugin) + each.number);
+    });
+    return item == plugins_.end() ? nullptr : &*item;
+}
+
+void StatusBar::setPlugins(std::vector<PluginItem> items) {
+    plugins_ = std::move(items);
+    for (const auto menu : {wanted_, listed_}) {
+        if (isPlugin(menu)) {
+            const PluginItem *item = plugin(menu);
+            if (!item || !item->visible || item->segments.empty() || item->menu.empty()) {
+                open({});
+            }
+        }
+    }
+    if (drag_ && isPlugin(drag_->menu) && !plugin(drag_->menu)) {
+        drag_.reset();
+    }
+    std::erase_if(icons_, [this](const Item &each) {
+        const bool isGone = isPlugin(each.menu) && !plugin(each.menu);
+        if (isGone) {
+            each.button->removeFromSuperview();
+        }
+        return isGone;
+    });
+    for (const PluginItem &each : plugins_) {
+        const auto menu = static_cast<Menu>(static_cast<uint32_t>(Menu::Plugin) + each.number);
+        if (std::ranges::find(icons_, menu, &Item::menu) == icons_.end()) {
+            const auto header = drag_ ? headerNow() : layout_.header;
+            addItem(menu, "plugin " + each.manifest.id, each.manifest.name.c_str(), PluginView::create());
+            applyHeader(header);
+        }
+        Item &shown = item(menu);
+        shown.button->setAccessibilityLabel(each.manifest.name);
+        shown.button->setAccessibilityValue(each.accessibility);
+        std::static_pointer_cast<PluginView>(shown.icon)->setSegments(each.segments);
+        const bool present = each.visible && !each.segments.empty();
+        if (shown.isPresent != present) {
+            shown.isPresent = present;
+            shown.button->setHidden(!shown.isShown());
+        }
+    }
+    setNeedsLayout();
+    if (plugin(listed_)) {
+        update();
+    }
+}
+
+void StatusBar::updatePluginPopover(std::optional<Menu> shown) {
+    const PluginItem *item = plugin(shown);
+    const std::string next = item ? item->manifest.id : "";
+    if (next == openPluginPopover_) {
+        return;
+    }
+    if (!openPluginPopover_.empty() && actions_.plugins.setPopoverOpen) {
+        actions_.plugins.setPopoverOpen(openPluginPopover_, false);
+    }
+    openPluginPopover_ = next;
+    if (!openPluginPopover_.empty() && actions_.plugins.setPopoverOpen) {
+        actions_.plugins.setPopoverOpen(openPluginPopover_, true);
+    }
+}
+
 const TrayItem *StatusBar::program(std::optional<Menu> menu) const {
     const auto item = std::ranges::find_if(tray_, [&](const TrayItem &each) {
         return menu == static_cast<Menu>(static_cast<uint32_t>(Menu::Program) + each.number);
@@ -807,7 +900,7 @@ std::vector<MenuSection> StatusBar::ownSectionsOf(Menu menu) {
                     awaited_ = device.address;
                     actions_.setConnected(device.path, true);
                 },
-                sliderContent_
+                mixer_
             );
         case Menu::Display:
             return {
@@ -833,6 +926,20 @@ std::vector<MenuSection> StatusBar::ownSectionsOf(Menu menu) {
             });
         default:
             break;
+    }
+    if (const PluginItem *item = plugin(menu)) {
+        return pluginMenu(
+            *item,
+            actions_.plugins,
+            [this](const std::string &word) {
+                open({});
+                if (actions_.hear) {
+                    actions_.hear(word);
+                }
+            },
+            &pluginMenuCache_,
+            [this] { open({}); }
+        );
     }
     if (const TrayItem *item = program(menu)) {
         return trayMenu(*item, actions_.tray, [this, number = item->number](int row) {
@@ -931,13 +1038,8 @@ void StatusBar::closePage(size_t index) {
 void StatusBar::makeContent(Menu menu) {
     showsMore_.reset();
     if (menu == Menu::Sound) {
-        slider_ = SliderRow::volume([this](double volume) {
-            if (audio_.output) {
-                actions_.setVolume(audio_.output->nodes, volume);
-            }
-        });
-        sliderContent_ = SliderContent::create(slider_);
-        slider_->setValue(heardVolume(audio_.output));
+        mixer_ = MixerView::create(actions_.setVolume, actions_.setMuted);
+        mixer_->setAudio(audio_);
     } else if (menu == Menu::Display) {
         slider_ = SliderRow::brightness(actions_.setBrightness);
         display_ = DisplayContent::create(slider_, actions_.setDark, actions_.setNightShift);
@@ -1042,11 +1144,13 @@ void StatusBar::follow() {
                     bar->pages_.clear();
                     bar->slider_.reset();
                     bar->playing_.reset();
-                    bar->sliderContent_.reset();
+                    bar->mixer_.reset();
                     bar->display_.reset();
                     bar->listed_.reset();
                     bar->searchNear();
                     bar->shown_.reset();
+                    bar->pluginMenuCache_.clear();
+                    bar->updatePluginPopover({});
                     bar->follow();
                 }
             });
@@ -1107,6 +1211,7 @@ void StatusBar::follow() {
         return;
     }
     shown_ = wanted_;
+    updatePluginPopover(shown_);
     // One that has just come has no place yet.
     layoutIfNeeded();
     if (const auto panel = panelOf(shown_)) {
@@ -1361,12 +1466,13 @@ std::shared_ptr<View> StatusBar::hitTest(lightmorph::Point point) {
 }
 
 double StatusBar::paddingOf(Menu menu) {
-    return isLeading(menu) ? itemPadding : trailingPadding;
+    return isLeading(menu) ? itemPadding : isPlugin(menu) ? pluginPadding : trailingPadding;
 }
 
 double StatusBar::widthOf(const Item &item) const {
-    const auto fitting = item.icon->sizeThatFits({widestTitle, itemHeight});
-    return std::min(std::ceil(fitting.width), widestTitle) + 2 * paddingOf(item.menu);
+    const double maxWidth = isPlugin(item.menu) ? widestPlugin : widestTitle;
+    const auto fitting = item.icon->sizeThatFits({maxWidth, itemHeight});
+    return std::min(std::ceil(fitting.width), maxWidth) + 2 * paddingOf(item.menu);
 }
 
 double StatusBar::takenBy(const Item &item) const {
@@ -1391,7 +1497,7 @@ void StatusBar::layoutSubviews() {
         lightmorph::Point origin{
             isLeading(item.menu) ? left : nextIcon(right, width), (bounds().size.height - itemHeight) / 2
         };
-        if (!isDragged && (item.menu >= Menu::Program || controlOf(item.menu))) {
+        if (!isDragged && (isPlugin(item.menu) || item.menu >= Menu::Program || controlOf(item.menu))) {
             const bool fits = origin.x >= left;
             item.button->setHidden(!fits);
             if (!fits) {
@@ -1402,7 +1508,8 @@ void StatusBar::layoutSubviews() {
             (isLeading(item.menu) ? left : right) += isLeading(item.menu) ? width : -takenBy(item);
         }
         const auto set = [&] {
-            const double height = item.icon->sizeThatFits({widestTitle, itemHeight}).height;
+            const double maxWidth = isPlugin(item.menu) ? widestPlugin : widestTitle;
+            const double height = item.icon->sizeThatFits({maxWidth, itemHeight}).height;
             item.button->setFrame({origin.x, origin.y, width, itemHeight});
             const double padding = paddingOf(item.menu);
             item.icon->setFrame({padding, (itemHeight - height) / 2, width - 2 * padding, height});

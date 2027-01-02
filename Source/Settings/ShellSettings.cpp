@@ -33,6 +33,8 @@ constexpr const char *dockMagnifiedSizeName = "DockMagnifiedSize";
 constexpr const char *dockMagnifiesName = "DockMagnifies";
 constexpr const char *dockHidesName = "DockHides";
 constexpr const char *dockEdgeName = "DockEdge";
+constexpr const char *pluginsName = "PluginStates";
+constexpr const char *pluginValuesName = "PluginValues";
 
 DockSettings keptDock(const std::filesystem::path &folder) {
     const auto side = [&](const char *name, int otherwise) {
@@ -123,7 +125,41 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
     for (std::string name; std::getline(silent, name);) {
         settings.silent.insert(name);
     }
+    std::istringstream plugins(keptText(pluginsName, folder));
+    for (std::string line; std::getline(plugins, line);) {
+        if (line.size() > 1 && (line.front() == '+' || line.front() == '-')) {
+            settings.plugins[line.substr(1)] = line.front() == '+';
+        }
+    }
+    // The plugin and the setting have no spaces, and the value may.
+    std::istringstream values(keptText(pluginValuesName, folder));
+    for (std::string line; std::getline(values, line);) {
+        std::istringstream words(line);
+        std::string plugin;
+        std::string setting;
+        std::string value;
+        if (words >> plugin >> setting && words.get() == ' ' && std::getline(words, value)) {
+            settings.pluginValues[plugin][setting] = value;
+        }
+    }
     return settings;
+}
+
+bool isPluginEnabled(const PluginManifest &manifest, const ShellSettings &settings) {
+    const auto found = settings.plugins.find(manifest.id);
+    return found != settings.plugins.end() ? found->second : manifest.enabledByDefault;
+}
+
+std::string
+pluginValue(const PluginManifest &manifest, const PluginSetting &setting, const ShellSettings &settings) {
+    const auto plugin = settings.pluginValues.find(manifest.id);
+    if (plugin != settings.pluginValues.end()) {
+        const auto value = plugin->second.find(setting.id);
+        if (value != plugin->second.end() && setting.takes(value->second)) {
+            return value->second;
+        }
+    }
+    return setting.value;
 }
 
 void keep(const ShellSettings &now, const ShellSettings &before, const std::filesystem::path &folder) {
@@ -182,6 +218,22 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
             names += name + "\n";
         }
         keep({}, folder, {{silentName, names}});
+    }
+    if (now.plugins != before.plugins) {
+        std::string lines;
+        for (const auto &[id, enabled] : now.plugins) {
+            lines += (enabled ? "+" : "-") + id + "\n";
+        }
+        keep({}, folder, {{pluginsName, lines}});
+    }
+    if (now.pluginValues != before.pluginValues) {
+        std::string lines;
+        for (const auto &[plugin, values] : now.pluginValues) {
+            for (const auto &[setting, value] : values) {
+                lines += plugin + " " + setting + " " + value + "\n";
+            }
+        }
+        keep({}, folder, {{pluginValuesName, lines}});
     }
 }
 

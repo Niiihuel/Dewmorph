@@ -100,16 +100,11 @@ class AudioService::Connection {
     }
 
     void setOutput(uint32_t node) {
-        loop_.perform([this, node] {
-            const std::string name = isActive(defaults_) ? outputNames_[node] : "";
-            if (!name.empty()) {
-                // As `wpctl set-default` does it.
-                gboolean done = FALSE;
-                g_signal_emit_by_name(
-                    defaults_, "set-default-configured-node-name", "Audio/Sink", name.c_str(), &done
-                );
-            }
-        });
+        loop_.perform([this, node] { setDefault("Audio/Sink", outputNames_[node]); });
+    }
+
+    void setInput(std::string node) {
+        loop_.perform([this, node = std::move(node)] { setDefault("Audio/Source", node); });
     }
 
     void listen(std::optional<uint32_t> node) {
@@ -128,6 +123,14 @@ class AudioService::Connection {
 
     private:
     using Clock = std::chrono::steady_clock;
+
+    // As `wpctl set-default` does it.
+    void setDefault(const char *kind, const std::string &name) {
+        if (isActive(defaults_) && !name.empty()) {
+            gboolean done = FALSE;
+            g_signal_emit_by_name(defaults_, "set-default-configured-node-name", kind, name.c_str(), &done);
+        }
+    }
 
     // Only that sound: without `node.dont-fallback` it would be given the microphone once it ends.
     void hear() {
@@ -463,7 +466,7 @@ class AudioService::Connection {
             state.input = std::move(stream);
         }
         readCaptures(state);
-        readInputs(state);
+        readInputs(state, input);
         return state;
     }
 
@@ -485,7 +488,7 @@ class AudioService::Connection {
         return playback;
     }
 
-    void readInputs(AudioState &state) {
+    void readInputs(AudioState &state, guint32 input) {
         g_autoptr(WpIterator) iterator =
             wp_object_manager_new_filtered_iterator(captures_, WP_TYPE_NODE, nullptr);
         g_auto(GValue) value = G_VALUE_INIT;
@@ -493,7 +496,8 @@ class AudioService::Connection {
             auto *node = static_cast<WpPipewireObject *>(g_value_get_object(&value));
             const std::string kind = property(node, "media.class");
             if (kind.starts_with("Audio/Source") || kind == "Audio/Duplex") {
-                state.inputs.push_back({property(node, "node.name"), describe(node).name});
+                const bool isDefault = wp_proxy_get_bound_id(WP_PROXY(node)) == input;
+                state.inputs.push_back({property(node, "node.name"), describe(node).name, isDefault});
             }
         }
         std::ranges::sort(state.inputs, {}, &AudioInput::name);
@@ -618,6 +622,10 @@ void AudioService::setMuted(std::vector<uint32_t> nodes, bool isMuted) {
 
 void AudioService::setOutput(uint32_t node) {
     connection_->setOutput(node);
+}
+
+void AudioService::setInput(std::string node) {
+    connection_->setInput(std::move(node));
 }
 
 void AudioService::listen(std::optional<uint32_t> node) {

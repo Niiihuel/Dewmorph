@@ -35,6 +35,9 @@ class SettingsController final : public morphglass::ViewController {
     // The services tell with this how things are.
     void change(const std::function<void(SettingsState &state)> &edit);
 
+    // One that was brought, to be installed if the user says so.
+    void offerPlugin(PluginOffer offer);
+
     const SettingsState &state() const {
         return state_;
     }
@@ -91,6 +94,8 @@ class SettingsController final : public morphglass::ViewController {
         std::vector<double> scales;
         // Those of the list of the sound: an output, or a device to connect.
         std::vector<std::function<void()>> outputs;
+        std::shared_ptr<SliderRow> input;
+        std::map<std::string, std::shared_ptr<SliderRow>> applications;
         // The files that the choices are of, and those that move.
         std::vector<std::filesystem::path> files;
         std::vector<std::filesystem::path> movingFiles;
@@ -125,6 +130,8 @@ class SettingsController final : public morphglass::ViewController {
     std::vector<MenuSection> tunnelSections(const std::string &path, bool isRemoving);
 
     std::vector<MenuSection> packageSections(const std::string &name, bool isRemoving);
+
+    std::vector<MenuSection> pluginSections(const std::string &id, bool isRemoving);
 
     std::vector<MenuSection> deviceSections(const std::string &path);
 

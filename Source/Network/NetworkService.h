@@ -84,6 +84,8 @@ struct NetworkState {
     // Whether the computer has Wi-Fi.
     bool isPresent = false;
     bool isOn = false;
+    // While it looks for the networks that there are, as it was asked to.
+    bool isScanning = false;
     // The one in use, then the ones with more signal, and by name.
     std::vector<WiFiNetwork> networks{};
 
@@ -180,6 +182,9 @@ class NetworkService final : public SystemService {
     void joining(const std::string &active, const std::string &added);
 
     void finishJoining(bool joined);
+
+    // That of this number, a moment later. The next one has another.
+    void finishScan(uint64_t scan, unsigned delayInMilliseconds);
 
     void call(
         const std::string &path,

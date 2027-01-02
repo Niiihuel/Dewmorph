@@ -8,6 +8,7 @@
 #include "Appearance/AppearanceService.h"
 #include "Applications/ApplicationService.h"
 #include "Applications/PackageService.h"
+#include "Plugins/PluginInstaller.h"
 #include "Settings/Keyboard.h"
 #include "Settings/ScreenSize.h"
 #include "Settings/Programs.h"
@@ -37,6 +38,7 @@ enum class Pane : uint8_t {
     Dock,
     Display,
     Bar,
+    Plugins,
     Wallpaper,
     Notifications,
     Sound,
@@ -112,6 +114,9 @@ struct SettingsState {
     std::vector<Application> applications{};
     std::string tunnelProblem{};
     PackagesState packages{};
+    std::vector<PluginManifest> plugins{};
+    // The last one that was brought, until it is installed.
+    PluginOffer pluginOffer{};
 
     // The one on the desktop, or null.
     const Wallpaper *wallpaper() const;
@@ -172,6 +177,11 @@ struct SettingsActions {
     std::function<void()> openFocus{};
     std::function<void()> openInputs{};
     std::function<void(const std::string &name)> openProgram{};
+    std::function<void(const std::string &id)> openPlugin{};
+    // Asks for its file.
+    std::function<void()> addPlugin{};
+    std::function<void(const PluginManifest &offered)> installPlugin{};
+    std::function<void(const PluginManifest &plugin)> removePlugin{};
 };
 
 // What a pane has besides its rows, while it is open.
@@ -190,6 +200,9 @@ struct PaneViews {
     std::shared_ptr<morphglass::View> controls{};
     std::shared_ptr<morphglass::View> progress{};
     std::shared_ptr<morphglass::View> search{};
+    // Of the sound: the volume of the microphone, and those of the applications by their names.
+    std::shared_ptr<morphglass::View> input{};
+    std::map<std::string, std::shared_ptr<morphglass::View>> applications{};
 };
 
 // Whether the computer has what it is about.
@@ -282,6 +295,23 @@ std::vector<MenuSection> tunnelPage(
 
 std::vector<MenuSection>
 removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function<void()> back);
+
+// Of a plugin: whether it is on, what its author lets the user choose and where it comes from.
+std::vector<MenuSection> pluginPage(
+    const SettingsState &state,
+    const std::string &id,
+    const SettingsActions &actions,
+    std::function<void()> back,
+    std::function<void()> remove
+);
+
+std::vector<MenuSection> removingPage(
+    const PluginManifest &plugin, const SettingsActions &actions, std::function<void()> back
+);
+
+// Before the one that was brought is installed.
+std::vector<MenuSection>
+pluginOfferPage(const SettingsState &state, const SettingsActions &actions, std::function<void()> back);
 
 // Of what neither is an application nor comes from Dewmorph.
 std::vector<MenuSection>

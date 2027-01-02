@@ -144,6 +144,7 @@ add_library(DewmorphShell STATIC
     Source/ControlCenter/ControlGrid.cpp
     Source/ControlCenter/ControlLayout.cpp
     Source/ControlCenter/MediaTile.cpp
+    Source/ControlCenter/MixerView.cpp
     Source/ControlCenter/PanelContent.cpp
     Source/ControlCenter/SliderRow.cpp
     Source/Display/BrightnessService.cpp
@@ -201,6 +202,11 @@ add_library(DewmorphShell STATIC
     Source/Notifications/NotificationCenter.cpp
     Source/Notifications/NotificationHistory.cpp
     Source/Notifications/NotificationService.cpp
+    Source/Plugins/PluginInstaller.cpp
+    Source/Plugins/PluginMenuViews.cpp
+    Source/Plugins/PluginService.cpp
+    Source/Plugins/PluginTypes.cpp
+    Source/Plugins/PluginView.cpp
     Source/Player/PlayerController.cpp
     Source/Player/PlayerWindow.cpp
     Source/Privacy/CameraService.cpp
@@ -346,6 +352,44 @@ target_link_libraries(DewmorphPlayer PRIVATE DewmorphShell)
 set_target_properties(DewmorphPlayer PROPERTIES OUTPUT_NAME dewmorph-player CXX_EXTENSIONS OFF)
 add_dependencies(DewmorphPlayer Dewmorph)
 
+# Bundled out-of-process plugin: system resource monitor in the menu bar.
+add_executable(DewmorphPluginStats
+    Plugins/SystemStats/StatsReader.cpp
+    Plugins/SystemStats/main.cpp)
+target_compile_features(DewmorphPluginStats PRIVATE cxx_std_20)
+target_link_libraries(DewmorphPluginStats PRIVATE ${CMAKE_DL_LIBS})
+target_compile_options(DewmorphPluginStats PRIVATE -Wformat -Werror=format-security)
+set_target_properties(DewmorphPluginStats PROPERTIES
+    OUTPUT_NAME dewmorph-plugin-stats
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/system-stats"
+    CXX_EXTENSIONS OFF)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/SystemStats/plugin.json"
+    "${CMAKE_CURRENT_BINARY_DIR}/plugins/system-stats/plugin.json"
+    COPYONLY)
+add_dependencies(Dewmorph DewmorphPluginStats)
+
+# Bundled out-of-process plugin: Awake (systemd-logind lid/sleep inhibitor) and its JSON CLI.
+add_executable(DewmorphPluginAwake
+    Plugins/Awake/AwakeEngine.cpp
+    Plugins/Awake/main.cpp)
+target_compile_features(DewmorphPluginAwake PRIVATE cxx_std_20)
+target_link_libraries(DewmorphPluginAwake PRIVATE PkgConfig::GIO)
+target_compile_options(DewmorphPluginAwake PRIVATE -Wformat -Werror=format-security)
+set_target_properties(DewmorphPluginAwake PROPERTIES
+    OUTPUT_NAME dewmorph-plugin-awake
+    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/plugins/awake"
+    CXX_EXTENSIONS OFF)
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/Awake/plugin.json"
+    "${CMAKE_CURRENT_BINARY_DIR}/plugins/awake/plugin.json"
+    COPYONLY)
+add_executable(DewmorphAwakeCLI Plugins/Awake/cli.cpp)
+target_compile_features(DewmorphAwakeCLI PRIVATE cxx_std_20)
+target_compile_options(DewmorphAwakeCLI PRIVATE -Wformat -Werror=format-security)
+set_target_properties(DewmorphAwakeCLI PROPERTIES OUTPUT_NAME dewmorph-awake CXX_EXTENSIONS OFF)
+add_dependencies(Dewmorph DewmorphPluginAwake DewmorphAwakeCLI)
+
 enable_testing()
 add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)
 target_link_libraries(DewmorphTests PRIVATE DewmorphDocuments)
@@ -367,3 +411,9 @@ file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/Wallpapers" "${CMAKE_CURRENT_BINAR
 # The drawings of the devices, in the same way.
 install(DIRECTORY Devices/ DESTINATION lib/dewmorph/devices)
 file(CREATE_LINK "${CMAKE_CURRENT_SOURCE_DIR}/Devices" "${CMAKE_CURRENT_BINARY_DIR}/devices" SYMBOLIC)
+# Bundled plugins.
+install(TARGETS DewmorphPluginStats RUNTIME DESTINATION lib/dewmorph/plugins/system-stats)
+install(FILES Plugins/SystemStats/plugin.json DESTINATION lib/dewmorph/plugins/system-stats)
+install(TARGETS DewmorphPluginAwake RUNTIME DESTINATION lib/dewmorph/plugins/awake)
+install(FILES Plugins/Awake/plugin.json DESTINATION lib/dewmorph/plugins/awake)
+install(TARGETS DewmorphAwakeCLI RUNTIME DESTINATION lib/dewmorph)

@@ -940,10 +940,11 @@ void ControlCenterController::layoutMarks(
     if (isShown && tile.badge->accessibilityLabel() != label) {
         View::performWithoutAnimation([&] {
             const auto parts = tile.badge->subviews();
-            if (parts.size() > 1) {
-                parts.back()->removeFromSuperview();
+            // Not the last one, which may be the button's own.
+            if (tile.sign) {
+                tile.sign->removeFromSuperview();
             }
-            const auto symbol = makeSymbol(
+            const auto symbol = tile.sign = makeSymbol(
                 isOther ? "plus" : "minus", badgeSymbol, badgeSide, isOther ? Color::white() : Color::label()
             );
             symbol->setUserInteractionEnabled(false);

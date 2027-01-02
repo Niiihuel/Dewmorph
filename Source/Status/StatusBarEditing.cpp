@@ -181,7 +181,7 @@ void StatusBar::applyHeader(const std::vector<HeaderPlace> &header) {
         return std::tuple(
             !isLeading(item.menu),
             place == header.end() ? -1 : place - header.begin(),
-            item.menu >= Menu::Program ? -number : number
+            (item.menu >= Menu::Program || isPlugin(item.menu)) ? -number : number
         );
     };
     std::ranges::stable_sort(icons_, {}, placeOf);
@@ -236,7 +236,10 @@ bool StatusBar::dragControl(Control control, lightmorph::Point point) {
         // The icons of the programs leave their room to the others.
         double used = own.isShown() ? 0 : takenBy(own);
         for (const Item &each : icons_) {
-            used += each.isShown() && !isLeading(each.menu) && each.menu < Menu::Program ? takenBy(each) : 0;
+            used += each.isShown() && !isLeading(each.menu) && !isPlugin(each.menu) &&
+                            each.menu < Menu::Program
+                        ? takenBy(each)
+                        : 0;
         }
         if (!isOver || !own.isPresent || used > bounds().size.width - edge - start) {
             return false;
@@ -295,13 +298,23 @@ void StatusBar::endDrag(bool stays) {
         return;
     }
     const Drag drag = *std::exchange(drag_, {});
-    // What is not a control cannot be brought back, so it does not leave.
-    if (!stays || (drag.isOut && !controlOf(drag.menu))) {
+    // What is not a control or a plugin cannot be brought back, so it does not leave.
+    if (!stays || (drag.isOut && !controlOf(drag.menu) && !isPlugin(drag.menu))) {
         applyHeader(drag.before);
         moveIcons();
         return;
     }
     if (drag.isOut) {
+        if (isPlugin(drag.menu)) {
+            if (const PluginItem *p = plugin(drag.menu); p && actions_.plugins.setEnabled) {
+                actions_.plugins.setEnabled(p->manifest.id, false);
+            }
+            Item &own = item(drag.menu);
+            own.isIn = false;
+            own.button->setHidden(true);
+            moveIcons();
+            return;
+        }
         Item &own = item(drag.menu);
         own.isIn = false;
         own.button->setHidden(true);

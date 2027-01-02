@@ -277,6 +277,11 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
         change(CABLE, f"{NM}.Device", State=V("u", 30))
     elif method == "Disconnect" and interface == f"{NM}.Device":
         leave()
+    elif method == "RequestScan":
+        def look():
+            before = objects[WIFI][f"{NM}.Device.Wireless"]["LastScan"].get_int64()
+            change(WIFI, f"{NM}.Device.Wireless", LastScan=V("x", before + 1))
+        GLib.timeout_add(2500, look)
     elif method in ("StartDiscovery", "StopDiscovery"):
         def hear():
             for each in [each for each in objects if "/dev_" in each]:
@@ -401,7 +406,8 @@ add(ADDRESSES, **{f"{NM}.IP4Config": {
 add(f"{NM_PATH}/ActiveConnection/home", **{f"{NM}.Connection.Active": {"State": V("u", 2), "Connection": V("o", home)}})
 add(WIFI, **{f"{NM}.Device": {"State": V("u", 100), "Ip4Config": V("o", ADDRESSES),
                               "ActiveConnection": V("o", f"{NM_PATH}/ActiveConnection/home")},
-             f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0])}})
+             f"{NM}.Device.Wireless": {"AccessPoints": V("ao", points), "ActiveAccessPoint": V("o", points[0]),
+                                       "LastScan": V("x", 1)}})
 
 WIRED = f"{NM_PATH}/Settings/wired"
 settings[WIRED] = {"connection": {"type": V("s", "802-3-ethernet")}, "ipv4": {"method": V("s", "auto")}}
