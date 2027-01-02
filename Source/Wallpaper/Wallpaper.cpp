@@ -10,15 +10,19 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <format>
 #include <fstream>
 #include <glib.h>
 #include <locale>
+#include <optional>
 #include <regex>
+#include <semaphore>
 #include <set>
 #include <string_view>
 #include <thread>
 #include <tuple>
+#include <unistd.h>
 
 namespace dewmorph {
 namespace {
@@ -30,8 +34,9 @@ constexpr const char *videoKind = ".mp4";
 constexpr const char *liveEnding = ".live";
 // Of the cards that are not in the middle, and of those of the settings.
 constexpr double smallSide = 768;
-// Each has a whole picture in memory for a moment.
 constexpr size_t loaders = 4;
+// Read cached thumbnails and write new ones while at most three full photos are decoded.
+constexpr int decoders = 3;
 // Of what is left of one that is blurred, and how far each of its three passes goes at each side.
 constexpr double blurredSide = 96;
 constexpr int blurReach = 3;
@@ -117,12 +122,18 @@ void loadSmall(std::vector<Wallpaper> &wallpapers, const std::filesystem::path &
         used.insert(files.back());
     }
     std::atomic<size_t> next = 0;
+    std::counting_semaphore<decoders> decoding(decoders);
     const auto load = [&] {
         for (size_t index = 0; (index = next++) < wallpapers.size();) {
             Wallpaper &one = wallpapers[index];
             one.small = loadImage(files[index]);
-            if (const auto whole = one.small ? nullptr : loadImage(one.file)) {
-                one.small = shrunk(whole, smallSide);
+            if (!one.small) {
+                decoding.acquire();
+                one.small = shrunk(loadImage(one.file), smallSide);
+                decoding.release();
+                if (!one.small) {
+                    continue;
+                }
                 const auto png = encode(*one.small);
                 g_file_set_contents(
                     files[index].c_str(),
@@ -155,25 +166,28 @@ double lightnessAbove(const Image &picture, lightmorph::Size screen, double heig
     const auto whole = picture.pixelSize();
     const auto width = static_cast<size_t>(whole.width);
     const auto rows = static_cast<size_t>(whole.height);
-    std::vector<uint8_t> bytes;
-    // Those of a file are only read at their own size.
-    if (!picture.source()->rasterize(width, rows, whole, bytes)) {
+    if (!width || !rows || !(screen.width > 0 && screen.height > 0 && height > 0)) {
         return 0;
     }
     const double scale = std::max(screen.width / whole.width, screen.height / whole.height);
     // Its middle is what is seen, as the desktop draws it.
     const auto left = static_cast<size_t>((whole.width - screen.width / scale) / 2);
     const auto top = static_cast<size_t>((whole.height - screen.height / scale) / 2);
-    const size_t bottom = std::min(top + static_cast<size_t>(std::ceil(height / scale)), rows);
-    double sum = 0;
-    size_t count = 0;
-    for (size_t y = top; y < bottom; ++y) {
-        for (size_t x = left; x < width - left; ++x, ++count) {
-            const uint8_t *pixel = bytes.data() + (y * width + x) * 4;
-            sum += 0.0722 * pixel[0] + 0.7152 * pixel[1] + 0.2126 * pixel[2];
-        }
+    const size_t bottom = top + static_cast<size_t>(std::min(std::ceil(height / scale), double(rows - top)));
+    if (bottom <= top || left >= width - left) {
+        return 0;
     }
-    return count ? sum / 255 / static_cast<double>(count) : 0;
+    double sum = 0;
+    const bool read = picture.source()->readPixels([&](std::span<const uint8_t> bytes) {
+        for (size_t y = top; y < bottom; ++y) {
+            for (size_t x = left; x < width - left; ++x) {
+                const uint8_t *pixel = bytes.data() + (y * width + x) * 4;
+                sum += 0.0722 * pixel[0] + 0.7152 * pixel[1] + 0.2126 * pixel[2];
+            }
+        }
+    });
+    const size_t count = (width - 2 * left) * (bottom - top);
+    return read ? sum / 255 / static_cast<double>(count) : 0;
 }
 
 Color averageOf(const Image &picture) {
@@ -211,6 +225,34 @@ Color sharedAverage(const std::filesystem::path &path) {
         }
     }
     return {parts[0], parts[1], parts[2]};
+}
+
+std::filesystem::path loginWallpaper() {
+    const char *folder = std::getenv("DEWMORPH_GREETER_DIR");
+    return std::filesystem::path(folder ? folder : "/usr/local/lib/dewmorph") / "wallpaper";
+}
+
+void shareWithLogin(const std::filesystem::path &picture, const std::filesystem::path &file) {
+    if (access(file.c_str(), W_OK) != 0) {
+        return;
+    }
+    const auto read = [](const std::filesystem::path &each) -> std::optional<std::string> {
+        g_autofree char *bytes = nullptr;
+        gsize size = 0;
+        return g_file_get_contents(each.c_str(), &bytes, &size, nullptr)
+                   ? std::optional(std::string(bytes, size))
+                   : std::nullopt;
+    };
+    const auto wanted = read(picture);
+    if (!wanted || wanted == read(file)) {
+        return;
+    }
+    // shortcut: written in its place, since the folder is of root, and one that is cut short stays until the
+    // shell starts again; give the user a folder of their own there if that is ever seen.
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!out.write(wanted->data(), static_cast<std::streamsize>(wanted->size())).flush()) {
+        g_printerr("Dewmorph: the wallpaper of the login screen cannot be written\n");
+    }
 }
 
 std::shared_ptr<const Image> blurred(const Image &picture) {

@@ -77,6 +77,14 @@ void shareAverage(const morphglass::Color &color, const std::filesystem::path &f
 // The one that was told, or a gray when none was.
 morphglass::Color sharedAverage(const std::filesystem::path &file = averageFile());
 
+// Where the login screen has its picture, which it cannot take from the folder of the user.
+std::filesystem::path loginWallpaper();
+
+// Copies it there, if the installer of the login screen left the file to this user.
+void shareWithLogin(
+    const std::filesystem::path &picture, const std::filesystem::path &file = loginWallpaper()
+);
+
 // Its colors without its shapes and darker, for what is over it to be seen.
 std::shared_ptr<const morphglass::Image> blurred(const morphglass::Image &picture);
 

@@ -159,6 +159,7 @@ int drawWallpaper(const std::string &screen) {
     const auto view = std::make_shared<DesktopView>();
     SDLHost::Options options;
     options.window = window->window();
+    options.pipelines = SDLHost::Pipelines::OnDemand;
     const auto host = SDLHost::create(options, [&] {
         const auto controller = std::make_shared<ViewController>();
         controller->setView(view);

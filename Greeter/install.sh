@@ -2,8 +2,8 @@
 # install.sh: makes the lock screen of Dewmorph the login screen too, with greetd and niri, for who runs this:
 #   sudo Greeter/install.sh niri        from a checkout, which it leaves a copy of
 #   sudo dewmorph-greeter niri          from the package, whose updates it follows
-# enters niri, or another of /usr/share/wayland-sessions. Run it again to enter another, to take a new
-# wallpaper, or after building. The login screen of before stays for when this one fails.
+# enters niri, or another of /usr/share/wayland-sessions. Run it again to enter another, or
+# after building. The login screen of before stays for when this one fails.
 set -euo pipefail
 source=$(dirname "$(realpath "$0")")
 # The package has the program over this folder.
@@ -42,8 +42,12 @@ key=picture-uri
 [ "$(setting org.gnome.desktop.interface color-scheme || true)" = prefer-dark ] && key=picture-uri-dark
 uri=$(setting org.gnome.desktop.background $key || true)
 picture=$(printf '%b' "${uri//%/\\x}")
-rm -f "$dir/wallpaper"
-[ -f "${picture#file://}" ] && install -m 644 "${picture#file://}" "$dir/wallpaper"
+# The shell of the user writes it from here on, as it changes, and what it wrote stays.
+if [ "$(stat -c %U "$dir/wallpaper" 2> /dev/null)" != "$user" ]; then
+    rm -f "$dir/wallpaper"
+    [ -f "${picture#file://}" ] || picture=/dev/null
+    install -m 644 -o "$user" "${picture#file://}" "$dir/wallpaper"
+fi
 
 # Last, when all the rest is there.
 if [ "$old" != "$dir/greeter-session" ]; then

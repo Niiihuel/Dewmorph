@@ -62,10 +62,14 @@ class AppearanceService final : public SystemService {
     private:
     void read();
 
+    // That of every program with a window, as the user has it.
+    void readGlass();
+
     const std::shared_ptr<Handler> handler_;
     GSettings *settings_ = nullptr;
     // Of the wallpaper.
     GSettings *background_ = nullptr;
+    GFileMonitor *kept_ = nullptr;
     std::optional<Appearance> now_;
 };
 
@@ -83,6 +87,9 @@ std::filesystem::path wallpaper();
 
 // The same, or an empty path while the user has not chosen any.
 std::filesystem::path chosenWallpaper();
+
+// That of the lock screen: `own`, or that of the desktop when it is empty or is gone. From any thread.
+std::filesystem::path lockedWallpaper(const std::filesystem::path &own);
 
 void chooseWallpaper(const std::filesystem::path &file);
 

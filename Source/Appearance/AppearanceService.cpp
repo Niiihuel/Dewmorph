@@ -4,6 +4,8 @@
 //
 
 #include "Appearance/AppearanceService.h"
+#include "MorphglassSDLHost.h"
+#include "Services/Kept.h"
 #include "Status/Clock.h"
 #include <algorithm>
 #include <cstdio>
@@ -95,6 +97,11 @@ std::filesystem::path chosenWallpaper() {
     return chosen ? wallpaper() : "";
 }
 
+std::filesystem::path lockedWallpaper(const std::filesystem::path &own) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(own, error) ? own : wallpaper();
+}
+
 void chooseWallpaper(const std::filesystem::path &file) {
     const auto [settings, key] = wallpaperSetting();
     if (!settings) {
@@ -175,10 +182,19 @@ void AppearanceService::open(GDBusConnection *) {
             g_signal_connect(each, "changed", G_CALLBACK(changed), this);
         }
     }
+    const auto keptChanged = +[](GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, AppearanceService *self) {
+        self->readGlass();
+    };
+    kept_ = watchKept(G_CALLBACK(keptChanged), this);
+    readGlass();
     read();
 }
 
 void AppearanceService::close() {
+    if (kept_) {
+        g_signal_handlers_disconnect_by_data(kept_, this);
+        g_clear_object(&kept_);
+    }
     for (GSettings **each : {&settings_, &background_}) {
         if (*each) {
             g_signal_handlers_disconnect_by_data(*each, this);
@@ -186,6 +202,10 @@ void AppearanceService::close() {
         }
     }
     read();
+}
+
+void AppearanceService::readGlass() {
+    performOnMainThread([tint = keptGlassTint()] { morphglass::SDLHost::setGlassTintAmount(tint / 100.0); });
 }
 
 void AppearanceService::read() {

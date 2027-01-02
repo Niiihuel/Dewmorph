@@ -16,6 +16,7 @@
 #include "Network/NetworkService.h"
 #include "Services/SystemBus.h"
 #include "Session/SessionService.h"
+#include "Settings/ShellSettings.h"
 #include "Vulkan/Device.h"
 #include "Wallpaper/Wallpaper.h"
 #include "Windows/CompositorService.h"
@@ -279,7 +280,7 @@ int lockScreen() {
         if (shown == 0) {
             return showLock(
                 session,
-                lookOf(getpwuid(getuid()), wallpaper(), moves),
+                lookOf(getpwuid(getuid()), lockedWallpaper(keptShellSettings().lockWallpaper), moves),
                 [](const auto &password) { return checkPassword(password); },
                 false
             );
@@ -315,7 +316,7 @@ int loginScreen(const std::string &user, const std::vector<std::string> &command
     // Nobody is in yet: when it fails, it is for who runs it to show another login screen.
     Session session;
     std::error_code error;
-    // The folder of the user is closed to it, and the installer leaves their wallpaper here.
+    // The folder of the user is closed to it, and the shell leaves their wallpaper here, with shareWithLogin.
     // greeter-session tells where: the program there can be a link to the package's.
     const char *folder = std::getenv("DEWMORPH_GREETER_DIR");
     const auto picture = (folder ? std::filesystem::path(folder)
