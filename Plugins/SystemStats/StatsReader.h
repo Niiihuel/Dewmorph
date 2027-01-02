@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace dewmorph::stats {
 
@@ -17,6 +18,8 @@ struct Snapshot {
     double cpuPct = 0;
     double userPct = 0;
     double systemPct = 0;
+    // Of the last readings, the newest at the end.
+    std::vector<double> cpuPast{};
     unsigned cores = 1;
 
     uint64_t memUsedBytes = 0;
@@ -66,6 +69,7 @@ class StatsReader final {
     void readSystemInfo(Snapshot &out) const;
 
     const std::filesystem::path root_;
+    std::vector<double> cpuPast_;
     bool hasPrevious_ = false;
     double lastTime_ = 0;
 

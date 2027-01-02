@@ -511,7 +511,6 @@ void AwakeEngine::loadConfig() {
     config_.automatic = readBool("automatic", false);
     config_.cutoff = sanitizeCutoff(readInt("cutoff", 20));
     config_.hideWhenInactive = readBool("hideWhenInactive", false);
-    config_.useAwakeAccent = readBool("useAwakeAccent", true);
 }
 
 void AwakeEngine::saveConfig() const {
@@ -524,7 +523,6 @@ void AwakeEngine::saveConfig() const {
     g_key_file_set_boolean(file, "Awake", "automatic", config_.automatic ? TRUE : FALSE);
     g_key_file_set_integer(file, "Awake", "cutoff", config_.cutoff);
     g_key_file_set_boolean(file, "Awake", "hideWhenInactive", config_.hideWhenInactive ? TRUE : FALSE);
-    g_key_file_set_boolean(file, "Awake", "useAwakeAccent", config_.useAwakeAccent ? TRUE : FALSE);
     g_key_file_save_to_file(file, stateFile_.c_str(), nullptr);
 }
 
@@ -537,18 +535,11 @@ bool AwakeEngine::shouldHideIcon(double nowMono) const {
            nowMono >= *hideAfterMono_;
 }
 
-std::string AwakeEngine::accentString() const {
-    return config_.useAwakeAccent ? awakeOrangeHex : "accent";
-}
-
-std::string AwakeEngine::headerTitle() const {
-    if (!active_) {
-        return "Awake";
-    }
-    if (!config_.closedMode) {
-        return "Keep the lid open";
-    }
-    return protected_ ? "Closed-lid mode on" : "Awake";
+std::string AwakeEngine::lidState() const {
+    return !active_               ? ""
+           : !config_.closedMode ? "Keep the lid open"
+           : protected_          ? "Closed-lid mode on"
+                                 : "";
 }
 
 std::string AwakeEngine::headerSubtitle(double nowEpoch) const {
@@ -697,7 +688,6 @@ void AwakeEngine::setPopoverOpen(bool isOpen, double nowMono) {
     if (isOpen) {
         hideAfterMono_.reset();
     } else {
-        showDetails_ = false;
         if (config_.hideWhenInactive && !active_) {
             hideAfterMono_ = nowMono + hideDelaySeconds;
         }
@@ -745,11 +735,6 @@ void AwakeEngine::handleAction(const std::string &actionId, const std::string &v
         } else {
             hideAfterMono_.reset();
         }
-    } else if (actionId == "system-accent") {
-        config_.useAwakeAccent = !(value == "on" || (value.empty() && config_.useAwakeAccent));
-        saveConfig();
-    } else if (actionId == "toggle-settings") {
-        showDetails_ = !showDetails_;
     } else if (actionId == "quit") {
         stopSession("Quit", nowMono);
         stopRequested_ = true;
@@ -847,7 +832,6 @@ std::string AwakeEngine::statusJson(
         out += R"(,"battery-cutoff":)" + std::to_string(config_.cutoff);
         out += R"(,"start-on-power":)" + std::string(config_.automatic ? "true" : "false");
         out += R"(,"hide-when-inactive":)" + std::string(config_.hideWhenInactive ? "true" : "false");
-        out += R"(,"use-system-accent":)" + std::string(config_.useAwakeAccent ? "false" : "true");
         out += '}';
     }
     if (!error.empty()) {
@@ -917,12 +901,6 @@ CliReply AwakeEngine::handleCliCommand(
                 return {64, statusJson("configure", false, "Expected on or off.", nowEpoch, nowMono, true)};
             }
             config_.hideWhenInactive = (val == "on");
-            saveConfig();
-        } else if (key == "use-system-accent") {
-            if (val != "on" && val != "off") {
-                return {64, statusJson("configure", false, "Expected on or off.", nowEpoch, nowMono, true)};
-            }
-            config_.useAwakeAccent = (val == "off");
             saveConfig();
         } else {
             return {64, statusJson("configure", false, "Unknown setting: " + key, nowEpoch, nowMono, true)};
@@ -998,7 +976,6 @@ CliReply AwakeEngine::handleCliCommand(
 }
 
 std::string AwakeEngine::toPluginJson(double nowEpoch, double nowMono) const {
-    const std::string accent = accentString();
     const bool visible = !shouldHideIcon(nowMono);
     const char *symbol = active_ ? "awake.laptop.active" : "awake.laptop.idle";
     const Duration displayedDuration = active_ ? activeDuration_ : config_.duration;
@@ -1015,36 +992,29 @@ std::string AwakeEngine::toPluginJson(double nowEpoch, double nowMono) const {
     out += R"(,"automatic":)" + onOff(config_.automatic);
     out += R"(,"cutoff":)" + q(std::to_string(config_.cutoff));
     out += R"(,"hide":)" + onOff(config_.hideWhenInactive);
-    out += R"(,"system-accent":)" + onOff(!config_.useAwakeAccent) + "}";
+    out += "}";
     out += R"(,"segments":[{"kind":"symbol","name":)" + q(symbol) + R"(,"size":15,"tone":"default"}])";
 
-    // Section 1: Header (title, subtitle, Start/Stop capsule button).
-    out += R"(,"menu":[{"id":"header","title":"","rows":[)";
-    out += R"({"kind":"header","id":"header","buttonId":"toggle-session","title":)" + q(headerTitle());
-    out += R"(,"detail":)" + q(headerSubtitle(nowEpoch));
-    out += R"(,"buttonTitle":)" + q(active_ ? "Stop" : "Start");
-    if (!active_ && power_.ac) {
-        out += R"(,"buttonIcon":"bolt.fill")";
-    }
-    out += R"(,"buttonProminent":)" + std::string(active_ ? "false" : "true");
-    out += R"(,"buttonEnabled":)" + std::string(active_ || !needsPower() ? "true" : "false");
-    out += R"(,"tint":)" + q(accent) + "}]}";
+    // As the menus of the header: its name with a switch, what there is to choose, and its settings.
+    const auto isTrue = [](bool isIt) { return std::string(isIt ? "true" : "false"); };
+    const bool canStart = active_ || !needsPower();
+    out += R"(,"menu":[{"id":"session","title":"","rows":[)";
+    out += R"({"kind":"title","id":"toggle-session","title":"Awake","detail":)" + q(headerSubtitle(nowEpoch) + (lidState().empty() ? "" : "\n" + lidState()));
+    out += R"(,"on":)" + isTrue(active_) + R"(,"enabled":)" + isTrue(canStart) + "}]}";
 
-    // Section 2: Capsule segmented duration picker.
     out += R"(,{"id":"duration","title":"","rows":[)";
     out += R"({"kind":"segmented","id":"duration","options":["∞","30m","1h","2h","4h","8h","12h"],"selected":)" +
            std::to_string(selIdx) + "}]}";
 
-    // Section 3: Closed-lid and display sleep switches + contextual note.
     out += R"(,{"id":"controls","title":"","rows":[)";
-    out += R"({"kind":"switch","id":"closed-mode","title":"Run with lid closed","icon":"laptopcomputer","on":)" +
-           std::string(config_.closedMode ? "true" : "false") +
-           R"(,"enabled":)" + std::string(active_ ? "false" : "true") +
-           R"(,"tint":)" + q(accent) + "}";
+    const auto toggle = [&](const char *id, const char *title, const char *name, bool isOn, bool isEnabled) {
+        return R"({"kind":"choice","closesMenu":false,"id":)" + q(id) + R"(,"title":)" + q(title) +
+               R"(,"symbol":)" + q(name) + R"(,"on":)" + isTrue(isOn) + R"(,"enabled":)" + isTrue(isEnabled) + "}";
+    };
+    // What a session began with stays as it is.
+    out += toggle("closed-mode", "Run with lid closed", "laptopcomputer", config_.closedMode, !active_);
     if (config_.closedMode) {
-        out += R"(,{"kind":"switch","id":"keep-display","title":"Prevent display sleep","icon":"header.display","on":)" +
-               std::string(config_.keepDisplay ? "true" : "false") +
-               R"(,"tint":)" + q(accent) + "}";
+        out += "," + toggle("keep-display", "Prevent display sleep", "sun.max.fill", config_.keepDisplay, true);
         out += R"(,{"kind":"note","id":"display-note","title":)" + q(displayNote()) + "}";
     }
     if (active_ && (thermal_ == ThermalState::Serious || thermal_ == ThermalState::Critical)) {
@@ -1055,32 +1025,8 @@ std::string AwakeEngine::toPluginJson(double nowEpoch, double nowMono) const {
     }
     out += "]}";
 
-    // Section 4: Expandable Settings (in-place).
-    if (showDetails_) {
-        out += R"(,{"id":"settings","title":"","rows":[)";
-        out += R"({"kind":"switch","id":"automatic","title":"Start when plugged in","on":)" +
-               std::string(config_.automatic ? "true" : "false") + R"(,"tint":)" + q(accent) + "}";
-        if (config_.automatic) {
-            out += R"(,{"kind":"note","id":"auto-note","title":"Unplugging only stops sessions that started automatically."})";
-        }
-        out += R"(,{"kind":"popup","id":"cutoff","title":"Stop when battery reaches","value":)" +
-               q(std::to_string(config_.cutoff) + "%") +
-               R"(,"options":["5%","10%","15%","20%","25%","30%"]})";
-        out += R"(,{"kind":"switch","id":"hide","title":"Hide icon when no session is active","on":)" +
-               std::string(config_.hideWhenInactive ? "true" : "false") + R"(,"tint":)" + q(accent) + "}";
-        if (config_.hideWhenInactive) {
-            out += R"(,{"kind":"note","id":"hide-note","title":"Re-enable Awake from Settings → Plugins to show the icon."})";
-        }
-        out += R"(,{"kind":"switch","id":"system-accent","title":"Use system accent color","on":)" +
-               std::string(config_.useAwakeAccent ? "false" : "true") + R"(,"tint":)" + q(accent) + "}";
-        out += "]}";
-    }
-
-    // Section 5: Footer (Settings disclosure + Quit Awake).
     out += R"(,{"id":"footer","title":"","rows":[)";
-    out += R"({"kind":"footer","id":"toggle-settings","title":"Settings","icon":)" +
-           q(showDetails_ ? "chevron.up" : "gearshape") +
-           R"(,"secondaryId":"quit","secondaryTitle":"Quit Awake","secondaryClosesMenu":true,"shellAction":"disable-plugin"})";
+    out += R"({"kind":"choice","id":"settings","title":"Awake Settings…","shellAction":"plugin-settings"})";
     out += "]}]}";
     return out;
 }

@@ -4,6 +4,7 @@
 //
 
 #include "Plugins/PluginView.h"
+#include "Images/ImageFile.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
@@ -24,6 +25,9 @@ constexpr double defaultTextSize = 12.5;
 constexpr double defaultSymbolSize = 14.0;
 constexpr double defaultMeterWidth = 28.0;
 constexpr double meterHeight = 6.0;
+constexpr double defaultImageSide = 18.0;
+// For the densest screens.
+constexpr double imageScale = 3.0;
 constexpr double mutedAlpha = 0.62F;
 constexpr double trackAlpha = 0.22F;
 
@@ -143,6 +147,7 @@ void PluginView::rebuild() {
                 slot.container->addSubview(slot.first);
                 break;
             case SegmentKind::Symbol:
+            case SegmentKind::Image:
                 slot.symbol = std::make_shared<ImageView>();
                 slot.symbol->setUserInteractionEnabled(false);
                 slot.container->addSubview(slot.symbol);
@@ -199,6 +204,19 @@ void PluginView::apply(size_t index, const PluginSegment &seg) {
             slot.symbol->setTintColor(pluginColor(seg.valueColor));
             break;
         }
+        case SegmentKind::Image: {
+            const double side = seg.size > 0 ? std::min(seg.size, viewHeight) : defaultImageSide;
+            if (slot.symbolName != seg.value || slot.symbolSize != side) {
+                slot.symbolName = seg.value;
+                slot.symbolSize = side;
+                const int pixels = static_cast<int>(std::ceil(side * imageScale));
+                const auto image = vectorImage(seg.value, pixels, pixels);
+                slot.symbol->setImage(image ? image->withRenderingMode(ImageRenderingMode::AlwaysTemplate) : nullptr);
+                slot.symbol->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
+            }
+            slot.symbol->setTintColor(pluginColor(seg.valueColor));
+            break;
+        }
         case SegmentKind::Meter:
             slot.progress = std::clamp(seg.progress, 0.0, 1.0);
             slot.fill->setBackgroundColor(pluginColor(seg.valueColor));
@@ -219,6 +237,8 @@ double PluginView::widthOf(const Slot &slot) const {
             return std::max(slot.minWidth, std::ceil(slot.first->sizeThatFits(unbounded).width));
         case SegmentKind::Symbol:
             return std::max(slot.minWidth, std::ceil(slot.symbol->sizeThatFits(unbounded).width));
+        case SegmentKind::Image:
+            return std::max(slot.minWidth, slot.symbolSize);
         case SegmentKind::Meter:
             return slot.minWidth > 0 ? slot.minWidth : defaultMeterWidth;
     }
@@ -279,6 +299,12 @@ void PluginView::layoutSubviews() {
                 );
                 break;
             }
+            case SegmentKind::Image:
+                slot.container->setFrame({x, 0, width, viewHeight});
+                slot.symbol->setFrame(
+                    {(width - slot.symbolSize) / 2, (viewHeight - slot.symbolSize) / 2, slot.symbolSize, slot.symbolSize}
+                );
+                break;
             case SegmentKind::Meter: {
                 slot.container->setFrame({x, (viewHeight - meterHeight) / 2, width, meterHeight});
                 slot.fill->setFrame({0, 0, width * slot.progress, meterHeight});

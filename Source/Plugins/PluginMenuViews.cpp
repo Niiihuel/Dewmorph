@@ -11,8 +11,10 @@
 #include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Plugins/PluginView.h"
+#include "Plugins/PluginWidgets.h"
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 
 namespace dewmorph {
 namespace {
@@ -20,6 +22,7 @@ using namespace morphglass;
 
 // MenuController already applies panelMargin = 7, so 7 + 7 = 14pt total inner padding.
 constexpr double horizontalPadding = 7;
+constexpr double panelMargin = 7;
 constexpr double headerHeight = 46;
 constexpr double headerTop = 8;
 constexpr double headerBottom = 6;
@@ -337,6 +340,15 @@ class PluginFooterView final : public View {
     std::function<void()> onSecondary_;
 };
 
+std::string eachLineTranslated(const std::string &text) {
+    std::istringstream lines(text);
+    std::string result;
+    for (std::string line; std::getline(lines, line);) {
+        result += (result.empty() ? "" : "\n") + std::string(tr(line));
+    }
+    return result;
+}
+
 std::function<void()> makeActionCallback(
     const std::string &pluginId,
     const std::string &rowId,
@@ -365,7 +377,8 @@ std::function<void()> makeActionCallback(
                 close();
             }
             if (hear) {
-                hear(shellAction);
+                // Its own page.
+                hear(shellAction == "plugin-settings" ? "settings plugins " + pluginId : shellAction);
             }
             return;
         }
@@ -391,6 +404,11 @@ std::vector<MenuSection> pluginMenu(
     std::vector<MenuSection> sections;
     sections.reserve(item.menu.size());
     const std::string &pluginId = item.manifest.id;
+    const PluginPressHandler press = [actions, hear, close](const PluginPress &asked) {
+        makeActionCallback(
+            asked.plugin, asked.action, asked.shellAction, asked.value, false, actions, hear, close
+        )();
+    };
     for (const PluginMenuSection &srcSection : item.menu) {
         MenuSection dst{.title = tr(srcSection.title), .id = srcSection.id};
         for (const PluginMenuRow &src : srcSection.rows) {
@@ -400,6 +418,7 @@ std::vector<MenuSection> pluginMenu(
             row.detail = tr(src.detail);
             row.value = tr(src.value);
             row.icon = src.icon;
+            row.symbol = src.symbol;
             row.isOn = src.isOn;
             row.isEnabled = src.isEnabled;
             if (src.tint) {
@@ -485,8 +504,26 @@ std::vector<MenuSection> pluginMenu(
                         }
                     };
                     break;
+                case PluginMenuRow::Kind::View: {
+                    auto view = cache ? cache->getOrCreate<PluginWidgetView>(src.id, item.manifest, press)
+                                      : PluginWidgetView::createRow(item.manifest, press);
+                    view->setContent(src.content);
+                    row.kind = Kind::View;
+                    row.height = std::ceil(
+                        view->sizeThatFits({MenuController::width - 2 * panelMargin, MenuController::maximumHeight})
+                            .height
+                    );
+                    row.view = std::move(view);
+                    break;
+                }
                 case PluginMenuRow::Kind::Title:
                     row.kind = Kind::Title;
+                    row.detail = eachLineTranslated(src.detail);
+                    if (src.hasSwitch) {
+                        row.action = makeActionCallback(
+                            pluginId, src.id, src.shellAction, src.isOn ? "off" : "on", false, actions, hear, close
+                        );
+                    }
                     break;
                 case PluginMenuRow::Kind::Property:
                     row.kind = Kind::Property;
@@ -515,7 +552,7 @@ std::vector<MenuSection> pluginMenu(
                     row.action = makeActionCallback(
                         pluginId, src.id, src.shellAction, "", src.closesMenu, actions, hear, close
                     );
-                    if (row.icon.empty()) {
+                    if (row.icon.empty() && row.symbol.empty()) {
                         row.isPlain = true;
                     }
                     break;

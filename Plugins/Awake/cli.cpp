@@ -38,7 +38,7 @@ void printHelp() {
                  "dewmorph-awake schema | version       JSON contract or CLI version\n"
                  "Durations: 30m 1h 2h 4h 8h 12h forever\n"
                  "Settings: closed-mode, display-sleep-prevention, start-on-power,\n"
-                 "          hide-when-inactive, use-system-accent (on|off),\n"
+                 "          hide-when-inactive (on|off),\n"
                  "          battery-cutoff (5|10|15|20|25|30)\n";
 }
 
@@ -48,7 +48,7 @@ void printSchema() {
         << R"("durations":["forever","30m","1h","2h","4h","8h","12h"],)"
         << R"("settings":{"closed-mode":["on","off"],"display-sleep-prevention":["on","off"],)"
         << R"("start-on-power":["on","off"],"hide-when-inactive":["on","off"],)"
-        << R"("use-system-accent":["on","off"],"battery-cutoff":["5","10","15","20","25","30"]},)"
+        << R"("battery-cutoff":["5","10","15","20","25","30"]},)"
         << R"("exitCodes":{"0":"ok","1":"failed or blocked","64":"usage","69":"daemon unreachable"}})"
         << '\n';
 }

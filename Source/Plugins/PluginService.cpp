@@ -4,6 +4,7 @@
 //
 
 #include "Plugins/PluginService.h"
+#include "Language/Language.h"
 #include "Services/Json.h"
 #include <algorithm>
 #include <array>
@@ -351,6 +352,7 @@ void PluginService::startStream(Entry &entry) {
     g_subprocess_launcher_set_cwd(launcher, manifest.directory.c_str());
     g_subprocess_launcher_setenv(launcher, "DEWMORPH_PLUGIN_API", std::to_string(pluginApiVersion).c_str(), TRUE);
     g_subprocess_launcher_setenv(launcher, "DEWMORPH_PLUGIN_ID", manifest.id.c_str(), TRUE);
+    g_subprocess_launcher_setenv(launcher, "DEWMORPH_LANGUAGE", userLanguage().c_str(), TRUE);
 
     g_autoptr(GError) error = nullptr;
     const char *argv[] = {manifest.executable.c_str(), nullptr};
@@ -465,6 +467,7 @@ void PluginService::runPoll(
     g_subprocess_launcher_set_cwd(launcher, manifest.directory.c_str());
     g_subprocess_launcher_setenv(launcher, "DEWMORPH_PLUGIN_API", std::to_string(pluginApiVersion).c_str(), TRUE);
     g_subprocess_launcher_setenv(launcher, "DEWMORPH_PLUGIN_ID", manifest.id.c_str(), TRUE);
+    g_subprocess_launcher_setenv(launcher, "DEWMORPH_LANGUAGE", userLanguage().c_str(), TRUE);
     g_subprocess_launcher_setenv(launcher, "DEWMORPH_EVENT", event.c_str(), TRUE);
     if (!action.empty()) {
         g_subprocess_launcher_setenv(launcher, "DEWMORPH_ACTION", action.c_str(), TRUE);

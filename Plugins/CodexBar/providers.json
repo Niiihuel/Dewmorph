@@ -1,0 +1,1097 @@
+{
+ "codex": {
+  "name": "Codex",
+  "icon": "codex",
+  "color": "#49A3B0",
+  "dashboard": "https://chatgpt.com/settings/usage?tab=overview",
+  "status": "https://status.openai.com/",
+  "look": [
+   "face"
+  ],
+  "reserves": false
+ },
+ "openai": {
+  "name": "OpenAI",
+  "icon": "codex",
+  "color": "#0F826E",
+  "dashboard": "https://platform.openai.com/usage",
+  "status": "https://status.openai.com",
+  "look": [],
+  "reserves": false
+ },
+ "azureopenai": {
+  "name": "Azure OpenAI",
+  "icon": "codex",
+  "color": "#0078D4",
+  "dashboard": "https://ai.azure.com",
+  "status": "https://azure.status.microsoft/en-us/status",
+  "look": [],
+  "reserves": false
+ },
+ "claude": {
+  "name": "Claude",
+  "icon": "claude",
+  "color": "#CC7C5E",
+  "dashboard": "https://platform.claude.com/usage",
+  "status": "https://status.claude.com/",
+  "look": [
+   "notches"
+  ],
+  "reserves": true
+ },
+ "clinepass": {
+  "name": "ClinePass",
+  "icon": "clinepass",
+  "color": "#5487C8",
+  "dashboard": "https://app.cline.bot/dashboard/subscription?personal=true",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "cursor": {
+  "name": "Grok Build",
+  "icon": "cursor",
+  "color": "#F54E00",
+  "dashboard": "https://cursor.com/dashboard?tab=usage",
+  "status": "https://status.cursor.com",
+  "look": [],
+  "reserves": false
+ },
+ "opencode": {
+  "name": "OpenCode",
+  "icon": "opencode",
+  "color": "#3B82F6",
+  "dashboard": "https://opencode.ai/auth",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "opencodego": {
+  "name": "OpenCode Go",
+  "icon": "opencodego",
+  "color": "#3B82F6",
+  "dashboard": "https://opencode.ai/auth",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "alibaba": {
+  "name": "Alibaba",
+  "icon": "alibaba",
+  "color": "#FF6A00",
+  "dashboard": null,
+  "status": "https://status.aliyun.com",
+  "look": [],
+  "reserves": false
+ },
+ "alibabatokenplan": {
+  "name": "Alibaba Token Plan",
+  "icon": "alibaba",
+  "color": "#FF6A00",
+  "dashboard": null,
+  "status": "https://status.aliyun.com",
+  "look": [],
+  "reserves": false
+ },
+ "qwencloud": {
+  "name": "Qwen Cloud",
+  "icon": "qwencloud",
+  "color": "#615CED",
+  "dashboard": null,
+  "status": "https://status.alibabacloud.com",
+  "look": [],
+  "reserves": false
+ },
+ "factory": {
+  "name": "Droid",
+  "icon": "factory",
+  "color": "#FF6B35",
+  "dashboard": "https://app.factory.ai/settings/billing",
+  "status": "https://status.factory.ai",
+  "look": [
+   "factory"
+  ],
+  "reserves": false
+ },
+ "fireworks": {
+  "name": "Fireworks",
+  "icon": "fireworks",
+  "color": "#F25B1C",
+  "dashboard": "https://app.fireworks.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "gemini": {
+  "name": "Gemini",
+  "icon": "gemini",
+  "color": "#AB87EA",
+  "dashboard": "https://gemini.google.com",
+  "status": "https://www.google.com/appsstatus/dashboard/products/npdyhgECDJ6tB66MxXyo/history",
+  "look": [
+   "gemini"
+  ],
+  "reserves": false
+ },
+ "antigravity": {
+  "name": "Antigravity",
+  "icon": "antigravity",
+  "color": "#60BA7E",
+  "dashboard": null,
+  "status": "https://www.google.com/appsstatus/dashboard/products/npdyhgECDJ6tB66MxXyo/history",
+  "look": [
+   "gemini",
+   "antigravity"
+  ],
+  "reserves": false
+ },
+ "copilot": {
+  "name": "Copilot",
+  "icon": "copilot",
+  "color": "#A855F7",
+  "dashboard": "https://github.com/settings/copilot",
+  "status": "https://www.githubstatus.com/",
+  "look": [],
+  "reserves": false
+ },
+ "devin": {
+  "name": "Devin",
+  "icon": "devin",
+  "color": "#317CFF",
+  "dashboard": "https://app.devin.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "zai": {
+  "name": "z.ai / GLM",
+  "icon": "zai",
+  "color": "#E85A6A",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "minimax": {
+  "name": "MiniMax",
+  "icon": "minimax",
+  "color": "#FE603C",
+  "dashboard": "https://platform.minimax.io/user-center/payment/coding-plan?cycle_type=3",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "manus": {
+  "name": "Manus",
+  "icon": "manus",
+  "color": "#34322D",
+  "dashboard": "https://manus.im",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "kimi": {
+  "name": "Kimi Code",
+  "icon": "kimi",
+  "color": "#FE603C",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "kilo": {
+  "name": "Kilo",
+  "icon": "kilo",
+  "color": "#F27027",
+  "dashboard": "https://app.kilo.ai/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "kiro": {
+  "name": "Kiro",
+  "icon": "kiro",
+  "color": "#9046FF",
+  "dashboard": "https://app.kiro.dev/account/usage",
+  "status": "https://health.aws.amazon.com/health/status",
+  "look": [],
+  "reserves": false
+ },
+ "vertexai": {
+  "name": "Vertex AI",
+  "icon": "vertexai",
+  "color": "#4285F4",
+  "dashboard": "https://console.cloud.google.com/vertex-ai",
+  "status": "https://status.cloud.google.com",
+  "look": [],
+  "reserves": false
+ },
+ "augment": {
+  "name": "Augment",
+  "icon": "augment",
+  "color": "#1AA049",
+  "dashboard": "https://app.augmentcode.com/account/subscription",
+  "status": "https://status.augmentcode.com",
+  "look": [],
+  "reserves": false
+ },
+ "jetbrains": {
+  "name": "JetBrains AI",
+  "icon": "jetbrains",
+  "color": "#FF3399",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "moonshot": {
+  "name": "Moonshot / Kimi Open Platform",
+  "icon": "kimi",
+  "color": "#205DEB",
+  "dashboard": "https://platform.moonshot.ai/console/account",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "amp": {
+  "name": "Amp",
+  "icon": "amp",
+  "color": "#F34E3F",
+  "dashboard": "https://ampcode.com/settings/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "t3chat": {
+  "name": "T3 Chat",
+  "icon": "t3chat",
+  "color": "#F56647",
+  "dashboard": "https://t3.chat/settings/customization",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "langdock": {
+  "name": "Langdock",
+  "icon": "langdock",
+  "color": "#5A4AE7",
+  "dashboard": "https://app.langdock.com/settings/account/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "ollama": {
+  "name": "Ollama",
+  "icon": "ollama",
+  "color": "#888888",
+  "dashboard": "https://ollama.com/settings",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "synthetic": {
+  "name": "Synthetic",
+  "icon": "synthetic",
+  "color": "#141414",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "openrouter": {
+  "name": "OpenRouter",
+  "icon": "openrouter",
+  "color": "#6467F2",
+  "dashboard": "https://openrouter.ai/activity",
+  "status": "https://status.openrouter.ai",
+  "look": [],
+  "reserves": false
+ },
+ "elevenlabs": {
+  "name": "ElevenLabs",
+  "icon": "elevenlabs",
+  "color": "#EBEBE6",
+  "dashboard": "https://elevenlabs.io/app/developers/usage",
+  "status": "https://status.elevenlabs.io",
+  "look": [],
+  "reserves": false
+ },
+ "warp": {
+  "name": "Warp",
+  "icon": "warp",
+  "color": "#938BB4",
+  "dashboard": "https://docs.warp.dev/reference/cli/api-keys",
+  "status": null,
+  "look": [
+   "warp"
+  ],
+  "reserves": false
+ },
+ "windsurf": {
+  "name": "Windsurf",
+  "icon": "windsurf",
+  "color": "#34E8BB",
+  "dashboard": "https://windsurf.com/subscription/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "zed": {
+  "name": "Zed",
+  "icon": "zed",
+  "color": "#084EFF",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "perplexity": {
+  "name": "Perplexity",
+  "icon": "perplexity",
+  "color": "#20B2AA",
+  "dashboard": "https://www.perplexity.ai/account/usage",
+  "status": "https://status.perplexity.com/",
+  "look": [],
+  "reserves": false
+ },
+ "mimo": {
+  "name": "Xiaomi MiMo",
+  "icon": "mimo",
+  "color": "#FF6900",
+  "dashboard": "https://mimo.mi.com/platform/console/balance",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "doubao": {
+  "name": "Doubao",
+  "icon": "doubao",
+  "color": "#3370FF",
+  "dashboard": "https://console.volcengine.com/ark/region:ark+cn-beijing/openManagement?LLM=%7B%7D&advancedActiveKey=subscribe",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "sakana": {
+  "name": "Sakana AI",
+  "icon": "sakana",
+  "color": "#2975DB",
+  "dashboard": "https://console.sakana.ai/billing",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "abacus": {
+  "name": "Abacus AI",
+  "icon": "abacus",
+  "color": "#814EE8",
+  "dashboard": "https://apps.abacus.ai/chatllm/admin/compute-points-usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "mistral": {
+  "name": "Mistral",
+  "icon": "mistral",
+  "color": "#FF5229",
+  "dashboard": "https://admin.mistral.ai/organization/usage",
+  "status": "https://status.mistral.ai",
+  "look": [],
+  "reserves": false
+ },
+ "deepseek": {
+  "name": "DeepSeek",
+  "icon": "deepseek",
+  "color": "#4D6BFE",
+  "dashboard": "https://platform.deepseek.com/usage",
+  "status": "https://status.deepseek.com",
+  "look": [],
+  "reserves": false
+ },
+ "deepinfra": {
+  "name": "DeepInfra",
+  "icon": "deepinfra",
+  "color": "#2A3275",
+  "dashboard": "https://deepinfra.com/dash",
+  "status": "https://status.deepinfra.com",
+  "look": [],
+  "reserves": false
+ },
+ "codebuff": {
+  "name": "Codebuff",
+  "icon": "codebuff",
+  "color": "#00FF95",
+  "dashboard": "https://www.codebuff.com/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "venice": {
+  "name": "Venice",
+  "icon": "venice",
+  "color": "#3C8FDD",
+  "dashboard": "https://venice.ai/settings/api",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "commandcode": {
+  "name": "Command Code",
+  "icon": "commandcode",
+  "color": "#8C4EDD",
+  "dashboard": "https://commandcode.ai/studio",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "qoder": {
+  "name": "Qoder",
+  "icon": "qoder",
+  "color": "#10B981",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "stepfun": {
+  "name": "StepFun",
+  "icon": "stepfun",
+  "color": "#2196F2",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "bedrock": {
+  "name": "AWS Bedrock",
+  "icon": "bedrock",
+  "color": "#01A88D",
+  "dashboard": "https://console.aws.amazon.com/bedrock",
+  "status": "https://health.aws.amazon.com/health/status",
+  "look": [],
+  "reserves": false
+ },
+ "grok": {
+  "name": "Grok",
+  "icon": "grok",
+  "color": "#10A37F",
+  "dashboard": "https://grok.com/?_s=usage",
+  "status": "https://status.x.ai",
+  "look": [
+   "grok"
+  ],
+  "reserves": false
+ },
+ "groq": {
+  "name": "Groq",
+  "icon": "groq",
+  "color": "#F56844",
+  "dashboard": "https://console.groq.com/dashboard/usage",
+  "status": "https://status.groq.com",
+  "look": [],
+  "reserves": false
+ },
+ "llmproxy": {
+  "name": "LLM Proxy",
+  "icon": "llmproxy",
+  "color": "#24B47E",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "litellm": {
+  "name": "LiteLLM",
+  "icon": "litellm",
+  "color": "#4C89F0",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "bifrost": {
+  "name": "Bifrost",
+  "icon": "bifrost",
+  "color": "#33C09E",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "aixy": {
+  "name": "Aixy",
+  "icon": "aixy",
+  "color": "#123650",
+  "dashboard": "https://dash.aixy-gateway.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "deepgram": {
+  "name": "Deepgram",
+  "icon": "deepgram",
+  "color": "#6467F2",
+  "dashboard": "https://console.deepgram.com/project/",
+  "status": "https://status.deepgram.com",
+  "look": [],
+  "reserves": false
+ },
+ "soniox": {
+  "name": "Soniox",
+  "icon": "soniox",
+  "color": "#253772",
+  "dashboard": "https://console.soniox.com",
+  "status": "https://status.soniox.com",
+  "look": [],
+  "reserves": false
+ },
+ "poe": {
+  "name": "Poe",
+  "icon": "poe",
+  "color": "#5D5CDE",
+  "dashboard": "https://poe.com/api/keys",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "chutes": {
+  "name": "Chutes",
+  "icon": "chutes",
+  "color": "#3184FF",
+  "dashboard": "https://chutes.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "neuralwatt": {
+  "name": "Neuralwatt",
+  "icon": "neuralwatt",
+  "color": "#D55934",
+  "dashboard": "https://portal.neuralwatt.com/dashboard",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "helmcode": {
+  "name": "Helmcode",
+  "icon": "helmcode",
+  "color": "#4934E1",
+  "dashboard": "https://cloud.helmcode.com/dashboard",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "clawrouter": {
+  "name": "ClawRouter",
+  "icon": "clawrouter",
+  "color": "#596EF6",
+  "dashboard": "https://clawrouter.openclaw.ai/dashboard/access",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "longcat": {
+  "name": "LongCat",
+  "icon": "longcat",
+  "color": "#29E154",
+  "dashboard": "https://longcat.chat/platform/",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "sub2api": {
+  "name": "sub2api",
+  "icon": "sub2api",
+  "color": "#14B8A6",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "wayfinder": {
+  "name": "Wayfinder",
+  "icon": "wayfinder",
+  "color": "#10A37F",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "zenmux": {
+  "name": "ZenMux",
+  "icon": "zenmux",
+  "color": "#6C5CE7",
+  "dashboard": "https://zenmux.ai/platform/management",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "aiand": {
+  "name": "ai&",
+  "icon": "aiand",
+  "color": "#E25C2B",
+  "dashboard": "https://console.aiand.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "zoommate": {
+  "name": "ZoomMate",
+  "icon": "zoommate",
+  "color": "#0B5CFF",
+  "dashboard": "https://zoommate.zoom.us/#/?settings=credit-usage",
+  "status": "https://www.zoomstatus.com/",
+  "look": [],
+  "reserves": false
+ },
+ "xai": {
+  "name": "xAI",
+  "icon": "xai",
+  "color": "#8E8E93",
+  "dashboard": "https://console.x.ai",
+  "status": "https://status.x.ai",
+  "look": [],
+  "reserves": false
+ },
+ "xapi": {
+  "name": "X API",
+  "icon": "xapi",
+  "color": "#71767B",
+  "dashboard": "https://console.x.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "notion": {
+  "name": "Notion AI",
+  "icon": "notion",
+  "color": "#337EA9",
+  "dashboard": "https://app.notion.com/",
+  "status": "https://status.notion.so/",
+  "look": [],
+  "reserves": false
+ },
+ "ibmbob": {
+  "name": "IBM Bob",
+  "icon": "ibmbob",
+  "color": "#0E61FA",
+  "dashboard": "https://bob.ibm.com",
+  "status": "https://status.bob.ibm.com",
+  "look": [],
+  "reserves": false
+ },
+ "nous": {
+  "name": "Nous Portal",
+  "icon": "nous",
+  "color": "#D6A55C",
+  "dashboard": "https://portal.nousresearch.com/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "muse": {
+  "name": "Muse Code",
+  "icon": "muse",
+  "color": "#0668E1",
+  "dashboard": "https://dev.meta.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "coderabbit": {
+  "name": "CodeRabbit",
+  "icon": "coderabbit",
+  "color": "#FF5C35",
+  "dashboard": "https://app.coderabbit.ai",
+  "status": "https://status.coderabbit.ai",
+  "look": [],
+  "reserves": false
+ },
+ "replicate": {
+  "name": "Replicate",
+  "icon": "replicate",
+  "color": "#000000",
+  "dashboard": "https://replicate.com/account/billing",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "huggingface": {
+  "name": "Hugging Face",
+  "icon": "huggingface",
+  "color": "#FFD21E",
+  "dashboard": "https://huggingface.co/settings/billing",
+  "status": "https://status.huggingface.co",
+  "look": [],
+  "reserves": false
+ },
+ "raycast": {
+  "name": "Raycast",
+  "icon": "raycast",
+  "color": "#FF6363",
+  "dashboard": "https://www.raycast.com/settings",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "pi": {
+  "name": "Pi",
+  "icon": "pi",
+  "color": "#4D9ABF",
+  "dashboard": "https://github.com/earendil-works/pi",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "v0": {
+  "name": "v0",
+  "icon": "v0",
+  "color": "#111111",
+  "dashboard": "https://v0.app/settings/billing",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "typesafe": {
+  "name": "TypeSafe",
+  "icon": "typesafe",
+  "color": "#111111",
+  "dashboard": "https://console.typesafe.ai/usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "hyper": {
+  "name": "Charm Hyper",
+  "icon": "hyper",
+  "color": "#FF60FF",
+  "dashboard": "https://hyper.charm.land",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "gitkraken": {
+  "name": "GitKraken AI",
+  "icon": "gitkraken",
+  "color": "#179287",
+  "dashboard": "https://gitkraken.dev/account#ai-usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "futureagi": {
+  "name": "Future AGI",
+  "icon": "futureagi",
+  "color": "#7857FC",
+  "dashboard": "https://app.futureagi.com/dashboard/settings/usage-summary",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "devpass": {
+  "name": "DevPass",
+  "icon": "devpass",
+  "color": "#2563EB",
+  "dashboard": "https://devpass.llmgateway.io/dashboard",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "atlascloud": {
+  "name": "Atlas Cloud",
+  "icon": "atlascloud",
+  "color": "#5975F5",
+  "dashboard": "https://www.atlascloud.ai/console",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "vercel": {
+  "name": "Vercel AI Gateway",
+  "icon": "vercel",
+  "color": "#FFFFFF",
+  "dashboard": "https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "llmman": {
+  "name": "llmman",
+  "icon": "llmman",
+  "color": "#6CC5B0",
+  "dashboard": null,
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "xkiro": {
+  "name": "xKiro",
+  "icon": "xkiro",
+  "color": "#52C99B",
+  "dashboard": "https://xkiro.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "museai": {
+  "name": "Muse (muse.ai)",
+  "icon": "museai",
+  "color": "#0668E1",
+  "dashboard": "https://muse.ai/?settings_tab=general",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "lithosai": {
+  "name": "LithosAI",
+  "icon": "lithosai",
+  "color": "#6B7280",
+  "dashboard": "https://console.lithosai.cloud",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "workbuddy": {
+  "name": "WorkBuddy",
+  "icon": "workbuddy",
+  "color": "#0DC8A6",
+  "dashboard": "https://www.workbuddy.cn/profile/plans-usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "tavily": {
+  "name": "Tavily",
+  "icon": "tavily",
+  "color": "#78B0A1",
+  "dashboard": "https://app.tavily.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "linkup": {
+  "name": "Linkup",
+  "icon": "linkup",
+  "color": "#202020",
+  "dashboard": "https://app.linkup.so/organization/billing",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "tinyapi": {
+  "name": "TinyApi",
+  "icon": "tinyapi",
+  "color": "#F97316",
+  "dashboard": "https://tinyapi.rest/dashboard",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "exa": {
+  "name": "Exa",
+  "icon": "exa",
+  "color": "#0143D9",
+  "dashboard": "https://dashboard.exa.ai/api-keys",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "cosmic": {
+  "name": "Cosmic AI",
+  "icon": "cosmic",
+  "color": "#29ABE2",
+  "dashboard": "https://app.cosmicjs.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "aerostack": {
+  "name": "Aerostack",
+  "icon": "aerostack",
+  "color": "#6366F1",
+  "dashboard": "https://app.aerostack.dev/settings/billing",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "sailresearch": {
+  "name": "Sail Research",
+  "icon": "sailresearch",
+  "color": "#2C4681",
+  "dashboard": "https://app.sailresearch.com",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "sofya": {
+  "name": "Sofya",
+  "icon": "sofya",
+  "color": "#B0B820",
+  "dashboard": "https://sofya.co/dashboard",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "fal": {
+  "name": "fal",
+  "icon": "fal",
+  "color": "#7C3AED",
+  "dashboard": "https://fal.ai/dashboard/billing",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "flora": {
+  "name": "FLORA",
+  "icon": "flora",
+  "color": "#111111",
+  "dashboard": "https://app.flora.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "parallel": {
+  "name": "Parallel",
+  "icon": "parallel",
+  "color": "#1D1C1A",
+  "dashboard": "https://platform.parallel.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "claudeplatform": {
+  "name": "Claude Platform",
+  "icon": "claudeplatform",
+  "color": "#CC7C5E",
+  "dashboard": "https://platform.claude.com/settings/billing",
+  "status": "https://status.claude.com/",
+  "look": [],
+  "reserves": false
+ },
+ "munito": {
+  "name": "Munito",
+  "icon": "munito",
+  "color": "#702CF6",
+  "dashboard": "https://console.munito.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "traecn": {
+  "name": "Trae CN",
+  "icon": "traecn",
+  "color": "#4D7CFE",
+  "dashboard": "https://www.trae.cn/dashboard#usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "chatbox": {
+  "name": "Chatbox AI",
+  "icon": "chatbox",
+  "color": "#228BE6",
+  "dashboard": "https://chatboxai.app",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "abliteration": {
+  "name": "abliteration.ai",
+  "icon": "abliteration",
+  "color": "#1B1B1B",
+  "dashboard": "https://abliteration.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "opendesign": {
+  "name": "OpenDesign",
+  "icon": "opendesign",
+  "color": "#202020",
+  "dashboard": "https://open-design.ai/cloud/dashboard",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "siliconflow": {
+  "name": "SiliconFlow",
+  "icon": "siliconflow",
+  "color": "#6E29F5",
+  "dashboard": "https://cloud.siliconflow.cn",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "tripo": {
+  "name": "Tripo",
+  "icon": "tripo",
+  "color": "#F8CF00",
+  "dashboard": "https://developers.tripo3d.ai/en/billing",
+  "status": "https://tripo3d.statuspage.io",
+  "look": [],
+  "reserves": false
+ },
+ "googledeveloper": {
+  "name": "Google Developer Program",
+  "icon": "googledeveloper",
+  "color": "#5B8DEF",
+  "dashboard": "https://me.developers.google.com/benefits",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "trustedrouter": {
+  "name": "TrustedRouter",
+  "icon": "trustedrouter",
+  "color": "#A9CDB9",
+  "dashboard": "https://trustedrouter.com/console",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "morse": {
+  "name": "Morse",
+  "icon": "morse",
+  "color": "#44566B",
+  "dashboard": "https://console.trymorse.ai",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "meshy": {
+  "name": "Meshy",
+  "icon": "meshy",
+  "color": "#B3F12A",
+  "dashboard": "https://www.meshy.ai/developers/keys",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "higgsfield": {
+  "name": "Higgsfield",
+  "icon": "higgsfield",
+  "color": "#C4FF38",
+  "dashboard": "https://higgsfield.ai/me/settings",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "googleaiultra": {
+  "name": "Google AI Ultra",
+  "icon": "googleaiultra",
+  "color": "#4285F4",
+  "dashboard": "https://aistudio.google.com/docs/google-ai-plan-in-other-apps",
+  "status": null,
+  "look": [],
+  "reserves": false
+ },
+ "lumo": {
+  "name": "Proton Lumo",
+  "icon": "lumo",
+  "color": "#6D4AFF",
+  "dashboard": "https://lumo.proton.me/docs/api#api-usage",
+  "status": null,
+  "look": [],
+  "reserves": false
+ }
+}

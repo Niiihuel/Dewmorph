@@ -6,6 +6,7 @@
 #pragma once
 
 #include "Menus/MenuController.h"
+#include "Morphglass/Views/Widget/Widget.h"
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -41,13 +42,14 @@ struct PluginColor {
     bool operator==(const PluginColor &) const = default;
 };
 
-enum class SegmentKind : uint8_t { Stacked, Pair, Text, Symbol, Meter };
+enum class SegmentKind : uint8_t { Stacked, Pair, Text, Symbol, Meter, Image };
 
 struct PluginSegment {
     SegmentKind kind = SegmentKind::Text;
     // Top label for Stacked, or top line for Pair.
     std::string label{};
-    // Bottom value for Stacked, bottom line for Pair, text for Text, or symbol name for Symbol.
+    // Bottom value for Stacked, bottom line for Pair, text for Text, symbol name for Symbol, or
+    // what an SVG has for Image, which takes the color.
     std::string value{};
     PluginColor labelColor{.tone = PluginTone::Muted};
     PluginColor valueColor{.tone = PluginTone::Default};
@@ -55,14 +57,14 @@ struct PluginSegment {
     double progress = 0;
     // Keeps width stable when digits change.
     double minWidth = 0;
-    // Optional point size override for Symbol or Text.
+    // Optional point size override for Symbol or Text, and the side of an Image.
     double size = 0;
 
     bool operator==(const PluginSegment &) const = default;
 };
 
 struct PluginMenuRow {
-    enum class Kind : uint8_t { Title, Property, Choice, Switch, Button, Note, Header, Segmented, PopUp, Footer };
+    enum class Kind : uint8_t { Title, Property, Choice, Switch, Button, Note, Header, Segmented, PopUp, Footer, View };
 
     Kind kind = Kind::Choice;
     std::string id{};
@@ -70,6 +72,10 @@ struct PluginMenuRow {
     std::string detail{};
     std::string value{};
     std::string icon{};
+    // In a circle at the start, which is colored while it is on.
+    std::string symbol{};
+    // Of a view: JSON of the parts that widgets are made of.
+    std::string content{};
     // Optional Dewmorph shell action (e.g. "activity", "settings", "search", "disable-plugin").
     std::string shellAction{};
     std::optional<PluginColor> tint{};
@@ -84,6 +90,8 @@ struct PluginMenuRow {
     std::string secondaryTitle{};
     bool secondaryClosesMenu = false;
     bool closesMenu = false;
+    // Of a title: whether there is a switch at its end.
+    bool hasSwitch = false;
     bool isOn = false;
     bool isEnabled = true;
 
@@ -100,7 +108,18 @@ struct PluginMenuSection {
 
 // What its author lets the user choose, and its page in the settings shows.
 struct PluginSetting {
-    enum class Kind : uint8_t { Switch, PopUp };
+    enum class Kind : uint8_t {
+        Switch,
+        PopUp,
+        // The name of those that follow it.
+        Title,
+        // Opens those that are in it.
+        Page,
+        // Something to do.
+        Button,
+        // Something to write that is not kept here, as a password. The plugin keeps it.
+        Secret
+    };
 
     struct Option {
         std::string value{};
@@ -116,11 +135,29 @@ struct PluginSetting {
     // Until something is chosen: "on" or "off" of a switch.
     std::string value{};
     std::vector<Option> options{};
+    // The page that it is in, if any.
+    std::string page{};
+    // Of a page: a file of the plugin.
+    std::filesystem::path image{};
 
-    // Whether it can be that.
+    // Whether it is something that is chosen, and can be that.
     bool takes(const std::string &value) const;
 
     bool operator==(const PluginSetting &) const = default;
+};
+
+// One that it offers for the desktop and the notification center. What is in it comes with its updates.
+struct PluginWidget {
+    std::string id{};
+    std::string name{};
+    std::string description{};
+    // By size, from the smallest.
+    std::vector<morphglass::WidgetFamily> families{};
+    bool hasGlass = false;
+    // What a press of it does in Dewmorph, such as "activity".
+    std::string shellAction{};
+
+    bool operator==(const PluginWidget &) const = default;
 };
 
 // By the name of each setting.
@@ -135,12 +172,15 @@ struct PluginManifest {
     std::string author{};
     std::string symbol{"cube"};
     PluginTone color = PluginTone::Blue;
+    // A picture of its own, in place of the symbol.
+    std::filesystem::path icon{};
     std::filesystem::path directory{};
     std::filesystem::path executable{};
     PluginMode mode = PluginMode::Stream;
     unsigned intervalMs = 2000;
     bool enabledByDefault = true;
     std::vector<PluginSetting> settings{};
+    std::vector<PluginWidget> widgets{};
 
     // Those of these that it has and can have.
     PluginValues valid(const PluginValues &values) const;
@@ -156,6 +196,8 @@ struct PluginItem {
     std::string accessibility{};
     std::vector<PluginSegment> segments{};
     std::vector<PluginMenuSection> menu{};
+    // What is in each of its widgets, by its id, as the JSON that it sent.
+    std::map<std::string, std::string> widgets{};
     // What the plugin says that its settings are, for those that are chosen in its own menu too.
     PluginValues values{};
     // How many times it has said something else than what it was told.
@@ -185,6 +227,16 @@ std::vector<PluginManifest> discoverPlugins(const std::vector<std::filesystem::p
 
 // Parses a single NDJSON update line into `item`. Returns false for malformed or oversized payloads.
 bool parsePluginUpdate(const std::string &jsonLine, PluginItem &item);
+
+// Runs the plugin once for what a button or a secret of its settings asks, with what was written as its
+// input. What it says is for the user, and it waits for it. Not on the main thread.
+struct PluginAnswer {
+    bool isDone = false;
+    std::string text{};
+
+    bool operator==(const PluginAnswer &) const = default;
+};
+PluginAnswer tellPlugin(const PluginManifest &plugin, const std::string &setting, const std::string &text);
 
 class PluginMenuCache;
 

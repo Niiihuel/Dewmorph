@@ -262,6 +262,8 @@ StatsReader::StatsReader(fs::path root) : root_(std::move(root)) {
 
 StatsReader::~StatsReader() = default;
 
+constexpr size_t mostPast = 60;
+
 Snapshot StatsReader::read(double nowSeconds) {
     const double passed = hasPrevious_ ? std::max(0.0, nowSeconds - lastTime_) : 0.0;
     Snapshot out;
@@ -273,6 +275,11 @@ Snapshot StatsReader::read(double nowSeconds) {
     readSystemInfo(out);
     hasPrevious_ = true;
     lastTime_ = nowSeconds;
+    cpuPast_.push_back(out.cpuPct);
+    if (cpuPast_.size() > mostPast) {
+        cpuPast_.erase(cpuPast_.begin());
+    }
+    out.cpuPast = cpuPast_;
     return out;
 }
 
@@ -522,6 +529,70 @@ std::string formatUptime(double seconds) {
     return std::to_string(mins) + "m";
 }
 
+namespace {
+
+// Rings in a small one, and the last readings of the processor in a wider one.
+std::string widgetJson(const Snapshot &s) {
+    struct Meter {
+        const char *label;
+        const char *name;
+        double percent;
+        const char *unit;
+        std::string tone;
+    };
+    std::vector<Meter> meters{
+        {"CPU", "Processor", s.cpuPct, "%", cpuTone(s.cpuPct)}, {"MEM", "Memory", s.memPct, "%", memTone(s.memPct)}
+    };
+    if (s.hasGpu) {
+        meters.push_back({"GPU", "Graphics", s.gpuPct, "%", cpuTone(s.gpuPct)});
+    }
+    if (s.hasTemp) {
+        meters.push_back({"TEMP", "Temperature", s.tempC, "°", tempTone(s.tempC)});
+    }
+    const auto ring = [](const Meter &each) {
+        const int value = static_cast<int>(std::lround(each.percent));
+        const std::string shown = std::to_string(value) + each.unit;
+        return R"({"kind":"column","align":"center","spacing":2,"children":[{"kind":"ring","width":46,"text":)" +
+               jsonString(shown) + R"(,"value":)" + std::to_string(value / 100.0) + R"(,"tone":)" +
+               jsonString(each.tone == "default" ? "green" : each.tone) + R"(,"accessibility":)" +
+               jsonString(each.name + (" " + shown)) +
+               R"(},{"kind":"text","size":10,"weight":"semibold","tone":"muted","align":"center","value":)" +
+               jsonString(each.label) + "}]}";
+    };
+    std::string small = R"({"kind":"column","spacing":0,"distribution":"spread","children":[)";
+    for (size_t index = 0; index < meters.size(); index += 2) {
+        small += std::string(index ? "," : "") + R"({"kind":"row","distribution":"spread","children":[)" +
+                 ring(meters[index]) + (index + 1 < meters.size() ? "," + ring(meters[index + 1]) : "") + "]}";
+    }
+    small += "]}";
+    std::string past;
+    for (const double each : s.cpuPast) {
+        past += (past.empty() ? "" : ",") + std::to_string(static_cast<int>(std::lround(each)));
+    }
+    std::string medium =
+        R"({"kind":"column","spacing":8,"children":[{"kind":"row","align":"baseline","children":[)"
+        R"({"kind":"text","value":"CPU","weight":"semibold","tone":"muted"},{"kind":"spacer"},)"
+        R"({"kind":"text","size":28,"weight":"medium","value":)" +
+        jsonString(roundedPercent(s.cpuPct)) +
+        R"(}]},{"kind":"chart","style":"area","min":0,"max":100,"tone":"blue","values":[)" + past +
+        R"(]},{"kind":"row","distribution":"equal","children":[)";
+    const auto figure = [&medium](const std::string &name, const std::string &value, bool isFirst = false) {
+        medium += std::string(isFirst ? "" : ",") + R"({"kind":"column","spacing":1,"children":[)" +
+                  R"({"kind":"text","size":10,"weight":"medium","tone":"muted","value":)" + jsonString(name) +
+                  R"(},{"kind":"text","size":13,"weight":"semibold","value":)" + jsonString(value) + "}]}";
+    };
+    figure("MEM", roundedPercent(s.memPct), true);
+    if (s.hasGpu) {
+        figure("GPU", roundedPercent(s.gpuPct));
+    }
+    figure("↑", formatRate(s.txBytesPerSec));
+    figure("↓", formatRate(s.rxBytesPerSec));
+    medium += "]}]}";
+    return R"({"small":)" + small + R"(,"medium":)" + medium + "}";
+}
+
+} // namespace
+
 std::string snapshotToJson(const Snapshot &s, const Shown &shown) {
     const std::string cpuVal = roundedPercent(s.cpuPct);
     const std::string memVal = roundedPercent(s.memPct);
@@ -604,7 +675,8 @@ std::string snapshotToJson(const Snapshot &s, const Shown &shown) {
     }
     json += R"(]},{"title":"","rows":[)";
     json += R"({"kind":"choice","id":"open-activity","title":"Open Activity Monitor","icon":"chart.bar.fill","shellAction":"activity"})";
-    json += "]}]}";
+    json += "]}]";
+    json += R"(,"widgets":{"load":)" + widgetJson(s) + "}}";
     return json;
 }
 

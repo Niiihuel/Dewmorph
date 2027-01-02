@@ -1,0 +1,4314 @@
+{
+ "apiVersion": 1,
+ "id": "codexbar",
+ "name": "CodexBar",
+ "description": "What is left of Codex, Claude and more than a hundred AI providers, and when it comes back",
+ "version": "1.0.0",
+ "author": "Peter Steinberger, for Dewmorph",
+ "symbol": "chart.bar.fill",
+ "color": "cyan",
+ "icon": "icon.svg",
+ "exec": "codexbar.py",
+ "mode": "stream",
+ "enabledByDefault": false,
+ "widgets": [
+  {
+   "id": "usage",
+   "name": "Usage",
+   "description": "What is left of the session and of the week.",
+   "families": [
+    "small",
+    "medium"
+   ]
+  }
+ ],
+ "settings": [
+  {
+   "kind": "title",
+   "id": "general",
+   "title": "Refreshing"
+  },
+  {
+   "kind": "popup",
+   "id": "refresh",
+   "title": "Refresh interval",
+   "default": "5",
+   "options": [
+    {
+     "value": "manual",
+     "title": "Manual"
+    },
+    {
+     "value": "1",
+     "title": "1 minute"
+    },
+    {
+     "value": "2",
+     "title": "2 minutes"
+    },
+    {
+     "value": "5",
+     "title": "5 minutes"
+    },
+    {
+     "value": "15",
+     "title": "15 minutes"
+    },
+    {
+     "value": "30",
+     "title": "30 minutes"
+    }
+   ]
+  },
+  {
+   "kind": "switch",
+   "id": "refresh-on-open",
+   "title": "Refresh when the menu opens",
+   "default": false
+  },
+  {
+   "kind": "switch",
+   "id": "status",
+   "title": "Check provider status",
+   "detail": "Incidents of the providers are seen in the icon and in the menu.",
+   "default": true
+  },
+  {
+   "kind": "title",
+   "id": "menu-bar",
+   "title": "Menu Bar"
+  },
+  {
+   "kind": "popup",
+   "id": "bar-style",
+   "title": "Menu bar style",
+   "default": "percent",
+   "options": [
+    {
+     "value": "critters",
+     "title": "Critters"
+    },
+    {
+     "value": "bars",
+     "title": "Meter bars"
+    },
+    {
+     "value": "percent",
+     "title": "Icon & percent"
+    }
+   ]
+  },
+  {
+   "kind": "switch",
+   "id": "merge",
+   "title": "Merge icons",
+   "detail": "A single icon, with the providers in its menu.",
+   "default": true
+  },
+  {
+   "kind": "switch",
+   "id": "most-used",
+   "title": "Show the provider closest to its limit",
+   "default": false
+  },
+  {
+   "kind": "switch",
+   "id": "color",
+   "title": "Color by provider",
+   "default": false
+  },
+  {
+   "kind": "title",
+   "id": "menu",
+   "title": "Menu"
+  },
+  {
+   "kind": "popup",
+   "id": "switcher",
+   "title": "Switcher rows",
+   "default": "progress",
+   "options": [
+    {
+     "value": "icons",
+     "title": "Provider icons"
+    },
+    {
+     "value": "progress",
+     "title": "Weekly progress"
+    }
+   ]
+  },
+  {
+   "kind": "popup",
+   "id": "fill",
+   "title": "Usage bars fill",
+   "default": "remaining",
+   "options": [
+    {
+     "value": "remaining",
+     "title": "As remaining"
+    },
+    {
+     "value": "used",
+     "title": "As used"
+    }
+   ]
+  },
+  {
+   "kind": "popup",
+   "id": "resets",
+   "title": "Reset times",
+   "default": "countdown",
+   "options": [
+    {
+     "value": "countdown",
+     "title": "Countdown"
+    },
+    {
+     "value": "clock",
+     "title": "Clock time"
+    }
+   ]
+  },
+  {
+   "kind": "switch",
+   "id": "pace",
+   "title": "Show pace",
+   "detail": "Whether you are ahead or behind, and when it would run out.",
+   "default": true
+  },
+  {
+   "kind": "switch",
+   "id": "markers",
+   "title": "Show quota warning markers",
+   "default": true
+  },
+  {
+   "kind": "switch",
+   "id": "credits",
+   "title": "Show credits and extra usage",
+   "default": true
+  },
+  {
+   "kind": "switch",
+   "id": "cost",
+   "title": "Cost summary",
+   "detail": "Read from the logs of this computer, for today and the last 30 days.",
+   "default": true
+  },
+  {
+   "kind": "switch",
+   "id": "hide-info",
+   "title": "Hide personal information",
+   "default": false
+  },
+  {
+   "kind": "title",
+   "id": "notifications",
+   "title": "Notifications"
+  },
+  {
+   "kind": "switch",
+   "id": "notify-quota",
+   "title": "Session used up and back",
+   "default": true
+  },
+  {
+   "kind": "switch",
+   "id": "notify-threshold",
+   "title": "Low quota",
+   "default": true
+  },
+  {
+   "kind": "popup",
+   "id": "thresholds",
+   "title": "Warn when there is left",
+   "default": "50,20",
+   "options": [
+    {
+     "value": "50,20",
+     "title": "50% and 20%"
+    },
+    {
+     "value": "20",
+     "title": "20%"
+    },
+    {
+     "value": "20,10",
+     "title": "20% and 10%"
+    },
+    {
+     "value": "10",
+     "title": "10%"
+    }
+   ]
+  },
+  {
+   "kind": "switch",
+   "id": "notify-pace",
+   "title": "Running out before the reset",
+   "default": false
+  },
+  {
+   "kind": "switch",
+   "id": "notify-reset",
+   "title": "Limits that were reset",
+   "default": false
+  },
+  {
+   "kind": "title",
+   "id": "engine-title",
+   "title": "Engine"
+  },
+  {
+   "kind": "button",
+   "id": "engine",
+   "title": "Install or Repair the Engine",
+   "detail": "The official program of CodexBar for Linux, which reads your accounts."
+  },
+  {
+   "kind": "title",
+   "id": "providers",
+   "title": "Providers"
+  },
+  {
+   "kind": "page",
+   "id": "codex.page",
+   "title": "Codex",
+   "image": "icons/codex.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "codex",
+     "title": "Show in CodexBar",
+     "default": true
+    },
+    {
+     "kind": "popup",
+     "id": "codex.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      },
+      {
+       "value": "oauth",
+       "title": "OAuth"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "codex.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "codex.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "codex.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "openai.page",
+   "title": "OpenAI",
+   "image": "icons/codex.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "openai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "openai.key",
+     "title": "API key",
+     "detail": "Use an organization Admin API key for organization costs and usage. Project/service-account keys cannot read those endpoints."
+    },
+    {
+     "kind": "button",
+     "id": "openai.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "openai.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "azureopenai.page",
+   "title": "Azure OpenAI",
+   "image": "icons/codex.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "azureopenai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "azureopenai.key",
+     "title": "API key",
+     "detail": "Supply a key, HTTPS resource endpoint, and deployment name. API version is optional. A usage refresh sends a potentially billable validation request, not a usage-history query."
+    },
+    {
+     "kind": "button",
+     "id": "azureopenai.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "azureopenai.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "claude.page",
+   "title": "Claude",
+   "image": "icons/claude.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "claude",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "claude.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      },
+      {
+       "value": "oauth",
+       "title": "OAuth"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "claude.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "claude.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "claude.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "claude.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "clinepass.page",
+   "title": "ClinePass",
+   "image": "icons/clinepass.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "clinepass",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "clinepass.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "clinepass.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "clinepass.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "cursor.page",
+   "title": "Grok Build",
+   "image": "icons/cursor.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "cursor",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "cursor.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "cursor.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "cursor.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "cursor.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "opencode.page",
+   "title": "OpenCode",
+   "image": "icons/opencode.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "opencode",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "opencode.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "opencode.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "opencode.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "opencodego.page",
+   "title": "OpenCode Go",
+   "image": "icons/opencodego.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "opencodego",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "opencodego.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "opencodego.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "opencodego.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "opencodego.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "opencodego.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "alibaba.page",
+   "title": "Alibaba",
+   "image": "icons/alibaba.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "alibaba",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "alibaba.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "alibaba.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "alibaba.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "alibaba.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "alibabatokenplan.page",
+   "title": "Alibaba Token Plan",
+   "image": "icons/alibaba.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "alibabatokenplan",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "alibabatokenplan.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "alibabatokenplan.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "alibabatokenplan.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "qwencloud.page",
+   "title": "Qwen Cloud",
+   "image": "icons/qwencloud.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "qwencloud",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "qwencloud.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "qwencloud.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "factory.page",
+   "title": "Droid",
+   "image": "icons/factory.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "factory",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "factory.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "factory.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "factory.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "factory.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "factory.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "fireworks.page",
+   "title": "Fireworks",
+   "image": "icons/fireworks.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "fireworks",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "fireworks.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "fireworks.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "fireworks.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "gemini.page",
+   "title": "Gemini",
+   "image": "icons/gemini.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "gemini",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "gemini.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "gemini.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "gemini.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "gemini.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "antigravity.page",
+   "title": "Antigravity",
+   "image": "icons/antigravity.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "antigravity",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "antigravity.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      },
+      {
+       "value": "statusline",
+       "title": "Status line"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "copilot.page",
+   "title": "Copilot",
+   "image": "icons/copilot.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "copilot",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "copilot.key",
+     "title": "API key",
+     "detail": "Authorize GitHub's device code to save a Copilot token account."
+    },
+    {
+     "kind": "secret",
+     "id": "copilot.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "copilot.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "copilot.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "devin.page",
+   "title": "Devin",
+   "image": "icons/devin.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "devin",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "devin.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "devin.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "devin.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "zai.page",
+   "title": "z.ai / GLM",
+   "image": "icons/zai.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "zai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "zai.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "zai.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "minimax.page",
+   "title": "MiniMax",
+   "image": "icons/minimax.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "minimax",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "minimax.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "minimax.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "minimax.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "minimax.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "minimax.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "manus.page",
+   "title": "Manus",
+   "image": "icons/manus.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "manus",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "manus.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "manus.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "manus.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "kimi.page",
+   "title": "Kimi Code",
+   "image": "icons/kimi.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "kimi",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "kimi.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "kimi.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "kimi.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "kimi.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "kilo.page",
+   "title": "Kilo",
+   "image": "icons/kilo.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "kilo",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "kilo.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "kilo.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "kilo.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "kilo.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "kiro.page",
+   "title": "Kiro",
+   "image": "icons/kiro.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "kiro",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "kiro.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "vertexai.page",
+   "title": "Vertex AI",
+   "image": "icons/vertexai.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "vertexai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "vertexai.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "augment.page",
+   "title": "Augment",
+   "image": "icons/augment.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "augment",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "augment.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "augment.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "augment.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "jetbrains.page",
+   "title": "JetBrains AI",
+   "image": "icons/jetbrains.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "jetbrains",
+     "title": "Show in CodexBar",
+     "default": false
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "moonshot.page",
+   "title": "Moonshot / Kimi Open Platform",
+   "image": "icons/kimi.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "moonshot",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "moonshot.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "moonshot.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "moonshot.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "amp.page",
+   "title": "Amp",
+   "image": "icons/amp.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "amp",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "amp.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "amp.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "amp.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "amp.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "amp.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "t3chat.page",
+   "title": "T3 Chat",
+   "image": "icons/t3chat.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "t3chat",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "t3chat.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "t3chat.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "t3chat.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "langdock.page",
+   "title": "Langdock",
+   "image": "icons/langdock.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "langdock",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "langdock.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "ollama.page",
+   "title": "Ollama",
+   "image": "icons/ollama.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "ollama",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "ollama.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "ollama.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "ollama.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "ollama.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "ollama.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "synthetic.page",
+   "title": "Synthetic",
+   "image": "icons/synthetic.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "synthetic",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "synthetic.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "synthetic.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "openrouter.page",
+   "title": "OpenRouter",
+   "image": "icons/openrouter.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "openrouter",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "openrouter.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "openrouter.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "openrouter.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "elevenlabs.page",
+   "title": "ElevenLabs",
+   "image": "icons/elevenlabs.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "elevenlabs",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "elevenlabs.key",
+     "title": "API key",
+     "detail": "Use an API key with user_read permission for subscription usage. The command saves a standalone key; a selected API key account takes priority."
+    },
+    {
+     "kind": "button",
+     "id": "elevenlabs.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "elevenlabs.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "warp.page",
+   "title": "Warp",
+   "image": "icons/warp.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "warp",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "warp.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "warp.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "warp.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "windsurf.page",
+   "title": "Windsurf",
+   "image": "icons/windsurf.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "windsurf",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "windsurf.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "windsurf.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "windsurf.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "windsurf.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "zed.page",
+   "title": "Zed",
+   "image": "icons/zed.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "zed",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "zed.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "zed.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "zed.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "perplexity.page",
+   "title": "Perplexity",
+   "image": "icons/perplexity.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "perplexity",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "perplexity.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "perplexity.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "perplexity.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "mimo.page",
+   "title": "Xiaomi MiMo",
+   "image": "icons/mimo.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "mimo",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "mimo.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "mimo.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "mimo.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "mimo.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "mimo.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "doubao.page",
+   "title": "Doubao",
+   "image": "icons/doubao.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "doubao",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "doubao.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "doubao.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "doubao.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "doubao.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "sakana.page",
+   "title": "Sakana AI",
+   "image": "icons/sakana.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "sakana",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "sakana.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "sakana.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "sakana.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "sakana.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "abacus.page",
+   "title": "Abacus AI",
+   "image": "icons/abacus.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "abacus",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "abacus.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "abacus.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "abacus.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "mistral.page",
+   "title": "Mistral",
+   "image": "icons/mistral.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "mistral",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "mistral.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "mistral.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "mistral.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "mistral.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "mistral.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "deepseek.page",
+   "title": "DeepSeek",
+   "image": "icons/deepseek.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "deepseek",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "deepseek.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "button",
+     "id": "deepseek.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "deepinfra.page",
+   "title": "DeepInfra",
+   "image": "icons/deepinfra.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "deepinfra",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "deepinfra.key",
+     "title": "API key",
+     "detail": "The command reads a piped API key and saves it as a standalone key. A selected API token account overrides the standalone key."
+    },
+    {
+     "kind": "button",
+     "id": "deepinfra.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "deepinfra.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "codebuff.page",
+   "title": "Codebuff",
+   "image": "icons/codebuff.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "codebuff",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "codebuff.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "codebuff.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "codebuff.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "venice.page",
+   "title": "Venice",
+   "image": "icons/venice.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "venice",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "venice.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "venice.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "venice.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "venice.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "venice.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "commandcode.page",
+   "title": "Command Code",
+   "image": "icons/commandcode.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "commandcode",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "commandcode.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "commandcode.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "commandcode.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "commandcode.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "commandcode.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "qoder.page",
+   "title": "Qoder",
+   "image": "icons/qoder.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "qoder",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "qoder.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "qoder.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "stepfun.page",
+   "title": "StepFun",
+   "image": "icons/stepfun.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "stepfun",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "stepfun.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "stepfun.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "bedrock.page",
+   "title": "AWS Bedrock",
+   "image": "icons/bedrock.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "bedrock",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "bedrock.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "grok.page",
+   "title": "Grok",
+   "image": "icons/grok.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "grok",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "grok.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      },
+      {
+       "value": "oauth",
+       "title": "OAuth"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "grok.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "grok.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "grok.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "groq.page",
+   "title": "Groq",
+   "image": "icons/groq.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "groq",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "groq.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "groq.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "groq.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "groq.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "llmproxy.page",
+   "title": "LLM Proxy",
+   "image": "icons/llmproxy.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "llmproxy",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "llmproxy.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "llmproxy.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "litellm.page",
+   "title": "LiteLLM",
+   "image": "icons/litellm.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "litellm",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "litellm.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "litellm.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "bifrost.page",
+   "title": "Bifrost",
+   "image": "icons/bifrost.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "bifrost",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "bifrost.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "bifrost.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "aixy.page",
+   "title": "Aixy",
+   "image": "icons/aixy.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "aixy",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "aixy.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "aixy.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "aixy.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "deepgram.page",
+   "title": "Deepgram",
+   "image": "icons/deepgram.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "deepgram",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "deepgram.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "deepgram.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "deepgram.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "soniox.page",
+   "title": "Soniox",
+   "image": "icons/soniox.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "soniox",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "soniox.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "soniox.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "soniox.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "poe.page",
+   "title": "Poe",
+   "image": "icons/poe.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "poe",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "poe.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "poe.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "poe.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "chutes.page",
+   "title": "Chutes",
+   "image": "icons/chutes.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "chutes",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "chutes.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "chutes.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "chutes.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "neuralwatt.page",
+   "title": "Neuralwatt",
+   "image": "icons/neuralwatt.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "neuralwatt",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "neuralwatt.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "neuralwatt.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "neuralwatt.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "helmcode.page",
+   "title": "Helmcode",
+   "image": "icons/helmcode.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "helmcode",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "helmcode.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "helmcode.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "helmcode.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "clawrouter.page",
+   "title": "ClawRouter",
+   "image": "icons/clawrouter.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "clawrouter",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "clawrouter.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "clawrouter.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "clawrouter.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "longcat.page",
+   "title": "LongCat",
+   "image": "icons/longcat.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "longcat",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "longcat.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "longcat.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "longcat.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "sub2api.page",
+   "title": "sub2api",
+   "image": "icons/sub2api.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "sub2api",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "sub2api.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "sub2api.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "wayfinder.page",
+   "title": "Wayfinder",
+   "image": "icons/wayfinder.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "wayfinder",
+     "title": "Show in CodexBar",
+     "default": false
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "zenmux.page",
+   "title": "ZenMux",
+   "image": "icons/zenmux.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "zenmux",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "zenmux.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "zenmux.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "zenmux.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "aiand.page",
+   "title": "ai&",
+   "image": "icons/aiand.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "aiand",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "aiand.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "aiand.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "aiand.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "zoommate.page",
+   "title": "ZoomMate",
+   "image": "icons/zoommate.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "zoommate",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "zoommate.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "zoommate.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "zoommate.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "xai.page",
+   "title": "xAI",
+   "image": "icons/xai.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "xai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "xai.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "xai.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "xai.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "xapi.page",
+   "title": "X API",
+   "image": "icons/xapi.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "xapi",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "xapi.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "xapi.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "xapi.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "notion.page",
+   "title": "Notion AI",
+   "image": "icons/notion.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "notion",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "notion.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "notion.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "notion.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "ibmbob.page",
+   "title": "IBM Bob",
+   "image": "icons/ibmbob.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "ibmbob",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "ibmbob.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "ibmbob.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "ibmbob.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "nous.page",
+   "title": "Nous Portal",
+   "image": "icons/nous.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "nous",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "nous.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "muse.page",
+   "title": "Muse Code",
+   "image": "icons/muse.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "muse",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "muse.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "cli",
+       "title": "Command line"
+      },
+      {
+       "value": "oauth",
+       "title": "OAuth"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "muse.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "muse.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "muse.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "coderabbit.page",
+   "title": "CodeRabbit",
+   "image": "icons/coderabbit.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "coderabbit",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "coderabbit.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "replicate.page",
+   "title": "Replicate",
+   "image": "icons/replicate.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "replicate",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "replicate.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "replicate.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "replicate.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "huggingface.page",
+   "title": "Hugging Face",
+   "image": "icons/huggingface.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "huggingface",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "huggingface.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "huggingface.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "huggingface.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "raycast.page",
+   "title": "Raycast",
+   "image": "icons/raycast.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "raycast",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "raycast.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "raycast.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "raycast.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "pi.page",
+   "title": "Pi",
+   "image": "icons/pi.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "pi",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "pi.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "v0.page",
+   "title": "v0",
+   "image": "icons/v0.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "v0",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "v0.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "v0.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "v0.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "typesafe.page",
+   "title": "TypeSafe",
+   "image": "icons/typesafe.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "typesafe",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "typesafe.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "typesafe.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "typesafe.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "hyper.page",
+   "title": "Charm Hyper",
+   "image": "icons/hyper.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "hyper",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "hyper.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "hyper.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "hyper.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "hyper.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "hyper.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "gitkraken.page",
+   "title": "GitKraken AI",
+   "image": "icons/gitkraken.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "gitkraken",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "gitkraken.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "gitkraken.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "gitkraken.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "futureagi.page",
+   "title": "Future AGI",
+   "image": "icons/futureagi.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "futureagi",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "futureagi.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "futureagi.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "futureagi.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "devpass.page",
+   "title": "DevPass",
+   "image": "icons/devpass.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "devpass",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "devpass.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "devpass.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "devpass.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "atlascloud.page",
+   "title": "Atlas Cloud",
+   "image": "icons/atlascloud.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "atlascloud",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "atlascloud.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "atlascloud.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "atlascloud.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "vercel.page",
+   "title": "Vercel AI Gateway",
+   "image": "icons/vercel.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "vercel",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "vercel.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "vercel.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "vercel.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "llmman.page",
+   "title": "llmman",
+   "image": "icons/llmman.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "llmman",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "llmman.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "llmman.clear",
+     "title": "Remove What Was Saved"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "xkiro.page",
+   "title": "xKiro",
+   "image": "icons/xkiro.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "xkiro",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "xkiro.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "xkiro.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "xkiro.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "museai.page",
+   "title": "Muse (muse.ai)",
+   "image": "icons/museai.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "museai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "museai.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "museai.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "museai.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "lithosai.page",
+   "title": "LithosAI",
+   "image": "icons/lithosai.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "lithosai",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "lithosai.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "lithosai.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "lithosai.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "workbuddy.page",
+   "title": "WorkBuddy",
+   "image": "icons/workbuddy.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "workbuddy",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "workbuddy.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "workbuddy.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "workbuddy.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "tavily.page",
+   "title": "Tavily",
+   "image": "icons/tavily.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "tavily",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "tavily.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "tavily.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "tavily.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "linkup.page",
+   "title": "Linkup",
+   "image": "icons/linkup.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "linkup",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "linkup.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "linkup.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "linkup.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "tinyapi.page",
+   "title": "TinyApi",
+   "image": "icons/tinyapi.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "tinyapi",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "tinyapi.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "tinyapi.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "tinyapi.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "exa.page",
+   "title": "Exa",
+   "image": "icons/exa.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "exa",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "exa.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "exa.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "exa.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "cosmic.page",
+   "title": "Cosmic AI",
+   "image": "icons/cosmic.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "cosmic",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "cosmic.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "cosmic.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "cosmic.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "aerostack.page",
+   "title": "Aerostack",
+   "image": "icons/aerostack.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "aerostack",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "aerostack.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "aerostack.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "aerostack.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "sailresearch.page",
+   "title": "Sail Research",
+   "image": "icons/sailresearch.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "sailresearch",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "sailresearch.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "sailresearch.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "sailresearch.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "sofya.page",
+   "title": "Sofya",
+   "image": "icons/sofya.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "sofya",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "sofya.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "sofya.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "sofya.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "fal.page",
+   "title": "fal",
+   "image": "icons/fal.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "fal",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "fal.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "fal.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "fal.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "flora.page",
+   "title": "FLORA",
+   "image": "icons/flora.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "flora",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "flora.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "flora.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "flora.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "parallel.page",
+   "title": "Parallel",
+   "image": "icons/parallel.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "parallel",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "parallel.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "parallel.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "parallel.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "claudeplatform.page",
+   "title": "Claude Platform",
+   "image": "icons/claudeplatform.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "claudeplatform",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "claudeplatform.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "claudeplatform.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "claudeplatform.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "munito.page",
+   "title": "Munito",
+   "image": "icons/munito.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "munito",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "munito.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "munito.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "munito.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "traecn.page",
+   "title": "Trae CN",
+   "image": "icons/traecn.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "traecn",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "traecn.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "traecn.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "traecn.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "chatbox.page",
+   "title": "Chatbox AI",
+   "image": "icons/chatbox.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "chatbox",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "chatbox.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "chatbox.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "chatbox.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "abliteration.page",
+   "title": "abliteration.ai",
+   "image": "icons/abliteration.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "abliteration",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "abliteration.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "abliteration.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "abliteration.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "opendesign.page",
+   "title": "OpenDesign",
+   "image": "icons/opendesign.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "opendesign",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "opendesign.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "opendesign.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "opendesign.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "siliconflow.page",
+   "title": "SiliconFlow",
+   "image": "icons/siliconflow.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "siliconflow",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "popup",
+     "id": "siliconflow.source",
+     "title": "Usage source",
+     "default": "auto",
+     "options": [
+      {
+       "value": "auto",
+       "title": "Automatic"
+      },
+      {
+       "value": "api",
+       "title": "API"
+      },
+      {
+       "value": "web",
+       "title": "Web"
+      }
+     ]
+    },
+    {
+     "kind": "secret",
+     "id": "siliconflow.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "secret",
+     "id": "siliconflow.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "siliconflow.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "siliconflow.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "tripo.page",
+   "title": "Tripo",
+   "image": "icons/tripo.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "tripo",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "tripo.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "tripo.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "tripo.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "googledeveloper.page",
+   "title": "Google Developer Program",
+   "image": "icons/googledeveloper.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "googledeveloper",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "googledeveloper.cookie",
+     "title": "Cookie header",
+     "detail": "From the page of the provider in a browser where you are signed in."
+    },
+    {
+     "kind": "button",
+     "id": "googledeveloper.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "googledeveloper.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "trustedrouter.page",
+   "title": "TrustedRouter",
+   "image": "icons/trustedrouter.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "trustedrouter",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "trustedrouter.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "trustedrouter.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "trustedrouter.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "morse.page",
+   "title": "Morse",
+   "image": "icons/morse.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "morse",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "morse.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "morse.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "morse.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "meshy.page",
+   "title": "Meshy",
+   "image": "icons/meshy.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "meshy",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "secret",
+     "id": "meshy.key",
+     "title": "API key",
+     "detail": ""
+    },
+    {
+     "kind": "button",
+     "id": "meshy.clear",
+     "title": "Remove What Was Saved"
+    },
+    {
+     "kind": "button",
+     "id": "meshy.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "higgsfield.page",
+   "title": "Higgsfield",
+   "image": "icons/higgsfield.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "higgsfield",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "higgsfield.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "googleaiultra.page",
+   "title": "Google AI Ultra",
+   "image": "icons/googleaiultra.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "googleaiultra",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "googleaiultra.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  },
+  {
+   "kind": "page",
+   "id": "lumo.page",
+   "title": "Proton Lumo",
+   "image": "icons/lumo.svg",
+   "settings": [
+    {
+     "kind": "switch",
+     "id": "lumo",
+     "title": "Show in CodexBar",
+     "default": false
+    },
+    {
+     "kind": "button",
+     "id": "lumo.site",
+     "title": "Open Usage Dashboard"
+    }
+   ]
+  }
+ ]
+}

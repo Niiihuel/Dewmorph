@@ -21,11 +21,16 @@ class PluginMenuCache final {
         views_.clear();
     }
 
-    template <typename T> std::shared_ptr<T> getOrCreate(const std::string &id) {
+    template <typename T, typename... Given>
+    std::shared_ptr<T> getOrCreate(const std::string &id, const Given &...given) {
         auto &slot = views_[id];
         auto typed = std::dynamic_pointer_cast<T>(slot);
         if (!typed) {
-            typed = T::create();
+            if constexpr (sizeof...(given) > 0) {
+                typed = T::createRow(given...);
+            } else {
+                typed = T::create();
+            }
             slot = typed;
         }
         return typed;

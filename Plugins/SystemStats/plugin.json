@@ -11,6 +11,9 @@
   "mode": "stream",
   "intervalMs": 1000,
   "enabledByDefault": true,
+  "widgets": [
+    {"id": "load", "name": "System Monitor", "description": "How much of this computer is in use.", "families": ["small", "medium"], "shellAction": "activity"}
+  ],
   "settings": [
     {"kind": "switch", "id": "cpu", "title": "Show processor", "default": true},
     {"kind": "switch", "id": "memory", "title": "Show memory", "default": true},

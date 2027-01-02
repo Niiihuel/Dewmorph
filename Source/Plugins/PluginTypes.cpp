@@ -4,13 +4,13 @@
 //
 
 #include "Language/Language.h"
+#include "Plugins/PluginJson.h"
 #include "Plugins/PluginTypes.h"
-#include "Services/Json.h"
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
-#include <glib.h>
+#include <gio/gio.h>
 #include <set>
 #include <sstream>
 #include <unistd.h>
@@ -23,7 +23,16 @@ constexpr size_t maxUpdateBytes = 256 * 1024;
 constexpr size_t maxIdLength = 64;
 constexpr unsigned minIntervalMs = 250;
 constexpr unsigned maxIntervalMs = 3600000;
-constexpr size_t maxSettings = 32;
+constexpr size_t maxSettings = 1024;
+constexpr size_t maxWidgets = 16;
+// Of what it says to the user.
+constexpr gsize maxAnswer = 300;
+constexpr std::pair<const char *, morphglass::WidgetFamily> families[]{
+    {"small", morphglass::WidgetFamily::Small},
+    {"medium", morphglass::WidgetFamily::Medium},
+    {"large", morphglass::WidgetFamily::Large},
+    {"extraLarge", morphglass::WidgetFamily::ExtraLarge}
+};
 
 bool isValidId(std::string_view id) {
     if (id.empty() || id.size() > maxIdLength) {
@@ -37,24 +46,6 @@ bool isValidId(std::string_view id) {
 std::optional<int> integer(const Json &value) {
     int result = 0;
     return value && wp_spa_json_parse_int(value.get(), &result) ? std::optional(result) : std::nullopt;
-}
-
-std::optional<double> floating(const Json &value) {
-    float f = 0;
-    if (value && wp_spa_json_parse_float(value.get(), &f)) {
-        return static_cast<double>(f);
-    }
-    int i = 0;
-    if (value && wp_spa_json_parse_int(value.get(), &i)) {
-        return static_cast<double>(i);
-    }
-    return std::nullopt;
-}
-
-std::optional<bool> boolean(const Json &value) {
-    gboolean result = FALSE;
-    return value && wp_spa_json_parse_boolean(value.get(), &result) ? std::optional(result != FALSE)
-                                                                     : std::nullopt;
 }
 
 std::optional<uint32_t> parseHexRgb(std::string_view raw) {
@@ -93,6 +84,26 @@ std::optional<PluginTone> parseToneName(std::string_view name) {
     return std::nullopt;
 }
 
+} // namespace
+
+std::optional<double> floating(const Json &value) {
+    float f = 0;
+    if (value && wp_spa_json_parse_float(value.get(), &f)) {
+        return static_cast<double>(f);
+    }
+    int i = 0;
+    if (value && wp_spa_json_parse_int(value.get(), &i)) {
+        return static_cast<double>(i);
+    }
+    return std::nullopt;
+}
+
+std::optional<bool> boolean(const Json &value) {
+    gboolean result = FALSE;
+    return value && wp_spa_json_parse_boolean(value.get(), &result) ? std::optional(result != FALSE)
+                                                                     : std::nullopt;
+}
+
 PluginColor parseColor(const Json &value, PluginTone fallback) {
     PluginColor color{.tone = fallback};
     if (!value) {
@@ -110,16 +121,6 @@ PluginColor parseColor(const Json &value, PluginTone fallback) {
         color.tone = *tone;
     }
     return color;
-}
-
-std::string readFile(const fs::path &path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
-        return {};
-    }
-    std::ostringstream buffer;
-    buffer << input.rdbuf();
-    return buffer.str();
 }
 
 bool isInsideDirectory(const fs::path &candidate, const fs::path &directory) {
@@ -140,6 +141,18 @@ bool isInsideDirectory(const fs::path &candidate, const fs::path &directory) {
         }
     }
     return true;
+}
+
+namespace {
+
+std::string readFile(const fs::path &path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) {
+        return {};
+    }
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
 }
 
 std::optional<fs::path> resolveExecutable(const fs::path &directory, const std::string &exec) {
@@ -167,20 +180,6 @@ std::optional<fs::path> resolveExecutable(const fs::path &directory, const std::
         return fs::path(found);
     }
     return std::nullopt;
-}
-
-template <typename Visit> void forEachObject(const Json &array, const Visit &visit) {
-    if (!array || !wp_spa_json_is_array(array.get())) {
-        return;
-    }
-    g_autoptr(WpIterator) iterator = wp_spa_json_new_iterator(array.get());
-    g_auto(GValue) value = G_VALUE_INIT;
-    for (; wp_iterator_next(iterator, &value); g_value_unset(&value)) {
-        auto *each = static_cast<WpSpaJson *>(g_value_get_boxed(&value));
-        if (each && wp_spa_json_is_object(each)) {
-            visit(Json(wp_spa_json_ref(each)));
-        }
-    }
 }
 
 std::optional<PluginSegment> parseSegment(const Json &obj) {
@@ -225,6 +224,10 @@ std::optional<PluginSegment> parseSegment(const Json &obj) {
             seg.progress = std::clamp(*v, 0.0, 1.0);
         }
         seg.valueColor = parseColor(member(obj, "tone"), PluginTone::Accent);
+    } else if (kindStr == "image") {
+        seg.kind = SegmentKind::Image;
+        seg.value = text(member(obj, "svg"));
+        seg.valueColor = parseColor(member(obj, "tone"), PluginTone::Default);
     } else {
         return std::nullopt;
     }
@@ -254,6 +257,11 @@ std::optional<PluginMenuRow> parseMenuRow(const Json &obj, size_t fallbackIndex)
         row.kind = PluginMenuRow::Kind::PopUp;
     } else if (kindStr == "footer") {
         row.kind = PluginMenuRow::Kind::Footer;
+    } else if (kindStr == "view") {
+        row.kind = PluginMenuRow::Kind::View;
+        if (const Json content = member(obj, "content")) {
+            row.content = {wp_spa_json_get_data(content.get()), wp_spa_json_get_size(content.get())};
+        }
     } else {
         return std::nullopt;
     }
@@ -265,6 +273,7 @@ std::optional<PluginMenuRow> parseMenuRow(const Json &obj, size_t fallbackIndex)
     row.detail = text(member(obj, "detail"));
     row.value = text(member(obj, "value"));
     row.icon = text(member(obj, "icon"));
+    row.symbol = text(member(obj, "symbol"));
     row.shellAction = text(member(obj, "shellAction"));
     if (const Json tintJson = member(obj, "tint")) {
         row.tint = parseColor(tintJson, PluginTone::Accent);
@@ -302,6 +311,7 @@ std::optional<PluginMenuRow> parseMenuRow(const Json &obj, size_t fallbackIndex)
     row.closesMenu = boolean(member(obj, "closesMenu")).value_or(defaultCloses);
     if (const auto on = boolean(member(obj, "on"))) {
         row.isOn = *on;
+        row.hasSwitch = row.kind == PluginMenuRow::Kind::Title;
     }
     if (const auto enabled = boolean(member(obj, "enabled"))) {
         row.isEnabled = *enabled;
@@ -314,7 +324,8 @@ bool isOneLine(const std::string &value) {
     return !value.empty() && std::ranges::none_of(value, [](unsigned char ch) { return ch < 0x20; });
 }
 
-std::optional<PluginSetting> parseSetting(const Json &obj) {
+std::optional<PluginSetting> parseSetting(const Json &obj, const fs::path &directory) {
+    using Kind = PluginSetting::Kind;
     PluginSetting setting;
     const std::string kind = text(member(obj, "kind"));
     setting.id = text(member(obj, "id"));
@@ -328,10 +339,20 @@ std::optional<PluginSetting> parseSetting(const Json &obj) {
         setting.value = boolean(usual).value_or(false) ? "on" : "off";
         return setting;
     }
+    if (kind == "title" || kind == "page" || kind == "button" || kind == "secret") {
+        setting.kind = kind == "title"    ? Kind::Title
+                       : kind == "page"   ? Kind::Page
+                       : kind == "button" ? Kind::Button
+                                          : Kind::Secret;
+        if (const fs::path image = directory / text(member(obj, "image")); isInsideDirectory(image, directory)) {
+            setting.image = image;
+        }
+        return setting;
+    }
     if (kind != "popup") {
         return std::nullopt;
     }
-    setting.kind = PluginSetting::Kind::PopUp;
+    setting.kind = Kind::PopUp;
     forEachObject(member(obj, "options"), [&](const Json &each) {
         PluginSetting::Option option{text(member(each, "value")), text(member(each, "title"))};
         if (isOneLine(option.value)) {
@@ -349,6 +370,46 @@ std::optional<PluginSetting> parseSetting(const Json &obj) {
     return setting;
 }
 
+// Those of a page after it.
+void parseSettings(const Json &all, const std::string &page, PluginManifest &manifest) {
+    forEachObject(all, [&](const Json &each) {
+        auto setting = parseSetting(each, manifest.directory);
+        const bool isPage = setting && setting->kind == PluginSetting::Kind::Page;
+        if (!setting || (isPage && !page.empty()) || manifest.settings.size() >= maxSettings ||
+            std::ranges::find(manifest.settings, setting->id, &PluginSetting::id) != manifest.settings.end()) {
+            return;
+        }
+        setting->page = page;
+        const std::string id = setting->id;
+        manifest.settings.push_back(std::move(*setting));
+        if (isPage) {
+            parseSettings(member(each, "settings"), id, manifest);
+        }
+    });
+}
+
+std::optional<PluginWidget> parseWidget(const Json &obj) {
+    PluginWidget widget{
+        .id = text(member(obj, "id")),
+        .name = text(member(obj, "name")),
+        .description = text(member(obj, "description")),
+        .hasGlass = text(member(obj, "background")) == "glass",
+        .shellAction = text(member(obj, "shellAction"))
+    };
+    forEachMember(member(obj, "families"), [&](const Json &each) {
+        for (const auto &[name, family] : families) {
+            if (text(each) == name && std::ranges::find(widget.families, family) == widget.families.end()) {
+                widget.families.push_back(family);
+            }
+        }
+    });
+    std::ranges::sort(widget.families);
+    if (widget.families.empty()) {
+        widget.families = {morphglass::WidgetFamily::Small};
+    }
+    return isValidId(widget.id) && !widget.name.empty() ? std::optional(std::move(widget)) : std::nullopt;
+}
+
 fs::path exeDirectory() {
     std::error_code ec;
     const fs::path self = fs::read_symlink("/proc/self/exe", ec);
@@ -360,6 +421,29 @@ fs::path exeDirectory() {
 bool PluginSetting::takes(const std::string &value) const {
     return kind == Kind::Switch ? value == "on" || value == "off"
                                 : std::ranges::find(options, value, &Option::value) != options.end();
+}
+
+PluginAnswer tellPlugin(const PluginManifest &plugin, const std::string &setting, const std::string &text) {
+    g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(
+        static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDIN_PIPE | G_SUBPROCESS_FLAGS_STDOUT_PIPE)
+    );
+    g_subprocess_launcher_set_cwd(launcher, plugin.directory.c_str());
+    g_subprocess_launcher_setenv(launcher, "DEWMORPH_PLUGIN_ID", plugin.id.c_str(), TRUE);
+    const char *words[] = {plugin.executable.c_str(), "--setting", setting.c_str(), nullptr};
+    g_autoptr(GSubprocess) process = g_subprocess_launcher_spawnv(launcher, words, nullptr);
+    g_autoptr(GBytes) input = g_bytes_new(text.data(), text.size());
+    g_autoptr(GBytes) output = nullptr;
+    if (!process || !g_subprocess_communicate(process, input, nullptr, &output, nullptr, nullptr)) {
+        return {};
+    }
+    gsize size = 0;
+    const auto *said = static_cast<const char *>(g_bytes_get_data(output, &size));
+    std::string answer(said ? said : "", std::min(size, maxAnswer));
+    answer.erase(std::min(answer.find('\n'), answer.size()));
+    const gchar *end = nullptr;
+    g_utf8_validate(answer.data(), static_cast<gssize>(answer.size()), &end);
+    answer.erase(static_cast<size_t>(end - answer.data()));
+    return {g_subprocess_get_successful(process) != FALSE, std::move(answer)};
 }
 
 PluginValues PluginManifest::valid(const PluginValues &values) const {
@@ -436,6 +520,10 @@ std::optional<PluginManifest> parsePluginManifest(const fs::path &manifestFile) 
     if (const auto tone = parseToneName(text(member(root, "color")))) {
         manifest.color = *tone;
     }
+    if (const fs::path icon = manifest.directory / text(member(root, "icon"));
+        isInsideDirectory(icon, manifest.directory) && !fs::is_directory(icon)) {
+        manifest.icon = icon;
+    }
     const std::string mode = text(member(root, "mode"));
     if (mode == "poll") {
         manifest.mode = PluginMode::Poll;
@@ -452,11 +540,12 @@ std::optional<PluginManifest> parsePluginManifest(const fs::path &manifestFile) 
     if (const auto enabled = boolean(member(root, "enabledByDefault"))) {
         manifest.enabledByDefault = *enabled;
     }
-    forEachObject(member(root, "settings"), [&](const Json &each) {
-        auto setting = parseSetting(each);
-        if (setting && manifest.settings.size() < maxSettings &&
-            std::ranges::find(manifest.settings, setting->id, &PluginSetting::id) == manifest.settings.end()) {
-            manifest.settings.push_back(std::move(*setting));
+    parseSettings(member(root, "settings"), {}, manifest);
+    forEachObject(member(root, "widgets"), [&](const Json &each) {
+        auto widget = parseWidget(each);
+        if (widget && manifest.widgets.size() < maxWidgets &&
+            std::ranges::find(manifest.widgets, widget->id, &PluginWidget::id) == manifest.widgets.end()) {
+            manifest.widgets.push_back(std::move(*widget));
         }
     });
     return manifest;
@@ -506,7 +595,8 @@ bool parsePluginUpdate(const std::string &jsonLine, PluginItem &item) {
     const Json menuJson = member(root, "menu");
     const Json visibleJson = member(root, "visible");
     const Json a11yJson = member(root, "accessibility");
-    if (!segmentsJson && !menuJson && !visibleJson && !a11yJson) {
+    const Json widgetsJson = member(root, "widgets");
+    if (!segmentsJson && !menuJson && !visibleJson && !a11yJson && !widgetsJson) {
         return false;
     }
     if (segmentsJson && !wp_spa_json_is_array(segmentsJson.get())) {
@@ -549,6 +639,11 @@ bool parsePluginUpdate(const std::string &jsonLine, PluginItem &item) {
             said[each.id] = text(member(values, each.id.c_str()));
         }
         item.values = item.manifest.valid(said);
+    }
+    for (const PluginWidget &each : item.manifest.widgets) {
+        if (const Json content = member(widgetsJson, each.id.c_str())) {
+            item.widgets[each.id] = {wp_spa_json_get_data(content.get()), wp_spa_json_get_size(content.get())};
+        }
     }
     item.segments = std::move(nextSegments);
     item.menu = std::move(nextMenu);

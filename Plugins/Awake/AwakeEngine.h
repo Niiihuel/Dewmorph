@@ -15,7 +15,6 @@ namespace dewmorph::awake {
 
 inline constexpr int apiSchemaVersion = 1;
 inline constexpr const char *cliVersion = "1.0.0";
-inline constexpr const char *awakeOrangeHex = "#FF6912";
 
 enum class Duration : int {
     Forever = 0,
@@ -50,7 +49,6 @@ struct Config {
     bool automatic = false;
     int cutoff = 20;
     bool hideWhenInactive = false;
-    bool useAwakeAccent = true;
 };
 
 struct CliReply {
@@ -137,8 +135,7 @@ class AwakeEngine final {
 
     bool needsPower() const;
     bool shouldHideIcon(double nowMono) const;
-    std::string accentString() const;
-    std::string headerTitle() const;
+    std::string lidState() const;
     std::string headerSubtitle(double nowEpoch) const;
     std::string displayNote() const;
     std::vector<std::string> blockers(double nowEpoch) const;
@@ -166,7 +163,6 @@ class AwakeEngine final {
     std::string info_{};
     std::string lastDimStatus_{"idle"};
 
-    bool showDetails_ = false;
     bool popoverOpen_ = false;
     std::optional<double> hideAfterMono_{};
     bool stopRequested_ = false;

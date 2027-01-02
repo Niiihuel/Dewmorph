@@ -3,10 +3,10 @@
   "id": "awake",
   "name": "Awake",
   "description": "Keep your computer awake, even with the lid closed",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "Dewmorph",
   "symbol": "awake.laptop.active",
-  "color": "orange",
+  "color": "blue",
   "exec": "dewmorph-plugin-awake",
   "mode": "stream",
   "intervalMs": 2000,
@@ -17,7 +17,6 @@
     {"kind": "switch", "id": "keep-display", "title": "Prevent display sleep", "default": false},
     {"kind": "switch", "id": "automatic", "title": "Start when plugged in", "detail": "Unplugging only stops sessions that started automatically.", "default": false},
     {"kind": "popup", "id": "cutoff", "title": "Stop when battery reaches", "default": "20", "options": [{"value": "5", "title": "5%"}, {"value": "10", "title": "10%"}, {"value": "15", "title": "15%"}, {"value": "20", "title": "20%"}, {"value": "25", "title": "25%"}, {"value": "30", "title": "30%"}]},
-    {"kind": "switch", "id": "hide", "title": "Hide icon when no session is active", "default": false},
-    {"kind": "switch", "id": "system-accent", "title": "Use system accent color", "default": false}
+    {"kind": "switch", "id": "hide", "title": "Hide icon when no session is active", "default": false}
   ]
 }
