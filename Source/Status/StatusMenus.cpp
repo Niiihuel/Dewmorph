@@ -735,7 +735,12 @@ std::vector<MenuSection> bluetoothPanel(
 }
 
 std::vector<MenuSection>
-devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back) {
+devicePage(
+    const BluetoothDevice &device,
+    const StatusActions &actions,
+    std::function<void()> forget,
+    std::function<void()> back
+) {
     std::vector<MenuSection> sections{{.title = "", .rows = {backRow(device.name, std::move(back))}}};
     sections.push_back({.title = device.isConnecting ? "" : stateOf(device)});
     sections.back().rows.push_back(
@@ -756,7 +761,29 @@ devicePage(const BluetoothDevice &device, const StatusActions &actions, std::fun
     if (!properties.rows.empty()) {
         sections.push_back(std::move(properties));
     }
+    if (!device.isConnecting) {
+        sections.push_back(
+            {.title = "",
+             .rows = {
+                 {.kind = Kind::Button,
+                  .id = "forget",
+                  .title = tr("Forget This Device"),
+                  .action = std::move(forget)}
+             }}
+        );
+    }
     return sections;
+}
+
+std::vector<MenuSection>
+forgettingPage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back) {
+    return confirmationPage(
+        tr("Forget “") + device.name + "”?",
+        tr("It will no longer connect to this computer until it is paired again."),
+        tr("Forget"),
+        [forget = actions.forgetDevice, path = device.path] { forget(path); },
+        std::move(back)
+    );
 }
 
 bool isHeard(const BluetoothDevice &device) {

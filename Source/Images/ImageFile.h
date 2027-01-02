@@ -8,6 +8,7 @@
 #include "Morphglass/Images/Image.h"
 #include <cstdint>
 #include <filesystem>
+#include <string>
 #include <vector>
 
 namespace dewmorph {
@@ -20,6 +21,9 @@ inline constexpr int usualVectorSide = 72;
 std::shared_ptr<const morphglass::Image>
 loadImage(const std::filesystem::path &path, int vectorSide = usualVectorSide);
 
+// The same of an SVG that is not in a file, with these pixels.
+std::shared_ptr<const morphglass::Image> vectorImage(const std::string &data, int width, int height);
+
 // The bytes of its PNG. None when there is no memory for it.
 std::vector<uint8_t> encode(const morphglass::Image &picture);
 
@@ -31,5 +35,10 @@ std::shared_ptr<const morphglass::Image> tinted(const std::shared_ptr<const morp
 // read is still none.
 std::shared_ptr<const morphglass::Image>
 shrunk(const std::shared_ptr<const morphglass::Image> &picture, double longestSide);
+
+// A square of this many pixels with the icon in its middle, as large as those of a Mac are in theirs, whatever
+// room its file leaves around it. One with nothing to be seen stays as it is.
+std::shared_ptr<const morphglass::Image>
+fitted(const std::shared_ptr<const morphglass::Image> &icon, int side);
 
 } // namespace dewmorph

@@ -28,12 +28,20 @@ class SliderRow final : public morphglass::View {
 
     static std::shared_ptr<SliderRow> microphone(std::function<void(double)> changed);
 
+    // From clear to tinted.
+    static std::shared_ptr<SliderRow> glass(std::function<void(double)> changed);
+
     // Without symbols.
     static std::shared_ptr<SliderRow> plain(const char *name, std::function<void(double)> changed);
 
-    // As in the settings of a Mac: in the accent and with a thumb, and with marks under it at these parts of
-    // it. The thumb may only stop at them.
+    // As in the settings of a Mac: in the accent and with the thumb of the kit, and with marks under it at
+    // these parts of it. The thumb may only stop at them.
     void setForForm(const std::vector<double> &marks, bool stopsAtMarks = false);
+
+    // Of a symbol, which goes out of the room of the slider in a row.
+    bool hasSymbols() const {
+        return low_.symbol != nullptr;
+    }
 
     // The one that is dragged stays under the pointer.
     void setValue(double value);
@@ -61,11 +69,6 @@ class SliderRow final : public morphglass::View {
     std::shared_ptr<morphglass::ImageView> lowSymbol_;
     std::shared_ptr<morphglass::ImageView> highSymbol_;
     std::shared_ptr<morphglass::Slider> slider_;
-    std::shared_ptr<morphglass::View> thumb_;
-    // Up to the thumb, where that is not where the slider is.
-    std::shared_ptr<morphglass::View> fill_;
-    std::vector<std::shared_ptr<morphglass::View>> marks_;
-    std::vector<double> parts_;
 };
 
 } // namespace dewmorph

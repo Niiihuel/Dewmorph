@@ -8,6 +8,7 @@
 #include "Authorization/AuthorizationView.h"
 #include "Island/IslandView.h"
 #include "Launcher/LauncherView.h"
+#include "Launcher/LaunchpadView.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Notifications/BannersView.h"
 #include "Screenshots/CaptureView.h"
@@ -16,6 +17,8 @@
 #include "Wallpaper/WallpaperPicker.h"
 
 namespace dewmorph {
+
+class VolumeView;
 
 // The header of the desktop: the island in its middle, the icons at its right, and under them the
 // notifications that come.
@@ -26,6 +29,9 @@ class BarController final : public morphglass::ViewController {
 
     // Of its view, where the island has room to open over the windows.
     static constexpr int panelHeight = 320;
+
+    // The header, its resting island and the shadows below them.
+    static constexpr int restingHeight = 96;
 
     // `moved` gets the frames where the island, the notifications, the thumbnail of a screenshot and the bar
     // that waits to take one are going to be, for the panel to take the pointer there.
@@ -77,6 +83,10 @@ class BarController final : public morphglass::ViewController {
     void setRecentApplications(std::vector<std::string> ids) {
         recent_ = std::move(ids);
     }
+
+    // In the header, and in the island. The volume comes to the edge of the screen when it changes, unless a
+    // menu shows it. Once its view is loaded.
+    void setAudio(const AudioState &audio);
 
     // It says so when there is little left of it. Once its view is loaded.
     void setBattery(const BatteryState &state);
@@ -130,6 +140,19 @@ class BarController final : public morphglass::ViewController {
         return launcher_;
     }
 
+    // The same, with the applications over the whole screen.
+    const std::shared_ptr<LaunchpadView> &launchpad() const {
+        return launchpad_;
+    }
+
+    // Whether all of the applications are over the whole screen, and if they are not, whether in a list.
+    // `dock` is what the Dock takes of this window.
+    void setLauncher(bool usesLaunchpad, bool isList, morphglass::EdgeInsets dock = {}) {
+        dock_ = dock;
+        usesLaunchpad_ = usesLaunchpad;
+        listsApplications_ = isList;
+    }
+
     // The same.
     const std::shared_ptr<WallpaperPicker> &wallpapers() const {
         return wallpapers_;
@@ -145,6 +168,11 @@ class BarController final : public morphglass::ViewController {
         return capture_;
     }
 
+    // Null while it is not on the screen.
+    const std::shared_ptr<VolumeView> &volume() const {
+        return volume_;
+    }
+
     // Of the last screenshot, or null while there is none on the screen.
     const std::shared_ptr<ThumbnailView> &thumbnail() const {
         return thumbnail_;
@@ -156,7 +184,12 @@ class BarController final : public morphglass::ViewController {
 
     void layoutIsland();
 
-    void tellMoved() const;
+    // For a key too that asks for more than there is.
+    void showVolume();
+
+    void removeVolume();
+
+    void tellMoved();
 
     void pressOutside();
 
@@ -175,10 +208,15 @@ class BarController final : public morphglass::ViewController {
     void performLater(std::function<void()> work);
 
     // For the glass of what covers the screen.
-    std::shared_ptr<const morphglass::Image> pictureForOverlay();
+    std::shared_ptr<const morphglass::Image> pictureForOverlay(const StatusBar::Room::Picture &picture);
 
     // With all the applications, or only the field, which may come out of the island.
     void openLauncher(bool browses, bool isOfIsland = false);
+
+    void openLaunchpad();
+
+    // Closes what was open, and tells that this one was the last.
+    void openApplication(const std::string &id);
 
     void openWallpapers();
 
@@ -239,6 +277,8 @@ class BarController final : public morphglass::ViewController {
     // The search is out of the island.
     bool isIslandInUse_ = false;
     std::shared_ptr<morphglass::Timer> headerTimer_;
+    std::shared_ptr<morphglass::Timer> shrinkTimer_;
+    bool usesPanelHeight_ = false;
     // What the header has behind it when it is over the windows, and what its blur is made of, which can be
     // null.
     std::shared_ptr<morphglass::View> strip_;
@@ -267,14 +307,21 @@ class BarController final : public morphglass::ViewController {
     std::optional<AuthorizationRequest> request_;
     // What is done if that is a question of the header's own.
     std::optional<SessionAction> leaving_;
-    // Null, or one of the three that follow, which are null without it.
+    // Null, or one of the four that follow, which are null without it.
     std::shared_ptr<Overlay> overlay_;
     std::shared_ptr<LauncherView> launcher_;
+    std::shared_ptr<LaunchpadView> launchpad_;
+    bool usesLaunchpad_ = false;
+    bool listsApplications_ = false;
+    morphglass::EdgeInsets dock_;
     std::shared_ptr<WallpaperPicker> wallpapers_;
     std::shared_ptr<AuthorizationView> authorization_;
     CaptureOptions captureOptions_;
     std::shared_ptr<CaptureView> capture_;
     bool isRecording_ = false;
+    std::shared_ptr<VolumeView> volume_;
+    // What its glass has behind it, or null.
+    std::shared_ptr<morphglass::View> volumeDesktop_;
     std::shared_ptr<ThumbnailView> thumbnail_;
     // What its glass has behind it, or null.
     std::shared_ptr<morphglass::View> thumbnailDesktop_;

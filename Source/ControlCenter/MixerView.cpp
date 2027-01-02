@@ -4,12 +4,13 @@
 //
 
 #include "ControlCenter/MixerView.h"
+#include "Appearance/Accent.h"
 #include "Applications/ApplicationIcon.h"
 #include "Language/Language.h"
 #include "Morphglass/Views/Button/Button.h"
-#include "Morphglass/Views/ControlTile/ControlSlider.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
-#include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/Slider/Slider.h"
 #include <algorithm>
 
 namespace dewmorph {
@@ -17,16 +18,19 @@ namespace {
 
 using namespace morphglass;
 
-constexpr lightmorph::Size sliderSize{58, 150};
-constexpr double gap = 14;
-// A slider grows a little at its ends, and nothing may cut it.
-constexpr double room = 8;
+constexpr double lineHeight = 46;
+// As far from the edges as the other rows of the menu.
+constexpr double inset = 14;
+constexpr double iconSide = 26;
+constexpr double iconSymbol = 15;
 constexpr double muteSide = 26;
-constexpr double muteGap = 8;
 constexpr double muteSymbol = 12;
+constexpr double gap = 10;
 constexpr double nameSize = 11;
 constexpr double nameHeight = 15;
-constexpr double nameGap = 3;
+constexpr double nameTop = 4;
+constexpr double sliderTop = 19;
+constexpr double sliderHeight = 24;
 constexpr double fade = 0.25;
 
 constexpr const char *outputId = "output";
@@ -38,24 +42,21 @@ std::shared_ptr<MixerView> MixerView::create(SetVolume setVolume, SetMuted setMu
     const auto mixer = std::make_shared<MixerView>();
     mixer->setVolume_ = std::move(setVolume);
     mixer->setMuted_ = std::move(setMuted);
-    mixer->scroll_ = std::make_shared<ScrollView>();
-    mixer->scroll_->setShowsHorizontalScrollIndicator(false);
-    mixer->addSubview(mixer->scroll_);
     return mixer;
 }
 
-const MixerView::Column *MixerView::column(const std::string &id) const {
-    const auto found = std::ranges::find(columns_, id, &Column::id);
-    return found == columns_.end() ? nullptr : &*found;
+const MixerView::Line *MixerView::line(const std::string &id) const {
+    const auto found = std::ranges::find(lines_, id, &Line::id);
+    return found == lines_.end() ? nullptr : &*found;
 }
 
-std::shared_ptr<ControlSlider> MixerView::slider(const std::string &id) const {
-    const Column *found = column(id);
+std::shared_ptr<Slider> MixerView::slider(const std::string &id) const {
+    const Line *found = line(id);
     return found ? found->slider : nullptr;
 }
 
 std::shared_ptr<Button> MixerView::muteButton(const std::string &id) const {
-    const Column *found = column(id);
+    const Line *found = line(id);
     return found ? found->mute : nullptr;
 }
 
@@ -71,82 +72,96 @@ void MixerView::setAudio(const AudioState &audio) {
     if (audio.input) {
         wanted.emplace_back(inputId, *audio.input);
     }
-    std::vector<Column> columns;
+    std::vector<Line> lines;
     for (const auto &[id, stream] : wanted) {
-        const auto before = std::ranges::find(columns_, id, &Column::id);
-        columns.push_back(before != columns_.end() ? std::move(*before) : makeColumn(id, stream));
-        update(columns.back(), stream);
+        const auto before = std::ranges::find(lines_, id, &Line::id);
+        lines.push_back(before != lines_.end() ? std::move(*before) : makeLine(id, stream));
+        update(lines.back(), stream);
     }
     // Those that stay were taken out of it.
-    for (const Column &gone : columns_) {
+    for (const Line &gone : lines_) {
         if (gone.slider) {
             for (const std::shared_ptr<View> &part :
-                 std::initializer_list<std::shared_ptr<View>>{gone.slider, gone.mute, gone.name}) {
+                 std::initializer_list<std::shared_ptr<View>>{gone.icon, gone.slider, gone.mute, gone.name}) {
                 part->removeFromSuperview();
             }
         }
     }
-    columns_ = std::move(columns);
+    const bool isOther = lines.size() != lines_.size();
+    lines_ = std::move(lines);
+    if (isOther) {
+        invalidateIntrinsicContentSize();
+    }
     setNeedsLayout();
 }
 
-MixerView::Column MixerView::makeColumn(const std::string &id, const AudioStream &stream) {
-    Column column{.id = id, .stream = stream};
+MixerView::Line MixerView::makeLine(const std::string &id, const AudioStream &stream) {
+    Line line{.id = id, .stream = stream};
     const bool isInput = id == inputId;
-    column.slider = ControlSlider::create(isInput ? "mic.fill" : "speaker.fill", stream.name);
-    if (id != outputId && !isInput) {
-        const auto icon = applicationIcon(stream.iconNames);
-        if (icon) {
-            column.slider->setImage(icon);
-        } else {
-            column.slider->setSymbol("waveform");
-        }
-    }
+    line.icon = std::make_shared<ImageView>();
+    line.icon->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
+    line.icon->setTintColor(Color::label());
+    line.icon->setUserInteractionEnabled(false);
+    const auto icon = id == outputId || isInput ? nullptr : applicationIcon(stream.iconNames);
+    line.icon->setImage(
+        icon ? icon
+             : Image::systemNamed(
+                   isInput          ? "mic.fill"
+                   : id == outputId ? "speaker.wave.3.fill"
+                                    : "waveform",
+                   ImageSymbolConfiguration::withPointSize(iconSymbol)
+               )
+    );
+    line.hasPicture = icon != nullptr;
+    line.slider = std::make_shared<Slider>();
     const auto self = [weak = std::weak_ptr(std::static_pointer_cast<MixerView>(shared_from_this()))] {
         return weak.lock();
     };
-    column.slider->addAction(
-        [self, id, weak = std::weak_ptr(column.slider)](const auto &) {
+    line.slider->addAction(
+        [self, id, weak = std::weak_ptr(line.slider)](const auto &) {
             const auto mixer = self();
             const auto slider = weak.lock();
-            if (const Column *changed = mixer && slider ? mixer->column(id) : nullptr) {
+            if (const Line *changed = mixer && slider ? mixer->line(id) : nullptr) {
                 mixer->setVolume_(changed->stream.nodes, slider->value());
             }
         },
         ControlEvent::ValueChanged
     );
-    column.mute = std::make_shared<Button>();
-    column.mute->addAction(
+    line.mute = std::make_shared<Button>();
+    line.mute->addAction(
         [self, id](const auto &) {
             const auto mixer = self();
-            if (const Column *changed = mixer ? mixer->column(id) : nullptr) {
+            if (const Line *changed = mixer ? mixer->line(id) : nullptr) {
                 mixer->setMuted_(changed->stream.nodes, !changed->stream.muted);
             }
         },
         ControlEvent::TouchUpInside
     );
-    column.name = std::make_shared<Label>();
-    column.name->setFont(Font::systemFont(nameSize));
-    column.name->setTextColor(Color::secondaryLabel());
-    column.name->setTextAlignment(TextAlignment::Center);
-    column.name->setUserInteractionEnabled(false);
+    line.name = std::make_shared<Label>();
+    line.name->setFont(Font::systemFont(nameSize));
+    line.name->setTextColor(Color::secondaryLabel());
+    line.name->setUserInteractionEnabled(false);
     for (const std::shared_ptr<View> &part :
-         std::initializer_list<std::shared_ptr<View>>{column.slider, column.mute, column.name}) {
+         std::initializer_list<std::shared_ptr<View>>{line.icon, line.slider, line.mute, line.name}) {
         part->setAlpha(0);
-        scroll_->addSubview(part);
+        addSubview(part);
         View::animate(window() ? fade : 0, [&] { part->setAlpha(1); });
     }
-    return column;
+    return line;
 }
 
-void MixerView::update(Column &column, const AudioStream &stream) {
-    column.stream = stream;
-    column.slider->setTitle(tr("Volume of ") + stream.name);
-    column.slider->setValue(static_cast<float>(heardVolume(stream)), true);
-    column.name->setText(stream.name);
+void MixerView::update(Line &line, const AudioStream &stream) {
+    line.stream = stream;
+    line.slider->setAccessibilityLabel(tr("Volume of ") + stream.name);
+    line.slider->setMinimumTrackTintColor(accentColor());
+    // The one that is dragged stays under the pointer.
+    if (!line.slider->isTracking()) {
+        line.slider->setValue(static_cast<float>(heardVolume(stream)), window() != nullptr);
+    }
+    line.name->setText(stream.name);
     ButtonConfiguration mute;
     mute.image = Image::systemNamed(
-        column.id == inputId ? "mic.fill"
+        line.id == inputId ? "mic.fill"
         : stream.muted       ? "speaker.slash.fill"
                              : "speaker.wave.3.fill",
         ImageSymbolConfiguration::withPointSize(muteSymbol)
@@ -155,32 +170,29 @@ void MixerView::update(Column &column, const AudioStream &stream) {
     mute.backgroundColor = stream.muted ? Color::systemRed() : Color::label().withAlphaComponent(0.1F);
     mute.cornerRadius = muteSide / 2;
     mute.contentInsets = {};
-    column.mute->setConfiguration(mute);
-    column.mute->setAccessibilityLabel((stream.muted ? tr("Unmute ") : tr("Mute ")) + stream.name);
+    line.mute->setConfiguration(mute);
+    line.mute->setAccessibilityLabel((stream.muted ? tr("Unmute ") : tr("Mute ")) + stream.name);
 }
 
 lightmorph::Size MixerView::sizeThatFits(lightmorph::Size available) const {
-    return {available.width, 2 * room + sliderSize.height + muteGap + muteSide + nameGap + nameHeight};
+    return {available.width, static_cast<double>(lines_.size()) * lineHeight};
 }
 
 void MixerView::layoutSubviews() {
     View::layoutSubviews();
-    const auto size = bounds().size;
-    scroll_->setFrame({0, 0, size.width, size.height});
-    const auto count = static_cast<double>(columns_.size());
-    const double whole = count * sliderSize.width + std::max(0.0, count - 1) * gap;
-    scroll_->setContentSize({std::max(size.width, whole + 2 * gap), size.height});
-    double left = std::max(gap, (size.width - whole) / 2);
-    for (const Column &each : columns_) {
-        // Its frame is not its own while it is pulled.
-        each.slider->setBounds({0, 0, sliderSize.width, sliderSize.height});
-        each.slider->setCenter({left + sliderSize.width / 2, room + sliderSize.height / 2});
-        const double mute = room + sliderSize.height + muteGap;
-        each.mute->setFrame({left + (sliderSize.width - muteSide) / 2, mute, muteSide, muteSide});
-        each.name->setFrame(
-            {left - gap / 2 + 1, mute + muteSide + nameGap, sliderSize.width + gap - 2, nameHeight}
+    const double width = bounds().size.width;
+    const double left = inset + iconSide + gap;
+    const double right = width - inset - muteSide;
+    double top = 0;
+    for (const Line &each : lines_) {
+        const double icon = each.hasPicture ? iconSide : iconSide - 4;
+        each.icon->setFrame(
+            {inset + (iconSide - icon) / 2, top + (lineHeight - icon) / 2, icon, icon}
         );
-        left += sliderSize.width + gap;
+        each.name->setFrame({left, top + nameTop, std::max(0.0, right - gap - left), nameHeight});
+        each.slider->setFrame({left, top + sliderTop, std::max(0.0, right - gap - left), sliderHeight});
+        each.mute->setFrame({right, top + (lineHeight - muteSide) / 2, muteSide, muteSide});
+        top += lineHeight;
     }
 }
 

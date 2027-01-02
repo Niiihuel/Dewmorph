@@ -29,7 +29,8 @@ class NightLight final {
     // it, as while another program does the same. Called on the main thread.
     using Handler = std::function<void(std::optional<bool> isOn)>;
 
-    NightLight(Handler changed, bool isOn);
+    // `strength` is how warm it is then, from 0 to 1.
+    NightLight(Handler changed, bool isOn, double strength);
 
     ~NightLight();
 
@@ -39,6 +40,8 @@ class NightLight final {
 
     void setOn(bool isOn);
 
+    void setStrength(double strength);
+
     private:
     struct Screen {
         uint32_t name = 0;
@@ -47,7 +50,7 @@ class NightLight final {
         zwlr_gamma_control_v1 *control = nullptr;
         // How many values the table has for each color, once the compositor says it.
         uint32_t size = 0;
-        int shown = 0;
+        double shown = 0;
         bool isRefused = false;
     };
 
@@ -81,6 +84,7 @@ class NightLight final {
     // They stay where they are, since their events come to them.
     std::list<Screen> screens_;
     bool isOn_;
+    double strength_;
     std::optional<bool> published_;
     // From 0 to `NightLight.cpp`'s `steps`.
     int level_ = 0;
@@ -90,5 +94,11 @@ class NightLight final {
 // The values of a screen for red, green and blue, one after the other, with `size` of each. `warmth` goes
 // from 0, where nothing changes, to 1.
 std::vector<uint16_t> colorTable(uint32_t size, double warmth);
+
+// Whether this minute of the day is from one to another, which may be that of the next day. The same one twice
+// is all of it.
+constexpr bool isBetween(int minute, int from, int to) {
+    return from < to ? minute >= from && minute < to : minute >= from || minute < to;
+}
 
 } // namespace dewmorph

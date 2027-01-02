@@ -16,6 +16,7 @@
 #include "Status/StatusMenus.h"
 #include "Updates/ReleaseNotes.h"
 #include "Updates/UpdateService.h"
+#include "Windows/WindowSpace.h"
 #include <array>
 #include <map>
 #include <span>
@@ -88,6 +89,9 @@ struct SettingsState {
     BatteryState battery{};
     Appearance appearance{};
     ShellSettings shell{};
+    // None where the shell does not know that of the compositor, nor can change it.
+    std::optional<WindowSpace> windowSpace{};
+    std::string windowProblem{};
     std::vector<Wallpaper> wallpapers{};
     std::vector<NotifyingProgram> programs{};
     // The keys of each word of the shell.
@@ -117,6 +121,8 @@ struct SettingsState {
     std::vector<PluginManifest> plugins{};
     // The last one that was brought, until it is installed.
     PluginOffer pluginOffer{};
+    // What a plugin answered to a button or a secret of its settings, by "PLUGIN SETTING". None while it works.
+    std::map<std::string, std::optional<PluginAnswer>> pluginAnswers{};
 
     // The one on the desktop, or null.
     const Wallpaper *wallpaper() const;
@@ -147,6 +153,7 @@ struct SettingsActions {
     std::function<void(const Update &update)> askNotes{};
     std::function<void(const std::function<void(Keyboard &)> &edit)> changeKeyboard{};
     std::function<void(const KeyboardLayout &layout)> openLayout{};
+    std::function<void(const WindowShape &change)> changeWindows{};
     // Of all that is on the screen.
     std::function<void(double scale)> setScale{};
     // Those that can be added, or the ones of a language.
@@ -178,6 +185,10 @@ struct SettingsActions {
     std::function<void()> openInputs{};
     std::function<void(const std::string &name)> openProgram{};
     std::function<void(const std::string &id)> openPlugin{};
+    // A page of its settings.
+    std::function<void(const std::string &id, const std::string &page)> openPluginPage{};
+    std::function<void(const PluginManifest &plugin, const std::string &setting, const std::string &text)>
+        tellPlugin{};
     // Asks for its file.
     std::function<void()> addPlugin{};
     std::function<void(const PluginManifest &offered)> installPlugin{};
@@ -200,6 +211,16 @@ struct PaneViews {
     std::shared_ptr<morphglass::View> controls{};
     std::shared_ptr<morphglass::View> progress{};
     std::shared_ptr<morphglass::View> search{};
+    std::shared_ptr<morphglass::View> glass{};
+    // Of the windows: the space around them, and their corners.
+    std::shared_ptr<morphglass::View> gaps{};
+    std::shared_ptr<morphglass::View> corners{};
+    std::shared_ptr<morphglass::View> underHeader{};
+    std::shared_ptr<morphglass::View> besideDock{};
+    // Of the warm colors of the screen: how warm, and when they begin and end.
+    std::shared_ptr<morphglass::View> strength{};
+    std::shared_ptr<morphglass::View> start{};
+    std::shared_ptr<morphglass::View> end{};
     // Of the sound: the volume of the microphone, and those of the applications by their names.
     std::shared_ptr<morphglass::View> input{};
     std::map<std::string, std::shared_ptr<morphglass::View>> applications{};
@@ -296,10 +317,12 @@ std::vector<MenuSection> tunnelPage(
 std::vector<MenuSection>
 removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function<void()> back);
 
-// Of a plugin: whether it is on, what its author lets the user choose and where it comes from.
+// Of a plugin: whether it is on, what its author lets the user choose and where it comes from. Of one of its
+// pages, only what is in that.
 std::vector<MenuSection> pluginPage(
     const SettingsState &state,
     const std::string &id,
+    const std::string &page,
     const SettingsActions &actions,
     std::function<void()> back,
     std::function<void()> remove

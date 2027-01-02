@@ -212,6 +212,15 @@ void LayerWindow::setEdge(int reserved, int taken) {
     updateInput();
 }
 
+void LayerWindow::setRestingDepth(int depth) {
+    if (depth > 0 && depth != height_) {
+        height_ = depth;
+        if (!isTall_) {
+            setTall(false);
+        }
+    }
+}
+
 void LayerWindow::setTall(bool tall) {
     SDL_Rect screen{};
     // Anchoring it to the bottom edge too would make it reserve nothing.

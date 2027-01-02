@@ -380,4 +380,47 @@ std::string setUserShortcut(const std::string &word, const std::string &keys) {
     return "";
 }
 
+std::string writeOwnConfiguration(const char *name, const std::string &wanted) {
+    const fs::path configuration = configurationFiles().front();
+    if (!isNiri() || !fs::is_regular_file(configuration)) {
+        return tr("There is no configuration of niri to write it in");
+    }
+    const fs::path own = configuration.parent_path() / name;
+    const bool wasThere = fs::exists(own);
+    const std::string before = readConfiguration(own);
+    const auto writeOwn = [&](const std::string &text) {
+        return g_file_set_contents(own.c_str(), text.data(), static_cast<gssize>(text.size()), nullptr) != 0;
+    };
+    const auto undo = [&] {
+        std::error_code error;
+        if (wasThere) {
+            writeOwn(before);
+        } else {
+            fs::remove(own, error);
+        }
+    };
+    if (!writeOwn(wanted)) {
+        return std::string(name) + tr(" cannot be written");
+    }
+    const auto files = configurationFiles();
+    const std::string text = readConfiguration(configuration);
+    const bool isIncluded = std::ranges::find(files, own) != files.end();
+    if (!isIncluded &&
+        !writeConfiguration(
+            configuration,
+            text + (text.empty() || text.ends_with("\n") ? "" : "\n") + "include \"./" + name + "\"\n"
+        )) {
+        undo();
+        return configuration.filename().string() + tr(" cannot be written");
+    }
+    if (!isAccepted(configuration)) {
+        if (!isIncluded) {
+            writeConfiguration(configuration, text);
+        }
+        undo();
+        return tr("niri does not accept it, and nothing was changed");
+    }
+    return "";
+}
+
 } // namespace dewmorph

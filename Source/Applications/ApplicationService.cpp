@@ -17,7 +17,8 @@ namespace {
 using morphglass::Image;
 
 // Sharp at twice their size.
-constexpr int iconPixels = static_cast<int>(2 * Application::iconSide);
+// As large as the ones over the whole screen, with two for each point.
+constexpr int iconPixels = 160;
 constexpr const char *recentName = "RecentApplications";
 
 // The first one that an entry has tells what it is for.
@@ -74,16 +75,6 @@ std::string plain(const std::string &name) {
 std::string folded(const std::string &text) {
     g_autofree char *result = g_utf8_casefold(text.c_str(), -1);
     return result;
-}
-
-std::shared_ptr<const Image> iconOf(GDesktopAppInfo *entry) {
-    auto icon = themeIcon(value(entry, "Icon"), "", iconPixels);
-    if (!icon) {
-        return nullptr;
-    }
-    icon = shrunk(icon, iconPixels);
-    const auto size = icon->pixelSize();
-    return Image::fromSource(icon->source(), std::max(size.width, size.height) / Application::iconSide);
 }
 
 // Those that the menus show, for as long as `visit` runs.
@@ -223,7 +214,19 @@ std::vector<std::string> keptRecent(const std::filesystem::path &folder) {
     return split(keptText(recentName, folder));
 }
 
-std::vector<Application> installedApplications() {
+std::shared_ptr<const Image> Application::menuIcon() const {
+    if (icon || iconName.empty()) {
+        return icon;
+    }
+    const auto picture = fitted(themeIcon(iconName, "", iconPixels), iconPixels);
+    if (!picture) {
+        return nullptr;
+    }
+    const auto size = picture->pixelSize();
+    return Image::fromSource(picture->source(), std::max(size.width, size.height) / iconSide);
+}
+
+std::vector<Application> installedApplications(ApplicationIcons icons) {
     std::vector<Application> all;
     forEachEntry([&](GDesktopAppInfo *entry) {
         auto *info = G_APP_INFO(entry);
@@ -240,17 +243,19 @@ std::vector<Application> installedApplications() {
              .name = g_app_info_get_name(info),
              .words = std::move(words),
              .kind = kindOf(text(g_desktop_app_info_get_categories(entry))),
-             .icon = iconOf(entry),
              .iconName = value(entry, "Icon"),
              .windowClass = value(entry, "StartupWMClass")}
         );
+        if (icons == ApplicationIcons::Load) {
+            all.back().icon = all.back().menuIcon();
+        }
     });
     std::ranges::sort(all, {}, [](const Application &each) { return std::pair(plain(each.name), each.id); });
     return all;
 }
 
-ApplicationService::ApplicationService(Handler changed)
-    : handler_(std::make_shared<Handler>(std::move(changed))) {
+ApplicationService::ApplicationService(Handler changed, ApplicationIcons icons)
+    : handler_(std::make_shared<Handler>(std::move(changed))), icons_(icons) {
     loop_.start(
         [this] {
             // It is of this thread, and lives until the end of it.
@@ -273,7 +278,7 @@ ApplicationService::~ApplicationService() {
 }
 
 void ApplicationService::read() const {
-    performOnMainThread([handler = std::weak_ptr(handler_), all = installedApplications()] {
+    performOnMainThread([handler = std::weak_ptr(handler_), all = installedApplications(icons_)] {
         if (const auto changed = handler.lock()) {
             (*changed)(all);
         }

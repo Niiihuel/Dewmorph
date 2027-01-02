@@ -4,6 +4,7 @@
 //
 
 #include "Menus/MenuController.h"
+#include "ControlCenter/SliderRow.h"
 #include "Appearance/Accent.h"
 #include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Text/AttributedString/AttributedString.h"
@@ -1030,8 +1031,9 @@ void MenuController::configure(Cell &cell, const MenuRow &row) {
         add(makeCircle(row, panel != nullptr), CellAccessoryPlacement::Leading);
     }
     if (row.kind == Kind::Slider) {
+        const auto slider = std::dynamic_pointer_cast<SliderRow>(row.view);
         add(row.view, CellAccessoryPlacement::Trailing).reservedLayoutWidth =
-            row.view->sizeThatFits({0, 0}).width - 2 * sliderEnd;
+            row.view->sizeThatFits({0, 0}).width - (slider && slider->hasSymbols() ? 2 * sliderEnd : 0);
     } else if (row.kind == Kind::PopUp) {
         const auto menu = makePopUp(row);
         add(menu, CellAccessoryPlacement::Trailing);

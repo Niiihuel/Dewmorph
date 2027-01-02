@@ -26,6 +26,14 @@ class Pixels final : public lightmorph::ImageSource {
         return isOpaque_;
     }
 
+    bool readPixels(const PixelReader &read) const override {
+        if (!read || !width_ || !height_ || height_ > values_.size() / width_) {
+            return false;
+        }
+        read({reinterpret_cast<const uint8_t *>(values_.data()), width_ * height_ * 4});
+        return true;
+    }
+
     bool
     rasterize(size_t width, size_t height, lightmorph::Size, std::vector<uint8_t> &output) const override {
         if (width == 0 || height == 0 || width > 16384 || height > 16384) {

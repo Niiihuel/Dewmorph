@@ -6,6 +6,9 @@
 #include "Notifications/CenterWidgets.h"
 #include "Applications/ApplicationIcon.h"
 #include "Language/Language.h"
+#include "Morphglass/Application/Window.h"
+#include "Morphglass/Events/EventDispatcher.h"
+#include "Morphglass/Events/Timer/Timer.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "Morphglass/Views/CalendarView/CalendarView.h"
@@ -13,12 +16,15 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
+#include "Plugins/PluginWidgets.h"
 #include "Status/Clock.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <glib.h>
+#include <iterator>
 #include <numbers>
 #include <sstream>
 
@@ -54,6 +60,11 @@ std::shared_ptr<Label> makeText(const std::string &text, double size, FontWeight
     return label;
 }
 
+std::string capitals(const std::string &text) {
+    g_autofree char *result = g_utf8_strup(text.c_str(), -1);
+    return result;
+}
+
 // The month of today, with the days in the order of the region.
 std::shared_ptr<View> makeMonth(lightmorph::Size size) {
     const auto view = std::make_shared<View>();
@@ -66,7 +77,7 @@ std::shared_ptr<View> makeMonth(lightmorph::Size size) {
         view->addSubview(child);
     };
     const auto title =
-        makeText(dates.months[unsigned(today.month()) - 1], 11, FontWeight::Semibold, Color::systemRed());
+        makeText(capitals(dates.months[unsigned(today.month()) - 1]), 11, FontWeight::Semibold, Color::systemRed());
     title->setTextAlignment(TextAlignment::Left);
     title->setFrame({3, 0, size.width - 3, row});
     view->addSubview(title);
@@ -118,7 +129,6 @@ Widget calendarWidget() {
     static const auto icon =
         iconOf({"org.gnome.Calendar", "office-calendar", "x-office-calendar"}, "calendar");
     Widget result;
-    result.hasGlass = true;
     result.kind = "calendar";
     result.application = tr("Calendar");
     result.applicationImage = icon;
@@ -147,68 +157,129 @@ Widget calendarWidget() {
     return result;
 }
 
-// The face of a clock, as the widget of a Mac.
-std::shared_ptr<View> makeFace(lightmorph::Size size, std::chrono::system_clock::time_point date) {
-    const auto view = std::make_shared<View>();
-    const double side = std::min(size.width, size.height);
-    const lightmorph::Point middle{size.width / 2, size.height / 2};
-    const auto face = ShapeView::create(Shape::circle(), Color::white());
-    face->setFrame({middle.x - side / 2, middle.y - side / 2, side, side});
-    view->addSubview(face);
-    const auto ink = Color(lightmorph::Color{0.1F, 0.1F, 0.11F, 1});
-    for (int hour = 1; hour <= 12; ++hour) {
-        const double angle = hour * std::numbers::pi / 6;
-        const double away = side * 0.39;
-        const auto number = makeText(std::to_string(hour), side * 0.11, FontWeight::Semibold, ink);
-        number->setFrame(
-            {middle.x + std::sin(angle) * away - 12, middle.y - std::cos(angle) * away - 9, 24, 18}
-        );
-        view->addSubview(number);
+// The face of a clock, measured on that of macOS 27. It moves by itself while it is in a window.
+class ClockFace final : public View {
+    public:
+    static std::shared_ptr<ClockFace> create(bool isFull) {
+        const auto face = std::make_shared<ClockFace>();
+        face->isFull_ = isFull;
+        face->setIsAccessibilityElement(true);
+        return face;
     }
-    const auto local = std::chrono::current_zone()->to_local(date);
-    const double minutes =
-        std::chrono::duration<double, std::ratio<60>>(local - std::chrono::floor<std::chrono::days>(local))
-            .count();
-    // From the middle to where it tells, and a little to the other side.
-    const auto add = [&](double angle, double length, double thickness) {
-        const auto hand = ShapeView::create(Shape::capsule(), ink);
-        hand->setBounds({0, 0, thickness, length});
-        const double out = length / 2 - thickness;
-        hand->setCenter({middle.x + std::sin(angle) * out, middle.y - std::cos(angle) * out});
-        hand->setTransform(lightmorph::Transform3D::rotation(angle, 0, 0, 1));
-        view->addSubview(hand);
-    };
-    add(minutes / 720 * 2 * std::numbers::pi, side * 0.28, side * 0.045);
-    add(std::fmod(minutes, 60) / 60 * 2 * std::numbers::pi, side * 0.42, side * 0.035);
-    const auto pin = ShapeView::create(Shape::circle(), Color::systemOrange());
-    const double dot = side * 0.06;
-    pin->setFrame({middle.x - dot / 2, middle.y - dot / 2, dot, dot});
-    view->addSubview(pin);
-    view->setIsAccessibilityElement(true);
-    view->setAccessibilityLabel(clockText(std::chrono::floor<std::chrono::seconds>(local), regionalDates()));
-    return view;
-}
+
+    ~ClockFace() override {
+        stop();
+    }
+
+    protected:
+    void layoutSubviews() override {
+        for (const auto &view : std::vector(subviews())) {
+            view->removeFromSuperview();
+        }
+        const auto size = bounds().size;
+        const double side = std::min(size.width, size.height) * faceShare;
+        const lightmorph::Point middle{size.width / 2, size.height / 2};
+        // All of it is white in a widget that steps back, so there only the ink is left.
+        if (isFull_) {
+            const auto disc = ShapeView::create(Shape::circle(), Color::white());
+            disc->setFrame({middle.x - side / 2, middle.y - side / 2, side, side});
+            addSubview(disc);
+        }
+        const Color ink(lightmorph::Color{0.1F, 0.1F, 0.11F, 1});
+        // From the middle, towards an angle.
+        const auto add = [&](double angle, double start, double length, double thickness, const Color &color) {
+            const auto line = ShapeView::create(Shape::capsule(), color);
+            line->setBounds({0, 0, thickness * side, length * side});
+            const double out = (start + length / 2) * side;
+            line->setCenter({middle.x + std::sin(angle) * out, middle.y - std::cos(angle) * out});
+            line->setTransform(lightmorph::Transform3D::rotation(angle, 0, 0, 1));
+            addSubview(line);
+        };
+        for (int minute = 0; minute < 60; ++minute) {
+            const bool isHour = minute % 5 == 0;
+            add(minute * std::numbers::pi / 30, 0.455, 0.028, 0.008, isHour ? ink : ink.withAlphaComponent(0.35F));
+        }
+        for (int hour = 1; hour <= 12; ++hour) {
+            const double angle = hour * std::numbers::pi / 6;
+            const double away = side * 0.365;
+            const auto number = makeText(std::to_string(hour), side * 0.108, FontWeight::Medium, ink);
+            number->setFrame(
+                {middle.x + std::sin(angle) * away - 15, middle.y - std::cos(angle) * away - 11, 30, 22}
+            );
+            addSubview(number);
+        }
+        const auto local = std::chrono::current_zone()->to_local(std::chrono::system_clock::now());
+        const auto sinceMidnight = local - std::chrono::floor<std::chrono::days>(local);
+        const double seconds =
+            std::floor(std::chrono::duration<double>(sinceMidnight).count());
+        const double turn = 2 * std::numbers::pi;
+        const Color orange = Color::systemOrange();
+        // Each one is thin where it leaves the middle.
+        for (const auto &[angle, length] :
+             {std::pair(seconds / 43200 * turn, 0.27), std::pair(std::fmod(seconds, 3600) / 3600 * turn, 0.455)}) {
+            add(angle, 0, 0.1, 0.014, ink);
+            add(angle, 0.06, length - 0.06, 0.036, ink);
+        }
+        add(std::fmod(seconds, 60) / 60 * turn, -0.075, 0.55, 0.009, orange);
+        const auto pin = ShapeView::create(Shape::circle(), ink);
+        pin->setStroke(orange);
+        pin->setStrokeStyle({.lineWidth = 0.013 * side, .isInside = true});
+        const double dot = side * 0.055;
+        pin->setFrame({middle.x - dot / 2, middle.y - dot / 2, dot, dot});
+        addSubview(pin);
+        setAccessibilityLabel(clockText(std::chrono::floor<std::chrono::seconds>(local), regionalDates()));
+    }
+
+    void didMoveToWindow() override {
+        View::didMoveToWindow();
+        stop();
+        if (window()) {
+            timer_ = Timer::create(1, true, [this](Timer &) { setNeedsLayout(); });
+            window()->eventDispatcher()->addTimer(timer_);
+        }
+    }
+
+    private:
+    static constexpr double faceShare = 0.855;
+
+    void stop() {
+        if (timer_) {
+            timer_->invalidate();
+            timer_.reset();
+        }
+    }
+
+    std::shared_ptr<Timer> timer_;
+    bool isFull_ = true;
+};
 
 Widget clockWidget() {
     static const auto icon = iconOf({"org.gnome.clocks", "preferences-system-time", "clock"}, "clock.fill");
     Widget result;
-    result.hasGlass = true;
     result.kind = "clock";
     result.application = tr("Clock");
     result.applicationImage = icon;
     result.name = tr("Clock");
     result.description = tr("The time on a face.");
     result.families = {WidgetFamily::Small};
+    result.hasMargins = false;
+    result.makeBackground = [](const WidgetContext &) {
+        const auto view = std::make_shared<View>();
+        view->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
+            const float gray = traits.userInterfaceStyle == UserInterfaceStyle::Dark ? 0.125F : 0.4F;
+            return Color(gray, gray, gray);
+        }));
+        return view;
+    };
     result.timeline = [](const WidgetContext &, const auto &answer) {
-        WidgetTimeline timeline;
-        const auto first = std::chrono::floor<std::chrono::minutes>(std::chrono::system_clock::now());
-        for (int minute = 0; minute < 60; ++minute) {
-            const WidgetEntry::Date date = first + minute * 1min;
-            timeline.entries.push_back({date, [date](const WidgetContext &context) {
-                                            return makeFace(context.size, date);
-                                        }});
-        }
-        answer(std::move(timeline));
+        answer(
+            {.entries =
+                 {{std::chrono::system_clock::now(),
+                   [](const WidgetContext &context) {
+                       return ClockFace::create(context.renderingMode == WidgetRenderingMode::FullColor);
+                   }}},
+             .reloads = false}
+        );
     };
     return result;
 }
@@ -277,7 +348,6 @@ Widget batteriesWidget(std::function<std::vector<Charge>()> charges) {
     static const auto icon =
         iconOf({"org.gnome.PowerStats", "preferences-system-power", "battery"}, "battery.100percent");
     Widget result;
-    result.hasGlass = true;
     result.kind = "batteries";
     result.application = tr("Batteries");
     result.applicationImage = icon;
@@ -385,8 +455,16 @@ void keepDesktopWidgets(
     keep({}, folder, {{desktopName + screen, text}});
 }
 
-std::vector<Widget> centerWidgets(std::function<std::vector<Charge>()> charges) {
-    return {calendarWidget(), clockWidget(), batteriesWidget(std::move(charges))};
+std::vector<Widget>
+centerWidgets(std::function<std::vector<Charge>()> charges, const PluginWidgets *plugins, bool isGlass) {
+    std::vector<Widget> result{calendarWidget(), clockWidget(), batteriesWidget(std::move(charges))};
+    if (plugins) {
+        std::ranges::move(plugins->widgets(), std::back_inserter(result));
+    }
+    for (Widget &each : result) {
+        each.hasGlass |= isGlass;
+    }
+    return result;
 }
 
 } // namespace dewmorph

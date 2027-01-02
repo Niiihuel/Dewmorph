@@ -21,7 +21,9 @@
 #include "Windows/WindowFrame.h"
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
+#include <sstream>
 #include <sys/socket.h>
 #include <thread>
 #include <unistd.h>
@@ -32,6 +34,8 @@ using namespace morphglass;
 
 // Of the Dock, besides its icons: its glass around them, and what it is from the edge and the windows from it.
 constexpr double dockRoom = 32;
+// Between those of the plugins, which no name has.
+constexpr char folderEnd = '\x1e';
 constexpr const char *introducedName = "widgets-introduced";
 
 std::string desktopFolder() {
@@ -56,6 +60,14 @@ EdgeInsets takenBy(const ShellSettings &settings) {
 }
 
 } // namespace
+
+std::string lineOfFolders(const std::vector<PluginManifest> &plugins) {
+    std::string line;
+    for (const PluginManifest &each : plugins) {
+        line += each.directory.string() + folderEnd;
+    }
+    return line;
+}
 
 int showDesktop(const std::string &screen) {
     const auto layer = LayerWindow::create("dewmorph-desktop", LayerWindow::Place::Widgets, screen, 1);
@@ -82,21 +94,33 @@ int showDesktop(const std::string &screen) {
                     });
                 },
             .showInfo = [] { openBeside("dewmorph-files", infoWord, uriOf(desktopFolder()).c_str()); },
-            .chooseWallpaper =
-                [] {
-                    constexpr std::string_view line = "wallpaper\n";
+            .openFolder = [] { showInFolder(desktopFolder()); },
+            .ask =
+                [](const std::string &word) {
+                    const std::string line = word + "\n";
                     (void)send(STDIN_FILENO, line.data(), line.size(), MSG_NOSIGNAL);
                 },
             .keep = [&](const auto &widgets) { keepDesktopWidgets(widgets, name); },
             .introduced = [] { keep(introducedName, 1); },
             .capture = [&](bool isCapturing) { layer->setCapturing(isCapturing); },
-            .picture = [&] { return pictureOf(layer->window(), {.part = {0, 0, 1 << 16, 1 << 16}}); }
+            .picture = [&] { return pictureOf(layer->window(), {.part = {0, 0, 1 << 16, 1 << 16}}); },
+            .behind =
+                [&](lightmorph::Rect part) {
+                    return pictureBehind(
+                        layer->window(),
+                        {static_cast<int>(part.origin.x),
+                         static_cast<int>(part.origin.y),
+                         static_cast<int>(part.size.width),
+                         static_cast<int>(part.size.height)}
+                    );
+                }
         },
         keptDesktopWidgets(name),
         kept(introducedName) != 0
     );
     SDLHost::Options options;
     options.window = layer->window();
+    options.pipelines = SDLHost::Pipelines::FirstFrame;
     const auto host = SDLHost::create(options, [&] { return desktop; });
     if (!host) {
         return EXIT_FAILURE;
@@ -106,16 +130,25 @@ int showDesktop(const std::string &screen) {
     KeptWatch watch([&] {
         settings = keptShellSettings();
         desktop->setTaken(takenBy(settings));
+        desktop->setGlassWidgets(settings.hasGlassWidgets);
     });
+    desktop->setGlassWidgets(settings.hasGlassWidgets);
     AppearanceService appearance([&, shown = std::filesystem::path()](const Appearance &now) mutable {
         desktop->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
-        if (std::exchange(shown, now.wallpaper) != now.wallpaper) {
-            work.perform([&desktop, file = now.wallpaper] {
-                performOnMainThread([&desktop, picture = file.empty() ? nullptr : loadImage(file)] {
-                    desktop->setWallpaper(picture);
+        if (std::exchange(shown, now.wallpaper) == now.wallpaper) {
+            return;
+        }
+        if (now.wallpaper.empty()) {
+            desktop->setWallpaperLoader({});
+            return;
+        }
+        desktop->setWallpaperLoader([&work, file = now.wallpaper](DesktopController::WallpaperLoaded loaded) {
+            work.perform([file, loaded = std::move(loaded)] {
+                performOnMainThread([loaded, picture = loadImage(file), moves = !videoOf(file).empty()] {
+                    loaded(picture, moves);
                 });
             });
-        }
+        });
     });
     SystemBus session({&appearance, &watch}, G_BUS_TYPE_SESSION);
     std::thread([desktop, host] {
@@ -127,6 +160,17 @@ int showDesktop(const std::string &screen) {
                 performOnMainThread([desktop, charges = chargesOf(rest)] { desktop->setCharges(charges); });
             } else if (word == "covered") {
                 performOnMainThread([desktop, isCovered = rest == "1"] { desktop->setCovered(isCovered); });
+            } else if (word == "plugins") {
+                std::vector<PluginManifest> plugins;
+                std::istringstream folders(rest);
+                for (std::string folder; std::getline(folders, folder, folderEnd);) {
+                    if (auto manifest = parsePluginManifest(std::filesystem::path(folder) / "plugin.json")) {
+                        plugins.push_back(std::move(*manifest));
+                    }
+                }
+                performOnMainThread([desktop, plugins = std::move(plugins)] { desktop->setPlugins(plugins); });
+            } else if (word.starts_with("plugin:")) {
+                performOnMainThread([desktop, word, rest] { desktop->setPluginContent(word, rest); });
             }
         }
         performOnMainThread([host] { host->close(); });

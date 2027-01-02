@@ -87,6 +87,7 @@ std::shared_ptr<CaptureView> CaptureView::create(
     bool canRecord,
     std::vector<AudioInput> microphones,
     const std::shared_ptr<const Image> &picture,
+    const std::shared_ptr<const Image> &behind,
     const std::shared_ptr<ViewController> &presenter,
     Handlers handlers
 ) {
@@ -107,7 +108,7 @@ std::shared_ptr<CaptureView> CaptureView::create(
     }
     if (picture && kind == Kind::Bar) {
         // Under all that the panel has, since it hides it.
-        view->source_ = makeBackdrop(screenGroup, picture);
+        view->source_ = makeBackdrop(screenGroup, behind ? behind : picture);
         presenter->view()->insertSubview(view->source_, 0);
     }
 

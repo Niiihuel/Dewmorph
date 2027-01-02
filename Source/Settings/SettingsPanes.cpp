@@ -5,6 +5,7 @@
 
 #include "Settings/SettingsPanes.h"
 #include "Applications/ApplicationIcon.h"
+#include "Images/ImageFile.h"
 #include "Language/Language.h"
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "Plugins/PluginView.h"
@@ -142,6 +143,24 @@ std::function<void(Value)> dockSetter(const SettingsActions &actions, Value Dock
     };
 }
 
+// A Mac always has the one of the desktop there. Here it can keep the one that it has.
+MenuRow lockWallpaperRow(const SettingsState &state, const SettingsActions &actions) {
+    const std::filesystem::path own = state.shell.lockWallpaper;
+    MenuRow row = switchRow(
+        tr("Show on the lock screen"),
+        own.empty(),
+        [change = actions.changeShell, now = state.appearance.wallpaper.string()](bool isOn) {
+            change([&](ShellSettings &shell) { shell.lockWallpaper = isOn ? "" : now; });
+        }
+    );
+    if (!own.empty()) {
+        const auto found = std::ranges::find(state.wallpapers, own, &Wallpaper::file);
+        row.detail = tr("The lock screen keeps ") +
+                     (found == state.wallpapers.end() ? own.stem().string() : found->name);
+    }
+    return row;
+}
+
 std::vector<MenuRow> clockRows(const SettingsState &state, const SettingsActions &actions) {
     const Appearance &now = state.appearance;
     return {
@@ -233,6 +252,19 @@ barSections(const SettingsState &state, const SettingsActions &actions, const Pa
     return sections;
 }
 
+std::shared_ptr<const morphglass::Image> pluginImage(const std::filesystem::path &file, bool isTinted) {
+    // They are read again each time that something changes.
+    static std::map<std::string, std::shared_ptr<const morphglass::Image>> known;
+    const auto [found, isNew] = known.try_emplace(file.string());
+    if (isNew && !file.empty()) {
+        found->second = loadImage(file);
+        if (found->second && isTinted) {
+            found->second = tinted(found->second);
+        }
+    }
+    return found->second;
+}
+
 std::vector<MenuSection> pluginSections(const SettingsState &state, const SettingsActions &actions) {
     MenuSection installed{.title = ""};
     for (const PluginManifest &manifest : state.plugins) {
@@ -241,8 +273,11 @@ std::vector<MenuSection> pluginSections(const SettingsState &state, const Settin
              .title = tr(manifest.name),
              .detail = isPluginEnabled(manifest, state.shell) ? tr("On") : tr("Off"),
              // One that there is not would leave it empty.
-             .icon = morphglass::Image::systemNamed(manifest.symbol) ? manifest.symbol : "cube",
-             .tile = pluginToneColor(manifest.color),
+             .icon = !manifest.icon.empty()                              ? ""
+                     : morphglass::Image::systemNamed(manifest.symbol) ? manifest.symbol
+                                                                         : "cube",
+             .tile = manifest.icon.empty() ? std::optional(pluginToneColor(manifest.color)) : std::nullopt,
+             .image = pluginImage(manifest.icon, false),
              .isPage = true,
              .action = [open = actions.openPlugin, id = manifest.id] { open(id); }}
         );
@@ -298,6 +333,13 @@ std::vector<MenuSection> captureSections(const SettingsState &state, const Setti
             places.rows.back().detail = tr("For the videos of the screen");
         }
     }
+    more.rows.push_back(
+        switchRow(tr("Open Markup Over Other Windows"), !options.tilesEditor, [choose, options](bool isOn) {
+            CaptureOptions chosen = options;
+            chosen.tilesEditor = !isOn;
+            choose(std::move(chosen));
+        })
+    );
     return {std::move(places), std::move(more)};
 }
 
@@ -690,6 +732,17 @@ dockSections(const SettingsState &state, const SettingsActions &actions, const P
     edge.choose = [set = dockSetter(actions, &DockSettings::edge), edges](size_t option) {
         set(edges.at(option).second);
     };
+    const std::vector<std::string> ways{tr("Window"), tr("Full Screen (Legacy)")};
+    MenuRow applications{
+        .kind = Kind::PopUp,
+        .id = "applications",
+        .title = tr("Show applications in"),
+        .value = ways[state.shell.usesLaunchpad],
+        .options = ways,
+        .choose = [change = actions.changeShell](size_t option) {
+            change([option](ShellSettings &shell) { shell.usesLaunchpad = option == 1; });
+        }
+    };
     std::vector<MenuSection> sections{
         {.title = "Dock", .rows = {viewRow(tr("Size and Magnification"), views.sliders)}},
         {.title = "",
@@ -701,7 +754,14 @@ dockSections(const SettingsState &state, const SettingsActions &actions, const P
                  dock.hides,
                  dockSetter(actions, &DockSettings::hides)
              )
-         }}
+         }},
+        {.title = tr("Applications"), .rows = {std::move(applications)}},
+        {.title = tr("Widgets"),
+         .rows = {switchRow(
+             tr("Glass widgets"), state.shell.hasGlassWidgets, [change = actions.changeShell](bool isOn) {
+                 change([isOn](ShellSettings &shell) { shell.hasGlassWidgets = isOn; });
+             }
+         )}}
     };
     for (const DefaultProgram &each : state.defaultPrograms) {
         if (each.title == tr("Web Browser")) {
@@ -791,6 +851,43 @@ mixerSections(const SettingsState &state, const SettingsActions &actions, const 
     }
     sections.push_back(std::move(mixer));
     return sections;
+}
+
+MenuSection
+nightShiftSection(const SettingsState &state, const SettingsActions &actions, const PaneViews &views) {
+    const ShellSettings &shell = state.shell;
+    MenuSection section{
+        .title = tr("Night Shift"),
+        .rows = {switchRow(tr("Night Shift"), shell.isNightShift, actions.status.setNightShift)}
+    };
+    section.rows.back().detail = shell.isNightShiftScheduled
+                                     ? tr("Warmer colors at the hours that you choose")
+                                     : tr("Warmer colors until it is turned off");
+    section.rows.push_back(sliderRow(tr("Intensity"), views.strength));
+    section.rows.back().detail = std::to_string(shell.nightShiftStrength) + " %";
+    MenuRow when{
+        .kind = Kind::PopUp,
+        .id = "night schedule",
+        .title = tr("Schedule"),
+        .value = shell.isNightShiftScheduled ? tr("Custom") : tr("Always"),
+        .options = {tr("Always"), tr("Custom")},
+        .choose = [change = actions.changeShell](size_t option) {
+            change([option](ShellSettings &shell) { shell.isNightShiftScheduled = option == 1; });
+        }
+    };
+    if (shell.isNightShiftScheduled) {
+        constexpr int day = 24 * 60;
+        const int length = (shell.nightShiftEnd - shell.nightShiftStart + day) % day;
+        const int minutes = length ? length : day;
+        when.detail = std::to_string(minutes / 60) + " h" +
+                      (minutes % 60 ? " " + std::to_string(minutes % 60) + " min" : "") + tr(" each day");
+    }
+    section.rows.push_back(std::move(when));
+    if (shell.isNightShiftScheduled) {
+        section.rows.push_back(sliderRow(tr("Turns on at"), views.start));
+        section.rows.push_back(sliderRow(tr("Turns off at"), views.end));
+    }
+    return section;
 }
 
 std::string stateOf(const Tunnel &tunnel) {
@@ -1463,36 +1560,146 @@ removingPage(const Tunnel &tunnel, const SettingsActions &actions, std::function
     );
 }
 
+namespace {
+
+// Of a page of a plugin, where its first switch says whether what it is about is on.
+const PluginSetting *pageSwitch(const PluginManifest &plugin, const PluginSetting &page) {
+    const auto found = std::ranges::find_if(plugin.settings, [&](const PluginSetting &each) {
+        return each.page == page.id && each.kind == PluginSetting::Kind::Switch;
+    });
+    return found == plugin.settings.end() ? nullptr : &*found;
+}
+
+MenuRow pluginPageRow(
+    const PluginManifest &plugin, const PluginSetting &page, const SettingsState &state, const SettingsActions &actions
+) {
+    MenuRow row{
+        .id = "setting " + page.id,
+        .title = tr(page.title),
+        .detail = tr(page.detail),
+        .image = pluginImage(page.image, true),
+        .isPlain = page.image.empty(),
+        .isPage = true,
+        .action = [open = actions.openPluginPage, id = plugin.id, name = page.id] { open(id, name); }
+    };
+    if (const PluginSetting *first = pageSwitch(plugin, page)) {
+        const bool isOn = pluginValue(plugin, *first, state.shell) == "on";
+        row.detail = isOn ? tr("On") : tr("Off");
+        row.dot = isOn ? Color::systemGreen() : Color::tertiaryLabel();
+    }
+    return row;
+}
+
+// Those of a secret are two, to write it and to enter it.
+std::vector<MenuRow> pluginAskRows(
+    const PluginManifest &plugin, const PluginSetting &setting, const SettingsState &state, const SettingsActions &actions
+) {
+    const std::string id = "setting " + setting.id;
+    const auto tell = [tell = actions.tellPlugin, plugin, name = setting.id](const std::string &text) {
+        tell(plugin, name, text);
+    };
+    std::vector<MenuRow> rows;
+    if (setting.kind == PluginSetting::Kind::Secret) {
+        rows.push_back({.kind = Kind::Password, .id = id, .title = tr(setting.title), .enter = tell});
+        rows.push_back({.kind = Kind::Button, .id = id + " save", .title = tr("Save"), .enter = tell});
+    } else {
+        rows.push_back(buttonRow(tr(setting.title), [tell] { tell({}); }));
+        rows.back().id = id;
+    }
+    const auto answer = state.pluginAnswers.find(plugin.id + " " + setting.id);
+    if (answer != state.pluginAnswers.end() && !answer->second) {
+        rows.back().mark = MenuRow::Mark::Progress;
+        rows.back().isEnabled = false;
+    }
+    std::string said = tr(setting.detail);
+    const bool isAnswered = answer != state.pluginAnswers.end() && answer->second;
+    if (isAnswered) {
+        said = !answer->second->text.empty() ? tr(answer->second->text)
+               : answer->second->isDone      ? tr("Done")
+                                             : tr("It Could Not Be Done");
+    }
+    if (!said.empty()) {
+        MenuRow note{.kind = Kind::Note, .id = id + " note", .title = said};
+        if (isAnswered && !answer->second->isDone) {
+            note.tint = Color::systemRed();
+        }
+        rows.push_back(std::move(note));
+    }
+    return rows;
+}
+
+} // namespace
+
 std::vector<MenuSection> pluginPage(
     const SettingsState &state,
     const std::string &id,
+    const std::string &page,
     const SettingsActions &actions,
     std::function<void()> back,
     std::function<void()> remove
 ) {
+    using SettingKind = PluginSetting::Kind;
     const auto plugin = std::ranges::find(state.plugins, id, &PluginManifest::id);
     if (plugin == state.plugins.end()) {
         return {};
     }
-    MenuRow enabled = switchRow(
-        tr("Enabled"),
-        isPluginEnabled(*plugin, state.shell),
-        [change = actions.changeShell, id](bool isOn) {
-            change([&](ShellSettings &shell) { shell.plugins[id] = isOn; });
+    std::vector<MenuSection> sections;
+    if (page.empty()) {
+        MenuRow enabled = switchRow(
+            tr("Enabled"),
+            isPluginEnabled(*plugin, state.shell),
+            [change = actions.changeShell, id](bool isOn) {
+                change([&](ShellSettings &shell) { shell.plugins[id] = isOn; });
+            }
+        );
+        enabled.detail = tr(plugin->description);
+        sections = {backSection(tr(plugin->name), std::move(back)), {.title = "", .rows = {std::move(enabled)}}};
+    } else {
+        const auto of = std::ranges::find(plugin->settings, page, &PluginSetting::id);
+        if (of == plugin->settings.end()) {
+            return {};
         }
-    );
-    enabled.detail = tr(plugin->description);
-    std::vector<MenuSection> sections{
-        backSection(tr(plugin->name), std::move(back)), {.title = "", .rows = {std::move(enabled)}}
-    };
+        sections = {backSection(tr(of->title), std::move(back))};
+    }
     MenuSection own{.title = ""};
+    // The pages of what is on are before the others.
+    size_t lastOn = 0;
+    const auto endSection = [&] {
+        if (!own.rows.empty()) {
+            sections.push_back(std::exchange(own, {.title = ""}));
+        }
+        lastOn = 0;
+    };
     for (const PluginSetting &each : plugin->settings) {
+        if (each.page != page) {
+            continue;
+        }
+        if (each.kind == SettingKind::Title) {
+            endSection();
+            own.title = tr(each.title);
+            own.detail = tr(each.detail);
+            continue;
+        }
+        if (each.kind == SettingKind::Page) {
+            MenuRow row = pluginPageRow(*plugin, each, state, actions);
+            const PluginSetting *first = pageSwitch(*plugin, each);
+            const bool isOn = first && pluginValue(*plugin, *first, state.shell) == "on";
+            own.rows.insert(
+                isOn ? own.rows.begin() + static_cast<std::ptrdiff_t>(lastOn) : own.rows.end(), std::move(row)
+            );
+            lastOn = isOn ? lastOn + 1 : first ? lastOn : own.rows.size();
+            continue;
+        }
+        if (each.kind == SettingKind::Secret || each.kind == SettingKind::Button) {
+            std::ranges::move(pluginAskRows(*plugin, each, state, actions), std::back_inserter(own.rows));
+            continue;
+        }
         const auto choose = [change = actions.changeShell, id, name = each.id](const std::string &value) {
             change([&](ShellSettings &shell) { shell.pluginValues[id][name] = value; });
         };
         const std::string value = pluginValue(*plugin, each, state.shell);
         MenuRow row;
-        if (each.kind == PluginSetting::Kind::Switch) {
+        if (each.kind == SettingKind::Switch) {
             row = switchRow(tr(each.title), value == "on", [choose](bool isOn) {
                 choose(isOn ? "on" : "off");
             });
@@ -1507,8 +1714,9 @@ std::vector<MenuSection> pluginPage(
         row.detail = tr(each.detail);
         own.rows.push_back(std::move(row));
     }
-    if (!own.rows.empty()) {
-        sections.push_back(std::move(own));
+    endSection();
+    if (!page.empty()) {
+        return sections;
     }
     MenuSection about{.title = ""};
     for (const auto &[title, value] :
@@ -1747,8 +1955,10 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             add(bluetoothSections(state, actions));
             break;
         case Pane::Appearance:
+            add({{.title = "", .rows = {viewRow("Liquid Glass", views.glass)}}});
             if (state.appearance.isDark) {
-                add({{.title = "", .rows = {viewRow(tr("Appearance"), views.choices)}}});
+                auto &rows = sections.back().rows;
+                rows.insert(rows.begin(), viewRow(tr("Appearance"), views.choices));
             }
             if (!state.appearance.accent.empty()) {
                 add({{.title = tr("Theme"), .rows = {viewRow(tr("Accent Color"), views.accents)}}});
@@ -1764,6 +1974,20 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
                   )}}}
             );
             sections.back().rows.front().detail = tr("In the dark, for the windows that open from then on.");
+            if (state.windowSpace) {
+                const auto whole = [](double points) { return static_cast<int>(std::lround(points)); };
+                for (const auto &[title, view, points] :
+                     {std::tuple(tr("Space between windows"), views.gaps, whole(state.windowSpace->gaps)),
+                      {tr("Corner radius"), views.corners, whole(state.windowSpace->cornerRadius)},
+                      {tr("Space under the menu bar"), views.underHeader, state.shell.spaceUnderHeader},
+                      {tr("Space beside the Dock"), views.besideDock, state.shell.spaceBesideDock}}) {
+                    sections.back().rows.push_back(sliderRow(title, view));
+                    sections.back().rows.back().detail = std::to_string(points) + " pt";
+                }
+                if (!state.windowProblem.empty()) {
+                    sections.back().rows.push_back(problemRow(state.windowProblem));
+                }
+            }
             break;
         case Pane::Sound: {
             auto sound = soundMenu(
@@ -1798,11 +2022,7 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             if (state.brightness) {
                 light.rows.push_back(sliderRow(tr("Brightness"), views.slider));
             }
-            light.rows.push_back(
-                switchRow(tr("Night Shift"), state.shell.isNightShift, actions.status.setNightShift)
-            );
-            light.rows.back().detail = tr("Warmer colors until it is turned off");
-            add({std::move(looks), std::move(light)});
+            add({std::move(looks), std::move(light), nightShiftSection(state, actions, views)});
             std::erase_if(sections, [](const MenuSection &each) { return each.rows.empty(); });
             break;
         }
@@ -1810,6 +2030,9 @@ paneSections(Pane pane, const SettingsState &state, const SettingsActions &actio
             add(notificationSections(state, actions));
             break;
         case Pane::Wallpaper:
+            if (!state.appearance.wallpaper.empty()) {
+                add({{.title = "", .rows = {lockWallpaperRow(state, actions)}}});
+            }
             if (views.moving) {
                 add(
                     {{.title = tr("Dynamic Wallpapers"),

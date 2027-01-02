@@ -43,7 +43,8 @@ struct DockActions {
     std::function<void(bool)> capture;
     std::function<void(const std::vector<lightmorph::Rect> &)> take;
     std::function<void(int)> reserve;
-    // Of a part of the screen, in its points, as it is now. Null when it cannot be seen.
+    // Of what is behind it in a part of the screen, in its points, and one that goes on where the compositor
+    // tells. Null when it cannot be seen.
     std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
     // Where its icons are in the screen.
     std::function<void(const std::vector<DockPlace> &)> place;
@@ -55,6 +56,8 @@ class DockController final : public morphglass::ViewController, public morphglas
     // How far its window goes into the screen while nothing is open: what an icon takes at its largest, with
     // its name over it or jumping.
     static constexpr int depth = 300;
+
+    static int restingDepth(const DockSettings &settings);
 
     DockController(DockActions actions, DockSettings settings, lightmorph::Size screen);
 
@@ -71,6 +74,10 @@ class DockController final : public morphglass::ViewController, public morphglas
 
     // What is behind its glass. Null when it is not known.
     void setWallpaper(const std::shared_ptr<const morphglass::Image> &picture);
+
+    // All of the applications are over the screen, as far as this from its edge, and the Dock has what they have
+    // behind them. None when they go.
+    void setVeil(std::optional<double> depth);
 
     const std::shared_ptr<morphglass::Dock> &dock() const {
         return dock_;
@@ -105,6 +112,8 @@ class DockController final : public morphglass::ViewController, public morphglas
     private:
     void update(bool isAnimated = true);
 
+    void layoutVeil();
+
     std::shared_ptr<const morphglass::Image> iconOf(const std::string &identifier);
 
     // Its windows, the one that was used last first.
@@ -119,6 +128,9 @@ class DockController final : public morphglass::ViewController, public morphglas
 
     // What is in the screen beside the Dock, this far from it, for the glass that opens there.
     void see(std::shared_ptr<morphglass::ImageView> &view, double length);
+
+    // The same where the compositor tells what is behind the Dock: always, this far from its edge.
+    void seeBehind(double length);
 
     void present(std::function<void()> open);
 
@@ -139,9 +151,15 @@ class DockController final : public morphglass::ViewController, public morphglas
     std::shared_ptr<morphglass::Dock> dock_;
     std::shared_ptr<morphglass::BackdropSourceView> desktop_;
     std::shared_ptr<WallpaperView> wallpaper_;
+    std::shared_ptr<morphglass::View> veil_;
+    double veilDepth_ = 0;
     // The windows behind a menu and, over it, behind the names, from before there was one.
     std::shared_ptr<morphglass::ImageView> behind_;
     std::shared_ptr<morphglass::ImageView> behindNames_;
+    // What is behind it now, where the compositor tells, and how far from its edge. Nothing until it is asked.
+    std::shared_ptr<morphglass::ImageView> live_;
+    double liveLength_ = 0;
+    std::optional<bool> isLive_;
     std::map<std::string, std::shared_ptr<const morphglass::Image>> icons_;
     // By their numbers, the last one in use first.
     std::vector<std::string> used_;

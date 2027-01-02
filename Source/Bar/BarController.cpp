@@ -4,6 +4,7 @@
 //
 
 #include "Bar/BarController.h"
+#include "Bar/VolumeView.h"
 #include "Bluetooth/DevicePicture.h"
 #include "Appearance/Accent.h"
 #include "Audio/AudioService.h"
@@ -23,6 +24,7 @@ namespace {
 
 constexpr double tallestScreen = 10000;
 constexpr const char *thumbnailGroup = "Thumbnail";
+constexpr const char *volumeGroup = "Volume";
 // Of the volume and of the light, as on a Mac.
 constexpr double steps = 16;
 // The compositor has a frame without what is gone from the panel by then.
@@ -57,7 +59,7 @@ const char *offerFor(const std::vector<ShelfItem> &items) {
 void BarController::viewDidLoad() {
     ViewController::viewDidLoad();
     banners_ =
-        BannersView::create(statusActions_.notifications, room_.picture, height, [this] { tellMoved(); });
+        BannersView::create(statusActions_.notifications, room_.behind, height, [this] { tellMoved(); });
     view()->addSubview(banners_);
     island_ = IslandView::create(
         [this] { layoutIsland(); },
@@ -122,8 +124,8 @@ void BarController::viewDidLoad() {
     view()->addGestureRecognizer(hovering);
     // A menu asks for the picture before it opens, and the panel is tall until it is gone.
     StatusBar::Room room = room_;
-    room.picture = [this](lightmorph::Rect part) {
-        const auto picture = banners_->cleared(room_.picture(part), part.origin);
+    room.behind = [this](lightmorph::Rect part) {
+        const auto picture = banners_->cleared(room_.behind(part), part.origin);
         banners_->setHeld(true);
         return picture;
     };
@@ -207,6 +209,10 @@ void BarController::viewDidLayoutSubviews() {
         thumbnail_->enter(view()->bounds().size);
         tellMoved();
     }
+    if (volume_ && !volume_->isLeaving() && view()->bounds().size.height > panelHeight) {
+        volume_->enter(view()->bounds().size);
+        tellMoved();
+    }
     if (capture_ && view()->bounds().size.height > panelHeight) {
         capture_->enter(view()->bounds().size);
     }
@@ -221,7 +227,7 @@ void BarController::pressOutside() {
 
 void BarController::updateHeight() {
     updateHeader();
-    room_.grow(hasMenu_ || thumbnail_ || capture_ || overlay_ || island_->isSummoned());
+    room_.grow(hasMenu_ || volume_ || thumbnail_ || capture_ || overlay_ || island_->isSummoned());
 }
 
 void BarController::setHidesHeader(bool hides) {
@@ -318,8 +324,6 @@ void BarController::updateHeader() {
     );
 }
 
-// shortcut: a picture of what there was as it came, which does not move with the windows; ask the compositor
-// for its blur when niri has one for the panels.
 void BarController::showStrip() {
     using namespace morphglass;
     if (hasHeaderBackground_) {
@@ -334,7 +338,7 @@ void BarController::showStrip() {
     }
     // Its icons are white then, whatever the wallpaper is.
     const auto effect = BlurEffect::effectWithStyle(BlurEffectStyle::SystemThinMaterialDark);
-    if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, height})) {
+    if (const auto picture = room_.behind({0, 0, view()->bounds().size.width, height})) {
         stripDesktop_ = makeBackdrop(stripGroup, picture);
         view()->insertSubview(stripDesktop_, 0);
         strip_ = std::make_shared<VisualEffectView>(effect, stripGroup);
@@ -366,7 +370,7 @@ bool BarController::adjust(const std::string &word) {
             // From where it was before it was muted.
             setVolume_(audio.output->nodes, stepped(audio.output->volume));
             if (!status_->showsVolume()) {
-                island_->showVolume();
+                showVolume();
             }
         }
     } else if (word == "mute" || word == "mute-microphone") {
@@ -410,9 +414,12 @@ void BarController::hear(const std::string &word) {
         askToLeave(word == "restart" ? SessionAction::Restart : SessionAction::LogOut);
         return;
     }
-    if (word == "settings" || word == "activity") {
+    // With a part of them after it, if any.
+    constexpr std::string_view settings = "settings";
+    if (word == settings || word.starts_with("settings ") || word == "activity") {
         closeOverlay(true);
-        word == "settings" ? statusActions_.openSettings("") : statusActions_.openActivity();
+        word == "activity" ? statusActions_.openActivity()
+                           : statusActions_.openSettings(word.substr(std::min(word.size(), settings.size() + 1)));
         return;
     }
     if (word == "wallpapers" || word == "clipboard" || word == "keys" || word == "applications" ||
@@ -421,10 +428,13 @@ void BarController::hear(const std::string &word) {
             word == "wallpapers"  ? openWallpapers()
             : word == "clipboard" ? openClipboard()
             : word == "keys"      ? openKeys()
+            : word == "applications" && usesLaunchpad_
+                ? openLaunchpad()
                                   : openLauncher(word == "applications", word == "island");
         };
         const bool isThere = word == "wallpapers"
                                  ? wallpapers_ != nullptr
+                             : launchpad_ ? word == "applications"
                                  : launcher_ && launcher_->showsClipboard() == (word == "clipboard") &&
                                        launcher_->showsKeys() == (word == "keys");
         if (overlay_ && isThere) {
@@ -512,14 +522,18 @@ void BarController::setApplications(std::vector<Application> applications) {
     if (launcher_ && !launcher_->showsClipboard() && !launcher_->showsKeys()) {
         launcher_->setApplications(applications_, recent_);
     }
+    if (launchpad_) {
+        launchpad_->setApplications(applications_);
+    }
 }
 
-std::shared_ptr<const morphglass::Image> BarController::pictureForOverlay() {
+std::shared_ptr<const morphglass::Image>
+BarController::pictureForOverlay(const StatusBar::Room::Picture &picture) {
     // With what the notifications hide, as for a menu.
     const lightmorph::Rect whole{0, 0, view()->bounds().size.width, tallestScreen};
-    const auto picture = banners_->cleared(room_.picture(whole), whole.origin);
+    const auto taken = banners_->cleared(picture(whole), whole.origin);
     banners_->setHeld(true);
-    return picture;
+    return taken;
 }
 
 void BarController::openWallpapers() {
@@ -534,7 +548,7 @@ void BarController::openWallpapers() {
             each->setAlpha(isShown ? 1 : 0);
         }
     };
-    wallpapers_ = WallpaperPicker::create(pictureForOverlay(), std::move(handlers));
+    wallpapers_ = WallpaperPicker::create(pictureForOverlay(room_.picture), std::move(handlers));
     actions.find([picker = std::weak_ptr(wallpapers_)](auto all, const auto &current) {
         if (const auto shown = picker.lock()) {
             shown->setWallpapers(std::move(all), current);
@@ -555,6 +569,29 @@ std::array<std::shared_ptr<morphglass::View>, 2> BarController::header() const {
     return {status_, island_};
 }
 
+void BarController::openApplication(const std::string &id) {
+    std::erase(recent_, id);
+    recent_.insert(recent_.begin(), id);
+    recent_.resize(std::min(recent_.size(), LauncherView::columns));
+    statusActions_.keepRecent(recent_);
+    // The windows have the keyboard again first, for the new one to take it.
+    closeOverlay(true);
+    statusActions_.openApplication(id);
+}
+
+void BarController::openLaunchpad() {
+    launchpad_ = LaunchpadView::create(
+        pictureForOverlay(room_.behind),
+        view(),
+        {.open = [this](const std::string &id) { openApplication(id); },
+         .close = [this] { closeOverlay(true); },
+         .veilDock = statusActions_.veilDock,
+         .dock = dock_}
+    );
+    launchpad_->setApplications(applications_);
+    openOverlay(launchpad_);
+}
+
 void BarController::openLauncher(bool browses, bool isOfIsland) {
     std::function<lightmorph::Rect()> pill;
     if (isOfIsland) {
@@ -564,18 +601,10 @@ void BarController::openLauncher(bool browses, bool isOfIsland) {
         banners_->setHeld(true);
     }
     launcher_ = LauncherView::create(
-        isOfIsland ? nullptr : pictureForOverlay(),
+        isOfIsland ? nullptr : pictureForOverlay(room_.behind),
         view(),
         {.open =
-             [this](const std::string &id) {
-                 std::erase(recent_, id);
-                 recent_.insert(recent_.begin(), id);
-                 recent_.resize(std::min(recent_.size(), LauncherView::columns));
-                 statusActions_.keepRecent(recent_);
-                 // The windows have the keyboard again first, for the new one to take it.
-                 closeOverlay(true);
-                 statusActions_.openApplication(id);
-             },
+             [this](const std::string &id) { openApplication(id); },
          .close = [this] { closeOverlay(true); },
          .copy =
              [this](const std::string &result) {
@@ -591,8 +620,14 @@ void BarController::openLauncher(bool browses, bool isOfIsland) {
                  island_->startTimer(seconds);
                  closeOverlay(true);
              },
-         .pill = pill}
+         .pill = pill,
+         .keepList =
+             [this](bool isList) {
+                 listsApplications_ = isList;
+                 statusActions_.keepApplicationList(isList);
+             }}
     );
+    launcher_->setListsAll(listsApplications_);
     launcher_->setApplications(applications_, recent_);
     if (browses) {
         launcher_->browse();
@@ -602,7 +637,7 @@ void BarController::openLauncher(bool browses, bool isOfIsland) {
 
 void BarController::openClipboard() {
     launcher_ = LauncherView::create(
-        pictureForOverlay(),
+        pictureForOverlay(room_.behind),
         view(),
         {.open =
              [this](const std::string &id) {
@@ -629,7 +664,7 @@ void BarController::openKeys() {
     // There is nothing to do with one but to read it.
     const auto close = [this] { closeOverlay(true); };
     launcher_ = LauncherView::create(
-        pictureForOverlay(), view(), {.open = [close](const std::string &) { close(); }, .close = close}
+        pictureForOverlay(room_.behind), view(), {.open = [close](const std::string &) { close(); }, .close = close}
     );
     launcher_->showKeys();
     std::vector<Application> rows;
@@ -819,7 +854,7 @@ void BarController::openAuthorization() {
         handlers.answer = [this](const std::string &) { leave(); };
         handlers.cancel = [this] { setAuthorization({}); };
     }
-    authorization_ = AuthorizationView::create(pictureForOverlay(), view(), *request_, std::move(handlers));
+    authorization_ = AuthorizationView::create(pictureForOverlay(room_.behind), view(), *request_, std::move(handlers));
     openOverlay(authorization_);
 }
 
@@ -844,6 +879,7 @@ void BarController::closeOverlay(bool isSlow) {
             overlay_->removeFromSuperview();
             overlay_.reset();
             launcher_.reset();
+            launchpad_.reset();
             if (std::exchange(isIslandInUse_, false)) {
                 animateCards(*view(), [this] { layoutIsland(); }, {}, headerDuration);
             }
@@ -878,6 +914,8 @@ void BarController::openCapture(CaptureView::Kind kind) {
             actions.record && !isRecording_,
             status_->audio().inputs,
             hasPointer ? actions.picture({}, true) : room_.picture(whole),
+            // What is frozen is so in the glass too.
+            captureOptions_.freezes ? nullptr : room_.behind(whole),
             std::static_pointer_cast<ViewController>(shared_from_this()),
             {.changed =
                  [this](const CaptureOptions &options) {
@@ -973,6 +1011,71 @@ void BarController::take(const CaptureTarget &target, bool records) {
     });
 }
 
+void BarController::setAudio(const AudioState &audio) {
+    const auto before = status_->audio().output;
+    status_->setAudio(audio);
+    island_->setAudio(audio);
+    const auto &now = audio.output;
+    if (volume_ && now) {
+        volume_->setStream(*now);
+    }
+    // Another output has a volume of its own, which nobody changed.
+    const bool isChanged =
+        before && now && before->nodes == now->nodes &&
+        (before->muted != now->muted || std::abs(before->volume - now->volume) > 1e-3);
+    if (isChanged && !status_->showsVolume()) {
+        showVolume();
+    }
+}
+
+void BarController::showVolume() {
+    const auto &output = status_->audio().output;
+    if (!output || capture_ || island_->showVolume()) {
+        return;
+    }
+    if (!volume_) {
+        const double width = 2 * VolumeView::size.width;
+        if (const auto picture = room_.behind({0, 0, width, tallestScreen})) {
+            volumeDesktop_ = makeBackdrop(volumeGroup, picture);
+            view()->insertSubview(volumeDesktop_, 0);
+        }
+        volume_ = VolumeView::create(
+            volumeDesktop_ ? std::optional<std::string>(volumeGroup) : std::nullopt,
+            [this](double volume) {
+                if (const auto &output = status_->audio().output) {
+                    setVolume_(output->nodes, volume);
+                }
+            },
+            [this] { removeVolume(); }
+        );
+        volume_->setStream(*output);
+        view()->addSubview(volume_);
+        updateHeight();
+        view()->setNeedsLayout();
+    } else if (volume_->isLeaving()) {
+        volume_->enter(view()->bounds().size);
+        tellMoved();
+    } else {
+        volume_->stay();
+    }
+}
+
+void BarController::removeVolume() {
+    volume_->leave([this, leaving = std::weak_ptr(volume_)] {
+        if (!volume_ || volume_ != leaving.lock() || !volume_->isLeaving()) {
+            return;
+        }
+        volume_->removeFromSuperview();
+        volume_.reset();
+        if (const auto desktop = std::exchange(volumeDesktop_, nullptr)) {
+            desktop->removeFromSuperview();
+        }
+        updateHeight();
+        tellMoved();
+    });
+    tellMoved();
+}
+
 // shortcut: a menu that opens while the thumbnail is there has it behind its glass, in that corner; clear it
 // from the picture as the notifications are if one ever reaches there.
 void BarController::showThumbnail(
@@ -999,7 +1102,7 @@ void BarController::showThumbnail(
                          }});
         tools.push_back({"trash", tr("Delete"), [remove = actions.remove, file] { remove(file); }});
     }
-    if (const auto picture = room_.picture({0, 0, view()->bounds().size.width, tallestScreen})) {
+    if (const auto picture = room_.behind({0, 0, view()->bounds().size.width, tallestScreen})) {
         thumbnailDesktop_ = makeBackdrop(thumbnailGroup, picture);
         view()->insertSubview(thumbnailDesktop_, 0);
     }
@@ -1141,17 +1244,46 @@ void BarController::layoutIsland() {
     island_->setCenter({frame.origin.x + size.width / 2, frame.origin.y + size.height / 2});
     island_->bubble()->setFrame(island_->bubbleFrame(frame));
     islandFrame_ = frame;
+    if (status_) {
+        status_->setIsland(size.width / 2);
+    }
     tellMoved();
 }
 
-void BarController::tellMoved() const {
-    moved_(
-        {islandFrame_,
-         banners_->takenRect(),
-         thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{},
-         capture_ ? capture_->takenRect() : lightmorph::Rect{},
-         island_->bubbleActivity() ? island_->bubbleFrame(islandFrame_) : lightmorph::Rect{}}
-    );
+void BarController::tellMoved() {
+    const std::vector<lightmorph::Rect> taken{
+        islandFrame_,
+        banners_->takenRect(),
+        thumbnail_ ? thumbnail_->takenRect() : lightmorph::Rect{},
+        capture_ ? capture_->takenRect() : lightmorph::Rect{},
+        island_->bubbleActivity() ? island_->bubbleFrame(islandFrame_) : lightmorph::Rect{},
+        volume_ ? volume_->takenRect() : lightmorph::Rect{}
+    };
+    moved_(taken);
+    if (!room_.fit) {
+        return;
+    }
+    // Make room before the island or a banner opens. Their target frames shrink before the last
+    // visible frame does, so keep the room through the closing animation.
+    if (std::ranges::any_of(taken, [](const auto &rect) {
+            return rect.origin.y + rect.size.height > restingHeight - 36;
+        })) {
+        if (shrinkTimer_) {
+            std::exchange(shrinkTimer_, nullptr)->invalidate();
+        }
+        if (!std::exchange(usesPanelHeight_, true)) {
+            room_.fit(panelHeight);
+        }
+    } else if (usesPanelHeight_ && !shrinkTimer_ && view()->window()) {
+        shrinkTimer_ = morphglass::Timer::create(1, false, [weak = weak_from_this()](auto &) {
+            if (const auto self = std::static_pointer_cast<BarController>(weak.lock())) {
+                self->shrinkTimer_.reset();
+                self->usesPanelHeight_ = false;
+                self->room_.fit(restingHeight);
+            }
+        });
+        view()->window()->eventDispatcher()->addTimer(shrinkTimer_);
+    }
 }
 
 } // namespace dewmorph

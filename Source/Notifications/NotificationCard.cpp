@@ -13,6 +13,7 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
+#include "Windows/ScreenPicture.h"
 #include <algorithm>
 #include <cmath>
 
@@ -70,7 +71,7 @@ class Capsule final : public Button {
 
 std::shared_ptr<BackdropSourceView>
 makeBackdrop(const std::string &group, const std::shared_ptr<const Image> &picture) {
-    const auto image = std::make_shared<ImageView>(picture);
+    const auto image = makeLiveView(picture);
     const auto source = BackdropSourceView::create(group);
     const auto size = picture->size();
     source->setFrame({0, 0, size.width, size.height});

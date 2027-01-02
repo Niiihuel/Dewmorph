@@ -19,6 +19,7 @@
 #include "Morphglass/Views/TimelineView/TimelineView.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Plugins/PluginView.h"
+#include "Plugins/PluginWidgets.h"
 #include "Notifications/NotificationCard.h"
 #include "Status/Clock.h"
 #include "Status/HeaderButton.h"
@@ -783,6 +784,22 @@ double StatusBar::nextIcon(double &right, double width) const {
     return right - width;
 }
 
+void StatusBar::setIsland(double half) {
+    if (std::exchange(island_, half) != half) {
+        updateCovered();
+    }
+}
+
+void StatusBar::updateCovered() {
+    const double middle = bounds().size.width / 2;
+    for (const Item &item : icons_) {
+        const auto frame = item.button->frame();
+        const bool isCovered =
+            frame.origin.x < middle + island_ && frame.origin.x + frame.size.width > middle - island_;
+        item.button->setAlpha(isCovered ? 0 : 1);
+    }
+}
+
 void StatusBar::openProgramPage(uint32_t number, int row) {
     actions_.tray.show(number, row);
     openPage([this, number, row, index = pages_.size()]() -> std::optional<std::vector<MenuSection>> {
@@ -867,7 +884,7 @@ std::vector<MenuSection> StatusBar::ownSectionsOf(Menu menu) {
         }
         case Menu::Bluetooth:
             return bluetoothPanel(bluetooth_, actions_, [this](const std::string &device) {
-                openPage([this, device] { return deviceSections(device); });
+                openPage([this, device] { return deviceSections(device, false); });
             });
         case Menu::Battery:
             return batteryPanel(battery_, hungry_, actions_);
@@ -988,12 +1005,21 @@ void StatusBar::openAddresses(const std::string &settings) {
     );
 }
 
-std::vector<MenuSection> StatusBar::deviceSections(const std::string &path) {
+std::vector<MenuSection> StatusBar::deviceSections(const std::string &path, bool isForgetting) {
     const auto device = std::ranges::find(bluetooth_.devices, path, &BluetoothDevice::path);
-    if (!bluetooth_.isOn || device == bluetooth_.devices.end()) {
+    // One that was forgotten may still be near.
+    if (!bluetooth_.isOn || device == bluetooth_.devices.end() || !device->isPaired) {
         return {};
     }
-    return devicePage(*device, actions_, [this] { closePage(0); });
+    if (isForgetting) {
+        return forgettingPage(*device, actions_, [this] { closePage(1); });
+    }
+    return devicePage(
+        *device,
+        actions_,
+        [this, path] { openPage([this, path] { return deviceSections(path, true); }); },
+        [this] { closePage(0); }
+    );
 }
 
 void StatusBar::update() {
@@ -1356,6 +1382,8 @@ void StatusBar::showCenter(const std::shared_ptr<View> &root) {
     center_ = NotificationCenter::create(
         {.notifications = actions_.notifications,
          .charges = [this] { return charges(); },
+         .plugins = pluginWidgets_,
+         .hasGlassWidgets = hasGlassWidgets_,
          .arranged =
              [this](const CenterLayout &layout) {
                  centerLayout_ = layout;
@@ -1376,6 +1404,38 @@ void StatusBar::showCenter(const std::shared_ptr<View> &root) {
     root->insertSubview(center_, desktop_ ? 2 : 1);
     center_->setNotifications(notifications_);
     center_->enter();
+}
+
+void StatusBar::setWidgetPlugins(const std::vector<PluginItem> &items) {
+    if (!pluginWidgets_) {
+        pluginWidgets_ = PluginWidgets::create([this](const PluginPress &press) {
+            if (!press.action.empty()) {
+                actions_.plugins.invoke(press.plugin, press.action, press.value);
+            }
+            if (!press.shellAction.empty()) {
+                open({});
+                actions_.hear(press.shellAction);
+            }
+        });
+    }
+    std::vector<PluginManifest> plugins;
+    for (const PluginItem &item : items) {
+        plugins.push_back(item.manifest);
+        for (const PluginWidget &each : item.manifest.widgets) {
+            if (const auto content = item.widgets.find(each.id); content != item.widgets.end()) {
+                pluginWidgets_->setContent(PluginWidgets::kindOf(item.manifest, each), content->second);
+            }
+        }
+    }
+    if (pluginWidgets_->setPlugins(std::move(plugins)) && center_) {
+        center_->reloadWidgets(hasGlassWidgets_);
+    }
+}
+
+void StatusBar::setGlassWidgets(bool isGlass) {
+    if (std::exchange(hasGlassWidgets_, isGlass) != isGlass && center_) {
+        center_->reloadWidgets(isGlass);
+    }
 }
 
 void StatusBar::setCenterLayout(CenterLayout layout) {
@@ -1441,13 +1501,13 @@ std::shared_ptr<ControlCenterController> StatusBar::makeControls(size_t panel) {
     return controls;
 }
 
-// shortcut: it stays as it was when the menu opened, since a picture of the screen has the menus in it too;
-// give `BackdropSourceView` something live when the compositor can say what is behind a window.
+// Where the compositor cannot tell what is behind the shell it stays as it was when the menu opened, since a
+// picture of the screen has the menus in it too.
 void StatusBar::takeDesktop() {
     // From one end to the other, since the pointer can take a menu there, and all of its height, which the
     // notifications have.
     const lightmorph::Rect part{0, 0, bounds().size.width, tallestScreen};
-    const auto picture = room_.picture(part);
+    const auto picture = room_.behind(part);
     const auto presenter = presenter_.lock();
     if (!picture) {
         return;
@@ -1537,6 +1597,7 @@ void StatusBar::layoutSubviews() {
             place(item);
         }
     }
+    updateCovered();
 }
 
 } // namespace dewmorph

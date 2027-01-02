@@ -4,6 +4,8 @@
 //
 
 #include "Settings/SettingsController.h"
+#include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
+#include "Morphglass/Views/DatePicker/DatePicker.h"
 #include "Appearance/Accent.h"
 #include "ControlCenter/SliderRow.h"
 #include "Language/Language.h"
@@ -56,6 +58,14 @@ PaneViews SettingsController::Parts::views() const {
         .controls = controls,
         .progress = progress,
         .search = search,
+        .glass = glassRow,
+        .gaps = gaps,
+        .corners = corners,
+        .underHeader = underHeader,
+        .besideDock = besideDock,
+        .strength = strength,
+        .start = start,
+        .end = end,
         .input = input,
         .applications = {applications.begin(), applications.end()}
     };
@@ -108,7 +118,7 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
         openPage([this, name] { return networkSections(name, false); });
     };
     actions_.openDevice = [this](const std::string &path) {
-        openPage([this, path] { return deviceSections(path); });
+        openPage([this, path] { return deviceSections(path, false); });
     };
     actions_.openHealth = [this] {
         openPage([this] { return batteryPage(state_.battery, [this] { closePage(); }); });
@@ -192,7 +202,10 @@ SettingsController::SettingsController(SettingsActions actions, std::function<vo
         openPage([this, name] { return programPage(state_, name, actions_, [this] { closePage(); }); });
     };
     actions_.openPlugin = [this](const std::string &id) {
-        openPage([this, id] { return pluginSections(id, false); });
+        openPage([this, id] { return pluginSections(id, {}, false); });
+    };
+    actions_.openPluginPage = [this](const std::string &id, const std::string &page) {
+        openPage([this, id, page] { return pluginSections(id, page, false); });
     };
     actions_.openTunnel = [this](const std::string &path) {
         openPage([this, path] { return tunnelSections(path, false); });
@@ -203,6 +216,7 @@ void SettingsController::viewDidLoad() {
     ViewController::viewDidLoad();
     ground_ = ContentSheet::create();
     view()->addSubview(ground_);
+    stack_.emplace(*this, *ground_);
     const auto button = [](const char *image, const char *name, std::function<void()> act) {
         const auto item = std::make_shared<BarButtonItem>(name, std::move(act));
         item->setImage(
@@ -233,9 +247,7 @@ void SettingsController::viewDidLayoutSubviews() {
     bar_->update();
     divide(*backButton_);
     ground_->place(*view());
-    if (shown_) {
-        shown_->view()->setFrame(ground_->bounds());
-    }
+    stack_->place(ground_->bounds());
 }
 
 void SettingsController::change(const std::function<void(SettingsState &state)> &edit) {
@@ -323,22 +335,18 @@ void SettingsController::goForward() {
 
 void SettingsController::go(size_t place) {
     const auto before = shown_ ? std::optional(shownPane_) : std::nullopt;
+    const PageWay way = !shown_ ? PageWay::AtOnce : place < at_ ? PageWay::Back : PageWay::Forward;
     at_ = place;
-    const Page &page = pages_[at_];
+    const Page page = pages_[at_];
     const Pane pane = page.pane;
-    if (shown_) {
-        shown_->willMoveToParent(nullptr);
-        shown_->view()->removeFromSuperview();
-        shown_->removeFromParent();
-    }
     shown_ = page.controller;
     shownPane_ = pane;
-    addChild(shown_);
-    shown_->view()->setFrame(ground_->bounds());
-    ground_->addSubview(shown_->view());
-    shown_->didMoveToParent(std::static_pointer_cast<ViewController>(shared_from_this()));
-    view()->setNeedsLayout();
+    // With what it has: it is seen from the first moment.
     update();
+    if (shown_ == page.controller) {
+        stack_->show(shown_, way);
+    }
+    view()->setNeedsLayout();
     if (before == pane) {
         return;
     }
@@ -367,7 +375,7 @@ void SettingsController::updateButtons() {
     backButton_->setEnabled(at_ > 0);
     forwardButton_->setEnabled(at_ + 1 < pages_.size());
     // One with a header has its name there.
-    bar_->setTitle(isFirst() && pages_[at_].parts->header ? "" : shown_->title());
+    bar_->setTitle(isFirst() && pages_[at_].parts->header ? "" : shown_->title(), "", 0.7);
 }
 
 void SettingsController::show(MenuController &page, std::vector<MenuSection> sections) {
@@ -420,7 +428,9 @@ std::vector<MenuSection> SettingsController::tunnelSections(const std::string &p
     );
 }
 
-std::vector<MenuSection> SettingsController::pluginSections(const std::string &id, bool isRemoving) {
+std::vector<MenuSection> SettingsController::pluginSections(
+    const std::string &id, const std::string &page, bool isRemoving
+) {
     const auto plugin = std::ranges::find(state_.plugins, id, &PluginManifest::id);
     if (isRemoving && plugin != state_.plugins.end()) {
         return removingPage(*plugin, actions_, [this] { closePage(); });
@@ -428,10 +438,16 @@ std::vector<MenuSection> SettingsController::pluginSections(const std::string &i
     return pluginPage(
         state_,
         id,
+        page,
         actions_,
         [this] { closePage(); },
-        [this, id] { openPage([this, id] { return pluginSections(id, true); }); }
+        [this, id] { openPage([this, id] { return pluginSections(id, {}, true); }); }
     );
+}
+
+void SettingsController::openPlugin(const std::string &id) {
+    open(Pane::Plugins);
+    actions_.openPlugin(id);
 }
 
 void SettingsController::offerPlugin(PluginOffer offer) {
@@ -456,12 +472,21 @@ std::vector<MenuSection> SettingsController::packageSections(const std::string &
     );
 }
 
-std::vector<MenuSection> SettingsController::deviceSections(const std::string &path) {
+std::vector<MenuSection> SettingsController::deviceSections(const std::string &path, bool isForgetting) {
     const auto device = std::ranges::find(state_.bluetooth.devices, path, &BluetoothDevice::path);
-    if (!state_.bluetooth.isOn || device == state_.bluetooth.devices.end()) {
+    // One that was forgotten may still be near.
+    if (!state_.bluetooth.isOn || device == state_.bluetooth.devices.end() || !device->isPaired) {
         return {};
     }
-    return devicePage(*device, actions_.status, [this] { closePage(); });
+    if (isForgetting) {
+        return forgettingPage(*device, actions_.status, [this] { closePage(); });
+    }
+    return devicePage(
+        *device,
+        actions_.status,
+        [this, path] { openPage([this, path] { return deviceSections(path, true); }); },
+        [this] { closePage(); }
+    );
 }
 
 std::shared_ptr<SettingsController::Parts> SettingsController::makeParts(Pane pane) {
@@ -538,6 +563,38 @@ std::shared_ptr<SettingsController::Parts> SettingsController::makeParts(Pane pa
     } else if (pane == Pane::Display) {
         parts.slider = SliderRow::brightness(actions_.status.setBrightness);
         parts.slider->setForForm({});
+        parts.strength = SliderRow::plain(tr("Intensity"), [this](double value) {
+            // Without any it is off.
+            const int strength = std::max(1, static_cast<int>(std::lround(value * 100)));
+            if (strength != state_.shell.nightShiftStrength) {
+                actions_.changeShell([strength](ShellSettings &shell) {
+                    shell.nightShiftStrength = strength;
+                });
+            }
+        });
+        parts.strength->setForForm({});
+        const auto hour = [this](const char *name, int ShellSettings::*minute) {
+            const auto picker = std::make_shared<DatePicker>();
+            picker->setMode(DatePickerMode::Time);
+            picker->setPreferredStyle(DatePickerStyle::Compact);
+            picker->setCompactTextSize(13);
+            picker->setAccessibilityLabel(name);
+            picker->addAction(
+                [this, minute, weak = std::weak_ptr(picker)](const auto &) {
+                    const auto picker = weak.lock();
+                    if (!picker) {
+                        return;
+                    }
+                    const auto time = picker->date() - std::chrono::floor<std::chrono::days>(picker->date());
+                    const auto given = std::chrono::duration_cast<std::chrono::minutes>(time).count();
+                    actions_.changeShell([&](ShellSettings &shell) { shell.*minute = static_cast<int>(given); });
+                },
+                ControlEvent::ValueChanged
+            );
+            return picker;
+        };
+        parts.start = hour(tr("Turns on at"), &ShellSettings::nightShiftStart);
+        parts.end = hour(tr("Turns off at"), &ShellSettings::nightShiftEnd);
         parts.top = ScreenTop::create();
         parts.list = PickList::create(std::nullopt, [this, &parts](size_t index) {
             actions_.setScale(parts.scales.at(index));
@@ -552,6 +609,39 @@ std::shared_ptr<SettingsController::Parts> SettingsController::makeParts(Pane pa
     } else if (pane == Pane::Updates) {
         parts.progress = std::make_shared<ProgressBar>();
     } else if (pane == Pane::Appearance) {
+        const auto space = [this](const char *name, int ShellSettings::*field) {
+            const auto slider = SliderRow::plain(name, [this, field](double value) {
+                const int points = static_cast<int>(std::lround(value * ShellSettings::mostWindowSpace));
+                if (points != state_.shell.*field) {
+                    actions_.changeShell([&](ShellSettings &shell) { shell.*field = points; });
+                }
+            });
+            slider->setForForm({});
+            return slider;
+        };
+        parts.underHeader = space(tr("Space under the menu bar"), &ShellSettings::spaceUnderHeader);
+        parts.besideDock = space(tr("Space beside the Dock"), &ShellSettings::spaceBesideDock);
+        const auto shape = [this](const char *name, auto WindowSpace::*now, auto WindowShape::*field) {
+            const auto slider = SliderRow::plain(name, [this, now, field](double value) {
+                const double points = std::round(value * ShellSettings::mostWindowSpace);
+                if (state_.windowSpace && points != (*state_.windowSpace).*now) {
+                    WindowShape change;
+                    change.*field = points;
+                    actions_.changeWindows(change);
+                }
+            });
+            slider->setForForm({});
+            return slider;
+        };
+        parts.gaps = shape(tr("Space between windows"), &WindowSpace::gaps, &WindowShape::gaps);
+        parts.corners = shape(tr("Corner radius"), &WindowSpace::cornerRadius, &WindowShape::cornerRadius);
+        parts.glass = GlassChoice::create([this](double value) {
+            const int tint = static_cast<int>(std::lround(value * 100));
+            if (tint != state_.shell.glassTint) {
+                actions_.changeShell([&](ShellSettings &shell) { shell.glassTint = tint; });
+            }
+        });
+        parts.glassRow = TallRow::create("Liquid Glass", parts.glass);
         parts.choices =
             ChoiceGrid::create({.least = smallLook, .gap = 8, .isTight = true}, [this](size_t index) {
                 const bool isAutomatic = index == 2;
@@ -621,6 +711,16 @@ void SettingsController::updateParts(Pane pane, Parts &parts) {
         parts.progress->setProgress(state_.updates.progress);
     }
     if (pane == Pane::Appearance) {
+        const auto part = [](double points) {
+            return std::min(1.0, points / ShellSettings::mostWindowSpace);
+        };
+        parts.glass->update(state_);
+        if (state_.windowSpace) {
+            parts.gaps->setValue(part(state_.windowSpace->gaps));
+            parts.corners->setValue(part(state_.windowSpace->cornerRadius));
+        }
+        parts.underHeader->setValue(part(state_.shell.spaceUnderHeader));
+        parts.besideDock->setValue(part(state_.shell.spaceBesideDock));
         const auto *wallpaper = state_.wallpaper();
         for (const auto &choice : parts.choices->choices()) {
             choice->setPicture(wallpaper ? wallpaper->small : nullptr);
@@ -632,7 +732,14 @@ void SettingsController::updateParts(Pane pane, Parts &parts) {
         );
         const auto chosen = std::ranges::find(allAccents(), state_.appearance.accent, &Accent::name);
         parts.accents->setChosen(static_cast<size_t>(chosen - allAccents().begin()));
-    } else if (pane == Pane::Display && state_.screen) {
+    } else if (pane == Pane::Display) {
+        parts.strength->setValue(state_.shell.nightShiftStrength / 100.0);
+        const auto today = std::chrono::floor<std::chrono::days>(currentCalendarDate());
+        parts.start->setDate(today + std::chrono::minutes(state_.shell.nightShiftStart));
+        parts.end->setDate(today + std::chrono::minutes(state_.shell.nightShiftEnd));
+        if (!state_.screen) {
+            return;
+        }
         const Screen &screen = *state_.screen;
         // The one that it had stays, to go back to.
         if (std::ranges::find(parts.scales, screen.scale) == parts.scales.end()) {

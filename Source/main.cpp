@@ -37,6 +37,7 @@
 #include "Notifications/CenterWidgets.h"
 #include "Notifications/NotificationService.h"
 #include "Plugins/PluginService.h"
+#include "Plugins/PluginWidgets.h"
 #include "Privacy/CameraService.h"
 #include "Screenshots/CaptureOptions.h"
 #include "Screenshots/MarkupWindow.h"
@@ -56,6 +57,7 @@
 #include "Windows/CompositorService.h"
 #include "Windows/DragSource.h"
 #include "Windows/LayerWindow.h"
+#include "Windows/WindowSpace.h"
 #include "Windows/PanelProgram.h"
 #include "Windows/PointerImage.h"
 #include "Windows/ScreenList.h"
@@ -184,7 +186,7 @@ int runShell(const std::string &screen, bool isMain) {
         "dewmorph-bar",
         dewmorph::LayerWindow::Place::Panel,
         screen,
-        BarController::panelHeight,
+        BarController::restingHeight,
         BarController::height
     );
     if (!panel) {
@@ -206,9 +208,21 @@ int runShell(const std::string &screen, bool isMain) {
     // One that moves does it while the desktop is in view.
     bool hasWindow = false;
     bool isLocked = false;
+    std::weak_ptr<dewmorph::BarController> shell;
+    std::unique_ptr<dewmorph::PluginService> plugins;
     dewmorph::PanelProgram desktop("desktop", screen, [&](const std::string &word) {
-        // The only thing that it asks for.
-        if (word == "wallpaper") {
+        if (word == "screenshot") {
+            if (const auto now = shell.lock()) {
+                now->hear(word);
+            }
+        } else if (const auto press = dewmorph::pressOf(word)) {
+            if (plugins && !press->action.empty()) {
+                plugins->sendAction(press->plugin, press->action, press->value);
+            }
+            if (const auto now = shell.lock(); now && !press->shellAction.empty()) {
+                now->hear(press->shellAction);
+            }
+        } else if (word == "wallpaper" || word == "display" || word == "dock") {
             compositor->focus(dewmorph::settingsIdentifier);
             dewmorph::openOwnWindow("settings", word.c_str());
         }
@@ -230,6 +244,16 @@ int runShell(const std::string &screen, bool isMain) {
     pictures.start([] { return true; }, [] {});
     // What was last read of it, or written to it.
     dewmorph::ShellSettings settings = dewmorph::keptShellSettings();
+    // What the header wants to reserve and to take, without the space that is under it.
+    auto windowSpace = dewmorph::userWindowSpace();
+    std::pair<int, int> headerEdge{BarController::height, BarController::height};
+    const auto reserveHeader = [&] {
+        const auto [reserved, taken] = headerEdge;
+        const int extra = dewmorph::extraUnderHeader(windowSpace, settings.spaceUnderHeader);
+        // One that hides reserves nothing.
+        panel->setEdge(reserved ? std::max(0, reserved + extra) : 0, taken);
+    };
+    reserveHeader();
     const auto keep = [&settings](const auto &change) {
         const auto before = settings;
         change(settings);
@@ -307,11 +331,19 @@ int runShell(const std::string &screen, bool isMain) {
         dewmorph::keepToolkitStyle();
     }
     std::filesystem::path measured;
+    const auto shareLogin = [&] {
+        if (isMain) {
+            pictures.perform([own = settings.lockWallpaper] {
+                dewmorph::shareWithLogin(dewmorph::lockedWallpaper(own));
+            });
+        }
+    };
     dewmorph::AppearanceService appearance([&](const dewmorph::Appearance &now) {
         bar->setAppearance(now);
         wallpapers.follow(now.wallpaper);
         if (std::exchange(measured, now.wallpaper) != now.wallpaper) {
             measure(now.wallpaper);
+            shareLogin();
         }
     });
     dewmorph::UpdateService updates(
@@ -325,14 +357,13 @@ int runShell(const std::string &screen, bool isMain) {
                      .title = count == 1 ? dewmorph::tr("1 Update Available")
                                          : std::to_string(count) + dewmorph::tr(" Updates Available"),
                      .text = dewmorph::tr("Press to see them and install them."),
-                     .image = dewmorph::applicationIcon({"system-software-update"})},
+                     .image = dewmorph::applicationIcon({dewmorph::settingsIdentifier})},
                     [openSettings] { openSettings("updates"); }
                 );
             }
         },
         settings.checksUpdates
     );
-    std::unique_ptr<dewmorph::PluginService> plugins;
     // The main one hears them all, for the screen in use.
     dewmorph::ActionService actions(
         [&](const std::string &word) {
@@ -466,6 +497,7 @@ int runShell(const std::string &screen, bool isMain) {
             .setConnected = [&bluetooth](
                                 const auto &device, bool connected
                             ) { bluetooth.setConnected(device, connected); },
+            .forgetDevice = [&bluetooth](const auto &device) { bluetooth.forget(device); },
             .watchEnergy = [&energy](bool on) { energy.setWatching(on); },
             .search = [&bluetooth](bool on) { bluetooth.search(on); },
             .session =
@@ -476,7 +508,8 @@ int runShell(const std::string &screen, bool isMain) {
                         return;
                     }
                     if (!(action == Action::Lock && compositor->lock()) &&
-                        !(action == Action::Sleep && compositor->sleep())) {
+                        !(action == Action::Sleep && compositor->sleep()) &&
+                        !(action == Action::LogOut && compositor->logOut())) {
                         session.perform(action);
                     }
                 },
@@ -537,6 +570,9 @@ int runShell(const std::string &screen, bool isMain) {
                              ) { keep([&](auto &now) { now.center = layout; }); },
             .openApplication = [&applications](const auto &id) { applications->open(id); },
             .keepRecent = [](const auto &ids) { dewmorph::keepRecent(ids); },
+            .veilDock = [&dock](bool isThere) { dock.say("veil", isThere ? "1" : "0"); },
+            .keepApplicationList =
+                [keep](bool isList) { keep([&](auto &now) { now.listsApplications = isList; }); },
             .authorize = [&authorization](
                              uint32_t request, const auto &password
                          ) { authorization->answer(request, password); },
@@ -620,14 +656,24 @@ int runShell(const std::string &screen, bool isMain) {
         dewmorph::StatusBar::Room{
             .capture = [&panel](bool capturing) { panel->setCapturing(capturing); },
             .grow = [&panel](bool tall) { panel->setTall(tall); },
-            .edge = [&panel](int reserved, int taken) { panel->setEdge(reserved, taken); },
+            .edge =
+                [&](int reserved, int taken) {
+                    headerEdge = {reserved, taken};
+                    reserveHeader();
+                },
             .picture = [&panel](
                            lightmorph::Rect part
-                       ) { return dewmorph::pictureOf(panel->window(), {.part = pixels(part)}); }
+                       ) { return dewmorph::pictureOf(panel->window(), {.part = pixels(part)}); },
+            .behind = [&panel](
+                          lightmorph::Rect part
+                      ) { return dewmorph::pictureBehind(panel->window(), pixels(part)); },
+            .fit = [&panel](int depth) { panel->setRestingDepth(depth); }
         }
     );
     morphglass::SDLHost::Options options;
     options.window = panel->window();
+    options.pipelines = morphglass::SDLHost::Pipelines::FirstFrame;
+    shell = bar;
     host = morphglass::SDLHost::create(options, [&] { return bar; });
     if (!host) {
         return 1;
@@ -643,8 +689,7 @@ int runShell(const std::string &screen, bool isMain) {
     audio = std::make_unique<dewmorph::AudioService>([&](const dewmorph::AudioState &state) {
         playbacks = state.playbacks;
         listen();
-        bar->status()->setAudio(state);
-        bar->island()->setAudio(state, bar->status()->showsVolume());
+        bar->setAudio(state);
     });
     media = std::make_unique<dewmorph::MediaService>([&](const std::vector<dewmorph::MediaItem> &items) {
         players = items;
@@ -674,7 +719,8 @@ int runShell(const std::string &screen, bool isMain) {
                     keep([&](auto &now) { now.isNightShift = *isOn; });
                 }
             },
-            settings.isNightShift
+            settings.isNightShift,
+            settings.nightShiftStrength / 100.0
         );
     } else {
         bar->status()->setNightShift(settings.isNightShift);
@@ -715,9 +761,39 @@ int runShell(const std::string &screen, bool isMain) {
     bar->setHidesHeader(settings.hidesHeader);
     bar->setHeaderBackground(settings.hasHeaderBackground);
     bar->status()->setControlsBackground(settings.hasControlsBackground);
+    bar->status()->setGlassWidgets(settings.hasGlassWidgets);
+    const auto setLauncher = [&] {
+        const auto &dock = settings.dock;
+        const bool isThere = dock.isShown && !dock.hides;
+        const double lap =
+            isThere
+                ? std::max(0, -dewmorph::extraBesideDock(windowSpace, dock.edge, settings.spaceBesideDock))
+                : 0;
+        bar->setLauncher(
+            settings.usesLaunchpad,
+            settings.listsApplications,
+            {.left = dock.edge == morphglass::DockEdge::Left ? lap : 0,
+             .bottom = dock.edge == morphglass::DockEdge::Bottom ? lap : 0,
+             .right = dock.edge == morphglass::DockEdge::Right ? lap : 0}
+        );
+    };
+    setLauncher();
     // How many times each one had changed its own settings, the last time that they were kept.
     std::map<std::string, uint32_t> pluginChanges;
     plugins = std::make_unique<dewmorph::PluginService>([&](const auto &items) {
+        bar->status()->setWidgetPlugins(items);
+        std::vector<dewmorph::PluginManifest> withWidgets;
+        for (const dewmorph::PluginItem &item : items) {
+            for (const auto &each : item.manifest.widgets) {
+                if (const auto content = item.widgets.find(each.id); content != item.widgets.end()) {
+                    desktop.say(dewmorph::PluginWidgets::kindOf(item.manifest, each), content->second);
+                }
+            }
+            if (!item.manifest.widgets.empty()) {
+                withWidgets.push_back(item.manifest);
+            }
+        }
+        desktop.say("plugins", dewmorph::lineOfFolders(withWidgets));
         auto shown = items;
         std::erase_if(shown, [](const auto &item) { return !item.visible || item.segments.empty(); });
         bar->status()->setPlugins(std::move(shown));
@@ -742,6 +818,22 @@ int runShell(const std::string &screen, bool isMain) {
         const bool isNight = dewmorph::isNight(std::localtime(&now)->tm_hour);
         if (std::exchange(followedNight, isNight) != isNight) {
             appearance.setDark(isNight);
+        }
+    };
+    // The same with the warm colors, at the hours of the user.
+    std::optional<bool> followedHours;
+    const auto followHours = [&] {
+        if (!nightLight || !settings.isNightShiftScheduled) {
+            followedHours.reset();
+            return;
+        }
+        const std::time_t now = std::time(nullptr);
+        const std::tm *time = std::localtime(&now);
+        const bool isOn = dewmorph::isBetween(
+            time->tm_hour * 60 + time->tm_min, settings.nightShiftStart, settings.nightShiftEnd
+        );
+        if (std::exchange(followedHours, isOn) != isOn) {
+            nightLight->setOn(isOn);
         }
     };
     // What was chosen in the welcome.
@@ -800,6 +892,11 @@ int runShell(const std::string &screen, bool isMain) {
     };
     std::optional<dewmorph::IdleWatch> idle;
     std::function<void()> watchIdle;
+    dewmorph::WindowSpaceWatch spaceWatch([&](const auto &now) {
+        windowSpace = now;
+        reserveHeader();
+        setLauncher();
+    });
     // What the window of the settings changes.
     dewmorph::KeptWatch keptWatch([&] {
         const auto before = std::exchange(settings, dewmorph::keptShellSettings());
@@ -813,6 +910,16 @@ int runShell(const std::string &screen, bool isMain) {
                 bar->status()->setNightShift(settings.isNightShift);
             }
         }
+        if (nightLight && settings.nightShiftStrength != before.nightShiftStrength) {
+            nightLight->setStrength(settings.nightShiftStrength / 100.0);
+        }
+        if (settings.isNightShiftScheduled != before.isNightShiftScheduled ||
+            settings.nightShiftStart != before.nightShiftStart ||
+            settings.nightShiftEnd != before.nightShiftEnd) {
+            followedHours.reset();
+            followHours();
+        }
+        reserveHeader();
         // What is already written stays as it is, so it is made again.
         if (dewmorph::userLanguage() != language) {
             host->close();
@@ -823,11 +930,16 @@ int runShell(const std::string &screen, bool isMain) {
         if (settings.tintsWindows != before.tintsWindows) {
             measure(measured);
         }
+        if (settings.lockWallpaper != before.lockWallpaper) {
+            shareLogin();
+        }
         if (settings.hidesHeader != before.hidesHeader) {
             bar->setHidesHeader(settings.hidesHeader);
         }
+        setLauncher();
         bar->setHeaderBackground(settings.hasHeaderBackground);
         bar->status()->setControlsBackground(settings.hasControlsBackground);
+        bar->status()->setGlassWidgets(settings.hasGlassWidgets);
         if (settings.layout != before.layout) {
             bar->status()->setControlLayout(settings.layout);
         }
@@ -862,7 +974,7 @@ int runShell(const std::string &screen, bool isMain) {
     std::vector<dewmorph::SystemService *> ofSystem{
         &battery, &network, &bluetooth, &receivers, &session, &brightness, &drives
     };
-    std::vector<dewmorph::SystemService *> ofSession{&appearance, &actions, &keptWatch};
+    std::vector<dewmorph::SystemService *> ofSession{&appearance, &actions, &keptWatch, &spaceWatch};
     if (isMain) {
         ofSystem.push_back(&capsLock);
         ofSystem.push_back(&updates);
@@ -876,8 +988,12 @@ int runShell(const std::string &screen, bool isMain) {
         dock.setShown(settings.dock.isShown);
     }
     followNight();
+    followHours();
     installWanted();
-    const auto minute = morphglass::Timer::create(60, true, [&](morphglass::Timer &) { followNight(); });
+    const auto minute = morphglass::Timer::create(60, true, [&](morphglass::Timer &) {
+        followNight();
+        followHours();
+    });
     bar->view()->window()->eventDispatcher()->addTimer(minute);
     bool isOff = false;
     const auto leave = [&](size_t passed) {

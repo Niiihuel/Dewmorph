@@ -4,6 +4,7 @@
 //
 
 #include "Notifications/BannersView.h"
+#include "Windows/ScreenPicture.h"
 #include "Images/Pixels.h"
 #include <algorithm>
 #include <cmath>
@@ -207,7 +208,7 @@ void BannersView::finish(const std::shared_ptr<NotificationCard> &banner) {
     }
 }
 
-// shortcut: it stays as it was when the first one came, as with the menus.
+// It may stay as it was when the first one came, as with the menus.
 void BannersView::takeDesktop() {
     const double x = std::max(bounds().size.width - width - edge - desktopMargin, 0.0);
     const auto picture = picture_({x, 0, bounds().size.width - x, bounds().size.height});
@@ -225,7 +226,8 @@ void BannersView::takeDesktop() {
 
 std::shared_ptr<const Image>
 BannersView::cleared(std::shared_ptr<const Image> picture, lightmorph::Point origin) const {
-    if (!picture || !desktop_) {
+    // One of what is behind the shell never had them.
+    if (!picture || !desktop_ || isLive(*picture)) {
         return picture;
     }
     const auto pixels = [](const Image &image) {

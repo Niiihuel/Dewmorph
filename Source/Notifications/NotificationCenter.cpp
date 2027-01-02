@@ -6,6 +6,7 @@
 #include "Notifications/NotificationCenter.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/Menu/Menu.h"
+#include "Plugins/PluginWidgets.h"
 #include <algorithm>
 #include <ranges>
 
@@ -37,7 +38,9 @@ std::shared_ptr<NotificationCenter> NotificationCenter::create(
     view->handlers_ = std::move(handlers);
     view->layout_ = std::move(layout);
     view->top_ = top;
-    view->board_ = WidgetBoard::create(centerWidgets(view->handlers_.charges));
+    view->board_ = WidgetBoard::create(
+        centerWidgets(view->handlers_.charges, view->handlers_.plugins.get(), view->handlers_.hasGlassWidgets)
+    );
     // shortcut: those of the desktop are in a program of its own, with its own gallery, and none is dragged
     // there from here; send it what is dropped, and where, when someone misses it.
     view->board_->setHasDesktop(false);
@@ -107,6 +110,16 @@ void NotificationCenter::setLayout(CenterLayout layout) {
 
 void NotificationCenter::reloadBatteries() {
     board_->reloadWidgets("batteries");
+}
+
+void NotificationCenter::reloadWidgets(bool isGlass) {
+    board_->setWidgets(centerWidgets(handlers_.charges, handlers_.plugins.get(), isGlass));
+}
+
+void NotificationCenter::widgetBoardDidSelect(WidgetBoard &, const WidgetPlacement &placement) {
+    if (handlers_.plugins) {
+        handlers_.plugins->press(placement.kind);
+    }
 }
 
 void NotificationCenter::enter() {

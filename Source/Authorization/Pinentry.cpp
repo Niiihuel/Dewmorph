@@ -155,7 +155,7 @@ std::string askUser(Talk &talk, const PinQuestion &question) {
     if (!window) {
         return failed;
     }
-    const auto picture = pictureOf(window->window(), {.part = {0, 0, 1 << 16, 1 << 16}});
+    const auto picture = pictureBehind(window->window(), {0, 0, 1 << 16, 1 << 16});
     window->setCapturing(true);
     window->setTall(true);
     std::string answer = left;

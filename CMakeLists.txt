@@ -39,6 +39,7 @@ find_package(PkgConfig REQUIRED)
 find_package(CURL 7.85 REQUIRED)
 pkg_check_modules(WAYLAND REQUIRED IMPORTED_TARGET wayland-client)
 pkg_check_modules(ARCHIVE REQUIRED IMPORTED_TARGET libarchive)
+pkg_check_modules(GBM REQUIRED IMPORTED_TARGET gbm libdrm)
 pkg_check_modules(GIO REQUIRED IMPORTED_TARGET gio-2.0 gio-unix-2.0)
 pkg_check_modules(PAM REQUIRED IMPORTED_TARGET pam)
 pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
@@ -53,8 +54,10 @@ pkg_get_variable(waylandProtocols wayland-protocols pkgdatadir)
 # The layer shell names a type of the other.
 set(layerShell "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-layer-shell-unstable-v1.xml")
 set(screenCopy "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-screencopy-unstable-v1.xml")
+set(backdrop "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/dewmorph-backdrop-v1.xml")
 set(gammaControl "${CMAKE_CURRENT_SOURCE_DIR}/Protocols/wlr-gamma-control-unstable-v1.xml")
 set(xdgShell "${waylandProtocols}/stable/xdg-shell/xdg-shell.xml")
+set(cardBuffers "${waylandProtocols}/stable/linux-dmabuf/linux-dmabuf-v1.xml")
 set(copyCapture "${waylandProtocols}/staging/ext-image-copy-capture/ext-image-copy-capture-v1.xml")
 set(captureSource "${waylandProtocols}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml")
 set(toplevelList "${waylandProtocols}/staging/ext-foreign-toplevel-list/ext-foreign-toplevel-list-v1.xml")
@@ -67,6 +70,8 @@ file(MAKE_DIRECTORY "${protocols}")
 add_custom_command(
     OUTPUT "${protocols}/LayerShell.h" "${protocols}/LayerShell.c" "${protocols}/XDGShell.h" "${protocols}/XDGShell.c"
         "${protocols}/ScreenCopy.h" "${protocols}/ScreenCopy.c"
+        "${protocols}/Backdrop.h" "${protocols}/Backdrop.c"
+        "${protocols}/CardBuffers.h" "${protocols}/CardBuffers.c"
         "${protocols}/GammaControl.h" "${protocols}/GammaControl.c"
         "${protocols}/ImageCopyCapture.h" "${protocols}/ImageCopyCapture.c"
         "${protocols}/ImageCaptureSource.h" "${protocols}/ImageCaptureSource.c"
@@ -81,6 +86,10 @@ add_custom_command(
     COMMAND "${WAYLAND_SCANNER}" private-code "${xdgShell}" "${protocols}/XDGShell.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${screenCopy}" "${protocols}/ScreenCopy.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${screenCopy}" "${protocols}/ScreenCopy.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${backdrop}" "${protocols}/Backdrop.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${backdrop}" "${protocols}/Backdrop.c"
+    COMMAND "${WAYLAND_SCANNER}" client-header "${cardBuffers}" "${protocols}/CardBuffers.h"
+    COMMAND "${WAYLAND_SCANNER}" private-code "${cardBuffers}" "${protocols}/CardBuffers.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${gammaControl}" "${protocols}/GammaControl.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${gammaControl}" "${protocols}/GammaControl.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${copyCapture}" "${protocols}/ImageCopyCapture.h"
@@ -97,7 +106,7 @@ add_custom_command(
     COMMAND "${WAYLAND_SCANNER}" private-code "${backgroundEffect}" "${protocols}/BackgroundEffect.c"
     COMMAND "${WAYLAND_SCANNER}" client-header "${dataControl}" "${protocols}/DataControl.h"
     COMMAND "${WAYLAND_SCANNER}" private-code "${dataControl}" "${protocols}/DataControl.c"
-    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${gammaControl}" "${copyCapture}" "${captureSource}"
+    DEPENDS "${layerShell}" "${xdgShell}" "${screenCopy}" "${backdrop}" "${cardBuffers}" "${gammaControl}" "${copyCapture}" "${captureSource}"
         "${toplevelList}" "${idleNotify}" "${sessionLock}" "${backgroundEffect}" "${dataControl}"
     VERBATIM)
 
@@ -129,6 +138,7 @@ add_library(DewmorphShell STATIC
     Source/Authorization/AuthorizationView.cpp
     Source/Authorization/Pinentry.cpp
     Source/Bar/BarController.cpp
+    Source/Bar/VolumeView.cpp
     Source/Battery/BatteryService.cpp
     Source/Bluetooth/BluetoothService.cpp
     Source/Bluetooth/DevicePicture.cpp
@@ -181,8 +191,9 @@ add_library(DewmorphShell STATIC
     Source/Island/MediaView.cpp
     Source/Island/NewsView.cpp
     Source/Island/RevealView.cpp
-    Source/Island/VolumeRow.cpp
+    Source/Island/LightRow.cpp
     Source/Launcher/LauncherView.cpp
+    Source/Launcher/LaunchpadView.cpp
     Source/Lock/FaceCheck.cpp
     Source/Lock/LockScreen.cpp
     Source/Lock/LockView.cpp
@@ -207,6 +218,7 @@ add_library(DewmorphShell STATIC
     Source/Plugins/PluginService.cpp
     Source/Plugins/PluginTypes.cpp
     Source/Plugins/PluginView.cpp
+    Source/Plugins/PluginWidgets.cpp
     Source/Player/PlayerController.cpp
     Source/Player/PlayerWindow.cpp
     Source/Privacy/CameraService.cpp
@@ -269,15 +281,22 @@ add_library(DewmorphShell STATIC
     Source/Windows/PointerImage.cpp
     Source/Windows/ScreenList.cpp
     Source/Windows/PanelProgram.cpp
+    Source/Windows/ScreenMemory.cpp
     Source/Windows/ScreenPicture.cpp
     Source/Windows/SidebarList.cpp
+    Source/Windows/PageStack.cpp
     Source/Windows/WindowFrame.cpp
+    Source/Windows/WindowSpace.cpp
     Source/Windows/TitleBar.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
     "${protocols}/XDGShell.c"
     "${protocols}/ScreenCopy.h"
     "${protocols}/ScreenCopy.c"
+    "${protocols}/Backdrop.h"
+    "${protocols}/Backdrop.c"
+    "${protocols}/CardBuffers.h"
+    "${protocols}/CardBuffers.c"
     "${protocols}/GammaControl.h"
     "${protocols}/GammaControl.c"
     "${protocols}/ImageCopyCapture.h"
@@ -296,7 +315,7 @@ add_library(DewmorphShell STATIC
     "${protocols}/DataControl.c")
 target_include_directories(DewmorphShell PUBLIC Source PRIVATE "${protocols}")
 target_link_libraries(DewmorphShell PUBLIC Morphglass::Morphglass Morphglass::SDL SDL3::SDL3 PkgConfig::GIO
-    PRIVATE Morphglass::FFmpeg PkgConfig::ARCHIVE PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::PNG PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
+    PRIVATE Morphglass::FFmpeg PkgConfig::ARCHIVE PkgConfig::GBM PkgConfig::PAM PkgConfig::PIPEWIRE PkgConfig::PNG PkgConfig::POLKIT PkgConfig::RSVG PkgConfig::WAYLAND PkgConfig::WIREPLUMBER PkgConfig::XKBCOMMON
     CURL::libcurl)
 set_target_properties(DewmorphShell PROPERTIES CXX_EXTENSIONS OFF)
 # As the packages are built, for it to be seen before.
@@ -390,6 +409,12 @@ target_compile_options(DewmorphAwakeCLI PRIVATE -Wformat -Werror=format-security
 set_target_properties(DewmorphAwakeCLI PROPERTIES OUTPUT_NAME dewmorph-awake CXX_EXTENSIONS OFF)
 add_dependencies(Dewmorph DewmorphPluginAwake DewmorphAwakeCLI)
 
+# Bundled out-of-process plugin: CodexBar, in Python.
+add_custom_target(DewmorphPluginCodexBar
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory
+        "${CMAKE_CURRENT_SOURCE_DIR}/Plugins/CodexBar" "${CMAKE_CURRENT_BINARY_DIR}/plugins/codexbar")
+add_dependencies(Dewmorph DewmorphPluginCodexBar)
+
 enable_testing()
 add_executable(DewmorphTests EXCLUDE_FROM_ALL Tests/BarTests.cpp)
 target_link_libraries(DewmorphTests PRIVATE DewmorphDocuments)
@@ -397,6 +422,7 @@ target_link_libraries(DewmorphTests PRIVATE DewmorphDocuments)
 target_include_directories(DewmorphTests PRIVATE "${DEWMORPH_MORPHGLASS}")
 set_target_properties(DewmorphTests PROPERTIES CXX_EXTENSIONS OFF)
 add_test(NAME DewmorphTests COMMAND DewmorphTests)
+add_test(NAME CodexBarTests COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/Tests/CodexBarTests.py")
 
 # For a package: the program and what it draws with stay together, as it looks for it beside itself.
 install(TARGETS Dewmorph RUNTIME DESTINATION lib/dewmorph)
@@ -416,4 +442,6 @@ install(TARGETS DewmorphPluginStats RUNTIME DESTINATION lib/dewmorph/plugins/sys
 install(FILES Plugins/SystemStats/plugin.json DESTINATION lib/dewmorph/plugins/system-stats)
 install(TARGETS DewmorphPluginAwake RUNTIME DESTINATION lib/dewmorph/plugins/awake)
 install(FILES Plugins/Awake/plugin.json DESTINATION lib/dewmorph/plugins/awake)
+install(DIRECTORY Plugins/CodexBar/ DESTINATION lib/dewmorph/plugins/codexbar USE_SOURCE_PERMISSIONS
+    PATTERN update.py EXCLUDE PATTERN __pycache__ EXCLUDE)
 install(TARGETS DewmorphAwakeCLI RUNTIME DESTINATION lib/dewmorph)

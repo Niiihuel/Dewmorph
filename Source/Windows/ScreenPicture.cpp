@@ -5,18 +5,30 @@
 
 #include "Windows/ScreenPicture.h"
 #include "Images/Pixels.h"
+#include "Morphglass/Views/ImageView/ImageView.h"
 #include "Scene/ImageContent.h"
+#include "Services/ServiceLoop.h"
+#include "Windows/BareWindow.h"
+#include "Windows/ScreenMemory.h"
+#include "Backdrop.h"
+#include "CardBuffers.h"
 #include "ImageCopyCapture.h"
 #include "ImageCaptureSource.h"
 #include "ScreenCopy.h"
 #include "ToplevelList.h"
 #include <algorithm>
 #include <cerrno>
+#include <condition_variable>
 #include <cstring>
+#include <drm_fourcc.h>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <poll.h>
+#include <set>
+#include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <thread>
 #include <unistd.h>
 #include <vector>
 #include <wayland-client.h>
@@ -64,8 +76,11 @@ std::optional<Layout> layoutOf(uint32_t format) {
 
 struct Globals {
     bool isForWindow;
+    bool isBeneath;
     wl_shm *memory = nullptr;
     zwlr_screencopy_manager_v1 *screens = nullptr;
+    dewmorph_backdrop_manager_v1 *backdrops = nullptr;
+    zwp_linux_dmabuf_v1 *card = nullptr;
     ext_foreign_toplevel_list_v1 *windows = nullptr;
     ext_foreign_toplevel_image_capture_source_manager_v1 *sources = nullptr;
     ext_image_copy_capture_manager_v1 *sessions = nullptr;
@@ -83,6 +98,10 @@ constexpr wl_registry_listener registryListener{
             bind(globals.memory, wl_shm_interface, 1);
             if (!globals.isForWindow) {
                 bind(globals.screens, zwlr_screencopy_manager_v1_interface, 3);
+                if (globals.isBeneath) {
+                    bind(globals.backdrops, dewmorph_backdrop_manager_v1_interface, 1);
+                    bind(globals.card, zwp_linux_dmabuf_v1_interface, 4);
+                }
                 return;
             }
             bind(globals.windows, ext_foreign_toplevel_list_v1_interface, 1);
@@ -92,11 +111,7 @@ constexpr wl_registry_listener registryListener{
     .global_remove = [](void *, wl_registry *, uint32_t) {},
 };
 
-struct Frame {
-    uint32_t format = 0;
-    uint32_t width = 0;
-    uint32_t height = 0;
-    uint32_t stride = 0;
+struct Frame : ScreenLayout {
     bool isDescribed = false;
     bool isUpsideDown = false;
     bool isReady = false;
@@ -201,9 +216,68 @@ constexpr ext_image_copy_capture_frame_v1_listener windowFrameListener{
                  uint32_t) { static_cast<Frame *>(data)->hasFailed = true; },
 };
 
-// Runs the events of the queue, and no others, until `done` or the deadline.
+// The ways of laying out a picture that the compositor takes from the graphics card.
+struct Ways {
+    struct Entry {
+        uint32_t format;
+        uint32_t unused;
+        uint64_t way;
+    };
+
+    std::vector<Entry> table;
+    std::set<uint64_t> found;
+};
+
+constexpr zwp_linux_dmabuf_feedback_v1_listener waysListener{
+    .done = [](void *, zwp_linux_dmabuf_feedback_v1 *) {},
+    .format_table =
+        [](void *data, zwp_linux_dmabuf_feedback_v1 *, int32_t file, uint32_t size) {
+            auto &table = static_cast<Ways *>(data)->table;
+            table.clear();
+            if (void *bytes = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, file, 0); bytes != MAP_FAILED) {
+                table.resize(size / sizeof(Ways::Entry));
+                std::memcpy(table.data(), bytes, table.size() * sizeof(Ways::Entry));
+                munmap(bytes, size);
+            }
+            close(file);
+        },
+    .main_device = [](void *, zwp_linux_dmabuf_feedback_v1 *, wl_array *) {},
+    .tranche_done = [](void *, zwp_linux_dmabuf_feedback_v1 *) {},
+    .tranche_target_device = [](void *, zwp_linux_dmabuf_feedback_v1 *, wl_array *) {},
+    .tranche_formats =
+        [](void *data, zwp_linux_dmabuf_feedback_v1 *, wl_array *indices) {
+            auto &ways = *static_cast<Ways *>(data);
+            const auto *first = static_cast<const uint16_t *>(indices->data);
+            for (size_t at = 0; at < indices->size / sizeof(uint16_t); ++at) {
+                if (first[at] < ways.table.size() && ways.table[first[at]].format == DRM_FORMAT_XRGB8888) {
+                    ways.found.insert(ways.table[first[at]].way);
+                }
+            }
+        },
+    .tranche_flags = [](void *, zwp_linux_dmabuf_feedback_v1 *, uint32_t) {},
+};
+
+// Whether the compositor takes memory of the card, which it is asked about: what it does not take would end the
+// connection otherwise.
+struct Accepted {
+    wl_buffer *buffer = nullptr;
+    bool isAnswered = false;
+};
+
+constexpr zwp_linux_buffer_params_v1_listener acceptedListener{
+    .created =
+        [](void *data, zwp_linux_buffer_params_v1 *, wl_buffer *buffer) {
+            *static_cast<Accepted *>(data) = {.buffer = buffer, .isAnswered = true};
+        },
+    .failed = [](void *data,
+                 zwp_linux_buffer_params_v1 *) { static_cast<Accepted *>(data)->isAnswered = true; },
+};
+
+// Runs the events of the queue, and no others, until `done`, the deadline or an interruption.
 template <class Condition>
-bool wait(wl_display *display, wl_event_queue *queue, Clock::time_point deadline, Condition done) {
+bool wait(
+    wl_display *display, wl_event_queue *queue, int interruption, Clock::time_point deadline, Condition done
+) {
     while (true) {
         if (wl_display_dispatch_queue_pending(display, queue) < 0) {
             return false;
@@ -216,9 +290,12 @@ bool wait(wl_display *display, wl_event_queue *queue, Clock::time_point deadline
         }
         wl_display_flush(display);
         const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
-        pollfd socket{.fd = wl_display_get_fd(display), .events = POLLIN, .revents = 0};
-        const int count = left > 0 ? poll(&socket, 1, static_cast<int>(left)) : 0;
-        if (count <= 0) {
+        std::array<pollfd, 2> sources{
+            {{.fd = wl_display_get_fd(display), .events = POLLIN, .revents = 0},
+             {.fd = interruption, .events = POLLIN, .revents = 0}}
+        };
+        const int count = left > 0 ? poll(sources.data(), sources.size(), static_cast<int>(left)) : 0;
+        if (count <= 0 || sources[1].revents != 0) {
             wl_display_cancel_read(display);
             if (count < 0 && errno == EINTR) {
                 continue;
@@ -231,60 +308,66 @@ bool wait(wl_display *display, wl_event_queue *queue, Clock::time_point deadline
     }
 }
 
-// Memory that the compositor writes.
-class Buffer final {
+// What the compositor writes in, for it and for what draws it.
+struct Buffer {
+    std::shared_ptr<ScreenMemory> memory;
+    Owned<wl_buffer, wl_buffer_destroy> proxy;
+};
+
+wl_buffer *shareMemory(wl_shm *shared, const ScreenMemory &memory) {
+    const ScreenLayout &layout = memory.layout();
+    const auto stride = static_cast<int32_t>(layout.stride);
+    const auto height = static_cast<int32_t>(layout.height);
+    wl_shm_pool *pool = wl_shm_create_pool(shared, memory.file(), stride * height);
+    wl_buffer *buffer =
+        wl_shm_pool_create_buffer(pool, 0, static_cast<int32_t>(layout.width), height, stride, layout.format);
+    wl_shm_pool_destroy(pool);
+    return buffer;
+}
+
+// One of the pictures of what is behind, where the compositor left it.
+class LivePixels final : public lightmorph::ImageSource {
     public:
-    Buffer(wl_shm *memory, const Frame &frame) : frame_(frame), size_(size_t(frame.stride) * frame.height) {
-        const int file = memfd_create("dewmorph", MFD_CLOEXEC);
-        if (file < 0) {
-            return;
+    explicit LivePixels(std::shared_ptr<const ScreenMemory> memory) : memory_(std::move(memory)) {
+        frame_.planes[0] = memory_->plane();
+        frame_.planeCount = 1;
+        frame_.width = memory_->layout().width;
+        frame_.height = memory_->layout().height;
+    }
+
+    lightmorph::Size pixelSize() const override {
+        return {static_cast<double>(frame_.width), static_cast<double>(frame_.height)};
+    }
+
+    const lightmorph::VideoFrame *videoFrame() const override {
+        return &frame_;
+    }
+
+    bool isOpaque() const override {
+        return true;
+    }
+
+    // For what does not draw it from there.
+    bool rasterize(
+        size_t width, size_t height, lightmorph::Size size, std::vector<uint8_t> &output
+    ) const override {
+        auto values = memory_->values();
+        if (values.empty()) {
+            return false;
         }
-        if (ftruncate(file, static_cast<off_t>(size_)) == 0) {
-            bytes_ = mmap(nullptr, size_, PROT_READ, MAP_SHARED, file, 0);
+        for (uint32_t &value : values) {
+            value |= 0xff000000U;
         }
-        if (bytes_ != MAP_FAILED) {
-            wl_shm_pool *pool = wl_shm_create_pool(memory, file, static_cast<int32_t>(size_));
-            buffer_.reset(wl_shm_pool_create_buffer(
-                pool,
-                0,
-                static_cast<int32_t>(frame.width),
-                static_cast<int32_t>(frame.height),
-                static_cast<int32_t>(frame.stride),
-                frame.format
-            ));
-            wl_shm_pool_destroy(pool);
-        }
-        close(file);
+        return Pixels(frame_.width, frame_.height, std::move(values), true)
+            .rasterize(width, height, size, output);
     }
 
-    ~Buffer() {
-        if (bytes_ != MAP_FAILED) {
-            munmap(bytes_, size_);
-        }
-    }
-
-    Buffer(const Buffer &) = delete;
-
-    Buffer &operator=(const Buffer &) = delete;
-
-    bool fits(const Frame &frame) const {
-        return frame.format == frame_.format && frame.width == frame_.width &&
-               frame.height == frame_.height && frame.stride == frame_.stride;
-    }
-
-    wl_buffer *get() const {
-        return buffer_.get();
-    }
-
-    const uint8_t *bytes() const {
-        return static_cast<const uint8_t *>(bytes_);
-    }
+    // What the ones after it come from, which the first one has until it is followed.
+    mutable std::shared_ptr<ScreenSource> next;
 
     private:
-    Frame frame_;
-    size_t size_;
-    void *bytes_ = MAP_FAILED;
-    Owned<wl_buffer, wl_buffer_destroy> buffer_;
+    std::shared_ptr<const ScreenMemory> memory_;
+    lightmorph::VideoFrame frame_;
 };
 
 } // namespace
@@ -300,6 +383,8 @@ struct ScreenSource::Connection {
     Owned<wl_registry, wl_registry_destroy> registry{};
     Owned<wl_shm, wl_shm_destroy> memory{};
     Owned<zwlr_screencopy_manager_v1, zwlr_screencopy_manager_v1_destroy> screens{};
+    Owned<dewmorph_backdrop_manager_v1, dewmorph_backdrop_manager_v1_destroy> backdrops{};
+    Owned<zwp_linux_dmabuf_v1, zwp_linux_dmabuf_v1_destroy> cardBuffers{};
     Owned<ext_foreign_toplevel_list_v1, ext_foreign_toplevel_list_v1_destroy> windows{};
     Owned<
         ext_foreign_toplevel_image_capture_source_manager_v1,
@@ -311,20 +396,32 @@ struct ScreenSource::Connection {
     Owned<ext_image_copy_capture_session_v1, ext_image_copy_capture_session_v1_destroy> session{};
     Session state{};
 
-    // The compositor writes one while the other is read.
-    std::unique_ptr<Buffer> written{};
+    // Null where the picture has to go through the processor.
+    std::shared_ptr<gbm_device> card{};
+    Ways ways{};
+    // The compositor writes one while the others are read.
+    std::vector<Buffer> buffers{};
+    std::shared_ptr<ScreenMemory> written{};
     Frame frame{};
-    std::unique_ptr<Buffer> taken{};
+    std::shared_ptr<ScreenMemory> taken{};
     Frame picture{};
+    // Of what is written.
+    wl_buffer *target = nullptr;
     Owned<zwlr_screencopy_frame_v1, zwlr_screencopy_frame_v1_destroy> screenRequest{};
     Owned<ext_image_copy_capture_frame_v1, ext_image_copy_capture_frame_v1_destroy> windowRequest{};
+
+    const int interruption = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+
+    ~Connection() {
+        close(interruption);
+    }
 
     bool isPending() const {
         return screenRequest || windowRequest;
     }
 
     template <class Condition> bool waitUntil(Clock::time_point deadline, Condition done) {
-        return wait(display, queue.get(), deadline, done);
+        return wait(display, queue.get(), interruption, deadline, done);
     }
 
     // Until the compositor has answered to all that it was asked.
@@ -346,11 +443,13 @@ struct ScreenSource::Connection {
         wrapper.reset(wl_proxy_create_wrapper(display));
         wl_proxy_set_queue(static_cast<wl_proxy *>(wrapper.get()), queue.get());
         registry.reset(wl_display_get_registry(static_cast<wl_display *>(wrapper.get())));
-        Globals globals{.isForWindow = !subject.window.empty()};
+        Globals globals{.isForWindow = !subject.window.empty(), .isBeneath = subject.beneath != nullptr};
         wl_registry_add_listener(registry.get(), &registryListener, &globals);
         const bool hasAnswered = synchronize(deadline);
         memory.reset(globals.memory);
         screens.reset(globals.screens);
+        backdrops.reset(globals.backdrops);
+        cardBuffers.reset(globals.card);
         windows.reset(globals.windows);
         sources.reset(globals.sources);
         sessions.reset(globals.sessions);
@@ -358,7 +457,7 @@ struct ScreenSource::Connection {
             return false;
         }
         if (subject.window.empty()) {
-            return screens != nullptr;
+            return screens && findCard(deadline);
         }
         if (!windows || !sources || !sessions) {
             return false;
@@ -386,8 +485,73 @@ struct ScreenSource::Connection {
         return true;
     }
 
+    // False only when the compositor does not answer.
+    bool findCard(Clock::time_point deadline) {
+        if (!backdrops || !cardBuffers) {
+            return true;
+        }
+        const Owned<zwp_linux_dmabuf_feedback_v1, zwp_linux_dmabuf_feedback_v1_destroy> feedback(
+            zwp_linux_dmabuf_v1_get_default_feedback(cardBuffers.get())
+        );
+        zwp_linux_dmabuf_feedback_v1_add_listener(feedback.get(), &waysListener, &ways);
+        if (!synchronize(deadline)) {
+            return false;
+        }
+        card = openCard();
+        return true;
+    }
+
+    Buffer makeBuffer(const ScreenLayout &layout, Clock::time_point deadline) {
+        if (card && layout.format == WL_SHM_FORMAT_XRGB8888) {
+            if (Buffer buffer = makeBufferOnCard(layout, deadline); buffer.proxy) {
+                return buffer;
+            }
+            card = nullptr;
+        }
+        Buffer buffer{.memory = ScreenMemory::make(layout), .proxy = nullptr};
+        if (buffer.memory) {
+            buffer.proxy.reset(shareMemory(memory.get(), *buffer.memory));
+        }
+        return buffer;
+    }
+
+    Buffer makeBufferOnCard(const ScreenLayout &layout, Clock::time_point deadline) {
+        Buffer buffer{
+            .memory = ScreenMemory::makeOnCard(card, layout, {ways.found.begin(), ways.found.end()}),
+            .proxy = nullptr
+        };
+        if (!buffer.memory) {
+            return buffer;
+        }
+        const auto plane = buffer.memory->plane();
+        const Owned<zwp_linux_buffer_params_v1, zwp_linux_buffer_params_v1_destroy> request(
+            zwp_linux_dmabuf_v1_create_params(cardBuffers.get())
+        );
+        Accepted accepted;
+        zwp_linux_buffer_params_v1_add_listener(request.get(), &acceptedListener, &accepted);
+        zwp_linux_buffer_params_v1_add(
+            request.get(),
+            plane.buffer,
+            0,
+            static_cast<uint32_t>(plane.offset),
+            static_cast<uint32_t>(plane.bytesPerRow),
+            static_cast<uint32_t>(plane.modifier >> 32),
+            static_cast<uint32_t>(plane.modifier)
+        );
+        zwp_linux_buffer_params_v1_create(
+            request.get(),
+            static_cast<int32_t>(layout.width),
+            static_cast<int32_t>(layout.height),
+            DRM_FORMAT_XRGB8888,
+            0
+        );
+        waitUntil(deadline, [&] { return accepted.isAnswered; });
+        buffer.proxy.reset(accepted.buffer);
+        return buffer;
+    }
+
     // Whether there is memory for what the compositor is going to write.
-    bool prepare(const Frame &wanted) {
+    bool prepare(const ScreenLayout &wanted, Clock::time_point deadline) {
         const auto layout = layoutOf(wanted.format);
         constexpr uint32_t largest = 16384;
         if (!layout || wanted.width == 0 || wanted.height == 0 || wanted.width > largest ||
@@ -395,10 +559,22 @@ struct ScreenSource::Connection {
             wanted.stride > largest * 8) {
             return false;
         }
-        if (!written || !written->fits(wanted)) {
-            written = std::make_unique<Buffer>(memory.get(), wanted);
+        written = nullptr;
+        std::erase_if(buffers, [&](const Buffer &each) { return each.memory->layout() != wanted; });
+        // What draws keeps the memory until it has been drawn.
+        auto free = std::ranges::find_if(buffers, [](const Buffer &each) {
+            return each.memory.use_count() == 1;
+        });
+        if (free == buffers.end()) {
+            Buffer made = makeBuffer(wanted, deadline);
+            if (!made.proxy) {
+                return false;
+            }
+            free = buffers.insert(buffers.end(), std::move(made));
         }
-        return written->get() != nullptr;
+        written = free->memory;
+        target = free->proxy.get();
+        return true;
     }
 
     // Asks for a picture: the first one as it is, and the others once something has changed.
@@ -406,14 +582,14 @@ struct ScreenSource::Connection {
         frame = {};
         if (session) {
             if (!waitUntil(deadline, [this] { return state.wanted.isDescribed || state.isStopped; }) ||
-                state.isStopped || !prepare(state.wanted)) {
+                state.isStopped || !prepare(state.wanted, deadline)) {
                 return false;
             }
             frame = state.wanted;
             windowRequest.reset(ext_image_copy_capture_session_v1_create_frame(session.get()));
             auto *request = windowRequest.get();
             ext_image_copy_capture_frame_v1_add_listener(request, &windowFrameListener, &frame);
-            ext_image_copy_capture_frame_v1_attach_buffer(request, written->get());
+            ext_image_copy_capture_frame_v1_attach_buffer(request, target);
             ext_image_copy_capture_frame_v1_damage_buffer(
                 request, 0, 0, static_cast<int32_t>(frame.width), static_cast<int32_t>(frame.height)
             );
@@ -425,13 +601,16 @@ struct ScreenSource::Connection {
             screens.get(), subject.showsPointer, output, part.x, part.y, part.w, part.h
         ));
         zwlr_screencopy_frame_v1_add_listener(screenRequest.get(), &frameListener, &frame);
+        if (backdrops) {
+            dewmorph_backdrop_manager_v1_show_beneath(backdrops.get(), screenRequest.get(), subject.beneath);
+        }
         if (!waitUntil(deadline, [this] { return frame.isDescribed || frame.hasFailed; }) ||
-            frame.hasFailed || !prepare(frame)) {
+            frame.hasFailed || !prepare(frame, deadline)) {
             screenRequest.reset();
             return false;
         }
         (taken ? zwlr_screencopy_frame_v1_copy_with_damage
-               : zwlr_screencopy_frame_v1_copy)(screenRequest.get(), written->get());
+               : zwlr_screencopy_frame_v1_copy)(screenRequest.get(), target);
         return true;
     }
 };
@@ -485,17 +664,31 @@ ScreenSource::Answer ScreenSource::take(std::chrono::milliseconds patience) {
     own.screenRequest.reset();
     own.windowRequest.reset();
     if (!own.frame.isReady) {
-        // A window that has another size is asked for again.
+        // The compositor may not draw in what is on the card, and a window that has another size is asked for
+        // again.
+        if (own.written && own.written->isOnCard()) {
+            own.card = nullptr;
+            own.written = nullptr;
+            own.buffers.clear();
+        }
         return own.state.isStopped ? Answer::Gone : Answer::Late;
     }
-    std::swap(own.written, own.taken);
+    own.taken = std::exchange(own.written, nullptr);
     own.picture = own.frame;
     return Answer::Taken;
 }
 
+void ScreenSource::interrupt() {
+    eventfd_write(connection_->interruption, 1);
+}
+
+bool ScreenSource::isBeneath() const {
+    return connection_->backdrops != nullptr;
+}
+
 ScreenSource::Picture ScreenSource::picture() const {
     const Frame &frame = connection_->picture;
-    const uint8_t *bytes = connection_->taken->bytes();
+    const uint8_t *bytes = connection_->taken->plane().pixels;
     const auto stride = static_cast<ptrdiff_t>(frame.stride);
     return {
         .format = frame.format,
@@ -508,6 +701,13 @@ ScreenSource::Picture ScreenSource::picture() const {
 }
 
 std::shared_ptr<const Image> ScreenSource::image() const {
+    if (isBeneath() && connection_->picture.format == WL_SHM_FORMAT_XRGB8888 &&
+        !connection_->picture.isUpsideDown) {
+        return Image::fromSource(
+            std::make_shared<LivePixels>(connection_->taken),
+            static_cast<double>(connection_->picture.width) / connection_->subject.part.w
+        );
+    }
     const Picture picture = this->picture();
     const Layout layout = *layoutOf(picture.format);
     const PictureSubject &subject = connection_->subject;
@@ -535,6 +735,106 @@ std::shared_ptr<const Image>
 pictureOf(SDL_Window *window, PictureSubject subject, std::chrono::milliseconds patience) {
     ScreenSource source(window, std::move(subject));
     return source.take(patience) == ScreenSource::Answer::Taken ? source.image() : nullptr;
+}
+
+std::shared_ptr<const Image> pictureBehind(SDL_Window *window, SDL_Rect part) {
+    const auto source =
+        std::make_shared<ScreenSource>(window, PictureSubject{.part = part, .beneath = surfaceOf(window)});
+    if (source->take(std::chrono::milliseconds(500)) != ScreenSource::Answer::Taken) {
+        return nullptr;
+    }
+    auto picture = source->image();
+    if (const auto *live = dynamic_cast<const LivePixels *>(picture->source().get())) {
+        live->next = source;
+    }
+    return picture;
+}
+
+bool isLive(const Image &picture) {
+    return dynamic_cast<const LivePixels *>(picture.source().get()) != nullptr;
+}
+
+namespace {
+
+// Takes one after another, each once the one before is in its place, so that no more are taken than are seen.
+class Follower final : public std::enable_shared_from_this<Follower> {
+    public:
+    using Changed = std::function<void(const std::shared_ptr<const Image> &)>;
+
+    Follower(std::shared_ptr<ScreenSource> source, Changed changed)
+        : source_(std::move(source)), changed_(std::move(changed)) {}
+
+    ~Follower() {
+        thread_.request_stop();
+        source_->interrupt();
+    }
+
+    void start() {
+        thread_ = std::jthread([this, weak = weak_from_this()](const std::stop_token &stops) {
+            while (!stops.stop_requested()) {
+                const auto answer = source_->take(std::chrono::seconds(10));
+                if (answer == ScreenSource::Answer::Gone) {
+                    return;
+                }
+                std::unique_lock lock(mutex_);
+                if (answer == ScreenSource::Answer::Late) {
+                    // A compositor that says no at once is not asked without end.
+                    wakes_.wait_for(lock, stops, std::chrono::milliseconds(100), [] { return false; });
+                    continue;
+                }
+                isSeen_ = false;
+                performOnMainThread([weak, picture = source_->image()] {
+                    if (const auto self = weak.lock()) {
+                        self->changed_(picture);
+                        const std::scoped_lock guard(self->mutex_);
+                        self->isSeen_ = true;
+                        self->wakes_.notify_all();
+                    }
+                });
+                wakes_.wait(lock, stops, [this] { return isSeen_; });
+            }
+        });
+    }
+
+    private:
+    const std::shared_ptr<ScreenSource> source_;
+    const Changed changed_;
+    std::mutex mutex_;
+    std::condition_variable_any wakes_;
+    bool isSeen_ = true;
+    // The last one, for it to end before the others go.
+    std::jthread thread_;
+};
+
+class LiveView final : public ImageView {
+    public:
+    using ImageView::ImageView;
+
+    std::shared_ptr<void> following;
+};
+
+} // namespace
+
+std::shared_ptr<void>
+follow(const Image &picture, std::function<void(const std::shared_ptr<const Image> &)> changed) {
+    const auto *live = dynamic_cast<const LivePixels *>(picture.source().get());
+    if (!live || !live->next) {
+        return nullptr;
+    }
+    auto follower = std::make_shared<Follower>(std::exchange(live->next, nullptr), std::move(changed));
+    follower->start();
+    return follower;
+}
+
+std::shared_ptr<ImageView> makeLiveView(const std::shared_ptr<const Image> &picture) {
+    const auto view = std::make_shared<LiveView>(picture);
+    view->following =
+        follow(*picture, [weak = std::weak_ptr<LiveView>(view)](const std::shared_ptr<const Image> &next) {
+            if (const auto shown = weak.lock()) {
+                shown->setImage(next);
+            }
+        });
+    return view;
 }
 
 } // namespace dewmorph

@@ -41,8 +41,8 @@ class CaptureView final : public morphglass::View {
         std::function<void()> moved;
     };
 
-    // `picture` is what the screen shows, for the glass of the bar and to stay there, or null. `canRecord`
-    // says whether there can be a video now.
+    // `picture` is what the screen shows, to stay there, or null, and `behind` is for the glass of the bar,
+    // which has the same picture without it. `canRecord` says whether there can be a video now.
     static std::shared_ptr<CaptureView> create(
         Kind kind,
         CaptureOptions options,
@@ -50,6 +50,7 @@ class CaptureView final : public morphglass::View {
         bool canRecord,
         std::vector<AudioInput> microphones,
         const std::shared_ptr<const morphglass::Image> &picture,
+        const std::shared_ptr<const morphglass::Image> &behind,
         const std::shared_ptr<morphglass::ViewController> &presenter,
         Handlers handlers
     );

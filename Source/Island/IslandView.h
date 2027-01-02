@@ -9,7 +9,7 @@
 #include "Island/ActivityView.h"
 #include "Island/MediaView.h"
 #include "Island/NewsView.h"
-#include "Island/VolumeRow.h"
+#include "Island/LightRow.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/PanGestureRecognizer/PanGestureRecognizer.h"
 #include "Morphglass/Views/View/View.h"
@@ -44,11 +44,9 @@ class IslandView final : public morphglass::View {
         Media,
         Activity,
         Song,
-        Volume,
         Light,
         Notice,
         News,
-        Applications,
         Card,
         ActivityCard
     };
@@ -57,7 +55,7 @@ class IslandView final : public morphglass::View {
     static constexpr lightmorph::Size largestSize{360, 310};
 
     // Of what it opens with one row.
-    static constexpr lightmorph::Size rowSize{VolumeRow::size.width, VolumeRow::size.height + 10};
+    static constexpr lightmorph::Size rowSize{LightRow::size.width, LightRow::size.height + 10};
 
     // Around it while it is open.
     static std::shared_ptr<morphglass::ShapeView> makeRim(double cornerRadius);
@@ -99,11 +97,10 @@ class IslandView final : public morphglass::View {
     // Of its stage, which it may still be on its way to.
     lightmorph::Size size() const;
 
-    // It does not open for a change of what is shown somewhere else.
-    void setAudio(AudioState audio, bool isShown = false);
+    void setAudio(AudioState audio);
 
-    // For a key too that asks for more than there is.
-    void showVolume();
+    // In the card of a song, if it is open. Whether it is.
+    bool showVolume();
 
     void setMedia(const std::vector<MediaItem> &items, bool isShown = false);
 
@@ -216,16 +213,8 @@ class IslandView final : public morphglass::View {
     // With the island in `island`.
     lightmorph::Rect bubbleFrame(const lightmorph::Rect &island) const;
 
-    const std::shared_ptr<VolumeRow> &light() const {
+    const std::shared_ptr<LightRow> &light() const {
         return light_;
-    }
-
-    const std::shared_ptr<VolumeRow> &output() const {
-        return output_;
-    }
-
-    const std::vector<std::shared_ptr<VolumeRow>> &applications() const {
-        return applications_;
     }
 
     // Of the song it shows, or null.
@@ -288,15 +277,13 @@ class IslandView final : public morphglass::View {
 
     void scroll(morphglass::PanGestureRecognizer &recognizer);
 
-    // To the next player, and then to the volumes and to what lasts a while.
+    // To the next player, and then to what lasts a while.
     void turn(bool forward);
 
     // What it can show of what it is asked for.
     Stage available(Stage stage) const;
 
     void present(Stage stage);
-
-    void updateRows();
 
     void closeLater(std::optional<double> delay = {});
 
@@ -308,13 +295,12 @@ class IslandView final : public morphglass::View {
     bool pointerInside_ = false;
     std::shared_ptr<morphglass::Timer> closing_;
 
-    std::shared_ptr<morphglass::View> volumes_;
+    // What it says on one line.
+    std::shared_ptr<morphglass::View> lines_;
     std::shared_ptr<morphglass::View> players_;
     std::shared_ptr<morphglass::ShapeView> rim_;
-    std::shared_ptr<VolumeRow> output_;
-    std::vector<std::shared_ptr<VolumeRow>> applications_;
     // Where there is none until the first time.
-    std::shared_ptr<VolumeRow> light_;
+    std::shared_ptr<LightRow> light_;
     std::function<void(double level)> setLight_;
     std::shared_ptr<RevealView> notice_;
     std::shared_ptr<morphglass::ImageView> noticeIcon_;

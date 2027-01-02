@@ -5,7 +5,9 @@
 
 #include "Dock/DockController.h"
 #include "Applications/ApplicationIcon.h"
+#include "Images/ImageFile.h"
 #include "Language/Language.h"
+#include "Launcher/LaunchpadView.h"
 #include "Morphglass/Controllers/AlertController/AlertController.h"
 #include "Morphglass/Events/EventDispatcher.h"
 #include "Morphglass/Events/Timer/Timer.h"
@@ -14,9 +16,11 @@
 #include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/VisualEffectView/BackdropSourceView.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Morphglass/Application/Window.h"
 #include "Services/ServiceLoop.h"
 #include "Wallpaper/WallpaperView.h"
+#include "Windows/ScreenPicture.h"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -42,8 +46,6 @@ constexpr double revealStrip = 2;
 // What the names take over the Dock, and at its side.
 constexpr double namesHeight = 48;
 constexpr double namesWidth = 260;
-// Between the Dock and the windows.
-constexpr int windowGap = 4;
 
 std::shared_ptr<Action>
 action(const std::string &title, std::function<void()> work, bool isOn = false, bool isEnabled = true) {
@@ -60,6 +62,19 @@ std::shared_ptr<Menu> part(Elements elements) {
 }
 
 } // namespace
+
+int DockController::restingDepth(const DockSettings &settings) {
+    // At the sides a label can take the whole width. At the bottom leave room for a jump of a little
+    // more than an icon, its label, the margins of the glass and the shadow.
+    if (settings.edge != DockEdge::Bottom) {
+        return depth;
+    }
+    const int icon = settings.isMagnified ? std::max(settings.size, settings.magnifiedSize) : settings.size;
+    const int needed = 2 * std::clamp(icon, DockSettings::leastSize, DockSettings::mostSize) + 96;
+    // Keep the origin aligned with the samples of the label's backdrop at both 1x and 2x.
+    constexpr int step = 64;
+    return depth - std::max(0, depth - needed) / step * step;
+}
 
 DockController::DockController(DockActions actions, DockSettings settings, lightmorph::Size screen)
     : actions_(std::move(actions)), settings_(std::move(settings)), screen_(screen) {
@@ -87,6 +102,7 @@ void DockController::viewDidLayoutSubviews() {
         desktop_->setFrame({left, size.height - screen_.height, screen_.width, screen_.height});
         wallpaper_->setFrame(desktop_->bounds());
     }
+    layoutVeil();
     // Not while it is being laid out.
     after(0, [this] { openPending(); });
 }
@@ -201,20 +217,63 @@ void DockController::setWallpaper(const std::shared_ptr<const Image> &picture) {
     if (desktop_) {
         desktop_->removeFromSuperview();
         desktop_ = nullptr;
-        behind_ = behindNames_ = nullptr;
+        wallpaper_.reset();
+        behind_ = behindNames_ = live_ = nullptr;
     }
     view()->window()->setBackdropGroupName(picture ? std::optional<std::string>(desktopGroup) : std::nullopt);
     if (!picture) {
         return;
     }
-    // shortcut: a window under the Dock, as one that floats, is not seen through its glass, which has the
-    // wallpaper; give it the picture of what is behind when the compositor can say it. Its names and its
-    // menus have a still one of what is beside it.
+    // Where the compositor cannot tell what is behind it a window under the Dock is not seen through its glass,
+    // which has the wallpaper, and its names and its menus have a still picture of what is beside it.
     desktop_ = BackdropSourceView::create(desktopGroup);
     wallpaper_ = WallpaperView::create(picture, {});
     desktop_->contentView()->addSubview(wallpaper_);
     view()->insertSubview(desktop_, 0);
     view()->setNeedsLayout();
+    liveLength_ = 0;
+    after(0, [this] { dockDidLayout(*dock_); });
+}
+
+void DockController::setVeil(std::optional<double> depth) {
+    if (const auto before = std::exchange(veil_, nullptr)) {
+        View::animate(
+            LaunchpadView::going, [before] { before->setAlpha(0); }, [before](bool) { before->removeFromSuperview(); }
+        );
+    }
+    if (!depth || !desktop_) {
+        return;
+    }
+    veilDepth_ = *depth;
+    veil_ = std::make_shared<View>();
+    veil_->setClipsToBounds(true);
+    veil_->setUserInteractionEnabled(false);
+    veil_->addSubview(
+        std::make_shared<VisualEffectView>(BlurEffect::effectWithStyle(LaunchpadView::veil), desktopGroup)
+    );
+    layoutVeil();
+    veil_->setAlpha(0);
+    view()->insertSubview(veil_, 1);
+    View::animate(LaunchpadView::coming, [this] { veil_->setAlpha(1); });
+}
+
+void DockController::layoutVeil() {
+    if (!veil_) {
+        return;
+    }
+    const auto size = view()->bounds().size;
+    const bool isRight = settings_.edge == DockEdge::Right;
+    const bool isBelow = settings_.edge == DockEdge::Bottom;
+    const lightmorph::Size strip{isBelow ? size.width : veilDepth_, isBelow ? veilDepth_ : size.height};
+    veil_->setFrame({isRight ? size.width - strip.width : 0, size.height - strip.height, strip.width, strip.height});
+    // It goes past the strip, for what is beside it to be in its blur as well.
+    constexpr double past = 64;
+    veil_->subviews().front()->setFrame(
+        {isRight ? -past : 0,
+         isBelow ? -past : 0,
+         strip.width + (isBelow ? 0 : past),
+         strip.height + (isBelow ? past : 0)}
+    );
 }
 
 void DockController::update(bool isAnimated) {
@@ -250,12 +309,12 @@ std::shared_ptr<const Image> DockController::iconOf(const std::string &identifie
         icon = content_.isTrashFull ? first({"io.github.niiihuel.Dewmorph.TrashFull", "user-trash-full"})
                                     : first({"io.github.niiihuel.Dewmorph.Trash", "user-trash"});
     } else if (identifier.starts_with(dockProgram)) {
-        icon = applicationIcon({identifier.substr(std::string_view(dockProgram).size())});
+        icon = fitted(applicationIcon({identifier.substr(std::string_view(dockProgram).size())}), iconPixels);
     } else {
         const auto found = std::ranges::find(content_.applications, identifier, &Application::id);
         if (found != content_.applications.end()) {
-            icon = themeIcon(found->iconName, "", iconPixels);
-            icon = icon ? icon : found->icon;
+            icon = fitted(themeIcon(found->iconName, "", iconPixels), iconPixels);
+            icon = icon ? icon : found->menuIcon();
         }
     }
     icon = icon ? icon : first({"application-x-executable"});
@@ -348,7 +407,7 @@ std::shared_ptr<Menu> DockController::dockMenuForItem(Dock &, const DockItem &it
 }
 
 void DockController::hover(HoverGestureRecognizer &gesture) {
-    if (gesture.state() == GestureState::Began && !isPresenting_) {
+    if (gesture.state() == GestureState::Began && !isPresenting_ && !isLive_.value_or(false)) {
         see(behindNames_, settings_.edge == DockEdge::Bottom ? namesHeight : namesWidth);
     }
 }
@@ -387,8 +446,40 @@ void DockController::see(std::shared_ptr<ImageView> &view, double length) {
     }
 }
 
+void DockController::seeBehind(double length) {
+    if (!desktop_ || !isLive_.value_or(true)) {
+        return;
+    }
+    const auto edge = settings_.edge;
+    lightmorph::Rect part{0, 0, screen_.width, screen_.height};
+    if (edge == DockEdge::Bottom) {
+        part.size.height = std::min(std::ceil(length), screen_.height);
+        part.origin.y = screen_.height - part.size.height;
+    } else {
+        part.size.width = std::min(std::ceil(length), screen_.width);
+        part.origin.x = edge == DockEdge::Left ? 0 : screen_.width - part.size.width;
+    }
+    const auto picture = actions_.picture(part);
+    if (!picture) {
+        return;
+    }
+    isLive_ = isLive(*picture);
+    if (!*isLive_) {
+        return;
+    }
+    if (live_) {
+        live_->removeFromSuperview();
+    }
+    live_ = makeLiveView(picture);
+    live_->setFrame(part);
+    liveLength_ = length;
+    desktop_->contentView()->addSubview(live_);
+}
+
 void DockController::present(std::function<void()> open) {
-    if (!isTall_) {
+    if (!isTall_ && isLive_.value_or(false)) {
+        seeBehind(std::max(screen_.width, screen_.height));
+    } else if (!isTall_) {
         see(behind_, std::max(screen_.width, screen_.height));
     }
     isPresenting_ = true;
@@ -430,6 +521,9 @@ void DockController::shrinkLater() {
                 behind_->removeFromSuperview();
                 behind_ = nullptr;
             }
+            // As far as its names again, which its layout knows.
+            liveLength_ = 0;
+            dockDidLayout(*dock_);
         }
     });
 }
@@ -645,9 +739,17 @@ void DockController::dockDidLayout(Dock &dock) {
     const double into = edge == DockEdge::Bottom ? size.height - glass.origin.y
                         : edge == DockEdge::Left ? glass.origin.x + glass.size.width
                                                  : size.width - glass.origin.x;
+    const double seen = into + (edge == DockEdge::Bottom ? namesHeight : namesWidth);
+    if (isHidden && live_) {
+        // Nothing is drawn for a Dock that is not there.
+        std::exchange(live_, nullptr)->removeFromSuperview();
+        liveLength_ = 0;
+    } else if (!isHidden && !isTall_ && (!live_ || seen > liveLength_ || seen < liveLength_ / 2)) {
+        seeBehind(seen);
+    }
     const int reserved = settings_.hides         ? 0
                          : isHidden || !isReady_ ? reserved_
-                                                 : static_cast<int>(std::ceil(into)) + windowGap;
+                                                 : static_cast<int>(std::ceil(into));
     if (reserved >= 0 && std::exchange(reserved_, reserved) != reserved) {
         actions_.reserve(reserved_);
     }

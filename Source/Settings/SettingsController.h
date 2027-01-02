@@ -10,8 +10,10 @@
 #include "Morphglass/Controllers/SplitViewController/SplitViewController.h"
 #include "Settings/SettingsPanes.h"
 #include "Settings/SettingsViews.h"
+#include "Windows/PageStack.h"
 
 namespace morphglass {
+class DatePicker;
 class SearchTextField;
 } // namespace morphglass
 
@@ -37,6 +39,9 @@ class SettingsController final : public morphglass::ViewController {
 
     // One that was brought, to be installed if the user says so.
     void offerPlugin(PluginOffer offer);
+
+    // The page of one.
+    void openPlugin(const std::string &id);
 
     const SettingsState &state() const {
         return state_;
@@ -95,6 +100,15 @@ class SettingsController final : public morphglass::ViewController {
         // Those of the list of the sound: an output, or a device to connect.
         std::vector<std::function<void()>> outputs;
         std::shared_ptr<SliderRow> input;
+        std::shared_ptr<GlassChoice> glass;
+        std::shared_ptr<TallRow> glassRow;
+        std::shared_ptr<SliderRow> gaps;
+        std::shared_ptr<SliderRow> corners;
+        std::shared_ptr<SliderRow> underHeader;
+        std::shared_ptr<SliderRow> besideDock;
+        std::shared_ptr<SliderRow> strength;
+        std::shared_ptr<morphglass::DatePicker> start;
+        std::shared_ptr<morphglass::DatePicker> end;
         std::map<std::string, std::shared_ptr<SliderRow>> applications;
         // The files that the choices are of, and those that move.
         std::vector<std::filesystem::path> files;
@@ -119,7 +133,7 @@ class SettingsController final : public morphglass::ViewController {
     // The one that is open, which is over.
     void closePage();
 
-    // The one at this place.
+    // The one at this place. Those of the past come from where they left.
     void go(size_t place);
 
     // What a menu shows in the first row of a page is the title of the window here.
@@ -131,9 +145,9 @@ class SettingsController final : public morphglass::ViewController {
 
     std::vector<MenuSection> packageSections(const std::string &name, bool isRemoving);
 
-    std::vector<MenuSection> pluginSections(const std::string &id, bool isRemoving);
+    std::vector<MenuSection> pluginSections(const std::string &id, const std::string &page, bool isRemoving);
 
-    std::vector<MenuSection> deviceSections(const std::string &path);
+    std::vector<MenuSection> deviceSections(const std::string &path, bool isForgetting);
 
     std::shared_ptr<Parts> makeParts(Pane pane);
 
@@ -154,6 +168,7 @@ class SettingsController final : public morphglass::ViewController {
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::shared_ptr<PaneList> list_;
     std::shared_ptr<ContentSheet> ground_;
+    std::optional<PageStack> stack_;
     std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::BarButtonItem> backButton_;
     std::shared_ptr<morphglass::BarButtonItem> forwardButton_;

@@ -25,6 +25,9 @@ class NotificationCenter final : public morphglass::View,
     struct Handlers {
         NotificationActions notifications;
         std::function<std::vector<Charge>()> charges;
+        // Of the plugins that are on.
+        std::shared_ptr<PluginWidgets> plugins;
+        bool hasGlassWidgets = false;
         // The user changed it: the time to keep it.
         std::function<void(const CenterLayout &layout)> arranged;
         // The user is done with it: whoever has it takes it away with `leave`.
@@ -46,6 +49,9 @@ class NotificationCenter final : public morphglass::View,
 
     void reloadBatteries();
 
+    // The plugins have others, or the user wants them of glass, or not.
+    void reloadWidgets(bool isGlass);
+
     // Once it is in its window, from beyond the edge of the screen.
     void enter();
 
@@ -66,6 +72,8 @@ class NotificationCenter final : public morphglass::View,
     NotificationCenter() = default;
 
     void widgetBoardDidChange(morphglass::WidgetBoard &) override;
+
+    void widgetBoardDidSelect(morphglass::WidgetBoard &, const morphglass::WidgetPlacement &placement) override;
 
     void widgetBoardWillDismissCenter(morphglass::WidgetBoard &) override;
 

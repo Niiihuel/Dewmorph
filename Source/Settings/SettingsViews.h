@@ -116,6 +116,26 @@ class TallRow final : public morphglass::View {
     std::shared_ptr<morphglass::View> view_;
 };
 
+// How tinted the glass is, as a Mac asks for it: some of it over pictures that are scrolled, and the slider.
+class GlassChoice final : public morphglass::View {
+    public:
+    static std::shared_ptr<GlassChoice> create(std::function<void(double tint)> changed);
+
+    void update(const SettingsState &state);
+
+    lightmorph::Size sizeThatFits(lightmorph::Size available) const override;
+
+    protected:
+    void layoutSubviews() override;
+
+    private:
+    GlassChoice() = default;
+
+    std::shared_ptr<morphglass::ScrollView> pictures_;
+    std::vector<std::shared_ptr<const morphglass::Image>> shown_;
+    std::shared_ptr<SliderRow> slider_;
+};
+
 // At the end of a row that tells what is being done.
 class ProgressBar final : public morphglass::View {
     public:
@@ -306,10 +326,16 @@ class ComputerView final : public morphglass::View {
     ComputerView() = default;
 
     bool isLaptop_ = false;
+    std::shared_ptr<morphglass::ShapeView> shadow_;
     std::shared_ptr<morphglass::ShapeView> foot_;
-    std::shared_ptr<morphglass::View> base_;
-    std::shared_ptr<morphglass::View> frame_;
+    std::shared_ptr<morphglass::ShapeView> base_;
+    // Its light from above.
+    std::shared_ptr<morphglass::ShapeView> turn_;
+    // Where a finger opens it.
+    std::shared_ptr<morphglass::ShapeView> notch_;
+    std::shared_ptr<morphglass::ShapeView> frame_;
     std::shared_ptr<morphglass::ImageView> picture_;
+    std::shared_ptr<morphglass::GradientView> shine_;
 };
 
 // What a pane has over its rows, which stays while they are scrolled.
@@ -333,8 +359,6 @@ class ScreenTop final : public PaneTop {
     private:
     ScreenTop() = default;
 
-    std::shared_ptr<morphglass::GradientView> ground_;
-    std::shared_ptr<morphglass::View> line_;
     std::shared_ptr<ComputerView> computer_;
     std::shared_ptr<morphglass::Label> name_;
 };

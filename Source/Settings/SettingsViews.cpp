@@ -16,6 +16,8 @@
 #include "Morphglass/Views/SearchTextField/SearchTextField.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
+#include "Morphglass/VisualEffects/GlassEffect.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -42,6 +44,12 @@ constexpr double headerTile = 48;
 constexpr double headerText = 112;
 constexpr double headerInset = 10;
 constexpr double tallInset = 10;
+// Measured on the settings of macOS 27.
+constexpr Size glassPicture{285, 180};
+constexpr double glassPictureRadius = 16;
+constexpr double glassSlider = 201;
+constexpr double glassButton = 36;
+constexpr size_t mostGlassPictures = 8;
 constexpr double ringWidth = 2.5;
 constexpr double nameHeight = 16;
 constexpr double nameSize = 11;
@@ -59,6 +67,9 @@ constexpr double pairThumb = 20;
 constexpr double endNameSize = 11;
 constexpr double pickHeight = 24;
 constexpr Size computerSize{120, 76};
+// The same, in Displays.
+constexpr Size screenSize{174, 110.2};
+constexpr double screenTop = 34;
 constexpr double drawingWidth = 188;
 
 std::shared_ptr<Label> makeLabel(double size, FontWeight weight, const Color &color) {
@@ -271,6 +282,93 @@ void TallRow::layoutSubviews() {
     view_->setFrame(
         {size.width - tallInset - width, tallInset, width, std::max(0.0, size.height - 2 * tallInset)}
     );
+}
+
+std::shared_ptr<GlassChoice> GlassChoice::create(std::function<void(double tint)> changed) {
+    std::shared_ptr<GlassChoice> view(new GlassChoice);
+    const auto card = std::make_shared<View>();
+    card->setClipsToBounds(true);
+    card->layer()->setCornerRadius(glassPictureRadius);
+    card->layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
+    card->setBackgroundColor(Color::systemGray3());
+    card->setAccessibilityElementsHidden(true);
+    card->setFrame({0, 0, glassPicture.width, glassPicture.height});
+    view->addSubview(card);
+    view->pictures_ = std::make_shared<ScrollView>();
+    view->pictures_->setShowsVerticalScrollIndicator(false);
+    view->pictures_->setFrame(card->bounds());
+    card->addSubview(view->pictures_);
+    // Nothing of it does anything: it is there to be seen.
+    const auto glass = [&](double start, double width, const std::vector<std::pair<const char *, double>> &symbols) {
+        const auto platter =
+            std::make_shared<VisualEffectView>(GlassEffect::effectWithStyle(GlassEffectStyle::Regular));
+        platter->setUserInteractionEnabled(false);
+        platter->setContinuousCornerRadius(glassButton / 2);
+        platter->setFrame({start, 8, width, glassButton});
+        card->addSubview(platter);
+        for (const auto &[name, middle] : symbols) {
+            const auto symbol = std::make_shared<ImageView>(
+                Image::systemNamed(name, ImageSymbolConfiguration::withPointSize(16))
+            );
+            symbol->setTintColor(Color::label());
+            const auto size = symbol->sizeThatFits({});
+            symbol->setBounds({0, 0, size.width, size.height});
+            symbol->setCenter({middle, glassButton / 2});
+            platter->contentView()->addSubview(symbol);
+        }
+        return platter;
+    };
+    glass(7.5, 74, {{"square.and.arrow.up", 19.5}, {"ellipsis", 54.5}});
+    glass(88.5, 37, {{"square.on.square", 18.5}});
+    const auto search = glass(132.5, 144, {{"magnifyingglass", 16}});
+    const auto label = makeLabel(13, FontWeight::Medium, Color::label());
+    label->setText(tr("Search"));
+    label->setFrame({32, 0, 104, glassButton});
+    search->contentView()->addSubview(label);
+    view->slider_ = SliderRow::glass(std::move(changed));
+    // The usual one is in the middle.
+    view->slider_->setForForm({0, usualGlassTint / 100.0, 1});
+    view->addSubview(view->slider_);
+    return view;
+}
+
+void GlassChoice::update(const SettingsState &state) {
+    slider_->setValue(state.shell.glassTint / 100.0);
+    std::vector<std::shared_ptr<const Image>> wanted;
+    const auto *own = state.wallpaper();
+    if (own && own->small) {
+        wanted.push_back(own->small);
+    }
+    for (const Wallpaper &each : state.wallpapers) {
+        if (each.small && &each != own && wanted.size() < mostGlassPictures) {
+            wanted.push_back(each.small);
+        }
+    }
+    if (wanted == shown_) {
+        return;
+    }
+    shown_ = std::move(wanted);
+    for (const auto &each : std::vector(pictures_->subviews())) {
+        each->removeFromSuperview();
+    }
+    double top = 0;
+    for (const auto &image : shown_) {
+        const auto picture = makePicture();
+        picture->setImage(image);
+        picture->setFrame({0, top, glassPicture.width, glassPicture.height});
+        pictures_->addSubview(picture);
+        top += glassPicture.height;
+    }
+    pictures_->setContentSize({glassPicture.width, top});
+}
+
+Size GlassChoice::sizeThatFits(Size) const {
+    return {glassPicture.width, glassSlider + tallInset};
+}
+
+void GlassChoice::layoutSubviews() {
+    View::layoutSubviews();
+    slider_->setFrame({0, glassSlider - 12, bounds().size.width, 24});
 }
 
 ProgressBar::ProgressBar() : bar_(std::make_shared<ProgressView>()) {}
@@ -621,6 +719,8 @@ class PickList::RowView final : public morphglass::Control {
 
     void show(const Color &ground, bool isChosen, bool hasLine) {
         setBackgroundColor(ground);
+        // In a table it goes from edge to edge.
+        layer()->setCornerRadius(hasKind_ ? 0 : 6);
         line_->setHidden(!hasLine);
         setAccessibilityTraits(
             isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
@@ -722,22 +822,65 @@ void PickList::layoutSubviews() {
 std::shared_ptr<ComputerView> ComputerView::create() {
     std::shared_ptr<ComputerView> view(new ComputerView);
     view->setUserInteractionEnabled(false);
+    view->shadow_ = ShapeView::create(
+        Shape::ellipse(),
+        Gradient::elliptical({{Color::black().withAlphaComponent(0.45F), 0}, {Color::black().withAlphaComponent(0), 1}})
+    );
     view->foot_ = ShapeView::create(Shape::ellipse(), Color(0.86F, 0.86F, 0.87F));
     view->foot_->setStroke(Color(0.35F, 0.35F, 0.36F));
-    view->base_ = GradientView::create(
+    // Of metal, which is darker where it turns away at its sides.
+    view->base_ = ShapeView::create(
+        Shape::rectangle(),
         Gradient::linear(
-            {{Color(0.84F, 0.84F, 0.86F), 0}, {Color(0.55F, 0.55F, 0.58F), 1}}, {0.5, 0}, {0.5, 1}
+            {{Color(0.46F, 0.47F, 0.49F), 0},
+             {Color(0.86F, 0.87F, 0.89F), 0.05},
+             {Color(0.77F, 0.78F, 0.8F), 0.5},
+             {Color(0.86F, 0.87F, 0.89F), 0.95},
+             {Color(0.46F, 0.47F, 0.49F), 1}},
+            {0, 0.5},
+            {1, 0.5}
         )
     );
-    view->base_->setClipsToBounds(true);
-    view->frame_ = std::make_shared<View>();
-    view->frame_->setBackgroundColor(Color(0.06F, 0.06F, 0.06F));
+    view->turn_ = ShapeView::create(
+        Shape::rectangle(),
+        Gradient::linear(
+            {{Color::white().withAlphaComponent(0.55F), 0},
+             {Color::white().withAlphaComponent(0), 0.3},
+             {Color::black().withAlphaComponent(0), 0.45},
+             {Color::black().withAlphaComponent(0.4F), 1}}
+        )
+    );
+    view->notch_ = ShapeView::create(
+        Shape::rectangle(),
+        Gradient::linear({{Color(0.42F, 0.43F, 0.45F), 0}, {Color(0.66F, 0.67F, 0.69F), 1}})
+    );
+    view->frame_ = ShapeView::create(Shape::rectangle(), Color(0.03F, 0.03F, 0.035F));
+    view->frame_->setStroke(
+        Gradient::linear({{Color(0.74F, 0.75F, 0.77F), 0}, {Color(0.4F, 0.41F, 0.43F), 1}})
+    );
     view->picture_ = makePicture();
     view->picture_->setBackgroundColor(Color::black());
-    for (const auto &each : {std::static_pointer_cast<View>(view->foot_), view->base_, view->frame_}) {
+    view->picture_->setClipsToBounds(true);
+    view->shine_ = GradientView::create(
+        Gradient::linear(
+            {{Color::white().withAlphaComponent(0.16F), 0},
+             {Color::white().withAlphaComponent(0.03F), 0.42},
+             {Color::white().withAlphaComponent(0), 0.43}},
+            {0, 0},
+            {1, 1}
+        )
+    );
+    for (const auto &each :
+         {std::static_pointer_cast<View>(view->shadow_),
+          std::static_pointer_cast<View>(view->foot_),
+          std::static_pointer_cast<View>(view->frame_),
+          std::static_pointer_cast<View>(view->base_),
+          std::static_pointer_cast<View>(view->turn_),
+          std::static_pointer_cast<View>(view->notch_)}) {
         view->addSubview(each);
     }
     view->frame_->addSubview(view->picture_);
+    view->picture_->addSubview(view->shine_);
     return view;
 }
 
@@ -747,7 +890,9 @@ void ComputerView::update(const SettingsState &state) {
     // shortcut: a computer with a battery is a laptop; ask the system for its kind when one is not.
     isLaptop_ = state.battery.isPresent;
     foot_->setHidden(isLaptop_);
-    base_->setHidden(!isLaptop_);
+    for (const auto &part : {base_, turn_, notch_}) {
+        part->setHidden(!isLaptop_);
+    }
     setNeedsLayout();
 }
 
@@ -760,38 +905,40 @@ void ComputerView::layoutSubviews() {
     const auto size = bounds().size;
     // All of it grows with the room that it has.
     const double one = size.width / computerSize.width;
-    const double bottom = size.height - 4 * one;
-    const double side = isLaptop_ ? 9 * one : 0;
-    frame_->setFrame({side, 0, size.width - 2 * side, bottom});
-    frame_->layer()->setCornerRadius((isLaptop_ ? 4 : 2) * one);
-    const double edge = (isLaptop_ ? 2.5 : 3.5) * one;
-    picture_->setFrame({edge, edge, size.width - 2 * side - 2 * edge, bottom - 2 * edge});
+    const double side = isLaptop_ ? 10 * one : 4 * one;
+    const double bottom = size.height - (isLaptop_ ? 9 : 7) * one;
+    const double width = size.width - 2 * side;
+    frame_->setFrame({side, 0, width, bottom});
+    const double round = (isLaptop_ ? 4.5 : 3) * one;
+    const double low = isLaptop_ ? one : round;
+    frame_->setShape(Shape::unevenRoundedRectangle({round, low, low, round}));
+    frame_->setStrokeStyle({.lineWidth = 0.6 * one, .isInside = true});
+    const double edge = 2.2 * one;
+    picture_->setFrame({edge, edge, width - 2 * edge, bottom - edge - (isLaptop_ ? 3 : 2.2) * one});
+    picture_->layer()->setCornerRadius(round - 0.6 * edge);
+    shine_->setFrame(picture_->bounds());
     foot_->setFrame({size.width / 2 - 20 * one, bottom - 3 * one, 40 * one, 7 * one});
-    base_->setFrame({0, bottom - one, size.width, 4 * one});
-    base_->layer()->setCornerRadius(2 * one);
+    const Rect base{0, bottom, size.width, 4.6 * one};
+    const auto bottomOf = [one](double top, double under) {
+        return Shape::unevenRoundedRectangle({top * one, under * one, under * one, top * one});
+    };
+    for (const auto &part : {base_, turn_}) {
+        part->setFrame(base);
+        part->setShape(bottomOf(0.6, 3.6));
+    }
+    notch_->setFrame({size.width / 2 - 9 * one, bottom, 18 * one, 1.5 * one});
+    notch_->setShape(bottomOf(0, 1.3));
+    const double under = isLaptop_ ? 104 * one : 52 * one;
+    shadow_->setFrame({(size.width - under) / 2, size.height - 7.5 * one, under, 7.5 * one});
 }
 
 std::shared_ptr<ScreenTop> ScreenTop::create() {
     std::shared_ptr<ScreenTop> view(new ScreenTop);
-    view->ground_ = GradientView::create(
-        Gradient::linear(
-            {{Color::label().withAlphaComponent(0), 0}, {Color::label().withAlphaComponent(0.045F), 1}},
-            {0.5, 0},
-            {0.5, 1}
-        )
-    );
-    view->line_ = std::make_shared<View>();
-    view->line_->setBackgroundColor(Color::label().withAlphaComponent(0.1F));
     view->computer_ = ComputerView::create();
     view->name_ = makeLabel(13, FontWeight::Bold, Color::label());
     view->name_->setTextAlignment(TextAlignment::Center);
-    for (const auto &each :
-         {std::static_pointer_cast<View>(view->ground_),
-          view->line_,
-          std::static_pointer_cast<View>(view->computer_),
-          std::static_pointer_cast<View>(view->name_)}) {
-        view->addSubview(each);
-    }
+    view->addSubview(view->computer_);
+    view->addSubview(view->name_);
     return view;
 }
 
@@ -803,16 +950,14 @@ void ScreenTop::update(const SettingsState &state) {
 }
 
 Size ScreenTop::sizeThatFits(Size available) const {
-    return {available.width, 158};
+    return {available.width, screenTop + screenSize.height + 32};
 }
 
 void ScreenTop::layoutSubviews() {
     View::layoutSubviews();
-    const auto size = bounds().size;
-    ground_->setFrame({0, 0, size.width, size.height});
-    line_->setFrame({0, size.height - 0.5, size.width, 0.5});
-    computer_->setFrame({(size.width - computerSize.width) / 2, 39, computerSize.width, computerSize.height});
-    name_->setFrame({0, 124, size.width, 17});
+    const double width = bounds().size.width;
+    computer_->setFrame({(width - screenSize.width) / 2, screenTop, screenSize.width, screenSize.height});
+    name_->setFrame({0, screenTop + screenSize.height + 6, width, 17});
 }
 
 std::shared_ptr<WallpaperTop> WallpaperTop::create(std::function<void()> openFolder) {

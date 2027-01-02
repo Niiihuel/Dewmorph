@@ -4,6 +4,7 @@
 //
 
 #include "Services/Kept.h"
+#include <algorithm>
 #include <cstdio>
 #include <fcntl.h>
 #include <glib.h>
@@ -14,6 +15,7 @@ namespace dewmorph {
 namespace {
 
 constexpr const char *group = "Header";
+constexpr const char *glassTintName = "GlassTint";
 
 GKeyFile *readKept(const std::filesystem::path &folder) {
     GKeyFile *file = g_key_file_new();
@@ -72,17 +74,32 @@ void keep(
     }
 }
 
-void KeptWatch::open(GDBusConnection *) {
+int keptGlassTint(const std::filesystem::path &folder) {
+    // One more than it is, for none to be another than clear.
+    const int64_t tint = kept(glassTintName, folder);
+    return tint > 0 ? static_cast<int>(std::min<int64_t>(tint - 1, 100)) : usualGlassTint;
+}
+
+void keepGlassTint(int tint, const std::filesystem::path &folder) {
+    keep(glassTintName, tint + 1, folder);
+}
+
+GFileMonitor *watchKept(GCallback changed, void *self) {
     std::error_code ignored;
     std::filesystem::create_directories(keptFolder(), ignored);
     g_autoptr(GFile) file = g_file_new_for_path((keptFolder() / "kept.ini").c_str());
-    monitor_ = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
-    if (monitor_) {
-        const auto changed = +[](GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, KeptWatch *self) {
-            performOnMainThread([handler = self->handler_] { (*handler)(); });
-        };
-        g_signal_connect(monitor_, "changed", G_CALLBACK(changed), this);
+    GFileMonitor *monitor = g_file_monitor_file(file, G_FILE_MONITOR_WATCH_MOVES, nullptr, nullptr);
+    if (monitor) {
+        g_signal_connect(monitor, "changed", changed, self);
     }
+    return monitor;
+}
+
+void KeptWatch::open(GDBusConnection *) {
+    const auto changed = +[](GFileMonitor *, GFile *, GFile *, GFileMonitorEvent, KeptWatch *self) {
+        performOnMainThread([handler = self->handler_] { (*handler)(); });
+    };
+    monitor_ = watchKept(G_CALLBACK(changed), this);
 }
 
 void KeptWatch::close() {

@@ -7,6 +7,7 @@
 #include "Appearance/Accent.h"
 #include "Appearance/AppearanceService.h"
 #include "MorphglassSDLHost.h"
+#include "Screenshots/CaptureOptions.h"
 #include "Screenshots/MarkupView.h"
 #include "Screenshots/ScreenshotService.h"
 #include "Services/SystemBus.h"
@@ -96,7 +97,8 @@ int markUp(const std::filesystem::path &file) {
             MarkupView::smallest,
             *view,
             morphglass::Color::systemBackground(),
-            [view = view.get()](auto point) { return view->isGrip(point); }
+            [view = view.get()](auto point) { return view->isGrip(point); },
+            !keptCaptureOptions().tilesEditor
         );
         frame->addButtons(*view, MarkupView::buttonsMargin);
         return controller;

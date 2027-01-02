@@ -132,6 +132,16 @@ SYMBOLS = {
     ),
     # The same one, and what says that it has a menu.
     "view.group.menu": ((31.2, 17.2), []),
+    # The ends of the slider of the glass: one that is seen through, and one that is not.
+    "glass.clear": ((16, 12.6), [frame(0, 0, 12.6, 9.4, 1.9, 1.1), frame(3, 3.2, 13, 9.4, 4.7, 1.1)]),
+    "glass.tinted": (
+        (16, 12.6),
+        [
+            "M1.9 0 L10.7 0 C11.75 0 12.6 0.85 12.6 1.9 L12.6 2.3 L7.7 2.3 C4.6 2.3 2.1 4.8 2.1 7.9 L2.1 9.4 L1.9 9.4 "
+            "C0.85 9.4 0 8.55 0 7.5 L0 1.9 C0 0.85 0.85 0 1.9 0 Z",
+            box(3, 3.2, 13, 9.4, 4.7),
+        ],
+    ),
     "xmark.octagon": (
         (16.6, 16.6),
         [

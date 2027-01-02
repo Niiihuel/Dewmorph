@@ -59,6 +59,8 @@ struct StatusActions {
     std::function<void(const IPSettings &wanted)> setAddresses{};
     std::function<void(bool on)> setBluetooth;
     std::function<void(const std::string &device, bool connected)> setConnected;
+    // It is no longer paired.
+    std::function<void(const std::string &device)> forgetDevice{};
     // Looks for the applications that take much of the battery, or no longer.
     std::function<void(bool on)> watchEnergy{};
     // Looks for the devices that are near, or no longer.
@@ -94,6 +96,9 @@ struct StatusActions {
     std::function<void(const std::string &id)> openApplication{};
     // The last ones that were opened, to keep them.
     std::function<void(const std::vector<std::string> &ids)> keepRecent{};
+    // The Dock has behind it what the applications have over the whole screen.
+    std::function<void(bool isThere)> veilDock{};
+    std::function<void(bool isList)> keepApplicationList{};
     // Of the administrator, for the one that is asked for.
     std::function<void(uint32_t request, const std::string &password)> authorize{};
     std::function<void(uint32_t request)> refuseToAuthorize{};
@@ -225,7 +230,16 @@ std::vector<MenuSection> bluetoothPanel(
 );
 
 std::vector<MenuSection>
-devicePage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back);
+devicePage(
+    const BluetoothDevice &device,
+    const StatusActions &actions,
+    std::function<void()> forget,
+    std::function<void()> back
+);
+
+// Asks before the device is forgotten.
+std::vector<MenuSection>
+forgettingPage(const BluetoothDevice &device, const StatusActions &actions, std::function<void()> back);
 
 // Whether it is something to hear with.
 bool isHeard(const BluetoothDevice &device);

@@ -24,17 +24,16 @@ constexpr double narrow = 146;
 constexpr double wide = 176;
 constexpr double narrowEnd = 18;
 constexpr double usualWidth = 240;
+constexpr double plainWidth = 200;
 constexpr double ringGap = 2;
-// On macOS 27.
-constexpr double formTrack = 6;
-constexpr lightmorph::Size thumbSize{20, 16};
-constexpr double markSide = 2;
-constexpr double markTop = 6;
 
-// The ring of the kit's goes on the thumb, which this one does not have.
+// The ring of the kit's goes on the thumb, which this one does not have out of a form.
 class Track final : public Slider {
     public:
     std::optional<FocusEffect> focusEffect() const override {
+        if (sliderStyle() == SliderStyle::Default) {
+            return Slider::focusEffect();
+        }
         const auto track = trackRectForBounds(bounds());
         return FocusEffect{
             {track.origin.x - ringGap,
@@ -62,6 +61,10 @@ std::shared_ptr<SliderRow> SliderRow::volume(const char *name, std::function<voi
 
 std::shared_ptr<SliderRow> SliderRow::microphone(std::function<void(double)> changed) {
     return create(tr("Input volume"), {"mic", 21, 34}, {"mic.fill", 26.5, 43}, std::move(changed));
+}
+
+std::shared_ptr<SliderRow> SliderRow::glass(std::function<void(double)> changed) {
+    return create("Liquid Glass", {"glass.clear", 18, 31.5}, {"glass.tinted", 18, 32}, std::move(changed));
 }
 
 std::shared_ptr<SliderRow> SliderRow::plain(const char *name, std::function<void(double)> changed) {
@@ -106,53 +109,26 @@ SliderRow::create(const char *name, const End &low, const End &high, std::functi
 }
 
 void SliderRow::setForForm(const std::vector<double> &marks, bool stopsAtMarks) {
-    slider_->setThumblessTrack(formTrack, 0);
+    slider_->setSliderStyle(SliderStyle::Default);
     slider_->setMinimumTrackTintColor(accentColor());
-    slider_->setMaximumTrackTintColor(Color::label().withAlphaComponent(0.1F));
+    slider_->setMaximumTrackTintColor({});
     for (const auto &symbol : {lowSymbol_, highSymbol_}) {
         symbol->setTintColor(Color::secondaryLabel());
     }
-    parts_ = marks;
-    for (size_t index = 0; index < marks.size(); ++index) {
-        const auto mark = std::make_shared<View>();
-        mark->setUserInteractionEnabled(false);
-        mark->setBackgroundColor(Color::label().withAlphaComponent(0.25F));
-        mark->layer()->setCornerRadius(markSide / 2);
-        addSubview(mark);
-        marks_.push_back(mark);
-    }
-    if (stopsAtMarks) {
-        slider_->setMinimumTrackTintColor(slider_->maximumTrackTintColor());
-        fill_ = std::make_shared<View>();
-        fill_->setUserInteractionEnabled(false);
-        fill_->layer()->setCornerRadius(formTrack / 2);
-        addSubview(fill_);
-    }
-    thumb_ = std::make_shared<View>();
-    thumb_->setUserInteractionEnabled(false);
-    thumb_->setBackgroundColor(Color::white());
-    thumb_->layer()->setCornerRadius(thumbSize.height / 2);
-    thumb_->layer()->setShadowOpacity(0.2F);
-    thumb_->layer()->setShadowRadius(3);
-    thumb_->layer()->setShadowOffset({0, 1});
-    addSubview(thumb_);
-    slider_->addAction([this](const auto &) { setNeedsLayout(); }, ControlEvent::ValueChanged);
+    slider_->setTicks({marks.begin(), marks.end()}, stopsAtMarks);
 }
 
 void SliderRow::setValue(double value) {
     if (!slider_->isTracking()) {
-        slider_->setValue(static_cast<float>(value), window() != nullptr && !thumb_);
-        setNeedsLayout();
+        slider_->setValue(static_cast<float>(value), window() != nullptr);
     }
-    if (fill_) {
-        fill_->setBackgroundColor(accentColor());
-    } else if (thumb_) {
+    if (slider_->sliderStyle() == SliderStyle::Default) {
         slider_->setMinimumTrackTintColor(accentColor());
     }
 }
 
 lightmorph::Size SliderRow::sizeThatFits(lightmorph::Size available) const {
-    return {available.width > 0 ? available.width : usualWidth, height};
+    return {available.width > 0 ? available.width : hasSymbols() ? usualWidth : plainWidth, height};
 }
 
 void SliderRow::layoutSubviews() {
@@ -164,28 +140,6 @@ void SliderRow::layoutSubviews() {
     highSymbol_->setAlpha(static_cast<float>(shown));
     const double end = std::lerp(narrowEnd, high_.track, shown);
     slider_->setFrame({low_.track, 0, size.width - low_.track - end, size.height});
-    if (!thumb_) {
-        return;
-    }
-    const double room = slider_->frame().size.width - thumbSize.width;
-    double part = slider_->value();
-    if (fill_) {
-        part = *std::ranges::min_element(parts_, {}, [part](double mark) { return std::abs(mark - part); });
-        fill_->setFrame(
-            {low_.track, (size.height - formTrack) / 2, part * room + thumbSize.width / 2, formTrack}
-        );
-    }
-    thumb_->setFrame(
-        {low_.track + part * room, (size.height - thumbSize.height) / 2, thumbSize.width, thumbSize.height}
-    );
-    for (size_t index = 0; index < marks_.size(); ++index) {
-        marks_[index]->setFrame(
-            {low_.track + (thumbSize.width - markSide) / 2 + parts_[index] * room,
-             size.height / 2 + markTop,
-             markSide,
-             markSide}
-        );
-    }
 }
 
 } // namespace dewmorph

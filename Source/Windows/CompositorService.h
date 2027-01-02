@@ -111,6 +111,9 @@ std::vector<DesktopWindow> windowsInColumns(
 // What to write to it to turn the screens off or on, or nothing where it is not known.
 std::string requestForScreens(Compositor compositor, bool on);
 
+// The same to end it without a question, or nothing where the session is ended.
+std::string requestToLogOut(Compositor compositor);
+
 // The windows, from what the compositor writes.
 class WindowList final {
     public:
@@ -266,6 +269,11 @@ class CompositorService final {
     bool lock();
 
     bool sleep();
+
+    // niri ends by itself, and with it the session. To end the session under it leaves the niri of a user that
+    // lingers running without a screen, and the next one that logs in finds it and goes back out. False in
+    // another compositor, which logind ends.
+    bool logOut();
 
     // Turns all the screens off, or on again.
     // shortcut: not in others, as Sway; add wlr-output-power-management when the shell is used in one.

@@ -10,6 +10,7 @@
 #include "Plugins/PluginTypes.h"
 #include "Notifications/CenterWidgets.h"
 #include "Screenshots/CaptureOptions.h"
+#include "Services/Kept.h"
 #include "Status/StatusMenus.h"
 #include <map>
 #include <optional>
@@ -48,7 +49,19 @@ struct ShellSettings {
 
     // None once its time has come.
     Quiet quiet{};
+    // From the windows to the header and to the Dock, in points.
+    static constexpr int mostWindowSpace = 32;
+    int spaceUnderHeader = 6;
+    int spaceBesideDock = 6;
+    // From 0 for clear to 100.
+    int glassTint = usualGlassTint;
     bool isNightShift = false;
+    // How warm it is, from 1 to 100.
+    int nightShiftStrength = 50;
+    // On and off by itself at these minutes of the day, and not only when the user says so.
+    bool isNightShiftScheduled = false;
+    int nightShiftStart = 22 * 60;
+    int nightShiftEnd = 7 * 60;
     // As the user left it, for the next time.
     bool isBluetoothOff = false;
     // The header goes away while it is not used, and the windows have its place.
@@ -57,10 +70,18 @@ struct ShellSettings {
     // for.
     bool hasHeaderBackground = false;
     bool hasControlsBackground = false;
+    // The widgets, in place of the white or the black of those of a Mac.
+    bool hasGlassWidgets = false;
+    // All of the applications over the whole screen, as up to macOS 15, and not in the window of 27.
+    bool usesLaunchpad = false;
+    // In a list and not in a grid, in that window.
+    bool listsApplications = false;
     // Dark at night and light by day.
     bool isAutomatic = false;
     // The windows have a little of the color of the wallpaper in the dark.
     bool tintsWindows = true;
+    // The picture of the lock screen and of the login screen, or empty for that of the desktop, as in a Mac.
+    std::string lockWallpaper{};
     // What the shell speaks, "es", or empty for that of the system.
     std::string language{};
     // The welcome was already gone through.

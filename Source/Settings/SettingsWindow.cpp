@@ -18,8 +18,10 @@
 #include "Windows/BareWindow.h"
 #include "Windows/FileDialog.h"
 #include "Windows/WindowFrame.h"
+#include "Windows/WindowSpace.h"
 #include <cstdio>
 #include <cstdlib>
+#include <thread>
 #include <unistd.h>
 
 namespace dewmorph {
@@ -97,6 +99,7 @@ class ShellCaller final : public SystemService {
 
 std::optional<Pane> paneOf(const std::string &part) {
     static const std::map<std::string, Pane> panes{
+        {"appearance", Pane::Appearance},
         {"wifi", Pane::WiFi},
         {"network", Pane::Network},
         {"bluetooth", Pane::Bluetooth},
@@ -223,6 +226,14 @@ int showSettings(const std::string &part) {
         change([](auto &state) { state.shell = keptShellSettings(); });
     });
     const auto openPart = [&](const std::string &wanted) {
+        constexpr std::string_view ofPlugin = "plugins ";
+        if (wanted.starts_with(ofPlugin)) {
+            if (settings->state().plugins.empty()) {
+                change([](SettingsState &state) { state.plugins = discoverPlugins(); });
+            }
+            settings->openPlugin(wanted.substr(ofPlugin.size()));
+            return;
+        }
         const auto pane = paneOf(wanted);
         if (pane == Pane::Updates) {
             // It is there once it is known that there is what finds them.
@@ -300,6 +311,37 @@ int showSettings(const std::string &part) {
             });
         });
     };
+    // What is still to be written, as a slider goes faster than niri reads.
+    const auto wantedWindows = std::make_shared<WindowShape>();
+    const auto changeWindows = [&, wantedWindows](const WindowShape &shape) {
+        const bool isWaiting = *wantedWindows != WindowShape{};
+        for (const auto &[now, field] :
+             {std::pair(&WindowSpace::gaps, &WindowShape::gaps),
+              std::pair(&WindowSpace::cornerRadius, &WindowShape::cornerRadius)}) {
+            if (shape.*field) {
+                (*wantedWindows).*field = shape.*field;
+                change([&](SettingsState &state) { (*state.windowSpace).*now = *(shape.*field); });
+            }
+        }
+        if (isWaiting) {
+            return;
+        }
+        files.perform([&, wantedWindows] {
+            performOnMainThread([&, wantedWindows] {
+                files.perform([&, wantedWindows, shape = std::exchange(*wantedWindows, {})] {
+                    const std::string problem = setUserWindowShape(shape);
+                    performOnMainThread([&, problem, wantedWindows, now = userWindowSpace()] {
+                        change([&](SettingsState &state) {
+                            state.windowProblem = problem;
+                            if (*wantedWindows == WindowShape{}) {
+                                state.windowSpace = now;
+                            }
+                        });
+                    });
+                });
+            });
+        });
+    };
     const auto setScale = [&](double scale) {
         if (!settings->state().screen || settings->state().screen->scale == scale) {
             return;
@@ -350,6 +392,7 @@ int showSettings(const std::string &part) {
              .setBluetooth = [&](bool on) { bluetooth.setOn(on); },
              .setConnected = [&](const auto &device,
                                  bool connected) { bluetooth.setConnected(device, connected); },
+             .forgetDevice = [&](const auto &device) { bluetooth.forget(device); },
              .search = [&](bool on) { bluetooth.search(on); },
              .setBrightness = [&](double level) { brightness.setLevel(level); },
              .setVolume = [&](const auto &nodes, double volume) { audio->setVolume(nodes, volume); },
@@ -379,6 +422,7 @@ int showSettings(const std::string &part) {
         .installUpdates = [&] { updates.install(); },
         .askNotes = [&](const auto &update) { notes.ask(update); },
         .changeKeyboard = changeKeyboard,
+        .changeWindows = changeWindows,
         .setScale = setScale,
         .setDefaultProgram =
             [&](const auto &title, const auto &id) {
@@ -433,6 +477,17 @@ int showSettings(const std::string &part) {
                         });
                     });
                 });
+            },
+        .tellPlugin =
+            [&](const PluginManifest &plugin, const std::string &setting, const std::string &text) {
+                const std::string key = plugin.id + " " + setting;
+                change([&](SettingsState &state) { state.pluginAnswers[key] = std::nullopt; });
+                // It may take as long as what it downloads, and the files wait for no one.
+                std::thread([&settings, plugin, setting, text, key] {
+                    performOnMainThread([&settings, key, answer = tellPlugin(plugin, setting, text)] {
+                        settings->change([&](SettingsState &state) { state.pluginAnswers[key] = answer; });
+                    });
+                }).detach();
             },
         .addPlugin =
             [&] {
@@ -524,11 +579,12 @@ int showSettings(const std::string &part) {
     files.start([] { return true; }, [] {});
     files.perform([&settings, readDefaultPrograms, readLoginItems, silent = settings->state().shell.silent] {
         performOnMainThread(
-            [&settings, keyboard = userKeyboard(), names = layoutNames(), screen = userScreen()] {
+            [&settings, keyboard = userKeyboard(), names = layoutNames(), screen = userScreen(), space = userWindowSpace()] {
                 settings->change([&](SettingsState &state) {
                     state.keyboard = keyboard;
                     state.layoutNames = names;
                     state.screen = screen;
+                    state.windowSpace = space;
                 });
             }
         );

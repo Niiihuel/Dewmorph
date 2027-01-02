@@ -46,7 +46,8 @@ METHODS = {
 <method name="Update"><arg type="a{sa{sv}}" direction="in"/></method><method name="Delete"/><signal name="Updated"/>
 <method name="Update2"><arg type="a{sa{sv}}" direction="in"/><arg type="u" direction="in"/>
 <arg type="a{sv}" direction="in"/><arg type="a{sv}" direction="out"/></method>""",
-    "org.bluez.Adapter1": '<method name="StartDiscovery"/><method name="StopDiscovery"/>',
+    "org.bluez.Adapter1": '<method name="StartDiscovery"/><method name="StopDiscovery"/>'
+                           '<method name="RemoveDevice"><arg type="o" direction="in"/></method>',
     "org.bluez.AgentManager1": """<method name="RegisterAgent"><arg type="o" direction="in"/>
 <arg type="s" direction="in"/></method>""",
     "org.bluez.Device1": '<method name="Pair"/><method name="Connect"/><method name="Disconnect"/>',
@@ -293,6 +294,8 @@ def call(_bus, _sender, path, interface, method, parameters, invocation):
                     bus.emit_signal(None, each, PROPERTIES, "PropertiesChanged",
                                     V("(sa{sv}as)", ("org.bluez.Device1", {}, ["RSSI"])))
         GLib.timeout_add(600, hear)
+    elif method == "RemoveDevice":
+        remove(arguments[0])
     elif method == "RegisterAgent":
         agents[_sender] = arguments[0]
     elif method == "Mount":

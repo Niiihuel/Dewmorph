@@ -402,6 +402,10 @@ std::string requestForScreens(Compositor compositor, bool on) {
     return "";
 }
 
+std::string requestToLogOut(Compositor compositor) {
+    return compositor == Compositor::Niri ? R"({"Action":{"Quit":{"skip_confirmation":true}}})" : "";
+}
+
 void WindowList::read(const char *event) {
     const Json line(wp_spa_json_new_wrap_string(event));
     if (compositor_ == Compositor::Niri) {
@@ -1186,6 +1190,15 @@ bool CompositorService::sleep() {
         return false;
     }
     connection_->commandLater(R"({"action":"suspend"})");
+    return true;
+}
+
+bool CompositorService::logOut() {
+    const auto request = requestToLogOut(currentCompositor());
+    if (request.empty() || !connection_) {
+        return false;
+    }
+    connection_->commandLater(request);
     return true;
 }
 

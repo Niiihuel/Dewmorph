@@ -18,8 +18,9 @@
 namespace dewmorph {
 namespace {
 
-// The white of a black body at 4000 K beside that at 6500 K, which is a screen's, in the values of sRGB.
-constexpr double warmWhite[] = {1, 0.853, 0.651};
+// The white of a black body at 2700 K, as warm as a Mac goes, beside that at 6500 K, which is a screen's, in the
+// values of sRGB. The half of it is about that of 4000 K.
+constexpr double warmWhite[] = {1, 0.696, 0.35};
 
 // It takes a second.
 constexpr int steps = 30;
@@ -41,8 +42,8 @@ std::vector<uint16_t> colorTable(uint32_t size, double warmth) {
     return table;
 }
 
-NightLight::NightLight(Handler changed, bool isOn)
-    : handler_(std::make_shared<Handler>(std::move(changed))), isOn_(isOn) {
+NightLight::NightLight(Handler changed, bool isOn, double strength)
+    : handler_(std::make_shared<Handler>(std::move(changed))), isOn_(isOn), strength_(strength) {
     loop_.start([this] { return open(); }, [this] { close(); });
 }
 
@@ -58,6 +59,13 @@ void NightLight::setOn(bool isOn) {
         }
         publish();
         move();
+    });
+}
+
+void NightLight::setStrength(double strength) {
+    loop_.perform([this, strength] {
+        strength_ = strength;
+        update();
     });
 }
 
@@ -166,6 +174,7 @@ void NightLight::update() {
                 screen.isRefused = true;
             },
     };
+    const double warmth = strength_ * level_ / steps;
     for (Screen &screen : screens_) {
         if (level_ == 0) {
             // The compositor puts back what there was.
@@ -173,14 +182,14 @@ void NightLight::update() {
         } else if (!screen.control && !screen.isRefused) {
             screen.control = zwlr_gamma_control_manager_v1_get_gamma_control(manager_, screen.output);
             zwlr_gamma_control_v1_add_listener(screen.control, &listener, &screen);
-        } else if (screen.shown != level_ && screen.size > 1 && screen.size <= largestTable) {
-            const auto table = colorTable(screen.size, static_cast<double>(level_) / steps);
+        } else if (screen.shown != warmth && screen.size > 1 && screen.size <= largestTable) {
+            const auto table = colorTable(screen.size, warmth);
             const size_t bytes = table.size() * sizeof(table[0]);
             const int file = memfd_create("dewmorph", MFD_CLOEXEC);
             // Without moving in it: the compositor reads from where it is.
             if (file >= 0 && pwrite(file, table.data(), bytes, 0) == static_cast<ssize_t>(bytes)) {
                 zwlr_gamma_control_v1_set_gamma(screen.control, file);
-                screen.shown = level_;
+                screen.shown = warmth;
             }
             if (file >= 0) {
                 ::close(file);

@@ -52,6 +52,10 @@ bool writeConfiguration(const std::filesystem::path &file, const std::string &te
 // What niri says of all of its configuration.
 bool isAccepted(const std::filesystem::path &configuration);
 
+// Writes a file of the settings' own beside the configuration of niri, which names it last for it to have the
+// last word. What was wrong, or empty: everything is then as it was.
+std::string writeOwnConfiguration(const char *name, const std::string &text);
+
 // In the file of the user that has it, of which a copy is left beside it the first time. Empty keys take it
 // away. Says why it could not, or nothing. The compositor reads it again by itself.
 std::string setUserShortcut(const std::string &word, const std::string &keys);

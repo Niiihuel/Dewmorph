@@ -14,10 +14,21 @@ namespace {
 
 constexpr const char *quietName = "DoNotDisturbUntil";
 constexpr const char *nightShiftName = "NightShift";
+constexpr const char *nightStrengthName = "NightShiftStrength";
+constexpr const char *nightScheduledName = "NightShiftScheduled";
+constexpr const char *headerSpaceName = "HeaderSpace";
+constexpr const char *dockSpaceName = "DockSpace";
+// One more than the minute, for the first one of the day not to be as none. The same with the space.
+constexpr const char *nightStartName = "NightShiftStart";
+constexpr const char *nightEndName = "NightShiftEnd";
 constexpr const char *bluetoothName = "BluetoothOff";
 constexpr const char *headerName = "HidesHeader";
 constexpr const char *headerBackgroundName = "HeaderBackground";
 constexpr const char *controlsBackgroundName = "ControlCenterBackground";
+constexpr const char *glassWidgetsName = "GlassWidgets";
+constexpr const char *launchpadName = "Launchpad";
+constexpr const char *lockWallpaperName = "LockWallpaper";
+constexpr const char *applicationListName = "ApplicationList";
 constexpr const char *noTintName = "NoWindowTint";
 constexpr const char *automaticName = "AutomaticAppearance";
 constexpr const char *languageName = "Language";
@@ -101,8 +112,12 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
         .hidesHeader = kept(headerName, folder) != 0,
         .hasHeaderBackground = kept(headerBackgroundName, folder) != 0,
         .hasControlsBackground = kept(controlsBackgroundName, folder) != 0,
+        .hasGlassWidgets = kept(glassWidgetsName, folder) != 0,
+        .usesLaunchpad = kept(launchpadName, folder) != 0,
+        .listsApplications = kept(applicationListName, folder) != 0,
         .isAutomatic = kept(automaticName, folder) != 0,
         .tintsWindows = kept(noTintName, folder) == 0,
+        .lockWallpaper = keptText(lockWallpaperName, folder),
         .language = keptText(languageName, folder),
         .isWelcomed = kept(welcomedName, folder) != 0,
         .wantedPackages = keptText(packagesName, folder),
@@ -120,6 +135,23 @@ ShellSettings keptShellSettings(const std::filesystem::path &folder) {
     // Never without an end: the picture of an idle screen stays in it.
     if (const int64_t minutes = kept(idleName, folder); minutes > 0) {
         settings.idleMinutes = static_cast<int>(std::min<int64_t>(minutes, 60));
+    }
+    settings.glassTint = keptGlassTint(folder);
+    settings.isNightShiftScheduled = kept(nightScheduledName, folder) != 0;
+    if (const int64_t strength = kept(nightStrengthName, folder); strength > 0) {
+        settings.nightShiftStrength = static_cast<int>(std::min<int64_t>(strength, 100));
+    }
+    for (const auto &[name, space] :
+         {std::pair(headerSpaceName, &settings.spaceUnderHeader), {dockSpaceName, &settings.spaceBesideDock}}) {
+        if (const int64_t given = kept(name, folder); given > 0) {
+            *space = static_cast<int>(std::min<int64_t>(given - 1, ShellSettings::mostWindowSpace));
+        }
+    }
+    for (const auto &[name, minute] :
+         {std::pair(nightStartName, &settings.nightShiftStart), {nightEndName, &settings.nightShiftEnd}}) {
+        if (const int64_t given = kept(name, folder); given > 0 && given <= 24 * 60) {
+            *minute = static_cast<int>(given - 1);
+        }
     }
     std::istringstream silent(keptText(silentName, folder));
     for (std::string name; std::getline(silent, name);) {
@@ -169,6 +201,27 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     if (now.isNightShift != before.isNightShift) {
         keep(nightShiftName, now.isNightShift, folder);
     }
+    if (now.spaceUnderHeader != before.spaceUnderHeader) {
+        keep(headerSpaceName, now.spaceUnderHeader + 1, folder);
+    }
+    if (now.spaceBesideDock != before.spaceBesideDock) {
+        keep(dockSpaceName, now.spaceBesideDock + 1, folder);
+    }
+    if (now.glassTint != before.glassTint) {
+        keepGlassTint(now.glassTint, folder);
+    }
+    if (now.nightShiftStrength != before.nightShiftStrength) {
+        keep(nightStrengthName, now.nightShiftStrength, folder);
+    }
+    if (now.isNightShiftScheduled != before.isNightShiftScheduled) {
+        keep(nightScheduledName, now.isNightShiftScheduled, folder);
+    }
+    if (now.nightShiftStart != before.nightShiftStart) {
+        keep(nightStartName, now.nightShiftStart + 1, folder);
+    }
+    if (now.nightShiftEnd != before.nightShiftEnd) {
+        keep(nightEndName, now.nightShiftEnd + 1, folder);
+    }
     if (now.isBluetoothOff != before.isBluetoothOff) {
         keep(bluetoothName, now.isBluetoothOff, folder);
     }
@@ -181,8 +234,20 @@ void keep(const ShellSettings &now, const ShellSettings &before, const std::file
     if (now.hasControlsBackground != before.hasControlsBackground) {
         keep(controlsBackgroundName, now.hasControlsBackground, folder);
     }
+    if (now.hasGlassWidgets != before.hasGlassWidgets) {
+        keep(glassWidgetsName, now.hasGlassWidgets, folder);
+    }
+    if (now.usesLaunchpad != before.usesLaunchpad) {
+        keep(launchpadName, now.usesLaunchpad, folder);
+    }
+    if (now.listsApplications != before.listsApplications) {
+        keep(applicationListName, now.listsApplications, folder);
+    }
     if (now.tintsWindows != before.tintsWindows) {
         keep(noTintName, !now.tintsWindows, folder);
+    }
+    if (now.lockWallpaper != before.lockWallpaper) {
+        keep({}, folder, {{lockWallpaperName, now.lockWallpaper}});
     }
     if (now.isAutomatic != before.isAutomatic) {
         keep(automaticName, now.isAutomatic, folder);

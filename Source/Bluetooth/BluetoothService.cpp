@@ -220,6 +220,22 @@ void BluetoothService::setConnected(std::string device, bool connected) {
     });
 }
 
+void BluetoothService::forget(std::string device) {
+    perform([this, device = std::move(device)] {
+        if (!connection_ || connection_->adapter.empty()) {
+            return;
+        }
+        dbus::call(
+            connection_->bus,
+            {bluez, connection_->adapter, adapterInterface},
+            "RemoveDevice",
+            g_variant_new("(o)", device.c_str()),
+            ending(),
+            [this, device](GVariant *) { finish(device, false); }
+        );
+    });
+}
+
 void BluetoothService::search(bool on) {
     perform([this, on] {
         isSearchWanted_ = on;

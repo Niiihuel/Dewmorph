@@ -80,7 +80,7 @@ bool isGripOver(morphglass::View &root, lightmorph::Point point, double foot);
 
 // What an ordinary window of the shell has in place of a frame: its edges change its size, what `isGrip` says
 // moves it, and what is behind it is seen through it where the compositor can blur that. The compositor puts
-// it beside the others as any other, and one that is as small as a dialog comes floating.
+// it beside the others as any other, unless it is one that comes over them, as what is as small as a dialog.
 class WindowFrame final {
     public:
     // Before the window is seen, which has the size it wants by then. The background is that of the view.
@@ -90,7 +90,7 @@ class WindowFrame final {
         morphglass::View &view,
         const morphglass::Color &background,
         std::function<bool(lightmorph::Point)> isGrip,
-        bool isSmall = false
+        bool floats = false
     );
 
     ~WindowFrame();

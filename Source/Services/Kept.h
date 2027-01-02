@@ -33,6 +33,16 @@ void keep(
     const std::vector<std::pair<std::string, std::string>> &texts = {}
 );
 
+// How tinted the glass is, from 0 for clear to 100. Every program reads it, and that of a Mac is the usual one.
+constexpr int usualGlassTint = 50;
+
+int keptGlassTint(const std::filesystem::path &folder = keptFolder());
+
+void keepGlassTint(int tint, const std::filesystem::path &folder = keptFolder());
+
+// Calls `changed`, as of the signal of the monitor, when something is kept. Null where files cannot be watched.
+GFileMonitor *watchKept(GCallback changed, void *self);
+
 // Tells of what is kept, whoever does it: the settings are a program of their own.
 class KeptWatch final : public SystemService {
     public:

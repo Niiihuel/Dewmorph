@@ -44,12 +44,15 @@ struct Application {
     // What else it is found by.
     std::string words{};
     ApplicationKind kind = ApplicationKind::Other;
-    // Null when it has none.
+    // Null when it has none or only the names were requested.
     std::shared_ptr<const morphglass::Image> icon{};
     // Its name in the theme, or a file.
     std::string iconName{};
     // What its windows say that they are, when that is not the name of its entry.
     std::string windowClass{};
+
+    // Finds it at the size of the menus if it has not been loaded yet.
+    std::shared_ptr<const morphglass::Image> menuIcon() const;
 };
 
 // The place in `all` of the one that windows with this identifier are of.
@@ -69,8 +72,11 @@ void keepRecent(const std::vector<std::string> &ids, const std::filesystem::path
 
 std::vector<std::string> keptRecent(const std::filesystem::path &folder = keptFolder());
 
+// The Dock loads just the icons it shows, at its own size.
+enum class ApplicationIcons { Load, NamesOnly };
+
 // Those that are installed and the menus show, in the order of their names. It reads the disk.
-std::vector<Application> installedApplications();
+std::vector<Application> installedApplications(ApplicationIcons icons = ApplicationIcons::Load);
 
 // The applications that are installed, on a thread of its own.
 // shortcut: their icons follow another theme once something is installed or the header starts again; read
@@ -80,7 +86,7 @@ class ApplicationService final {
     // Called on the main thread, in the order of their names, and again after one is installed or removed.
     using Handler = std::function<void(const std::vector<Application> &)>;
 
-    explicit ApplicationService(Handler changed);
+    explicit ApplicationService(Handler changed, ApplicationIcons icons = ApplicationIcons::Load);
 
     ~ApplicationService();
 
@@ -94,6 +100,7 @@ class ApplicationService final {
     void read() const;
 
     const std::shared_ptr<Handler> handler_;
+    const ApplicationIcons icons_;
     ServiceLoop loop_;
 };
 

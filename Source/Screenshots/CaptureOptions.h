@@ -37,6 +37,8 @@ struct CaptureOptions {
     bool showsPointer = false;
     // The screen stays as it was while the user chooses, and that is what a picture has.
     bool freezes = false;
+    // What draws on a picture takes a place beside the other windows, and does not come over them.
+    bool tilesEditor = false;
     // The name of a node of PipeWire that videos hear, or none.
     std::string microphone{};
     // The one of the last time, in points of the screen. Empty before the first.

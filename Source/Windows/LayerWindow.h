@@ -73,6 +73,9 @@ class LayerWindow final {
     // Whether it is as tall as the screen, from the compositor's answer on. What it reserves stays.
     void setTall(bool tall);
 
+    // The depth at its edge when nothing needs the whole screen. What it reserves stays.
+    void setRestingDepth(int depth);
+
     // Told the size that the compositor gives it, which is less than what was asked for where a header is.
     void setAnswered(std::function<void(int width, int height)> answered) {
         answered_ = std::move(answered);

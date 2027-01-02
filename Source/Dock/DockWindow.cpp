@@ -14,6 +14,7 @@
 #include "MorphglassSDLHost.h"
 #include "Services/SystemBus.h"
 #include "Windows/LayerWindow.h"
+#include "Windows/WindowSpace.h"
 #include "Windows/ScreenPicture.h"
 #include "Windows/WindowFrame.h"
 #include <cstdio>
@@ -104,8 +105,9 @@ std::filesystem::path trashPath() {
 
 int showDock(const std::string &screen) {
     ShellSettings settings = keptShellSettings();
-    const auto layer =
-        LayerWindow::create("dewmorph-dock", placeOf(settings.dock.edge), screen, DockController::depth, 0);
+    const auto layer = LayerWindow::create(
+        "dewmorph-dock", placeOf(settings.dock.edge), screen, DockController::restingDepth(settings.dock), 0
+    );
     if (!layer) {
         return EXIT_FAILURE;
     }
@@ -117,6 +119,15 @@ int showDock(const std::string &screen) {
     std::shared_ptr<DockController> dock;
     std::unique_ptr<CompositorService> compositor;
     std::unique_ptr<ApplicationService> applications;
+    auto space = userWindowSpace();
+    int depth = 0;
+    int reserved = 0;
+    const auto reserve = [&] {
+        const int extra = extraBesideDock(space, settings.dock.edge, settings.spaceBesideDock);
+        // One that hides reserves nothing.
+        reserved = depth ? std::max(0, depth + extra) : 0;
+        layer->setEdge(reserved, 0);
+    };
     // What reads the disk or waits for the compositor.
     ServiceLoop work;
     GFileMonitor *trash = nullptr;
@@ -127,10 +138,12 @@ int showDock(const std::string &screen) {
         performOnMainThread([&dock, isFull] { dock->setTrashFull(isFull); });
     };
     const auto apply = [&](const ShellSettings &now) {
+        layer->setRestingDepth(DockController::restingDepth(now.dock));
         if (now.dock.edge != settings.dock.edge) {
             layer->move(placeOf(now.dock.edge));
         }
         settings = now;
+        reserve();
         dock->setSettings(settings.dock);
     };
     const auto keepDock = [&](const std::function<void(DockSettings &)> &change) {
@@ -202,17 +215,19 @@ int showDock(const std::string &screen) {
                     }
                     layer->setInputRects(std::move(rects));
                 },
-            .reserve = [&](int depth) { layer->setEdge(depth, 0); },
+            .reserve =
+                [&](int wanted) {
+                    depth = wanted;
+                    reserve();
+                },
             .picture =
                 [&](lightmorph::Rect part) {
-                    return pictureOf(
+                    return pictureBehind(
                         layer->window(),
-                        {.part = {
-                             static_cast<int>(part.origin.x),
-                             static_cast<int>(part.origin.y),
-                             static_cast<int>(part.size.width),
-                             static_cast<int>(part.size.height)
-                         }}
+                        {static_cast<int>(part.origin.x),
+                         static_cast<int>(part.origin.y),
+                         static_cast<int>(part.size.width),
+                         static_cast<int>(part.size.height)}
                     );
                 },
             .place = [&](
@@ -233,6 +248,7 @@ int showDock(const std::string &screen) {
     );
     SDLHost::Options options;
     options.window = window;
+    options.pipelines = SDLHost::Pipelines::FirstFrame;
     const auto host = SDLHost::create(options, [&] { return dock; });
     if (!host) {
         return EXIT_FAILURE;
@@ -257,12 +273,15 @@ int showDock(const std::string &screen) {
         },
         [&] { g_clear_object(&trash); }
     );
-    applications = std::make_unique<ApplicationService>([&](const std::vector<Application> &all) {
-        if (!settings.dock.applications) {
-            keepDock([&](DockSettings &now) { now.applications = usualApplications(all); });
-        }
-        dock->setApplications(all);
-    });
+    applications = std::make_unique<ApplicationService>(
+        [&](const std::vector<Application> &all) {
+            if (!settings.dock.applications) {
+                keepDock([&](DockSettings &now) { now.applications = usualApplications(all); });
+            }
+            dock->setApplications(all);
+        },
+        ApplicationIcons::NamesOnly
+    );
     compositor->followWindows([&dock](const std::vector<OpenWindow> &all) { dock->setWindows(all); });
     AppearanceService appearance([&, shown = std::filesystem::path()](const Appearance &now) mutable {
         dock->view()->window()->setOverrideUserInterfaceStyle(styleOf(now));
@@ -275,13 +294,25 @@ int showDock(const std::string &screen) {
         }
     });
     KeptWatch watch([&] {
-        if (const auto now = keptShellSettings(); now.dock != settings.dock) {
+        const auto now = keptShellSettings();
+        if (now.dock != settings.dock || now.spaceBesideDock != settings.spaceBesideDock) {
             apply(now);
         }
     });
-    SystemBus session({&appearance, &watch}, G_BUS_TYPE_SESSION);
-    std::thread([host] {
+    WindowSpaceWatch spaceWatch([&](const auto &now) {
+        space = now;
+        reserve();
+    });
+    SystemBus session({&appearance, &watch, &spaceWatch}, G_BUS_TYPE_SESSION);
+    std::thread([host, &dock, &reserved, &depth] {
         for (std::string line; std::getline(std::cin, line);) {
+            if (line.starts_with("veil ")) {
+                performOnMainThread([&dock, &reserved, &depth, isThere = line.ends_with("1")] {
+                    dock->setVeil(
+                        isThere && reserved ? std::optional<double>(std::max(reserved, depth)) : std::nullopt
+                    );
+                });
+            }
         }
         performOnMainThread([host] { host->close(); });
     }).detach();

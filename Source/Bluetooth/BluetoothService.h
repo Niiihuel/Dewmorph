@@ -66,6 +66,9 @@ class BluetoothService final : public SystemService {
     // One that is not paired is paired first.
     void setConnected(std::string device, bool connected);
 
+    // It is disconnected, and no longer paired.
+    void forget(std::string device);
+
     protected:
     void open(GDBusConnection *bus) override;
 

@@ -87,9 +87,14 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
         // Keep the windows out of the first points of the screen, and take the pointer in some of them.
         std::function<void(int reserved, int taken)> edge;
         // Say what the screen shows in a part of it, or null when it cannot be known.
-        std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)> picture;
+        using Picture = std::function<std::shared_ptr<const morphglass::Image>(lightmorph::Rect)>;
+        Picture picture;
+        // The same of what is behind the panel, for its glass: one that goes on, where the compositor tells.
+        Picture behind;
         // Know that the ones there are were seen.
         std::function<void()> seen{};
+        // The height to return to once the panel no longer needs the whole screen.
+        std::function<void(int)> fit{};
     };
 
     // The menus are presented by the controller.
@@ -172,6 +177,11 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     // What the user has in the notification center.
     void setCenterLayout(CenterLayout layout);
 
+    // All the plugins that are on, for their widgets in the notification center.
+    void setWidgetPlugins(const std::vector<PluginItem> &items);
+
+    void setGlassWidgets(bool isGlass);
+
     // The icons that the programs add, the newest at the left. Those that would go under the island are not
     // there.
     void setTray(std::vector<TrayItem> items);
@@ -211,6 +221,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     void editControls();
 
     // Whether what is open has the slider of the sound.
+    // How wide the island is, from its middle. What is under it while it is open goes away.
+    void setIsland(double half);
+
     bool showsVolume() const {
         return panelOf(wanted_) || wanted_ == Menu::Sound;
     }
@@ -228,8 +241,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     private:
     // Between the first and the last one and the edges of the screen.
     static constexpr double edge = 8;
-    // At each side of the middle, for the island at rest, with what plays and with what it says for a moment.
-    static constexpr double islandRoom = 171;
+    // At each side of the middle, for the island at rest or with what plays, and for its circle. What it
+    // opens over goes away meanwhile.
+    static constexpr double islandRoom = 126;
 
     // What a panel that opens from the icon is in line with.
     static lightmorph::Rect anchorOf(lightmorph::Rect icon) {
@@ -295,6 +309,9 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     // Where the next icon goes, from the right end: past the island once there is no room before it.
     double nextIcon(double &right, double width) const;
+
+    // What the island is over is not seen.
+    void updateCovered();
 
     void openProgramPage(uint32_t number, int row);
 
@@ -412,7 +429,7 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
 
     void openAddresses(const std::string &settings);
 
-    std::vector<MenuSection> deviceSections(const std::string &path);
+    std::vector<MenuSection> deviceSections(const std::string &path, bool isForgetting);
 
     // After a change of who uses a camera or a microphone.
     void updateCaptures();
@@ -452,6 +469,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     size_t updates_ = 0;
     std::optional<bool> isDark_;
     std::optional<bool> isNightShift_;
+    // Of the island, from its middle.
+    double island_ = 0;
     std::vector<std::string> cameraPrograms_;
     std::vector<Capture> captures_;
     ControlLayout layout_;
@@ -497,6 +516,8 @@ class StatusBar final : public morphglass::View, public morphglass::PopoverPrese
     std::shared_ptr<ControlCenterController> controls_;
     std::shared_ptr<NotificationCenter> center_;
     CenterLayout centerLayout_;
+    std::shared_ptr<PluginWidgets> pluginWidgets_;
+    bool hasGlassWidgets_ = false;
     // When it was last closed.
     std::optional<std::chrono::system_clock::time_point> centerSeen_;
     // While the menu is that of the sound or of the screen.

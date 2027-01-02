@@ -15,6 +15,8 @@
 
 namespace dewmorph {
 
+class PluginWidgets;
+
 struct CenterWidget {
     std::string kind;
     morphglass::WidgetFamily family = morphglass::WidgetFamily::Small;
@@ -60,7 +62,10 @@ void keepDesktopWidgets(
     const std::filesystem::path &folder = keptFolder()
 );
 
-// The kinds that there are. `charges` is asked each time that the batteries are drawn.
-std::vector<morphglass::Widget> centerWidgets(std::function<std::vector<Charge>()> charges);
+// The kinds that there are, with those of the plugins. `charges` is asked each time that the batteries are
+// drawn. With `isGlass` all are of glass, and not only those that ask for it.
+std::vector<morphglass::Widget> centerWidgets(
+    std::function<std::vector<Charge>()> charges, const PluginWidgets *plugins = nullptr, bool isGlass = false
+);
 
 } // namespace dewmorph

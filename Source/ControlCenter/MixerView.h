@@ -14,15 +14,15 @@
 
 namespace morphglass {
 class Button;
-class ControlSlider;
+class ImageView;
 class Label;
-class ScrollView;
+class Slider;
 } // namespace morphglass
 
 namespace dewmorph {
 
-// A tall slider for the output, one for each application that sounds and one for the microphone, side by
-// side, as a phone has that of its volume. Under each is what mutes it. Those that do not fit are scrolled.
+// A line with a slider for the output, one for each application that sounds and one for the microphone, with
+// what mutes each at its end.
 class MixerView final : public morphglass::View {
     public:
     using SetVolume = std::function<void(const std::vector<uint32_t> &nodes, double volume)>;
@@ -33,7 +33,7 @@ class MixerView final : public morphglass::View {
     void setAudio(const AudioState &audio);
 
     // By "output", "input" or the name of an application. Null when there is none.
-    std::shared_ptr<morphglass::ControlSlider> slider(const std::string &id) const;
+    std::shared_ptr<morphglass::Slider> slider(const std::string &id) const;
 
     std::shared_ptr<morphglass::Button> muteButton(const std::string &id) const;
 
@@ -43,24 +43,26 @@ class MixerView final : public morphglass::View {
     void layoutSubviews() override;
 
     private:
-    struct Column {
+    struct Line {
         std::string id;
         AudioStream stream{};
-        std::shared_ptr<morphglass::ControlSlider> slider{};
+        std::shared_ptr<morphglass::ImageView> icon{};
+        // Of an application, which is larger than a symbol.
+        bool hasPicture = false;
+        std::shared_ptr<morphglass::Slider> slider{};
         std::shared_ptr<morphglass::Button> mute{};
         std::shared_ptr<morphglass::Label> name{};
     };
 
-    const Column *column(const std::string &id) const;
+    const Line *line(const std::string &id) const;
 
-    Column makeColumn(const std::string &id, const AudioStream &stream);
+    Line makeLine(const std::string &id, const AudioStream &stream);
 
-    void update(Column &column, const AudioStream &stream);
+    void update(Line &line, const AudioStream &stream);
 
     SetVolume setVolume_;
     SetMuted setMuted_;
-    std::shared_ptr<morphglass::ScrollView> scroll_;
-    std::vector<Column> columns_;
+    std::vector<Line> lines_;
 };
 
 } // namespace dewmorph

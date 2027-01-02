@@ -254,8 +254,22 @@ std::shared_ptr<View> findLayer(const View &view, std::string_view name) {
     return nullptr;
 }
 
+// With its own time, also within the animation of all of them, which a spring takes long to end.
+AnimationOptions ownTime(AnimationCurve curve) {
+    return {curve, 1, false, true, true, true};
+}
+
 void comeLater(const std::function<void()> &changes) {
-    View::animate(othersFade, othersDelay, AnimationOptions(AnimationCurve::EaseOut), changes);
+    View::animate(othersFade, othersDelay, ownTime(AnimationCurve::EaseOut), changes);
+}
+
+// What is written on the panel cannot stay longer than the panel.
+void leaveSoon(const std::function<void()> &changes) {
+    View::animate(othersLeave, 0, ownTime(AnimationCurve::EaseIn), changes);
+}
+
+lightmorph::Transform3D gone() {
+    return lightmorph::Transform3D::scale(goneScale, goneScale);
 }
 
 // Under the pointer, between the least and the most that it can be, and a little more.
@@ -766,7 +780,11 @@ void ControlCenterController::layoutTiles() {
     );
     double bottom = top + rows_ * pitch - spacing;
     const auto showTitle = [&] { othersTitle_->setAlpha(others.empty() ? 0 : 1); };
-    othersTitle_->alpha() == 0 && view()->window() ? comeLater(showTitle) : showTitle();
+    if (others.empty()) {
+        leaveSoon(showTitle);
+    } else {
+        othersTitle_->alpha() == 0 && view()->window() ? comeLater(showTitle) : showTitle();
+    }
     othersTitle_->setFrame({margin + sliderTitle.x, bottom + spacing, contentWidth, othersTitleHeight});
     const double othersTop = bottom + spacing + othersTitleHeight;
     bottom += othersHeight;
@@ -783,9 +801,13 @@ void ControlCenterController::layoutTiles() {
         if (!isOther && !arranged_.contains(control)) {
             tile.adder->setHidden(true);
             if (tile.view->window() && !tile.view->isHidden()) {
+                // Its glass does not fade with it.
                 View::animate(
                     othersLeave,
+                    0,
+                    ownTime(AnimationCurve::EaseIn),
                     [&] {
+                        tile.view->setTransform(gone());
                         tile.view->setAlpha(0);
                         tile.caption->setAlpha(0);
                     },
@@ -815,7 +837,9 @@ void ControlCenterController::layoutTiles() {
             // It comes where it is.
             View::performWithoutAnimation([&] {
                 tile.view->setHidden(false);
+                tile.view->setTransform(lightmorph::Transform3D::identity);
                 tile.view->setFrame(frame);
+                tile.view->setTransform(gone());
                 tile.view->setAlpha(0);
             });
         }
@@ -838,6 +862,7 @@ void ControlCenterController::layoutTiles() {
         }
         tile.caption->setFrame(under);
         const auto come = [&] {
+            tile.view->setTransform(lightmorph::Transform3D::identity);
             tile.view->setAlpha(1);
             tile.caption->setAlpha(isOther ? 1 : 0);
         };
@@ -886,13 +911,12 @@ void ControlCenterController::layoutMarks(
         [this, waits](
             const std::shared_ptr<View> &mark, lightmorph::Point from, lightmorph::Point middle, bool isShown
         ) {
-            const auto gone = lightmorph::Transform3D::scale(goneScale, goneScale);
             if (isShown) {
                 if (!mark->superview()) {
                     View::performWithoutAnimation([&] {
                         marks_->contentView()->addSubview(mark);
                         mark->setCenter(from);
-                        mark->setTransform(gone);
+                        mark->setTransform(gone());
                     });
                 }
                 mark->setCenter(middle);
@@ -905,11 +929,13 @@ void ControlCenterController::layoutMarks(
                 // Glass that melts with other glass is seen for as long as it is there: it does not fade, nor
                 // hides, with what it is in.
                 View::animate(
-                    ringsFade,
+                    isEditing_ ? ringsFade : othersLeave,
+                    0,
+                    ownTime(AnimationCurve::EaseIn),
                     [&] {
                         mark->setCenter(middle);
                         mark->setAlpha(0);
-                        mark->setTransform(gone);
+                        mark->setTransform(gone());
                     },
                     [weak = std::weak_ptr(mark)](bool isFinished) {
                         if (const auto mark = weak.lock(); mark && isFinished && mark->alpha() == 0) {
@@ -996,7 +1022,8 @@ void ControlCenterController::layoutSlots(double top) {
             return column >= place.column && column < place.column + place.width && row >= place.row &&
                    row < place.row + place.height;
         });
-        slots[index + 1]->setAlpha(index < count && !isTaken ? 1 : 0);
+        const auto show = [&] { slots[index + 1]->setAlpha(index < count && !isTaken ? 1 : 0); };
+        isEditing_ ? show() : leaveSoon(show);
     }
     const bool hasTarget = drag_ && drag_->to;
     if (hasTarget) {
