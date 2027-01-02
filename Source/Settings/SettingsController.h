@@ -24,7 +24,7 @@ class SliderRow;
 class SettingsController final : public morphglass::ViewController {
     public:
     static constexpr lightmorph::Size usualSize{740, 625};
-    static constexpr lightmorph::Size leastSize{420, 380};
+    static constexpr lightmorph::Size leastSize{700, 380};
 
     // What the window has: `close` is for it.
     static std::shared_ptr<morphglass::SplitViewController>

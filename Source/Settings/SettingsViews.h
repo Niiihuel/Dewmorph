@@ -8,6 +8,7 @@
 #include "Morphglass/Text/CalendarLocale/CalendarLocale.h"
 #include "Morphglass/Views/Control/Control.h"
 #include "Settings/SettingsPanes.h"
+#include "Windows/SidebarList.h"
 #include <functional>
 #include <memory>
 #include <string>
@@ -58,31 +59,25 @@ class PaneList final : public morphglass::View {
     }
 
     // Of the first row of the pane, or null.
-    std::shared_ptr<morphglass::Control> row(Pane pane) const;
+    std::shared_ptr<morphglass::View> row(Pane pane) const;
 
     const std::shared_ptr<morphglass::TextField> &field() const {
         return field_;
     }
 
-    const std::shared_ptr<morphglass::ScrollView> &scroll() const {
-        return scroll_;
-    }
+    std::shared_ptr<morphglass::ScrollView> scroll() const;
 
     protected:
     void layoutSubviews() override;
 
     private:
-    class RowView;
-
     PaneList() = default;
 
     std::function<void(const Row &)> open_;
     std::shared_ptr<morphglass::View> capsule_;
-    std::shared_ptr<morphglass::ImageView> glass_;
     std::shared_ptr<morphglass::TextField> field_;
-    std::shared_ptr<morphglass::ScrollView> scroll_;
+    std::shared_ptr<SidebarList> panes_;
     std::vector<Row> rows_;
-    std::vector<std::shared_ptr<RowView>> views_;
 };
 
 // The card over the rows of a pane: its icon, its name and what it is for.

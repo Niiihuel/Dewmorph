@@ -15,6 +15,7 @@
 #include "Morphglass/Views/BarButtonItem/BarButtonItemGroup.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/TableView/TableView.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
@@ -30,11 +31,11 @@ constexpr double leastWithName = 780;
 
 // As in a Mac.
 constexpr std::array looks{
-    ViewSwitch::Way{nullptr, "CPU"},
-    ViewSwitch::Way{nullptr, "Memory"},
-    ViewSwitch::Way{nullptr, "Energy"},
-    ViewSwitch::Way{nullptr, "Disk"},
-    ViewSwitch::Way{nullptr, "Network"}
+    Way{nullptr, "CPU"},
+    Way{nullptr, "Memory"},
+    Way{nullptr, "Energy"},
+    Way{nullptr, "Disk"},
+    Way{nullptr, "Network"}
 };
 
 // By which the programs of each resource are sorted first.
@@ -142,9 +143,7 @@ void ActivityController::viewDidLoad() {
     quit_ = item(tr("Quit"), "xmark.octagon", barSymbolSize, [this] { quit(false); });
     info_ = item(tr("Info"), "info.circle", barSymbolSize, [this] { showInfo(); });
     more_ = item(tr("View"), "ellipsis.circle.menu", 12, {});
-    tabs_ = ViewSwitch::create({looks.begin(), looks.end()}, [this](size_t index) {
-        open(static_cast<Resource>(index));
-    });
+    tabs_ = makeWays(looks, [this](size_t index) { open(static_cast<Resource>(index)); });
     const auto tabs = std::make_shared<BarButtonItem>("", std::function<void()>());
     tabs->setCustomView(tabs_);
     navigationItem()->setTrailingItemGroups(
@@ -209,7 +208,7 @@ void ActivityController::sortBy(ActivityColumn column) {
 void ActivityController::open(Resource resource) {
     shown_ = resource;
     const auto index = static_cast<size_t>(resource);
-    tabs_->setChosen(index);
+    tabs_->setSelectedSegmentIndex(index, true);
     table_->setResource(resource);
     sort_ = {sorts[index]};
     showTitle();

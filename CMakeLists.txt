@@ -264,9 +264,9 @@ add_library(DewmorphShell STATIC
     Source/Windows/ScreenList.cpp
     Source/Windows/PanelProgram.cpp
     Source/Windows/ScreenPicture.cpp
+    Source/Windows/SidebarList.cpp
     Source/Windows/WindowFrame.cpp
     Source/Windows/TitleBar.cpp
-    Source/Windows/WindowButtons.cpp
     "${protocols}/LayerShell.h"
     "${protocols}/LayerShell.c"
     "${protocols}/XDGShell.c"

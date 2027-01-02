@@ -17,6 +17,7 @@ namespace morphglass {
 class ImageView;
 class Label;
 class ScrollView;
+class SegmentedControl;
 class ShapeView;
 class TapGestureRecognizer;
 } // namespace morphglass
@@ -99,22 +100,8 @@ class CalculatorKey final : public morphglass::Control {
 };
 
 // A few to choose one of, in orange as that of a Mac.
-class BaseSwitch final : public morphglass::View {
-    public:
-    static std::shared_ptr<BaseSwitch>
-    create(const std::vector<std::string> &names, std::function<void(size_t index)> choose);
-
-    void setChosen(size_t chosen);
-
-    protected:
-    void layoutSubviews() override;
-
-    private:
-    BaseSwitch() = default;
-
-    std::vector<std::shared_ptr<morphglass::Control>> parts_;
-    std::vector<std::shared_ptr<morphglass::View>> lines_;
-};
+std::shared_ptr<morphglass::SegmentedControl>
+makeChoice(const std::vector<std::string> &names, std::function<void(size_t index)> choose);
 
 // The 64 of a number, that a press changes.
 class BitsView final : public morphglass::View {

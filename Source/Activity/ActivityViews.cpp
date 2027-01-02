@@ -6,6 +6,7 @@
 #include "Activity/ActivityViews.h"
 #include "Appearance/Accent.h"
 #include "Language/Language.h"
+#include "Files/FilesParts.h"
 #include "Morphglass/Application/Window.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
@@ -38,6 +39,7 @@ constexpr double iconSide = 16;
 constexpr double nameStart = 54;
 constexpr double arrowStart = 10;
 constexpr double arrowSide = 18;
+constexpr double arrowSize = 9;
 constexpr double indent = 16;
 constexpr double titleStart = 29;
 constexpr double wallHeight = 16;
@@ -144,13 +146,9 @@ class ActivityTable::Row final : public View {
     explicit Row(ActivityTable &table) : table_(table) {}
 
     void install() {
-        arrow_ = std::make_shared<Control>();
-        arrowImage_ = std::make_shared<ImageView>();
-        arrowImage_->setContentGravity(lightmorph::ContentGravity::Center);
-        arrow_->addSubview(arrowImage_);
-        arrow_->addAction(
-            [this](const auto &) { table_.handlers_.expand(std::string(key_)); }, ControlEvent::TouchUpInside
-        );
+        arrow_ = makeSymbolButton("", "chevron.forward", arrowSize, Color::secondaryLabel(), [this] {
+            table_.handlers_.expand(std::string(key_));
+        });
         addSubview(arrow_);
         icon_ = std::make_shared<ImageView>();
         icon_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
@@ -168,9 +166,7 @@ class ActivityTable::Row final : public View {
         arrow_->setAccessibilityLabel(
             (row.isExpanded ? tr("Hide the programs of ") : tr("Show the programs of ")) + row.title
         );
-        arrowImage_->setImage(
-            symbol(row.isExpanded ? "chevron.down" : "chevron.forward", 9, ImageSymbolWeight::Semibold)
-        );
+        isExpanded_ = row.isExpanded;
         const size_t count = table_.titles_.size() - 1;
         while (values_.size() > count) {
             values_.back()->removeFromSuperview();
@@ -208,7 +204,6 @@ class ActivityTable::Row final : public View {
         const auto size = bounds().size;
         const auto frames = table_.columnFrames(size.width, size.height);
         arrow_->setFrame({arrowStart, (size.height - arrowSide) / 2, arrowSide, arrowSide});
-        arrowImage_->setFrame(arrow_->bounds());
         icon_->setFrame({iconStart, (size.height - iconSide) / 2, iconSide, iconSide});
         const double name = nameStart + (isInside_ ? indent : 0);
         name_->setFrame({name, 0, std::max(0.0, frames.front().size.width - valueInset - name), size.height});
@@ -228,7 +223,11 @@ class ActivityTable::Row final : public View {
         const Color color = isSelected_ ? Color::white() : Color::label();
         name_->setTextColor(color);
         icon_->setTintColor(isSelected_ ? color : Color::secondaryLabel());
-        arrowImage_->setTintColor(isSelected_ ? color : Color::secondaryLabel());
+        arrow_->setConfiguration(symbolLook(
+            isExpanded_ ? "chevron.down" : "chevron.forward",
+            arrowSize,
+            isSelected_ ? color : Color::secondaryLabel()
+        ));
         for (const auto &value : values_) {
             value->setTextColor(color);
         }
@@ -238,8 +237,8 @@ class ActivityTable::Row final : public View {
     std::string key_;
     bool isInside_ = false;
     bool isSelected_ = false;
-    std::shared_ptr<Control> arrow_;
-    std::shared_ptr<ImageView> arrowImage_;
+    std::shared_ptr<Button> arrow_;
+    bool isExpanded_ = false;
     std::shared_ptr<ImageView> icon_;
     std::shared_ptr<Label> name_;
     std::vector<std::shared_ptr<Label>> values_;

@@ -407,12 +407,9 @@ class StorageList::Row final : public View {
         size_ = makeLabel(12, FontWeight::Regular, Color::secondaryLabel());
         size_->setTextAlignment(TextAlignment::Right);
         addSubview(size_);
-        arrow_ = std::make_shared<Control>();
-        arrowImage_ = makeSymbol("chevron.forward", 10, Color::tertiaryLabel());
-        arrow_->addSubview(arrowImage_);
-        arrow_->addAction(
-            [this](const auto &) { list_.handlers_.open(std::string(opens_)); }, ControlEvent::TouchUpInside
-        );
+        arrow_ = makeSymbolButton("", "chevron.forward", 10, Color::tertiaryLabel(), [this] {
+            list_.handlers_.open(std::string(opens_));
+        });
         addSubview(arrow_);
     }
 
@@ -438,7 +435,6 @@ class StorageList::Row final : public View {
         dot_->setFrame({rowMargin, (size.height - dotSide) / 2, dotSide, dotSide});
         const double end = size.width - rowInset - arrowSide - 4;
         arrow_->setFrame({end + 2, 0, arrowSide, size.height});
-        arrowImage_->setFrame(arrow_->bounds());
         const double width = std::ceil(size_->sizeThatFits({}).width);
         size_->setFrame({end - width, 0, width, size.height});
         const double name = rowMargin + dotSide + gap;
@@ -451,8 +447,7 @@ class StorageList::Row final : public View {
     std::shared_ptr<View> dot_;
     std::shared_ptr<Label> name_;
     std::shared_ptr<Label> size_;
-    std::shared_ptr<Control> arrow_;
-    std::shared_ptr<ImageView> arrowImage_;
+    std::shared_ptr<Button> arrow_;
 };
 
 class StorageList::Cell final : public TableViewCell {

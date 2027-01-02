@@ -7694,6 +7694,7 @@ struct Editor : Hands {
     MarkupTools tools;
     MarkupTools keptTools;
     bool hasMail = false;
+    bool isEdited = false;
     Pointer pointer = Pointer::Arrow;
 
     explicit Editor(lightmorph::Size size = {1512, 900}, uint32_t width = 400, uint32_t height = 200)
@@ -7722,6 +7723,7 @@ struct Editor : Hands {
                  },
              .remove = [leave] { leave("remove"); },
              .close = [leave] { leave("close"); },
+             .change = [this](bool edited) { isEdited = edited; },
              .share =
                  [this](Markup result, Sharing sharing) {
                      drawn = std::move(result);
@@ -7796,7 +7798,7 @@ void drawingInAnyWindow() {
                 each->accessibilityLabel() + " moves the window" + when
             );
         }
-        require(taken.size() == 18, "There are " + std::to_string(taken.size()) + " buttons" + when);
+        require(taken.size() == 17, "There are " + std::to_string(taken.size()) + " buttons" + when);
         require(
             view->isGrip({size.width / 2, 2}) && !view->isGrip({size.width / 2, size.height / 2}),
             "It is not moved from its bar" + when
@@ -8205,7 +8207,12 @@ void drawing() {
     require(desktop.asked.empty(), "It is kept twice");
     open();
     drag(20, 20, 120, 60);
-    desktop.tap(button("Close"));
+    require(desktop.isEdited, "The window does not know that something is drawn");
+    desktop.markup->undo();
+    desktop.scene.advance(0.1);
+    require(!desktop.isEdited, "The window does not know that nothing is drawn");
+    desktop.key(Key::Escape);
+    desktop.key(Key::Escape);
     require(desktop.asked == "close" && !desktop.markup, "It does not close");
     open();
     desktop.tap(button("Delete"));
@@ -8812,7 +8819,11 @@ void usageWindow() {
     require(titles() == Titles{"One", "Other", "System"}, "The applications are others");
     require(looks == std::vector<std::string>{"One", "Other"}, "Their icons are not asked for once");
     const auto press = [&](size_t resource) {
-        hands.tap(activity->tabs()->way(resource));
+        const auto frame = activity->tabs()->segmentFrames()[resource];
+        const auto origin = *activity->tabs()->convertPointToView({}, hands.scene.window);
+        hands.scene.tap(
+            {origin.x + frame.origin.x + frame.size.width / 2, origin.y + frame.size.height / 2}
+        );
         hands.scene.advance(0.6);
     };
     require(activity->panel()->use().title == "CPU LOAD", "It does not begin with the processor");

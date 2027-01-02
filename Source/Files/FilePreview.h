@@ -191,13 +191,12 @@ class QuickLook final : public morphglass::View {
     std::function<std::shared_ptr<const morphglass::Image>(const FileEntry &entry, bool isSmall)> look_;
     bool isFull_ = false;
     std::shared_ptr<morphglass::VisualEffectView> panel_;
-    std::shared_ptr<morphglass::Control> close_;
-    std::shared_ptr<morphglass::Control> full_;
+    std::shared_ptr<morphglass::Button> close_;
+    std::shared_ptr<morphglass::Button> full_;
     std::shared_ptr<morphglass::Button> markup_;
     std::shared_ptr<morphglass::Button> turn_;
     std::shared_ptr<morphglass::Button> share_;
-    std::shared_ptr<morphglass::Control> open_;
-    std::shared_ptr<morphglass::Label> openText_;
+    std::shared_ptr<morphglass::Button> open_;
     std::shared_ptr<morphglass::Label> name_;
     std::shared_ptr<morphglass::ImageView> icon_;
     std::shared_ptr<morphglass::Label> title_;

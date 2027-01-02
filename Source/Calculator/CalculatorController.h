@@ -14,6 +14,7 @@ namespace morphglass {
 class BarButtonItem;
 class Button;
 class Menu;
+class SegmentedControl;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -152,8 +153,8 @@ class CalculatorController final : public morphglass::ViewController,
     std::shared_ptr<morphglass::Control> swap_;
     std::shared_ptr<morphglass::View> middle_;
     std::shared_ptr<morphglass::Label> character_;
-    std::shared_ptr<BaseSwitch> code_;
-    std::shared_ptr<BaseSwitch> base_;
+    std::shared_ptr<morphglass::SegmentedControl> code_;
+    std::shared_ptr<morphglass::SegmentedControl> base_;
     std::shared_ptr<morphglass::Button> bitsButton_;
     std::shared_ptr<BitsView> bits_;
     std::shared_ptr<PastView> pastView_;

@@ -11,9 +11,10 @@
 #include <memory>
 
 namespace morphglass {
-class Control;
-class ImageView;
+class Button;
 class Label;
+class SegmentedControl;
+class Switch;
 class TextField;
 class TextView;
 } // namespace morphglass
@@ -60,12 +61,7 @@ class FindBar final : public morphglass::View {
     void layoutSubviews() override;
 
     private:
-    class Field;
-
     FindBar() = default;
-
-    std::shared_ptr<morphglass::Control>
-    addButton(const char *title, const char *symbol, std::function<void()> act);
 
     void search();
 
@@ -78,15 +74,11 @@ class FindBar final : public morphglass::View {
     bool isReplacing_ = false;
     std::array<std::shared_ptr<morphglass::TextField>, 2> fields_;
     std::shared_ptr<morphglass::Label> count_;
-    std::shared_ptr<morphglass::Control> previous_;
-    std::shared_ptr<morphglass::Control> next_;
-    std::shared_ptr<morphglass::View> between_;
-    std::shared_ptr<morphglass::Control> done_;
-    std::shared_ptr<morphglass::Control> choice_;
-    std::shared_ptr<morphglass::ImageView> mark_;
-    std::shared_ptr<morphglass::Label> choiceName_;
-    std::shared_ptr<morphglass::Control> replace_;
-    std::shared_ptr<morphglass::Control> replaceAll_;
+    std::shared_ptr<morphglass::SegmentedControl> steps_;
+    std::shared_ptr<morphglass::Button> done_;
+    std::shared_ptr<morphglass::Switch> choice_;
+    std::shared_ptr<morphglass::Button> replace_;
+    std::shared_ptr<morphglass::Button> replaceAll_;
     std::shared_ptr<morphglass::View> line_;
 };
 

@@ -76,6 +76,12 @@ int markUp(const std::filesystem::path &file) {
                      close();
                  },
              .close = close,
+             .change =
+                 [&frame](bool isEdited) {
+                     if (frame) {
+                         frame->buttons()->setEdited(isEdited);
+                     }
+                 },
              .share = [&](Markup markup,
                           Sharing sharing) { screenshots.share(file, picture, std::move(markup), sharing); },
              .canMail = &canMail,
@@ -92,6 +98,7 @@ int markUp(const std::filesystem::path &file) {
             morphglass::Color::systemBackground(),
             [view = view.get()](auto point) { return view->isGrip(point); }
         );
+        frame->addButtons(*view, MarkupView::buttonsMargin);
         return controller;
     });
     if (!host) {

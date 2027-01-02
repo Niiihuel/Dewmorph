@@ -62,8 +62,6 @@ constexpr double fullMargin = 8;
 constexpr double leastPanel = 420;
 constexpr double discSide = 14;
 constexpr double discSymbol = 7;
-// What is pressed of a disc.
-constexpr double discReach = 20;
 constexpr double firstDisc = 18;
 constexpr double discStep = 20;
 constexpr double nameStart = 51;
@@ -448,19 +446,10 @@ void QuickLook::build(FilePreview::Handlers handlers) {
     const auto content = panel_->contentView();
     const Color ink = Color::label().withAlphaComponent(0.7F);
     const auto disc = [&](const char *label, const char *symbol, std::function<void()> act) {
-        const auto made = std::make_shared<Control>();
-        made->setAccessibilityLabel(label);
-        made->addAction([act = std::move(act)](const auto &) { act(); }, ControlEvent::TouchUpInside);
-        const auto ground = std::make_shared<View>();
-        ground->setUserInteractionEnabled(false);
-        ground->setBackgroundColor(Color::label().withAlphaComponent(0.55F));
-        ground->layer()->setCornerRadius(discSide / 2);
-        const double inset = (discReach - discSide) / 2;
-        ground->setFrame({inset, inset, discSide, discSide});
-        const auto mark = makeSymbol(symbol, discSymbol, windowContent());
-        mark->setFrame(ground->bounds());
-        ground->addSubview(mark);
-        made->addSubview(ground);
+        const auto made = makeSymbolButton(label, symbol, discSymbol, windowContent(), std::move(act));
+        auto look = *made->configuration();
+        look.backgroundColor = Color::label().withAlphaComponent(0.55F);
+        made->setConfiguration(std::move(look));
         content->addSubview(made);
         return made;
     };
@@ -482,14 +471,8 @@ void QuickLook::build(FilePreview::Handlers handlers) {
     turn_->addAction([this](const auto &) { actions_.turn(); }, ControlEvent::TouchUpInside);
     share_ = tool(tr("Share"), "square.and.arrow.up");
     share_->setShowsMenuAsPrimaryAction(true);
-    open_ = std::make_shared<Control>();
-    open_->setBackgroundColor(Color::tertiarySystemFill());
-    open_->layer()->setCornerRadius(toolSize.height / 2);
-    open_->addAction([this](const auto &) { actions_.open(); }, ControlEvent::TouchUpInside);
+    open_ = makeTextButton("", 13, toolSize.height / 2, [this] { actions_.open(); });
     content->addSubview(open_);
-    openText_ = makeLabel(13, FontWeight::Regular, Color::label());
-    openText_->setTextAlignment(TextAlignment::Center);
-    open_->addSubview(openText_);
     name_ = makeLabel(13, FontWeight::Semibold, Color::label());
     title_ = makeLabel(22, FontWeight::Bold, Color::label());
     facts_ = makeLabel(13, FontWeight::Regular, Color::secondaryLabel());
@@ -553,8 +536,11 @@ void QuickLook::show(const FileEntry &entry) {
     }
     const std::string program = entry.isFolder ? "" : actions_.program(entry);
     open_->setHidden(program.empty());
-    openText_->setText(tr("Open with %1", {program}));
-    open_->setAccessibilityLabel(openText_->text());
+    auto look = *open_->configuration();
+    look.title = tr("Open with %1", {program});
+    look.contentInsets = {0, openPadding, 0, openPadding};
+    open_->setAccessibilityLabel(*look.title);
+    open_->setConfiguration(std::move(look));
     const bool isPicture = entry.type.starts_with("image/") && entry.uri.starts_with("file:");
     markup_->setHidden(!isPicture);
     turn_->setHidden(!canTurn(entry.type));
@@ -627,18 +613,17 @@ void QuickLook::layoutSubviews() {
          std::round((size.height - panel.height) / 2) + panel.height / 2}
     );
     const double middle = headerHeight / 2;
-    close_->setFrame({firstDisc - discReach / 2, middle - discReach / 2, discReach, discReach});
-    full_->setFrame({firstDisc + discStep - discReach / 2, middle - discReach / 2, discReach, discReach});
+    close_->setFrame({firstDisc - discSide / 2, middle - discSide / 2, discSide, discSide});
+    full_->setFrame({firstDisc + discStep - discSide / 2, middle - discSide / 2, discSide, discSide});
     const double top = middle - toolSize.height / 2;
     double end = panel.width - toolMargin;
     if (!open_->isHidden()) {
         // A name that is long leaves the others their place.
         const double text = std::min(
-            std::ceil(openText_->sizeThatFits({}).width) + 2 * openPadding,
+            std::ceil(open_->sizeThatFits({}).width),
             std::max(0.0, panel.width - nameStart - 4 * toolStep)
         );
         open_->setFrame({end - text, top, text, toolSize.height});
-        openText_->setFrame({openPadding, 0, std::max(0.0, text - 2 * openPadding), toolSize.height});
         end -= text + toolStep - toolSize.width;
     }
     for (const auto &each : {share_, turn_, markup_}) {

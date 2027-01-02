@@ -6,7 +6,7 @@
 #pragma once
 
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
-#include "Windows/WindowButtons.h"
+#include "Morphglass/Views/WindowButtons/WindowButtons.h"
 #include <SDL3/SDL.h>
 #include <filesystem>
 #include <functional>
@@ -79,8 +79,8 @@ bool isGripOfBar(morphglass::NavigationController &navigation, lightmorph::Point
 bool isGripOver(morphglass::View &root, lightmorph::Point point, double foot);
 
 // What an ordinary window of the shell has in place of a frame: its edges change its size, what `isGrip` says
-// moves it, and what is behind it is seen through it where the compositor can blur that. It comes floating,
-// and from then on the compositor does with it as with any other.
+// moves it, and what is behind it is seen through it where the compositor can blur that. The compositor puts
+// it beside the others as any other, and one that is as small as a dialog comes floating.
 class WindowFrame final {
     public:
     // Before the window is seen, which has the size it wants by then. The background is that of the view.
@@ -89,7 +89,8 @@ class WindowFrame final {
         lightmorph::Size least,
         morphglass::View &view,
         const morphglass::Color &background,
-        std::function<bool(lightmorph::Point)> isGrip
+        std::function<bool(lightmorph::Point)> isGrip,
+        bool isSmall = false
     );
 
     ~WindowFrame();
@@ -97,10 +98,10 @@ class WindowFrame final {
     // Those that close it, put it away and fill the screen with it, over everything else in `inside`. Closing
     // asks the same as from the compositor.
     void addButtons(
-        morphglass::View &inside, double margin = WindowButtons::besideToolbar, bool canFillScreen = true
+        morphglass::View &inside, double margin = morphglass::WindowButtons::besideToolbar, bool canFillScreen = true
     );
 
-    const std::shared_ptr<WindowButtons> &buttons() const {
+    const std::shared_ptr<morphglass::WindowButtons> &buttons() const {
         return buttons_;
     }
 
@@ -121,6 +122,8 @@ class WindowFrame final {
     // Does the next of these once what is drawn next is on the screen.
     void awaitFrame();
 
+    void allowAnySize();
+
     void loosen();
 
     void askForSize();
@@ -129,7 +132,7 @@ class WindowFrame final {
     const lightmorph::Size least_;
     const std::function<bool(lightmorph::Point)> isGrip_;
     const bool isClear_;
-    std::shared_ptr<WindowButtons> buttons_;
+    std::shared_ptr<morphglass::WindowButtons> buttons_;
     // Until it is on the screen.
     wl_callback *shown_ = nullptr;
     bool isLoose_ = false;

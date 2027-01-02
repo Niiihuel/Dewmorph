@@ -86,7 +86,7 @@ int showPlayer(const char *file) {
         );
         // What is behind the window is not for beside a film.
         player->view()->setBackgroundColor(morphglass::Color::black());
-        frame->addButtons(*player->title(), WindowButtons::besideTitle);
+        frame->addButtons(*player->title(), morphglass::WindowButtons::besideTitle);
         return player;
     });
     if (!host) {

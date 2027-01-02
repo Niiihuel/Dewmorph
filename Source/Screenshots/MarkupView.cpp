@@ -13,6 +13,7 @@
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/Canvas/Canvas.h"
 #include "Morphglass/Views/TextField/TextField.h"
+#include "Morphglass/Views/WindowButtons/WindowButtons.h"
 #include "Morphglass/VisualEffects/BlurEffect.h"
 #include "Notifications/NotificationCard.h"
 #include "Screenshots/ShapeRecognizer.h"
@@ -34,8 +35,9 @@ using Kind = Annotation::Kind;
 
 // Measured on what macOS opens from the thumbnail of a screenshot, in points.
 constexpr double barHeight = 44;
-constexpr double closeCenter = 26;
-constexpr double firstTool = 76;
+// After the buttons of the window, and in a row of their own.
+constexpr double firstTool = WindowButtons::room + 20;
+constexpr double firstOfRow = 26;
 constexpr double pitch = 48;
 // More, for one with an arrow at its side.
 constexpr double arrowRoom = 8;
@@ -210,13 +212,6 @@ auto miniature(const Annotation &mark) {
         };
     }
     return sample(mark.kind, std::move(points));
-}
-
-// As the button of a window with changes that are not kept.
-void drawUnsaved(GraphicsContext &context, const Color &color) {
-    Path disc = Path::ellipse({-symbolSize / 2, -symbolSize / 2, symbolSize, symbolSize});
-    disc.appendPath(Path::ellipse({-2.4, -2.4, 4.8, 4.8}));
-    context.fill(disc, color, lightmorph::path::FillRule::EvenOdd);
 }
 
 void drawShapes(GraphicsContext &context, const Color &color) {
@@ -529,21 +524,6 @@ void MarkupView::addTools() {
         button->addAction([open = std::move(open)](const auto &) { open(); }, ControlEvent::TouchDown);
         return button;
     };
-    add(tr("Close"),
-        closeCenter,
-        toolSize.width,
-        [this](GraphicsContext &context, const Color &color) {
-            (state_ == Markup{} ? Drawing(symbol("xmark.circle.fill"))
-                                : Drawing(drawUnsaved))(context, color);
-        })
-        ->addAction(
-            [close = handlers_.close](const auto &) {
-                // It takes this away.
-                const auto now = close;
-                now();
-            },
-            ControlEvent::TouchUpInside
-        );
     double middle = firstTool;
     addGroup(middle - toolSize.width / 2);
     addKind(
@@ -1023,6 +1003,7 @@ void MarkupView::update() {
         kept_ = look_;
         handlers_.keepTools(look_);
     }
+    handlers_.change(state_ != Markup{});
     for (const auto &[kind, button] : kinds_) {
         button->setSelected(kind == kind_);
     }
@@ -1087,7 +1068,7 @@ void MarkupView::layoutContent() {
         length += group->bounds().size.width;
     }
     if (length > least) {
-        start = closeCenter - toolSize.width / 2;
+        start = firstOfRow - toolSize.width / 2;
         row = rowHeight;
     }
     double x = start;

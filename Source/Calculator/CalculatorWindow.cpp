@@ -59,11 +59,16 @@ int showCalculator() {
     host = morphglass::SDLHost::create(options, [&] {
         root = CalculatorController::create(calculator);
         const auto ground = tintedGray(28);
-        frame.emplace(window->window(), size, *root->view(), ground, [&root](auto point) {
-            return isGripOfBar(*root, point);
-        });
+        frame.emplace(
+            window->window(),
+            size,
+            *root->view(),
+            ground,
+            [&root](auto point) { return isGripOfBar(*root, point); },
+            true
+        );
         root->view()->setBackgroundColor(ground);
-        frame->addButtons(*root->view(), WindowButtons::besideToolbar, false);
+        frame->addButtons(*root->view(), morphglass::WindowButtons::besideToolbar, false);
         return root;
     });
     if (!host) {

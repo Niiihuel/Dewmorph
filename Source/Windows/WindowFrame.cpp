@@ -245,12 +245,17 @@ WindowFrame::WindowFrame(
     lightmorph::Size least,
     morphglass::View &view,
     const morphglass::Color &background,
-    std::function<bool(lightmorph::Point)> isGrip
+    std::function<bool(lightmorph::Point)> isGrip,
+    bool isSmall
 )
     : window_(window), least_(least), isGrip_(std::move(isGrip)), isClear_(blurBehind(window)) {
     view.setBackgroundColor(isClear_ ? background.withAlphaComponent(clearness) : background);
     SDL_SetWindowHitTest(window, partAt, this);
-    awaitFrame();
+    if (isSmall) {
+        awaitFrame();
+    } else {
+        allowAnySize();
+    }
 }
 
 WindowFrame::~WindowFrame() {
@@ -262,7 +267,7 @@ WindowFrame::~WindowFrame() {
 }
 
 void WindowFrame::addButtons(morphglass::View &inside, double margin, bool canFillScreen) {
-    WindowButtons::Handlers handlers{
+    morphglass::WindowButtons::Handlers handlers{
         .close =
             [window = window_] {
                 SDL_Event closing{
@@ -278,7 +283,7 @@ void WindowFrame::addButtons(morphglass::View &inside, double margin, bool canFi
             SDL_SetWindowFullscreen(window, !(SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN));
         };
     }
-    buttons_ = WindowButtons::create(std::move(handlers), margin);
+    buttons_ = morphglass::WindowButtons::create(std::move(handlers), margin);
     inside.addSubview(buttons_);
     SDL_AddEventWatch(watchFocus, this);
 }
@@ -335,12 +340,16 @@ void WindowFrame::awaitFrame() {
     wl_callback_add_listener(shown_, &shown, this);
 }
 
+void WindowFrame::allowAnySize() {
+    SDL_SetWindowResizable(window_, true);
+    SDL_SetWindowMinimumSize(window_, static_cast<int>(least_.width), static_cast<int>(least_.height));
+}
+
 // Compositors float a window that has one size only, as a dialog, unless the user has a rule for it. Once it
 // is on the screen, which is when this comes, it has any.
 void WindowFrame::loosen() {
     isLoose_ = true;
-    SDL_SetWindowResizable(window_, true);
-    SDL_SetWindowMinimumSize(window_, static_cast<int>(least_.width), static_cast<int>(least_.height));
+    allowAnySize();
     // The compositor is told with the next thing that is drawn, which is now. To commit from here would cut
     // in on the thread that draws, and what it was halfway through is an error that closes the program.
     SDL_Event drawing{.window = {.type = SDL_EVENT_WINDOW_EXPOSED, .windowID = SDL_GetWindowID(window_)}};

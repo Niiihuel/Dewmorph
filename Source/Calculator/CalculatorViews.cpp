@@ -12,6 +12,7 @@
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
@@ -37,7 +38,6 @@ constexpr double dayLine = 36;
 constexpr double rowMargin = 10;
 constexpr double rowInset = 6;
 
-constexpr double choiceRadius = 6;
 
 enum class KeyStyle : uint8_t { Digit, Function, Clear, Operator };
 
@@ -365,59 +365,25 @@ void CalculatorKey::layoutSubviews() {
 
 // MARK: Choice
 
-std::shared_ptr<BaseSwitch>
-BaseSwitch::create(const std::vector<std::string> &names, std::function<void(size_t)> choose) {
-    std::shared_ptr<BaseSwitch> view(new BaseSwitch);
-    view->setBackgroundColor(Color::tertiarySystemFill());
-    view->layer()->setCornerRadius(choiceRadius);
-    for (size_t index = 0; index < names.size(); ++index) {
-        const auto part = std::make_shared<Control>();
-        part->setAccessibilityLabel(names[index]);
-        part->layer()->setCornerRadius(choiceRadius);
-        const auto label = std::make_shared<Label>();
-        label->setText(names[index]);
-        label->setFont(Font::systemFont(12, FontWeight::Medium));
-        label->setTextAlignment(TextAlignment::Center);
-        label->setUserInteractionEnabled(false);
-        part->addSubview(label);
-        part->addAction([choose, index](const auto &) { choose(index); }, ControlEvent::TouchUpInside);
-        view->addSubview(part);
-        view->parts_.push_back(part);
-        if (index > 0) {
-            view->lines_.push_back(std::make_shared<View>());
-            view->lines_.back()->setBackgroundColor(Color::separator());
-            view->addSubview(view->lines_.back());
-        }
+std::shared_ptr<SegmentedControl>
+makeChoice(const std::vector<std::string> &names, std::function<void(size_t)> choose) {
+    const auto all = std::make_shared<SegmentedControl>();
+    all->setPreferredStyle(SegmentedControlStyle::Mac);
+    all->setSelectedSegmentTintColor(fillOf(KeyStyle::Operator));
+    std::vector<Segment> segments;
+    for (const std::string &name : names) {
+        segments.push_back({.title = name});
     }
-    return view;
-}
-
-void BaseSwitch::setChosen(size_t chosen) {
-    for (size_t index = 0; index < parts_.size(); ++index) {
-        const bool isChosen = index == chosen;
-        parts_[index]->setBackgroundColor(isChosen ? fillOf(KeyStyle::Operator) : Color::clear());
-        parts_[index]->setAccessibilityTraits(
-            isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
-                     : AccessibilityTraits::Button
-        );
-        if (index > 0) {
-            lines_[index - 1]->setHidden(isChosen || index - 1 == chosen);
-        }
-    }
-}
-
-void BaseSwitch::layoutSubviews() {
-    View::layoutSubviews();
-    const auto size = bounds().size;
-    const double step = size.width / static_cast<double>(parts_.size());
-    for (size_t index = 0; index < parts_.size(); ++index) {
-        const double start = step * static_cast<double>(index);
-        parts_[index]->setFrame({start, 0, step, size.height});
-        parts_[index]->subviews().front()->setFrame(parts_[index]->bounds());
-        if (index > 0) {
-            lines_[index - 1]->setFrame({start - 0.5, 5, 1, size.height - 10});
-        }
-    }
+    all->setSegments(std::move(segments));
+    all->addAction(
+        [choose = std::move(choose), all = all.get()](const auto &) {
+            if (const auto index = all->selectedSegmentIndex()) {
+                choose(*index);
+            }
+        },
+        ControlEvent::ValueChanged
+    );
+    return all;
 }
 
 // MARK: Bits

@@ -474,10 +474,15 @@ int showFileInfo(const char *uri) {
                 .look = [&](const FileEntry &, bool isSmall) { return looks[isSmall ? 1 : 0]; }
             }
         );
-        frame.emplace(window->window(), size, *info->view(), windowContent(), [&](auto point) {
-            return info->isGrip(point);
-        });
-        frame->addButtons(*info->view(), WindowButtons::besideTitle, false);
+        frame.emplace(
+            window->window(),
+            size,
+            *info->view(),
+            windowContent(),
+            [&](auto point) { return info->isGrip(point); },
+            true
+        );
+        frame->addButtons(*info->view(), morphglass::WindowButtons::besideTitle, false);
         return info;
     });
     if (!host) {

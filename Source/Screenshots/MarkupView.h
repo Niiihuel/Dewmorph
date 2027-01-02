@@ -38,6 +38,8 @@ class MarkupView final : public morphglass::View {
         std::function<void(Markup markup)> done;
         std::function<void()> remove;
         std::function<void()> close;
+        // Whether something is drawn, each time that it is looked at.
+        std::function<void(bool isEdited)> change;
         std::function<void(Markup markup, Sharing sharing)> share;
         // Whether something here sends mail.
         std::function<bool()> canMail;
@@ -47,6 +49,9 @@ class MarkupView final : public morphglass::View {
         std::function<MarkupTools()> tools;
         std::function<void(const MarkupTools &tools)> keepTools;
     };
+
+    // Of the buttons of the window, in the middle of the bar.
+    static constexpr double buttonsMargin = 14;
 
     // The least that the window can have.
     static constexpr lightmorph::Size smallest{440, 400};

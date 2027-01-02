@@ -17,6 +17,7 @@
 #include "Morphglass/Views/CollectionView/CollectionView.h"
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/SearchBar/SearchBar.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
@@ -48,10 +49,10 @@ constexpr double cardGap = 18;
 
 // In the order of `FilesWay`.
 constexpr std::array ways{
-    ViewSwitch::Way{"view.icons", "Icons"},
-    ViewSwitch::Way{"view.list", "List"},
-    ViewSwitch::Way{"view.columns", "Columns"},
-    ViewSwitch::Way{"view.gallery", "Gallery"}
+    Way{"view.icons", "Icons"},
+    Way{"view.list", "List"},
+    Way{"view.columns", "Columns"},
+    Way{"view.gallery", "Gallery"}
 };
 
 // Those of the way back that its menu has.
@@ -253,9 +254,7 @@ void FilesController::addBar() {
         window_.lock(),
         ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{backButton_, forwardButton_})}
     );
-    views_ = ViewSwitch::create({ways.begin(), ways.end()}, [this](size_t way) {
-        setWay(static_cast<FilesWay>(way));
-    });
+    views_ = makeWays(ways, [this](size_t way) { setWay(static_cast<FilesWay>(way)); });
     const auto viewsItem = std::make_shared<BarButtonItem>(tr("View"), std::function<void()>());
     viewsItem->setCustomView(views_);
     // It stands for them where there is no room.
@@ -802,7 +801,7 @@ void FilesController::changeLook(const std::function<void(FilesLook &)> &edit) {
 }
 
 void FilesController::showLook() {
-    views_->setChosen(static_cast<size_t>(look_.way));
+    views_->setSelectedSegmentIndex(static_cast<size_t>(look_.way), true);
     updateViewsButton();
     if (pathBar_->isHidden() == look_.showsPath) {
         pathBar_->setHidden(!look_.showsPath);

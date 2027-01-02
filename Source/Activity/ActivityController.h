@@ -61,7 +61,7 @@ class ActivityController final : public morphglass::ViewController, public morph
     // Which programs are there.
     void choose(ActivityChoice choice);
 
-    const std::shared_ptr<ViewSwitch> &tabs() const {
+    const std::shared_ptr<morphglass::SegmentedControl> &tabs() const {
         return tabs_;
     }
 
@@ -124,7 +124,7 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::shared_ptr<morphglass::BarButtonItem> info_;
     std::shared_ptr<morphglass::BarButtonItem> quit_;
     std::shared_ptr<morphglass::BarButtonItem> more_;
-    std::shared_ptr<ViewSwitch> tabs_;
+    std::shared_ptr<morphglass::SegmentedControl> tabs_;
 };
 
 } // namespace dewmorph

@@ -13,6 +13,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ProgressView/ProgressView.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/SearchTextField/SearchTextField.h"
 #include "Morphglass/Views/ShapeView/ShapeView.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include <algorithm>
@@ -94,81 +95,19 @@ Color chosenColor() {
 
 } // namespace
 
-class PaneList::RowView final : public morphglass::Control {
-    public:
-    explicit RowView(const Row &row) {
-        setAccessibilityLabel(row.title);
-        layer()->setCornerRadius(rowRadius);
-        layer()->setCornerCurve(lightmorph::CornerCurve::Continuous);
-        if (!row.isHit && !row.count) {
-            const PaneLook &look = lookOf(row.pane);
-            tile_ = makeTile(look.symbol, look.color, rowTile);
-        }
-        name_ = makeLabel(13, FontWeight::Regular, Color::label());
-        name_->setText(row.title);
-        if (row.count) {
-            name_->setNumberOfLines(2);
-            badge_ = makeLabel(11, FontWeight::Semibold, Color::white());
-            badge_->setText(std::to_string(row.count));
-            badge_->setTextAlignment(TextAlignment::Center);
-            badge_->setBackgroundColor(Color::systemRed());
-            badge_->setClipsToBounds(true);
-            badge_->layer()->setCornerRadius(badgeSide / 2);
-        }
-    }
-
-    void build() {
-        for (const auto &view :
-             {tile_, std::static_pointer_cast<View>(name_), std::static_pointer_cast<View>(badge_)}) {
-            if (view) {
-                view->setUserInteractionEnabled(false);
-                addSubview(view);
-            }
-        }
-    }
-
-    void setChosen(bool isChosen) {
-        setBackgroundColor(isChosen ? chosenColor() : Color::clear());
-        name_->setTextColor(isChosen ? Color::white() : Color::label());
-        name_->setFont(Font::systemFont(13, isChosen ? FontWeight::Semibold : FontWeight::Regular));
-        setAccessibilityTraits(
-            isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
-                     : AccessibilityTraits::Button
-        );
-    }
-
-    protected:
-    void layoutSubviews() override {
-        morphglass::Control::layoutSubviews();
-        const auto size = bounds().size;
-        double end = size.width - 8;
-        if (badge_) {
-            const double width = std::max(badgeSide, std::ceil(badge_->sizeThatFits({}).width) + 10);
-            end -= width;
-            badge_->setFrame({end, (size.height - badgeSide) / 2, width, badgeSide});
-            name_->setFrame({6, 0, std::min(130.0, std::max(0.0, end - 12)), size.height});
-            return;
-        }
-        if (tile_) {
-            tile_->setFrame({9, (size.height - rowTile) / 2, rowTile, rowTile});
-        }
-        name_->setFrame({rowText, 0, std::max(0.0, end - rowText), size.height});
-    }
-
-    private:
-    std::shared_ptr<View> tile_;
-    std::shared_ptr<Label> name_;
-    std::shared_ptr<Label> badge_;
-};
-
 std::shared_ptr<PaneList>
 PaneList::create(std::function<void(const Row &row)> open, std::function<void()> search) {
     std::shared_ptr<PaneList> list(new PaneList);
     list->open_ = std::move(open);
-    list->scroll_ = std::make_shared<ScrollView>();
-    list->scroll_->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
-    list->scroll_->setAlwaysBounceVertical(true);
-    list->addSubview(list->scroll_);
+    list->panes_ = SidebarList::create(
+        {.selected = chosenColor(), .selectedText = Color::white(), .gap = groupGap},
+        [self = list.get()](size_t index) {
+            const Row row = self->rows_[index];
+            self->open_(row);
+        }
+    );
+    list->panes_->list()->setContentInsetAdjustmentBehavior(ScrollViewContentInsetAdjustmentBehavior::Never);
+    list->addSubview(list->panes_);
     list->capsule_ = std::make_shared<View>();
     list->capsule_->setBackgroundColor(Color::dynamic([](const TraitCollection &traits) {
         return traits.userInterfaceStyle == UserInterfaceStyle::Dark
@@ -195,17 +134,12 @@ PaneList::create(std::function<void(const Row &row)> open, std::function<void()>
         line->setUserInteractionEnabled(false);
         list->capsule_->addSubview(line);
     }
-    list->field_ = std::make_shared<TextField>();
-    list->field_->setBorderStyle(TextFieldBorderStyle::None);
-    list->field_->setClearButtonMode(TextFieldViewMode::WhileEditing);
-    list->field_->setFont(Font::systemFont(13));
-    list->field_->setPlaceholder(tr("Search"));
-    list->glass_ = std::make_shared<ImageView>(
-        Image::systemNamed("magnifyingglass", ImageSymbolConfiguration::withPointSize(12.5))
-    );
-    list->glass_->setContentGravity(lightmorph::ContentGravity::Center);
-    list->glass_->setTintColor(Color::secondaryLabel());
-    list->capsule_->addSubview(list->glass_);
+    const auto field = std::make_shared<SearchTextField>();
+    field->setBorderStyle(TextFieldBorderStyle::None);
+    field->setFont(Font::systemFont(13));
+    field->setSymbolPointSize(12.5);
+    field->setPlaceholder(tr("Search"));
+    list->field_ = field;
     list->field_->addAction(
         [search = std::move(search)](const auto &) { search(); }, ControlEvent::EditingChanged
     );
@@ -213,48 +147,53 @@ PaneList::create(std::function<void(const Row &row)> open, std::function<void()>
     return list;
 }
 
-std::shared_ptr<morphglass::Control> PaneList::row(Pane pane) const {
+std::shared_ptr<View> PaneList::row(Pane pane) const {
     const auto found =
         std::ranges::find_if(rows_, [&](const Row &row) { return row.pane == pane && !row.count; });
-    return found == rows_.end() ? nullptr : views_[static_cast<size_t>(found - rows_.begin())];
+    return found == rows_.end() ? nullptr : panes_->row(static_cast<size_t>(found - rows_.begin()));
+}
+
+std::shared_ptr<ScrollView> PaneList::scroll() const {
+    return panes_->list();
 }
 
 void PaneList::setRows(std::vector<Row> rows) {
-    if (rows == rows_) {
-        // The accent may be another.
-        for (size_t index = 0; index < rows_.size(); ++index) {
-            views_[index]->setChosen(rows_[index].isSelected);
-        }
-        return;
-    }
-    // The one that has the keyboard stays while only what is chosen changes.
-    const bool areSame = std::ranges::equal(rows, rows_, [](Row one, const Row &other) {
-        one.isSelected = other.isSelected;
-        return one == other;
-    });
     rows_ = std::move(rows);
-    if (!areSame) {
-        for (const auto &view : std::exchange(views_, {})) {
-            view->removeFromSuperview();
+    std::vector<SidebarList::Row> all;
+    for (const Row &row : rows_) {
+        const PaneLook &look = lookOf(row.pane);
+        SidebarList::Row one{
+            .id = (row.count ? "updates/" : "") + std::to_string(static_cast<int>(row.pane)) + "/" + row.id,
+            .title = row.title,
+            .height = row.count ? 40 : row.isHit ? 26 : rowHeight,
+            .isSelected = row.isSelected
+        };
+        if (row.startsGroup) {
+            one.header = "";
         }
-        for (size_t index = 0; index < rows_.size(); ++index) {
-            const auto view = std::make_shared<RowView>(rows_[index]);
-            view->build();
-            view->addAction(
-                [this, index](const auto &) {
-                    const Row row = rows_[index];
-                    open_(row);
-                },
-                ControlEvent::TouchUpInside
-            );
-            scroll_->addSubview(view);
-            views_.push_back(view);
+        if (row.count) {
+            one.textStart = 6;
+            one.lines = 2;
+            one.endWidth = 36;
+            one.makeEnd = [count = row.count] {
+                const auto label = makeLabel(11, FontWeight::Semibold, Color::white());
+                label->setText(std::to_string(count));
+                label->setTextAlignment(TextAlignment::Center);
+                const double width = std::max(badgeSide, std::ceil(label->sizeThatFits({}).width) + 10);
+                label->setFrame({0, 0, width, badgeSide});
+                const auto badge = std::make_shared<View>();
+                badge->setFrame(label->frame());
+                badge->setBackgroundColor(Color::systemRed());
+                badge->layer()->setCornerRadius(badgeSide / 2);
+                badge->addSubview(label);
+                return badge;
+            };
+        } else if (!row.isHit) {
+            one.makeIcon = [look] { return makeTile(look.symbol, look.color, rowTile); };
         }
-        setNeedsLayout();
+        all.push_back(std::move(one));
     }
-    for (size_t index = 0; index < rows_.size(); ++index) {
-        views_[index]->setChosen(rows_[index].isSelected);
-    }
+    panes_->setRows(std::move(all));
 }
 
 void PaneList::layoutSubviews() {
@@ -265,17 +204,8 @@ void PaneList::layoutSubviews() {
     capsule_->setFrame(capsule);
     capsule_->subviews()[0]->setFrame(capsule_->bounds());
     capsule_->subviews()[1]->setFrame({0.5, 0.5, std::max(0.0, width - 1), fieldHeight - 1});
-    glass_->setFrame({8, 0, 16, fieldHeight});
-    field_->setFrame({rowInset + 27, 61, std::max(0.0, width - 27 - 8), fieldHeight});
-    scroll_->setFrame({0, listTop, size.width, std::max(0.0, size.height - listTop)});
-    double top = 0;
-    for (size_t index = 0; index < views_.size(); ++index) {
-        top += index > 0 && rows_[index].startsGroup ? groupGap : 0;
-        const double height = rows_[index].count ? 40 : rows_[index].isHit ? 26 : rowHeight;
-        views_[index]->setFrame({rowInset, top, width, height});
-        top += height;
-    }
-    scroll_->setContentSize({size.width, top + rowInset});
+    field_->setFrame(capsule);
+    panes_->setFrame({0, listTop, size.width, std::max(0.0, size.height - listTop)});
 }
 
 std::shared_ptr<PaneHeader> PaneHeader::create(const PaneLook &look, const std::string &text) {

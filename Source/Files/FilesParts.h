@@ -7,6 +7,9 @@
 
 #include "Files/Folder.h"
 #include "Language/Language.h"
+#include "Windows/SidebarList.h"
+#include "Morphglass/Events/Timer/Timer.h"
+#include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Interactions/DragSession/DragSession.h"
 #include "Morphglass/Menus/ContextMenuInteraction/ContextMenuInteraction.h"
@@ -17,6 +20,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -30,6 +34,7 @@ class ImageView;
 class Label;
 class ProgressView;
 class ScrollView;
+class SegmentedControl;
 class SplitViewController;
 class TextField;
 class ViewController;
@@ -94,65 +99,50 @@ class PlacesView final : public morphglass::View {
         return rows_;
     }
 
-    std::shared_ptr<morphglass::Control> row(size_t index) const;
+    std::shared_ptr<morphglass::View> row(size_t index) const;
 
-    const std::shared_ptr<morphglass::ScrollView> &scroll() const {
-        return scroll_;
-    }
+    std::shared_ptr<morphglass::ScrollView> scroll() const;
 
     protected:
     void layoutSubviews() override;
-
-    void safeAreaInsetsDidChange() override;
 
     private:
     class Dropping;
-    class Row;
 
     PlacesView() = default;
 
-    // The one that something is dragged over.
-    void setTarget(std::optional<size_t> row);
-
     Handlers handlers_;
     std::vector<PlaceRow> rows_;
-    std::shared_ptr<morphglass::ScrollView> scroll_;
-    std::vector<std::shared_ptr<morphglass::Label>> headers_;
-    std::vector<std::shared_ptr<Row>> views_;
-    std::optional<size_t> target_;
+    std::shared_ptr<SidebarList> list_;
     std::shared_ptr<Dropping> dropping_;
 };
 
-// The ways to see something, one of which is on: symbols on the glass of the bar, that one over a gray plate.
-class ViewSwitch final : public morphglass::View {
-    public:
-    struct Way {
-        // Without one, its name is there instead.
-        const char *symbol;
-        const char *name;
-    };
-
-    static std::shared_ptr<ViewSwitch> create(std::vector<Way> ways, std::function<void(size_t way)> choose);
-
-    void setChosen(size_t way);
-
-    std::shared_ptr<morphglass::Control> way(size_t index) const {
-        return ways_[index];
-    }
-
-    lightmorph::Size sizeThatFits(lightmorph::Size size) const override;
-
-    protected:
-    void layoutSubviews() override;
-
-    private:
-    ViewSwitch() = default;
-
-    std::vector<std::shared_ptr<morphglass::Control>> ways_;
-    std::vector<std::shared_ptr<morphglass::View>> lines_;
-    double step_ = 0;
-    double plate_ = 0;
+// The ways to see something, one of which is on, for the glass of a bar.
+struct Way {
+    // Without one, its name is there instead.
+    const char *symbol;
+    const char *name;
 };
+
+std::shared_ptr<morphglass::SegmentedControl>
+makeWays(std::span<const Way> ways, std::function<void(size_t way)> choose);
+
+// Of a button with only a symbol.
+morphglass::ButtonConfiguration
+symbolLook(const std::string &symbol, double size, const morphglass::Color &color);
+
+// A button with only a symbol, which has this name for who cannot see it.
+std::shared_ptr<morphglass::Button> makeSymbolButton(
+    const std::string &name,
+    const std::string &symbol,
+    double size,
+    const morphglass::Color &color,
+    std::function<void()> act
+);
+
+// A gray one with words, as those of a Mac in a window.
+std::shared_ptr<morphglass::Button>
+makeTextButton(const std::string &title, double textSize, double radius, std::function<void()> act);
 
 // The folders that are open in the window, one of which is seen.
 class TabStrip final : public morphglass::View {
@@ -180,7 +170,7 @@ class TabStrip final : public morphglass::View {
     struct Tab {
         std::shared_ptr<morphglass::Control> control;
         std::shared_ptr<morphglass::Label> title;
-        std::shared_ptr<morphglass::Control> close;
+        std::shared_ptr<morphglass::Button> close;
     };
 
     TabStrip() = default;
@@ -188,7 +178,7 @@ class TabStrip final : public morphglass::View {
     Handlers handlers_;
     std::shared_ptr<morphglass::View> track_;
     std::vector<Tab> tabs_;
-    std::shared_ptr<morphglass::Control> add_;
+    std::shared_ptr<morphglass::Button> add_;
 };
 
 // Where what is seen is, at the foot of the window: a press goes to one of its folders, and it can be written
@@ -220,11 +210,11 @@ class PathBar final : public morphglass::View, public morphglass::ContextMenuInt
         return field_;
     }
 
-    const std::shared_ptr<morphglass::Control> &copyButton() const {
+    const std::shared_ptr<morphglass::Button> &copyButton() const {
         return copy_;
     }
 
-    const std::vector<std::shared_ptr<morphglass::Control>> &steps() const {
+    const std::vector<std::shared_ptr<morphglass::Button>> &steps() const {
         return steps_;
     }
 
@@ -244,9 +234,10 @@ class PathBar final : public morphglass::View, public morphglass::ContextMenuInt
     std::vector<FolderPlace> path_;
     std::string text_;
     std::shared_ptr<morphglass::Control> room_;
-    std::vector<std::shared_ptr<morphglass::Control>> steps_;
+    std::vector<std::shared_ptr<morphglass::Button>> steps_;
     std::vector<std::shared_ptr<morphglass::ImageView>> arrows_;
-    std::shared_ptr<morphglass::Control> copy_;
+    std::shared_ptr<morphglass::Button> copy_;
+    std::shared_ptr<morphglass::Timer> copied_;
     std::shared_ptr<morphglass::View> line_;
     // Null while it is not being written.
     std::shared_ptr<morphglass::TextField> field_;

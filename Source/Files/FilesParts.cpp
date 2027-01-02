@@ -23,6 +23,7 @@
 #include "Morphglass/Views/Label/Label.h"
 #include "Morphglass/Views/ProgressView/ProgressView.h"
 #include "Morphglass/Views/ScrollView/ScrollView.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Morphglass/Views/TextField/TextField.h"
 #include "Morphglass/Views/VisualEffectView/VisualEffectView.h"
 #include "Morphglass/VisualEffects/GlassEffect.h"
@@ -50,14 +51,10 @@ constexpr double headerStart = 16;
 constexpr double ejectSide = 24;
 constexpr double topMargin = -barExcess;
 
-constexpr double waySide = barItemHeight - 8;
-constexpr double wayWidth = 34;
-constexpr double wayStep = 39.7;
-// Those with words.
-constexpr double wordStep = 73.6;
-constexpr double wordWidth = 68;
-// The glass around them is nearer than what the kit leaves for its buttons.
-constexpr double waysOut = 3;
+// What the glass leaves around them is of the kit.
+constexpr double symbolWay = 38;
+constexpr double wordWay = 72;
+// Between two buttons of a bar.
 constexpr double wayLine = 20;
 
 // Of the width of the window.
@@ -141,90 +138,6 @@ std::string fileCountText(size_t count) {
     return count == 1 ? tr("1 item") : std::to_string(count) + tr(" items");
 }
 
-class PlacesView::Row final : public Control {
-    public:
-    void install(const PlaceRow &row, std::function<void()> open, std::function<void()> eject) {
-        layer()->setCornerRadius(rowRadius);
-        setAccessibilityLabel(row.title);
-        isSelected_ = row.isSelected;
-        setTarget(false);
-        if (row.isSelected) {
-            setAccessibilityTraits(AccessibilityTraits::Button | AccessibilityTraits::Selected);
-        }
-        icon_ = makeSymbol(
-            row.tag.empty() ? row.symbol : "circle.fill",
-            row.tag.empty() ? 16 : 11,
-            !row.tag.empty() ? tagColor(row.tag)
-            : row.isTinted   ? accentColor()
-                             : Color::secondaryLabel()
-        );
-        addSubview(icon_);
-        name_ = std::make_shared<Label>();
-        name_->setFont(Font::systemFont(13, row.isSelected ? FontWeight::Semibold : FontWeight::Regular));
-        name_->setTextColor(
-            row.isEjecting ? Color::tertiaryLabel() : Color::dynamic([](const TraitCollection &traits) {
-                return traits.userInterfaceStyle == UserInterfaceStyle::Dark ? Color::white()
-                                                                             : Color::black();
-            })
-        );
-        name_->setText(row.title);
-        addSubview(name_);
-        detail_ = std::make_shared<Label>();
-        detail_->setFont(Font::systemFont(12));
-        detail_->setTextColor(Color::secondaryLabel());
-        detail_->setTextAlignment(TextAlignment::Right);
-        addSubview(detail_);
-        setDetail(row.detail);
-        if (row.canEject) {
-            eject_ = std::make_shared<Control>();
-            eject_->setAccessibilityLabel(tr("Eject ") + row.title);
-            eject_->setEnabled(!row.isEjecting);
-            ejectIcon_ = makeSymbol("eject.fill", 10, Color::secondaryLabel());
-            eject_->addSubview(ejectIcon_);
-            eject_->addAction([eject](const auto &) { eject(); }, ControlEvent::TouchUpInside);
-            addSubview(eject_);
-        }
-        addAction([open](const auto &) { open(); }, ControlEvent::TouchUpInside);
-    }
-
-    void setTarget(bool isTarget) {
-        setBackgroundColor(
-            isTarget      ? accentColor().withAlphaComponent(0.3)
-            : isSelected_ ? Color::tertiarySystemFill()
-                          : Color::clear()
-        );
-    }
-
-    void setDetail(const std::string &detail) {
-        detail_->setText(detail);
-        setAccessibilityValue(detail);
-        setNeedsLayout();
-    }
-
-    protected:
-    void layoutSubviews() override {
-        Control::layoutSubviews();
-        const auto size = bounds().size;
-        icon_->setFrame({iconCenter - iconRoom / 2, 0, iconRoom, size.height});
-        const double end = size.width - (eject_ ? ejectSide + 4 : rowInset);
-        const double detail = std::ceil(detail_->sizeThatFits({}).width);
-        detail_->setFrame({end - detail, 0, detail, size.height});
-        name_->setFrame({textStart, 0, std::max(0.0, end - textStart - detail), size.height});
-        if (eject_) {
-            eject_->setFrame({end, (size.height - ejectSide) / 2, ejectSide, ejectSide});
-            ejectIcon_->setFrame(eject_->bounds());
-        }
-    }
-
-    private:
-    bool isSelected_ = false;
-    std::shared_ptr<ImageView> icon_;
-    std::shared_ptr<Label> name_;
-    std::shared_ptr<Label> detail_;
-    std::shared_ptr<Control> eject_;
-    std::shared_ptr<ImageView> ejectIcon_;
-};
-
 class PlacesView::Dropping final : public DropInteractionDelegate {
     public:
     explicit Dropping(PlacesView &places) : places_(places) {}
@@ -232,17 +145,17 @@ class PlacesView::Dropping final : public DropInteractionDelegate {
     DropOperation sessionDidUpdate(DropInteraction &, const DragSession &session) override {
         const auto row = rowOf(session);
         const auto operation = row ? places_.handlers_.propose(*row, session) : DropOperation::Cancel;
-        places_.setTarget(operation == DropOperation::Cancel ? std::nullopt : row);
+        places_.list_->setTarget(operation == DropOperation::Cancel ? std::nullopt : row);
         return operation;
     }
 
     void sessionDidExit(DropInteraction &, const DragSession &) override {
-        places_.setTarget(std::nullopt);
+        places_.list_->setTarget(std::nullopt);
     }
 
     void performDrop(DropInteraction &, const DragSession &session) override {
         const auto row = rowOf(session);
-        places_.setTarget(std::nullopt);
+        places_.list_->setTarget(std::nullopt);
         if (row) {
             places_.handlers_.drop(*row, session);
         }
@@ -250,13 +163,8 @@ class PlacesView::Dropping final : public DropInteractionDelegate {
 
     private:
     std::optional<size_t> rowOf(const DragSession &session) const {
-        for (size_t index = 0; index < places_.views_.size(); ++index) {
-            const auto point = session.locationInView(places_.views_[index]);
-            if (point && places_.views_[index]->pointInside(*point)) {
-                return index;
-            }
-        }
-        return std::nullopt;
+        const auto point = session.locationInView(places_.list_->list());
+        return point ? places_.list_->rowAt(*point) : std::nullopt;
     }
 
     PlacesView &places_;
@@ -265,9 +173,11 @@ class PlacesView::Dropping final : public DropInteractionDelegate {
 std::shared_ptr<PlacesView> PlacesView::create(Handlers handlers) {
     std::shared_ptr<PlacesView> places(new PlacesView);
     places->handlers_ = std::move(handlers);
-    places->scroll_ = std::make_shared<ScrollView>();
-    places->scroll_->setAlwaysBounceVertical(true);
-    places->addSubview(places->scroll_);
+    places->list_ = SidebarList::create(
+        {.selected = Color::tertiarySystemFill(), .selectedText = Color::label(), .top = topMargin},
+        [self = places.get()](size_t row) { self->handlers_.open(row); }
+    );
+    places->addSubview(places->list_);
     if (places->handlers_.propose) {
         places->dropping_ = std::make_shared<Dropping>(*places);
         places->addInteraction(std::make_shared<DropInteraction>(places->dropping_));
@@ -275,26 +185,17 @@ std::shared_ptr<PlacesView> PlacesView::create(Handlers handlers) {
     return places;
 }
 
-std::shared_ptr<Control> PlacesView::row(size_t index) const {
-    return views_[index];
+std::shared_ptr<View> PlacesView::row(size_t index) const {
+    return list_->row(index);
+}
+
+std::shared_ptr<ScrollView> PlacesView::scroll() const {
+    return list_->list();
 }
 
 void PlacesView::setDetail(size_t row, const std::string &detail) {
     rows_[row].detail = detail;
-    views_[row]->setDetail(detail);
-}
-
-void PlacesView::setTarget(std::optional<size_t> row) {
-    if (row == target_) {
-        return;
-    }
-    if (target_ && *target_ < views_.size()) {
-        views_[*target_]->setTarget(false);
-    }
-    target_ = row;
-    if (target_) {
-        views_[*target_]->setTarget(true);
-    }
+    list_->setDetail(row, detail);
 }
 
 void PlacesView::setRows(std::vector<PlaceRow> rows) {
@@ -302,134 +203,111 @@ void PlacesView::setRows(std::vector<PlaceRow> rows) {
         return;
     }
     rows_ = std::move(rows);
-    // They are few, and seldom others.
-    for (const auto &view : views_) {
-        view->removeFromSuperview();
-    }
-    for (const auto &header : headers_) {
-        header->removeFromSuperview();
-    }
-    views_.clear();
-    headers_.clear();
-    target_.reset();
+    std::vector<SidebarList::Row> all;
     for (size_t index = 0; index < rows_.size(); ++index) {
-        const auto header = std::make_shared<Label>();
-        header->setFont(Font::systemFont(11, FontWeight::Semibold));
-        header->setTextColor(Color::secondaryLabel());
-        header->setText(rows_[index].header);
-        header->setHidden(rows_[index].header.empty());
-        scroll_->addSubview(header);
-        headers_.push_back(header);
-        const auto view = std::make_shared<Row>();
-        view->install(
-            rows_[index], [this, index] { handlers_.open(index); }, [this, index] { handlers_.eject(index); }
-        );
-        scroll_->addSubview(view);
-        views_.push_back(view);
+        const PlaceRow &row = rows_[index];
+        SidebarList::Row one{
+            .id = std::to_string(index) + row.header + "/" + row.title,
+            .title = row.title,
+            .detail = row.detail,
+            .makeIcon =
+                [name = row.tag.empty() ? row.symbol : "circle.fill",
+                 size = row.tag.empty() ? 16.0 : 11.0,
+                 color = !row.tag.empty() ? tagColor(row.tag)
+                         : row.isTinted   ? accentColor()
+                                          : Color::secondaryLabel()] { return makeSymbol(name, size, color); },
+            .isSelected = row.isSelected,
+            .isEnabled = !row.isEjecting
+        };
+        if (!row.header.empty()) {
+            one.header = row.header;
+        }
+        if (row.canEject) {
+            one.endWidth = ejectSide + 4;
+            one.makeEnd = [this, index, title = row.title, isEnabled = !row.isEjecting] {
+                const auto button = makeSymbolButton(
+                    tr("Eject ") + title, "eject.fill", 10, Color::secondaryLabel(), [this, index] {
+                        handlers_.eject(index);
+                    }
+                );
+                button->setEnabled(isEnabled);
+                return button;
+            };
+        }
+        all.push_back(std::move(one));
     }
-    setNeedsLayout();
-}
-
-void PlacesView::safeAreaInsetsDidChange() {
-    View::safeAreaInsetsDidChange();
-    setNeedsLayout();
+    list_->setRows(std::move(all));
 }
 
 void PlacesView::layoutSubviews() {
     View::layoutSubviews();
-    const auto size = bounds().size;
-    scroll_->setFrame({0, 0, size.width, size.height});
-    const double width = std::max(0.0, size.width - 2 * rowInset);
-    double top = topMargin;
-    for (size_t index = 0; index < views_.size(); ++index) {
-        if (!rows_[index].header.empty()) {
-            headers_[index]->setFrame(
-                {headerStart,
-                 top + headerGap,
-                 std::max(0.0, size.width - headerStart),
-                 headerHeight - headerGap}
-            );
-            top += headerHeight;
-        }
-        views_[index]->setFrame({rowInset, top, width, rowHeight});
-        top += rowHeight;
-    }
-    scroll_->setContentSize({size.width, top + rowInset});
+    list_->setFrame(bounds());
 }
 
-std::shared_ptr<ViewSwitch>
-ViewSwitch::create(std::vector<Way> ways, std::function<void(size_t way)> choose) {
-    std::shared_ptr<ViewSwitch> all(new ViewSwitch);
-    const bool isOfWords = !ways.front().symbol;
-    all->step_ = isOfWords ? wordStep : wayStep;
-    all->plate_ = isOfWords ? wordWidth : wayWidth;
-    for (size_t index = 0; index < ways.size(); ++index) {
-        const auto way = std::make_shared<Control>();
-        way->setAccessibilityLabel(tr(ways[index].name));
-        const auto plate = std::make_shared<View>();
-        plate->setUserInteractionEnabled(false);
-        plate->layer()->setCornerRadius(waySide / 2);
-        way->addSubview(plate);
-        if (isOfWords) {
-            const auto name = std::make_shared<Label>();
-            name->setText(tr(ways[index].name));
-            name->setFont(Font::systemFont(12.5, FontWeight::Medium));
-            name->setTextAlignment(TextAlignment::Center);
-            way->addSubview(name);
-        } else {
-            way->addSubview(makeSymbol(ways[index].symbol, 15, Color::label()));
+std::shared_ptr<SegmentedControl>
+makeWays(std::span<const Way> ways, std::function<void(size_t way)> choose) {
+    const auto all = std::make_shared<SegmentedControl>();
+    all->setPreferredStyle(SegmentedControlStyle::Mac);
+    std::vector<Segment> segments;
+    for (const Way &way : ways) {
+        Segment segment{.title = tr(way.name), .width = way.symbol ? symbolWay : wordWay};
+        if (way.symbol) {
+            segment.image = Image::systemNamed(
+                way.symbol, ImageSymbolConfiguration::withPointSize(15, ImageSymbolWeight::Medium)
+            );
         }
-        way->addAction([choose, index](const auto &) { choose(index); }, ControlEvent::TouchUpInside);
-        all->addSubview(way);
-        all->ways_.push_back(way);
-        if (index > 0 && !isOfWords) {
-            const auto line = std::make_shared<View>();
-            line->setBackgroundColor(Color::separator());
-            all->addSubview(line);
-            all->lines_.push_back(line);
-        }
+        segments.push_back(std::move(segment));
     }
-    all->setFrame({0, 0, all->sizeThatFits({}).width, waySide});
+    all->setSegments(std::move(segments));
+    all->addAction(
+        [choose = std::move(choose), all = all.get()](const auto &) {
+            if (const auto way = all->selectedSegmentIndex()) {
+                choose(*way);
+            }
+        },
+        ControlEvent::ValueChanged
+    );
     return all;
 }
 
-void ViewSwitch::setChosen(size_t chosen) {
-    for (size_t index = 0; index < ways_.size(); ++index) {
-        const bool isChosen = index == chosen;
-        ways_[index]->subviews().front()->setBackgroundColor(
-            isChosen ? Color::tertiarySystemFill() : Color::clear()
-        );
-        ways_[index]->setAccessibilityTraits(
-            isChosen ? AccessibilityTraits::Button | AccessibilityTraits::Selected
-                     : AccessibilityTraits::Button
-        );
-    }
-    // None beside the one that is on.
-    for (size_t index = 0; index < lines_.size(); ++index) {
-        lines_[index]->setHidden(index == chosen || index + 1 == chosen);
-    }
+ButtonConfiguration symbolLook(const std::string &symbol, double size, const Color &color) {
+    ButtonConfiguration look;
+    look.image = Image::systemNamed(
+        symbol, ImageSymbolConfiguration::withPointSize(size, ImageSymbolWeight::Medium)
+    );
+    look.foregroundColor = color;
+    look.contentInsets = {};
+    look.cornerRadius = ButtonConfiguration::capsule;
+    return look;
 }
 
-Size ViewSwitch::sizeThatFits(Size) const {
-    return {step_ * static_cast<double>(ways_.size()) - 2 * waysOut, waySide};
+std::shared_ptr<Button> makeSymbolButton(
+    const std::string &name,
+    const std::string &symbol,
+    double size,
+    const Color &color,
+    std::function<void()> act
+) {
+    const auto button = std::make_shared<Button>();
+    button->setConfiguration(symbolLook(symbol, size, color));
+    button->setAccessibilityLabel(name);
+    button->addAction([act = std::move(act)](const auto &) { act(); }, ControlEvent::TouchUpInside);
+    return button;
 }
 
-void ViewSwitch::layoutSubviews() {
-    View::layoutSubviews();
-    const double top = (bounds().size.height - waySide) / 2;
-    for (size_t index = 0; index < ways_.size(); ++index) {
-        ways_[index]->setFrame({step_ * static_cast<double>(index) - waysOut, top, step_, waySide});
-        ways_[index]->subviews().front()->setFrame({(step_ - plate_) / 2, 0, plate_, waySide});
-        ways_[index]->subviews().back()->setFrame(ways_[index]->bounds());
-    }
-    for (size_t index = 0; index < lines_.size(); ++index) {
-        lines_[index]->setFrame(
-            {step_ * static_cast<double>(index + 1) - waysOut - 0.5,
-             top + (waySide - wayLine) / 2,
-             1,
-             wayLine}
-        );
-    }
+std::shared_ptr<Button>
+makeTextButton(const std::string &title, double textSize, double radius, std::function<void()> act) {
+    const auto button = std::make_shared<Button>();
+    ButtonConfiguration configuration;
+    configuration.title = title;
+    configuration.titleFont = Font::systemFont(textSize);
+    configuration.foregroundColor = Color::label();
+    configuration.backgroundColor = Color::tertiarySystemFill();
+    configuration.cornerRadius = radius;
+    configuration.contentInsets = {2, 10, 2, 10};
+    button->setConfiguration(std::move(configuration));
+    button->addAction([act = std::move(act)](const auto &) { act(); }, ControlEvent::TouchUpInside);
+    return button;
 }
 
 std::shared_ptr<TabStrip> TabStrip::create(Handlers handlers) {
@@ -439,14 +317,13 @@ std::shared_ptr<TabStrip> TabStrip::create(Handlers handlers) {
     strip->track_->setBackgroundColor(Color::tertiarySystemFill());
     strip->track_->layer()->setCornerRadius(tabHeight / 2);
     strip->addSubview(strip->track_);
-    strip->add_ = std::make_shared<Control>();
-    strip->add_->setAccessibilityLabel(tr("New Tab"));
-    strip->add_->layer()->setCornerRadius(tabHeight / 2);
-    strip->add_->setBackgroundColor(Color::quaternarySystemFill());
-    strip->add_->addSubview(makeSymbol("plus", 11, Color::secondaryLabel()));
-    strip->add_->addAction(
-        [self = strip.get()](const auto &) { self->handlers_.add(); }, ControlEvent::TouchUpInside
-    );
+    strip->add_ =
+        makeSymbolButton(tr("New Tab"), "plus", 11, Color::secondaryLabel(), [self = strip.get()] {
+            self->handlers_.add();
+        });
+    auto look = *strip->add_->configuration();
+    look.backgroundColor = Color::quaternarySystemFill();
+    strip->add_->setConfiguration(std::move(look));
     strip->addSubview(strip->add_);
     return strip;
 }
@@ -458,7 +335,13 @@ void TabStrip::setTabs(const std::vector<std::string> &titles, size_t chosen) {
     }
     while (tabs_.size() < titles.size()) {
         const size_t index = tabs_.size();
-        Tab tab{std::make_shared<Control>(), std::make_shared<Label>(), std::make_shared<Control>()};
+        Tab tab{
+            std::make_shared<Control>(),
+            std::make_shared<Label>(),
+            makeSymbolButton(
+                "", "xmark", 8, Color::secondaryLabel(), [this, index] { handlers_.close(index); }
+            )
+        };
         tab.control->layer()->setCornerRadius(tabHeight / 2 - tabInset);
         tab.control->addAction(
             [this, index](const auto &) { handlers_.choose(index); }, ControlEvent::TouchUpInside
@@ -467,10 +350,6 @@ void TabStrip::setTabs(const std::vector<std::string> &titles, size_t chosen) {
         tab.title->setTextAlignment(TextAlignment::Center);
         tab.title->setLineBreakMode(LineBreakMode::TruncatingMiddle);
         tab.control->addSubview(tab.title);
-        tab.close->addSubview(makeSymbol("xmark", 8, Color::secondaryLabel()));
-        tab.close->addAction(
-            [this, index](const auto &) { handlers_.close(index); }, ControlEvent::TouchUpInside
-        );
         tab.control->addSubview(tab.close);
         addSubview(tab.control);
         tabs_.push_back(std::move(tab));
@@ -501,7 +380,6 @@ void TabStrip::layoutSubviews() {
     const double width = std::max(0.0, bounds().size.width - 2 * tabMargin - tabHeight - tabGap);
     track_->setFrame({tabMargin, 0, width, tabHeight});
     add_->setFrame({tabMargin + width + tabGap, 0, tabHeight, tabHeight});
-    add_->subviews().front()->setFrame(add_->bounds());
     const double each = (width - 2 * tabInset) / static_cast<double>(std::max<size_t>(1, tabs_.size()));
     const double high = tabHeight - 2 * tabInset;
     for (size_t index = 0; index < tabs_.size(); ++index) {
@@ -510,7 +388,6 @@ void TabStrip::layoutSubviews() {
             {tabMargin + tabInset + each * static_cast<double>(index), tabInset, std::max(0.0, each), high}
         );
         tab.close->setFrame({2, (high - tabClose) / 2, tabClose, tabClose});
-        tab.close->subviews().front()->setFrame(tab.close->bounds());
         tab.title->setFrame({tabClose + 4, 0, std::max(0.0, each - 2 * tabClose - 8), high});
     }
 }
@@ -524,33 +401,14 @@ std::shared_ptr<PathBar> PathBar::create(Handlers handlers) {
     self->room_->setAccessibilityLabel(tr("Edit Path"));
     self->room_->addAction([self](const auto &) { self->beginEditing(); }, ControlEvent::TouchUpInside);
     self->addSubview(self->room_);
-    self->copy_ = std::make_shared<Control>();
-    self->copy_->setAccessibilityLabel(tr("Copy Path"));
-    self->copy_->addSubview(makeSymbol("doc.on.doc", 12, Color::secondaryLabel()));
-    self->copy_->addAction(
-        [self](const auto &) {
-            self->handlers_.copy();
-            // Nothing else tells that it was.
-            const auto icon = std::static_pointer_cast<ImageView>(self->copy_->subviews().front());
-            const auto image = [](const char *name) {
-                return Image::systemNamed(
-                    name, ImageSymbolConfiguration::withPointSize(12, ImageSymbolWeight::Medium)
-                );
-            };
-            icon->setImage(image("checkmark"));
-            View::animate(
-                0.3,
-                copiedTime,
-                {},
-                [icon] { icon->setAlpha(0); },
-                [icon, image](bool) {
-                    icon->setImage(image("doc.on.doc"));
-                    icon->setAlpha(1);
-                }
-            );
-        },
-        ControlEvent::TouchUpInside
-    );
+    self->copy_ = makeSymbolButton(tr("Copy Path"), "doc.on.doc", 12, Color::secondaryLabel(), [self] {
+        self->handlers_.copy();
+        // Nothing else tells that it was.
+        self->copy_->setConfiguration(symbolLook("checkmark", 12, Color::secondaryLabel()));
+        self->copied_ = Timer::create(copiedTime, false, [self](Timer &) {
+            self->copy_->setConfiguration(symbolLook("doc.on.doc", 12, Color::secondaryLabel()));
+        });
+    });
     // A Mac has none, so it is only there with the pointer.
     self->copy_->setAlpha(0);
     self->addSubview(self->copy_);
@@ -589,7 +447,7 @@ void PathBar::show(std::vector<FolderPlace> path, const std::string &text) {
     steps_.clear();
     arrows_.clear();
     for (const FolderPlace &place : path_) {
-        const auto step = std::make_shared<Control>();
+        const auto step = std::make_shared<Button>();
         step->setAccessibilityLabel(place.title);
         step->addSubview(makeSymbol(
             place.symbol, 11, place.symbol == "folder.fill" ? folderColor() : Color::secondaryLabel()
@@ -675,7 +533,6 @@ void PathBar::layoutSubviews() {
     copy_->setFrame(
         {size.width - pathMargin / 2 - copySide, (size.height - copySide) / 2, copySide, copySide}
     );
-    copy_->subviews().front()->setFrame(copy_->bounds());
     room_->setFrame({0, 0, end, size.height});
     if (field_) {
         field_->setFrame({pathMargin, 4, std::max(0.0, end - pathMargin), size.height - 8});
@@ -731,10 +588,8 @@ std::shared_ptr<ProgressCard> ProgressCard::create(std::function<void()> cancel)
     card->bar_ = std::make_shared<ProgressView>();
     card->bar_->setProgressTintColor(accentColor());
     content->addSubview(card->bar_);
-    card->cancel_ = std::make_shared<Control>();
-    card->cancel_->setAccessibilityLabel(tr("Stop"));
-    card->cancel_->addSubview(makeSymbol("xmark.circle.fill", 15, Color::secondaryLabel()));
-    card->cancel_->addAction([cancel](const auto &) { cancel(); }, ControlEvent::TouchUpInside);
+    card->cancel_ =
+        makeSymbolButton(tr("Stop"), "xmark.circle.fill", 15, Color::secondaryLabel(), std::move(cancel));
     content->addSubview(card->cancel_);
     return card;
 }
@@ -760,7 +615,6 @@ void ProgressCard::layoutSubviews() {
     cancel_->setFrame(
         {size.width - cardMargin - cancelSide + 4, (size.height - cancelSide) / 2, cancelSide, cancelSide}
     );
-    cancel_->subviews().front()->setFrame(cancel_->bounds());
 }
 
 namespace {

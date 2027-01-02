@@ -82,7 +82,7 @@ int showEditor(const std::string &file) {
             windowSide(),
             [&editor](auto point) { return editor->isGrip(point); }
         );
-        frame->addButtons(*root->view(), WindowButtons::besideTitle);
+        frame->addButtons(*root->view(), morphglass::WindowButtons::besideTitle);
         return root;
     });
     if (!host) {

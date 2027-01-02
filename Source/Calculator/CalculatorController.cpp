@@ -12,6 +12,7 @@
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
 #include "Morphglass/Views/Label/Label.h"
+#include "Morphglass/Views/SegmentedControl/SegmentedControl.h"
 #include "Windows/WindowFrame.h"
 #include <algorithm>
 #include <cmath>
@@ -267,21 +268,20 @@ void CalculatorController::viewDidLoad() {
         unitButtons_[index]->setShowsMenuAsPrimaryAction(true);
         view()->addSubview(unitButtons_[index]);
     }
-    swap_ = std::make_shared<Control>();
-    swap_->setAccessibilityLabel(tr("Swap Units"));
-    swap_->addSubview(makeSymbol("arrow.up.arrow.down", 13, Color::systemOrange()));
-    swap_->addAction([self](const auto &) { self->press("swap"); }, ControlEvent::TouchUpInside);
+    swap_ = makeSymbolButton(
+        tr("Swap Units"), "arrow.up.arrow.down", 13, Color::systemOrange(), [self] { self->press("swap"); }
+    );
     view()->addSubview(swap_);
     middle_ = std::make_shared<View>();
     middle_->setBackgroundColor(Color::separator());
     view()->addSubview(middle_);
 
-    code_ = BaseSwitch::create({"ASCII", "Unicode"}, [self](size_t index) {
+    code_ = makeChoice({"ASCII", "Unicode"}, [self](size_t index) {
         self->change([self, index] { self->isUnicode_ = index == 1; });
     });
     code_->setAccessibilityLabel(tr("Character"));
     view()->addSubview(code_);
-    base_ = BaseSwitch::create({"8", "10", "16"}, [self](size_t index) {
+    base_ = makeChoice({"8", "10", "16"}, [self](size_t index) {
         self->change([self, index] { self->calculation_.setBase(bases[index]); });
     });
     base_->setAccessibilityLabel("Base");
@@ -480,7 +480,6 @@ void CalculatorController::viewDidLayoutSubviews() {
         }
         swap_->setFrame({left + margin - 5, bar + each - 14, 28, 28});
         middle_->setFrame({start, bar + each, wide, 1});
-        swap_->subviews().front()->setFrame(swap_->bounds());
     }
 }
 
@@ -548,8 +547,10 @@ void CalculatorController::update() {
                 each->setEnabled(digit == std::string_view::npos || static_cast<int>(digit) < base);
             }
         }
-        base_->setChosen(static_cast<size_t>(std::ranges::find(bases, base) - bases.begin()));
-        code_->setChosen(isUnicode_ ? 1 : 0);
+        base_->setSelectedSegmentIndex(
+            static_cast<size_t>(std::ranges::find(bases, base) - bases.begin()), true
+        );
+        code_->setSelectedSegmentIndex(isUnicode_ ? 1 : 0, true);
         const uint64_t bits = calculation_.bits();
         bits_->setBits(bits);
         bits_->setAccessibilityValue(std::to_string(bits));

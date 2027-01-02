@@ -24,6 +24,7 @@
 
 namespace morphglass {
 class ScrollView;
+class SegmentedControl;
 } // namespace morphglass
 
 namespace dewmorph {
@@ -175,7 +176,7 @@ class FilesController final : public morphglass::ViewController, public morphgla
         return chooseButton_;
     }
 
-    const std::shared_ptr<ViewSwitch> &views() const {
+    const std::shared_ptr<morphglass::SegmentedControl> &views() const {
         return views_;
     }
 
@@ -525,7 +526,7 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::optional<ContentBar> bar_;
     std::shared_ptr<morphglass::Label> nothing_;
     std::shared_ptr<morphglass::SearchController> search_;
-    std::shared_ptr<ViewSwitch> views_;
+    std::shared_ptr<morphglass::SegmentedControl> views_;
     std::shared_ptr<morphglass::BarButtonItem> backButton_;
     std::shared_ptr<morphglass::BarButtonItem> forwardButton_;
     std::shared_ptr<morphglass::BarButtonItem> viewsButton_;

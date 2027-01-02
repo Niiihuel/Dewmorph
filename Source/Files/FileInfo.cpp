@@ -292,7 +292,7 @@ class FileInfo::Part final : public View {
     }
 
     const std::shared_ptr<View> line;
-    const std::shared_ptr<Control> head = std::make_shared<Control>();
+    const std::shared_ptr<Button> head = std::make_shared<Button>();
 
     protected:
     void layoutSubviews() override {
