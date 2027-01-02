@@ -8,6 +8,7 @@
 #include "Language/Language.h"
 #include "Files/FilesParts.h"
 #include "Morphglass/Application/Window.h"
+#include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Menus/Action/Action.h"
 #include "Morphglass/Menus/ContextMenuConfiguration/ContextMenuConfiguration.h"
 #include "Morphglass/Menus/Menu/Menu.h"
@@ -22,6 +23,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 namespace dewmorph {
 namespace {
@@ -44,6 +46,10 @@ constexpr double indent = 16;
 constexpr double titleStart = 29;
 constexpr double wallHeight = 16;
 constexpr double leastName = 120;
+constexpr double leastColumn = 44;
+// Where the pointer takes the line between two columns, and how far an arrow moves it.
+constexpr double dividerWidth = 9;
+constexpr double dividerStep = 8;
 // After the last column.
 constexpr double endMargin = 45;
 // Of what is in a column, and of its title, which has a sign in the one that the rows are sorted by.
@@ -305,6 +311,84 @@ class ActivityTable::List final : public TableView {
     ActivityTable &table_;
 };
 
+// The line between two columns, which the pointer drags, and the arrows when it has the keyboard.
+class ActivityTable::Divider final : public Control {
+    public:
+    Divider(ActivityTable &table, ActivityColumn column) : table_(table), column_(column) {}
+
+    void install() {
+        const auto hover = std::make_shared<HoverGestureRecognizer>();
+        hover->addTarget(std::static_pointer_cast<Divider>(shared_from_this()), &Divider::hover);
+        addGestureRecognizer(hover);
+    }
+
+    bool handleKeyEvent(const KeyEvent &event) override {
+        if (!event.pressed || (event.key != Key::Left && event.key != Key::Right)) {
+            return Control::handleKeyEvent(event);
+        }
+        table_.moveStart(
+            column_, table_.startOf(column_) + (event.key == Key::Left ? -dividerStep : dividerStep)
+        );
+        return true;
+    }
+
+    protected:
+    bool beginTracking(const std::shared_ptr<Touch> &touch, const Event &) override {
+        const auto place = touch->locationInView(superview());
+        if (!place) {
+            return false;
+        }
+        // From where it was taken.
+        offset_ = table_.startOf(column_) - place->x;
+        isHeld_ = true;
+        point();
+        return true;
+    }
+
+    bool continueTracking(const std::shared_ptr<Touch> &touch, const Event &) override {
+        if (const auto place = touch->locationInView(superview())) {
+            table_.moveStart(column_, place->x + offset_);
+        }
+        return true;
+    }
+
+    void endTracking(const std::shared_ptr<Touch> &touch, const Event &event) override {
+        Control::endTracking(touch, event);
+        release();
+    }
+
+    void cancelTracking(const Event *event) override {
+        Control::cancelTracking(event);
+        release();
+    }
+
+    private:
+    void hover(HoverGestureRecognizer &recognizer) {
+        const auto state = recognizer.state();
+        isUnder_ = state == GestureState::Began || state == GestureState::Changed;
+        point();
+    }
+
+    void release() {
+        isHeld_ = false;
+        point();
+    }
+
+    void point() {
+        const bool isShown = isUnder_ || isHeld_;
+        if (std::exchange(isShown_, isShown) != isShown && table_.handlers_.point) {
+            table_.handlers_.point(isShown ? Pointer::LeftRight : Pointer::Arrow);
+        }
+    }
+
+    ActivityTable &table_;
+    const ActivityColumn column_;
+    double offset_ = 0;
+    bool isUnder_ = false;
+    bool isHeld_ = false;
+    bool isShown_ = false;
+};
+
 class ActivityTable::Content final : public TableViewDataSource, public TableViewDelegate {
     public:
     explicit Content(ActivityTable &table) : table_(table) {}
@@ -421,7 +505,49 @@ void ActivityTable::addTitle(ActivityColumn column, const char *text, double wid
     title.wall = std::make_shared<View>();
     title.wall->setBackgroundColor(windowLine());
     addSubview(title.wall);
+    if (!titles_.empty()) {
+        title.divider = std::make_shared<Divider>(*this, column);
+        title.divider->install();
+        title.divider->setAccessibilityLabel(std::string(tr("Resize ")) + text);
+        addSubview(title.divider);
+    }
     titles_.push_back(std::move(title));
+}
+
+std::shared_ptr<Control> ActivityTable::divider(ActivityColumn column) const {
+    const auto found = std::ranges::find(titles_, column, &Title::column);
+    return found == titles_.end() ? nullptr : found->divider;
+}
+
+double ActivityTable::startOf(ActivityColumn column) const {
+    const auto found = std::ranges::find(titles_, column, &Title::column);
+    return columnFrames(bounds().size.width, 0)[static_cast<size_t>(found - titles_.begin())].origin.x;
+}
+
+void ActivityTable::moveStart(ActivityColumn column, double x) {
+    const auto title = std::ranges::find(titles_, column, &Title::column);
+    const auto before = std::prev(title);
+    // The names have what the others leave.
+    const bool isOfNames = before == titles_.begin();
+    const double start = startOf(column);
+    const double room = isOfNames ? start - leastName : before->width - leastColumn;
+    const double moved =
+        std::clamp(x - start, std::min(0.0, -room), std::max(0.0, title->width - leastColumn));
+    if (moved == 0) {
+        return;
+    }
+    title->width -= moved;
+    widths_[{resource_, column}] = title->width;
+    if (!isOfNames) {
+        before->width += moved;
+        widths_[{resource_, before->column}] = before->width;
+    }
+    setNeedsLayout();
+    for (const IndexPath &path : list_->indexPathsForVisibleRows()) {
+        if (const auto cell = std::static_pointer_cast<Cell>(list_->cellForRowAtIndexPath(path))) {
+            cell->row->setNeedsLayout();
+        }
+    }
 }
 
 std::shared_ptr<Control> ActivityTable::title(ActivityColumn column) const {
@@ -453,11 +579,16 @@ void ActivityTable::setResource(Resource resource) {
     for (const Title &title : titles_) {
         title.control->removeFromSuperview();
         title.wall->removeFromSuperview();
+        if (title.divider) {
+            title.divider->removeFromSuperview();
+        }
     }
     titles_.clear();
+    resource_ = resource;
     addTitle(ActivityColumn::Name, resource == Resource::Energy ? tr("App Name") : tr("Process Name"), 0);
     for (const Column &column : columnsOf(resource)) {
-        addTitle(column.column, tr(column.title), column.width);
+        const auto given = widths_.find({resource, column.column});
+        addTitle(column.column, tr(column.title), given == widths_.end() ? column.width : given->second);
     }
     setNeedsLayout();
 }
@@ -531,6 +662,11 @@ void ActivityTable::layoutSubviews() {
         title.control->setFrame(frame);
         title.wall->setHidden(index == 0);
         title.wall->setFrame({frame.origin.x, (headerHeight - wallHeight) / 2, 1, wallHeight});
+        if (title.divider) {
+            title.divider->setFrame(
+                {frame.origin.x + 0.5 - dividerWidth / 2, 0, dividerWidth, headerHeight - 1}
+            );
+        }
         const bool isSorted = title.arrow->image() != nullptr;
         const bool isAtStart = index == 0 || title.column == ActivityColumn::User;
         const double start = index ? titleInset : titleStart;

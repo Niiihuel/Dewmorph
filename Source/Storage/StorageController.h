@@ -11,6 +11,7 @@
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
 #include "Storage/StorageScan.h"
 #include "Storage/StorageViews.h"
+#include "Windows/PageStack.h"
 #include <set>
 #include <stop_token>
 
@@ -121,9 +122,12 @@ class StorageController final : public morphglass::ViewController {
     void replace(const std::string &path, const std::optional<StorageItem> &item);
 
     // A folder in what was measured from `root`, which may be the one of the user or the whole disk.
-    void visit(const std::string &root, const std::string &path);
+    // What is made again for each folder, for one to come over the other.
+    void makeContent();
 
-    void show(const std::string &root, const std::string &path);
+    void visit(const std::string &root, const std::string &path, PageWay way = PageWay::Forward);
+
+    void show(const std::string &root, const std::string &path, PageWay way);
 
     void update(bool isOther = false);
 
@@ -168,6 +172,10 @@ class StorageController final : public morphglass::ViewController {
     std::weak_ptr<morphglass::SplitViewController> window_;
     std::shared_ptr<PlacesView> places_;
     std::shared_ptr<ContentSheet> ground_;
+    std::optional<PageStack> stack_;
+    // That of the folder before, whose press may be what left it.
+    std::shared_ptr<morphglass::View> left_;
+    std::shared_ptr<morphglass::View> content_;
     std::shared_ptr<StorageRing> ring_;
     std::shared_ptr<StorageList> list_;
     std::optional<ContentBar> bar_;

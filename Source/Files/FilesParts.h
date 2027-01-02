@@ -235,6 +235,9 @@ class PathBar final : public morphglass::View, public morphglass::ContextMenuInt
     std::string text_;
     std::shared_ptr<morphglass::Control> room_;
     std::vector<std::shared_ptr<morphglass::Button>> steps_;
+    // Of each step. Its button puts views of its own around them later.
+    std::vector<std::shared_ptr<morphglass::View>> icons_;
+    std::vector<std::shared_ptr<morphglass::View>> names_;
     std::vector<std::shared_ptr<morphglass::ImageView>> arrows_;
     std::shared_ptr<morphglass::Button> copy_;
     std::shared_ptr<morphglass::Timer> copied_;
@@ -334,7 +337,8 @@ class ContentBar {
     );
 
     // With a smaller line under it, if there is something to tell in it.
-    void setTitle(const std::string &title, const std::string &subtitle = "");
+    // `most` is how much of the bar it may take: little of one with many buttons.
+    void setTitle(const std::string &title, const std::string &subtitle = "", double most = 0.22);
 
     // After each layout of the content, since the places can be dragged away too, and as a search begins or
     // ends: in a small window its field takes the room of the title, as those of the content do.

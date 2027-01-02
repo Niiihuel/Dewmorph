@@ -449,6 +449,36 @@ FileOutcome makeFolder(const std::string &parent) {
     return {.problem = problem};
 }
 
+FileOutcome linkFiles(const std::vector<std::string> &uris, const std::string &folder) {
+    const File into = fileOf(folder);
+    FileOutcome outcome{.change = {.kind = FileChange::Kind::Make}};
+    for (const std::string &uri : uris) {
+        const File file = fileOf(uri);
+        g_autofree char *path = g_file_get_path(file.get());
+        g_autofree char *name = g_file_get_basename(file.get());
+        std::string problem = path ? "" : tr("It is not on this computer.");
+        for (int time = 0; path && time < mostNames; ++time) {
+            Error error;
+            const File alias(
+                g_file_get_child(into.get(), numbered(name + std::string(tr(" alias")), time, false).c_str())
+            );
+            if (g_file_make_symbolic_link(alias.get(), path, nullptr, &error.error)) {
+                outcome.change.places.push_back({"", uriOf(alias)});
+                problem.clear();
+                break;
+            }
+            problem = error.text();
+            if (!error.is(G_IO_ERROR_EXISTS)) {
+                break;
+            }
+        }
+        if (outcome.problem.empty()) {
+            outcome.problem = problem;
+        }
+    }
+    return outcome;
+}
+
 FileOutcome renameFile(const std::string &uri, const std::string &name) {
     Error error;
     const File renamed(g_file_set_display_name(fileOf(uri).get(), name.c_str(), nullptr, &error.error));

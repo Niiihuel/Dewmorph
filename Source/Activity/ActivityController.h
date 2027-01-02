@@ -11,6 +11,7 @@
 #include "Morphglass/Controllers/SearchController/SearchController.h"
 #include "Morphglass/Controllers/NavigationController/NavigationController.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
+#include "Windows/PageStack.h"
 
 namespace dewmorph {
 
@@ -23,6 +24,7 @@ struct ActivityActions {
     std::function<void(int id, std::function<void(std::vector<std::pair<std::string, std::string>>)> done)>
         describe;
     std::function<void()> close;
+    std::function<void(Pointer)> point{};
 };
 
 // What uses the computer, in a window as the Activity Monitor of a Mac: the programs, and under them all that
@@ -89,6 +91,9 @@ class ActivityController final : public morphglass::ViewController, public morph
 
     void sortBy(ActivityColumn column);
 
+    // Another for each of the resources, for one to come over the other.
+    void makeTable();
+
     void showTitle();
 
     void showPanel();
@@ -116,6 +121,7 @@ class ActivityController final : public morphglass::ViewController, public morph
     std::set<std::string> known_;
     std::weak_ptr<morphglass::ViewController> sheet_;
     std::shared_ptr<ContentSheet> ground_;
+    std::optional<PageStack> stack_;
     std::shared_ptr<ActivityPanel> panel_;
     std::shared_ptr<ActivityTable> table_;
     std::shared_ptr<morphglass::Label> nothing_;

@@ -195,6 +195,12 @@ void FilesController::viewDidLoad() {
     ViewController::viewDidLoad();
     ground_ = ContentSheet::create();
     view()->addSubview(ground_);
+    stack_.emplace(*this, *ground_);
+    stack_->setTakeKeyboard([this] {
+        if (!files()->selected().empty()) {
+            files()->focus();
+        }
+    });
     columns_ = std::make_shared<ScrollView>();
     columns_->setAlwaysBounceHorizontal(true);
     columns_->setHidden(true);
@@ -319,6 +325,7 @@ void FilesController::viewDidLayoutSubviews() {
     bar_->update();
     divide(*backButton_);
     ground_->setBar(shownWay() == FilesWay::List ? std::optional(FilesView::headerHeight) : std::nullopt);
+    stack_->setHead(shownWay() == FilesWay::List ? FilesView::headerHeight : 0);
     ground_->place(*view());
     const auto place = ground_->frame();
     strip_->setFrame({place.origin.x, place.origin.y - TabStrip::height, place.size.width, TabStrip::height});
@@ -337,10 +344,10 @@ void FilesController::viewDidLayoutSubviews() {
             layoutColumns(height);
             break;
         case FilesWay::Gallery:
-            files()->setFrame({0, height - stripHeight, beside, stripTiles});
+            stack_->place({0, height - stripHeight, beside, stripTiles});
             break;
         default:
-            files()->setFrame({0, 0, width, height});
+            stack_->place({0, 0, width, height});
     }
     nothing_->setFrame({margin, 0, std::max(0.0, width - 2 * margin), height});
     const auto [cardWidth, cardHeight] = ProgressCard::usualSize;
@@ -527,7 +534,7 @@ void FilesController::goAcross(size_t id, int step) {
     files()->focus();
 }
 
-void FilesController::go(const std::string &uri, const std::string &selected) {
+void FilesController::go(const std::string &uri, const std::string &selected, PageWay way) {
     if (!openedDrive_.empty()) {
         driveFolders_[openedDrive_] = uri;
         openedDrive_.clear();
@@ -546,6 +553,7 @@ void FilesController::go(const std::string &uri, const std::string &selected) {
         back_.push_back(folder().uri);
     }
     forward_.clear();
+    way_ = folder().uri.empty() ? PageWay::AtOnce : way;
     open(uri, std::move(wanted));
 }
 
@@ -559,6 +567,7 @@ void FilesController::goAlong(std::vector<std::string> &from, std::vector<std::s
         to.push_back(std::exchange(uri, from.back()));
         from.pop_back();
     }
+    way_ = &from == &back_ ? PageWay::Back : PageWay::Forward;
     open(uri, &from == &back_ ? std::vector{left} : std::vector<std::string>{});
 }
 
@@ -590,7 +599,7 @@ FilesController::stepsMenu(std::vector<std::string> &from, std::vector<std::stri
 
 void FilesController::goUp() {
     if (!folder().parent.empty()) {
-        go(std::string(folder().parent), std::string(folder().uri));
+        go(std::string(folder().parent), std::string(folder().uri), PageWay::Back);
     }
 }
 
@@ -609,6 +618,7 @@ void FilesController::open(const std::string &uri, std::vector<std::string> sele
     if (isTag()) {
         pane.folder.title = tr(uri.substr(std::string_view(tagScheme).size()));
         pane.isOther = false;
+        way_ = PageWay::AtOnce;
         pane.files->setEntries({}, true);
         showName();
         updatePlaces();
@@ -668,6 +678,9 @@ void FilesController::show(Pane &pane, FolderContent folder) {
         updatePlaces();
         updateTabs();
     }
+    if (isOther) {
+        turnPage(pane);
+    }
     const auto files = pane.files;
     const auto wanted = std::exchange(pane.wanted, {});
     const bool renames = std::exchange(pane.renamesWanted, false);
@@ -683,6 +696,22 @@ void FilesController::show(Pane &pane, FolderContent folder) {
         files->focus();
     }
     askNameAtFirst();
+}
+
+void FilesController::turnPage(Pane &pane) {
+    const PageWay way = std::exchange(way_, PageWay::AtOnce);
+    // The columns go along by themselves, and under a large picture there is only a strip.
+    const bool isPage = shownWay() == FilesWay::Icons || shownWay() == FilesWay::List;
+    if (way == PageWay::AtOnce || !isPage || panes_.size() > 1 || pane.files != paged_) {
+        return;
+    }
+    left_ = std::exchange(pane.files, makeFiles(pane.id));
+    paged_ = pane.files;
+    // As large as it is going to be, for its first rows to be there when it comes.
+    paged_->setFrame(left_->frame());
+    paged_->setWay(shownWay());
+    update(pane, true);
+    stack_->show(paged_, way);
 }
 
 void FilesController::showName() {
@@ -836,13 +865,21 @@ void FilesController::placeViews() {
     for (size_t index = 0; index < lines_.size(); ++index) {
         lines_[index]->setHidden(index >= panes_.size());
     }
+    stack_->setHidden(isColumns);
+    if (!isColumns && paged_ != files()) {
+        files()->removeFromSuperview();
+        paged_ = files();
+        stack_->show(paged_, PageWay::AtOnce);
+    }
     for (const Pane &pane : panes_) {
-        const auto parent = isColumns ? columns_ : std::shared_ptr<View>(ground_);
-        if (pane.files->superview() != parent) {
+        if (isColumns && pane.files->superview() != columns_) {
             pane.files->removeFromSuperview();
-            // What is over them stays so, and the ground under them.
-            parent->insertSubview(pane.files, isColumns ? 0 : 2);
+            // What is over them stays so.
+            columns_->insertSubview(pane.files, 0);
         }
+    }
+    if (isColumns) {
+        paged_.reset();
     }
     view()->setNeedsLayout();
     view()->layoutIfNeeded();

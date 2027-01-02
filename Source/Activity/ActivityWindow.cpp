@@ -107,7 +107,8 @@ int showActivity() {
                     });
                 });
             },
-        .close = [&] { host->close(); }
+        .close = [&] { host->close(); },
+        .point = showPointer
     };
     morphglass::SDLHost::Options options;
     options.window = window->window();

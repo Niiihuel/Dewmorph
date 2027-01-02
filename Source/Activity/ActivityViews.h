@@ -8,6 +8,7 @@
 #include "Activity/ActivityRows.h"
 #include "Morphglass/Images/Image.h"
 #include "Morphglass/Views/Control/Control.h"
+#include "Windows/PointerImage.h"
 #include <functional>
 
 namespace morphglass {
@@ -34,6 +35,8 @@ class ActivityTable final : public morphglass::View {
         std::function<bool(const ActivityRow &)> canQuit;
         std::function<void()> info;
         std::function<std::shared_ptr<const morphglass::Image>(const ActivityRow &)> icon;
+        // Over what makes a column wider, and when it is not there any longer.
+        std::function<void(Pointer)> point;
     };
 
     static std::shared_ptr<ActivityTable> create(Handlers handlers);
@@ -49,6 +52,18 @@ class ActivityTable final : public morphglass::View {
 
     void select(const std::string &key);
 
+    // Those that the user gave to the columns.
+    using Widths = std::map<std::pair<Resource, ActivityColumn>, double>;
+
+    const Widths &widths() const {
+        return widths_;
+    }
+
+    // Before the columns are there.
+    void setWidths(Widths widths) {
+        widths_ = std::move(widths);
+    }
+
     // Those of a resource, after the name.
     void setResource(Resource resource);
 
@@ -59,6 +74,10 @@ class ActivityTable final : public morphglass::View {
     // Null when the column is not there.
     std::shared_ptr<morphglass::Control> title(ActivityColumn column) const;
 
+    // Between a column and the one before, which share what there is for both as it is dragged. Null for the
+    // first one.
+    std::shared_ptr<morphglass::Control> divider(ActivityColumn column) const;
+
     protected:
     void layoutSubviews() override;
 
@@ -67,6 +86,7 @@ class ActivityTable final : public morphglass::View {
     class List;
     class Row;
     class Cell;
+    class Divider;
 
     struct Title {
         ActivityColumn column;
@@ -76,6 +96,7 @@ class ActivityTable final : public morphglass::View {
         std::shared_ptr<morphglass::ImageView> arrow;
         // Between it and the one before.
         std::shared_ptr<morphglass::View> wall;
+        std::shared_ptr<Divider> divider;
     };
 
     ActivityTable() = default;
@@ -83,6 +104,11 @@ class ActivityTable final : public morphglass::View {
     void showSelection();
 
     void addTitle(ActivityColumn column, const char *text, double width);
+
+    // Where a column begins, as far as it and the one before can be made narrower.
+    void moveStart(ActivityColumn column, double x);
+
+    double startOf(ActivityColumn column) const;
 
     // From the first to the last.
     std::vector<lightmorph::Rect> columnFrames(double width, double height) const;
@@ -97,6 +123,9 @@ class ActivityTable final : public morphglass::View {
     std::shared_ptr<morphglass::TableView> list_;
     std::shared_ptr<morphglass::View> line_;
     std::vector<Title> titles_;
+    Resource resource_ = Resource::Processor;
+    // Those that were given by hand, for as long as the window is open.
+    Widths widths_;
 };
 
 } // namespace dewmorph

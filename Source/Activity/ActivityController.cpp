@@ -110,22 +110,9 @@ void ActivityController::viewDidLoad() {
     view()->addSubview(ground_);
     panel_ = ActivityPanel::create();
     ground_->addSubview(panel_);
-    table_ = ActivityTable::create(
-        {.sort = [this](ActivityColumn column) { sortBy(column); },
-         .expand =
-             [this](const std::string &key) {
-                 if (!expanded_.erase(key)) {
-                     expanded_.insert(key);
-                 }
-                 update();
-             },
-         .select = [this] { updateButtons(); },
-         .quit = [this](bool isForced) { quit(isForced); },
-         .canQuit = canQuit,
-         .info = [this] { showInfo(); },
-         .icon = [this](const ActivityRow &row) { return iconOf(row); }}
-    );
-    ground_->addSubview(table_);
+    stack_.emplace(*this, *ground_);
+    stack_->setHead(ActivityTable::headerHeight);
+    makeTable();
     nothing_ = std::make_shared<Label>();
     nothing_->setText(tr("No Results"));
     nothing_->setTextColor(Color::secondaryLabel());
@@ -155,6 +142,29 @@ void ActivityController::viewDidLoad() {
     open(shown_);
 }
 
+void ActivityController::makeTable() {
+    const auto before = table_;
+    table_ = ActivityTable::create(
+        {.sort = [this](ActivityColumn column) { sortBy(column); },
+         .expand =
+             [this](const std::string &key) {
+                 if (!expanded_.erase(key)) {
+                     expanded_.insert(key);
+                 }
+                 update();
+             },
+         .select = [this] { updateButtons(); },
+         .quit = [this](bool isForced) { quit(isForced); },
+         .canQuit = canQuit,
+         .info = [this] { showInfo(); },
+         .icon = [this](const ActivityRow &row) { return iconOf(row); },
+         .point = actions_.point}
+    );
+    if (before) {
+        table_->setWidths(before->widths());
+    }
+}
+
 void ActivityController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     const auto size = view()->bounds().size;
@@ -165,9 +175,10 @@ void ActivityController::viewDidLayoutSubviews() {
     ground_->place(*view());
     const auto [width, height] = ground_->bounds().size;
     const double foot = std::max(0.0, height - ActivityPanel::height);
-    table_->setFrame({0, 0, width, foot});
+    const lightmorph::Rect above{0, 0, width, foot};
+    stack_->place(above);
     panel_->setFrame({0, foot, width, ActivityPanel::height});
-    nothing_->setFrame(table_->frame());
+    nothing_->setFrame(above);
 }
 
 void ActivityController::show(ComputerUse use, const std::map<uint32_t, std::string> &windows) {
@@ -206,14 +217,24 @@ void ActivityController::sortBy(ActivityColumn column) {
 }
 
 void ActivityController::open(Resource resource) {
-    shown_ = resource;
     const auto index = static_cast<size_t>(resource);
+    const auto before = static_cast<size_t>(std::exchange(shown_, resource));
+    if (index != before) {
+        makeTable();
+    }
     tabs_->setSelectedSegmentIndex(index, true);
     table_->setResource(resource);
     sort_ = {sorts[index]};
     showTitle();
     showPanel();
     update();
+    // From the side that its button is at.
+    stack_->show(
+        table_,
+        index == before  ? PageWay::AtOnce
+        : index < before ? PageWay::Back
+                         : PageWay::Forward
+    );
 }
 
 void ActivityController::showTitle() {

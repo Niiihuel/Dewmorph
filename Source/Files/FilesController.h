@@ -15,6 +15,7 @@
 #include "Morphglass/Controllers/SplitViewController/SplitViewController.h"
 #include "Morphglass/Controllers/ViewController.h"
 #include "Morphglass/Views/BarButtonItem/BarButtonItem.h"
+#include "Windows/PageStack.h"
 #include <functional>
 #include <map>
 #include <memory>
@@ -89,7 +90,7 @@ class FilesController final : public morphglass::ViewController, public morphgla
     FilesController(FilesActions actions, FilesLook look);
 
     // To another folder, with the way back, and one of its files.
-    void go(const std::string &uri, const std::string &selected = "");
+    void go(const std::string &uri, const std::string &selected = "", PageWay way = PageWay::Forward);
 
     // Beside where it is, an archive that was opened.
     void extract(const std::string &uri);
@@ -269,6 +270,9 @@ class FilesController final : public morphglass::ViewController, public morphgla
 
     void show(Pane &pane, FolderContent folder);
 
+    // The files of another folder, in views of their own, for it to come over the one before.
+    void turnPage(Pane &pane);
+
     void watch();
 
     // With what the user hides and sorts by.
@@ -415,6 +419,8 @@ class FilesController final : public morphglass::ViewController, public morphgla
 
     void duplicate();
 
+    void makeAlias();
+
     void newFolder();
 
     void compressSelected();
@@ -510,6 +516,13 @@ class FilesController final : public morphglass::ViewController, public morphgla
     std::shared_ptr<PlacesView> places_;
     // Of the columns, and the lines between them.
     std::shared_ptr<ContentSheet> ground_;
+    // What has the files, out of columns.
+    std::optional<PageStack> stack_;
+    std::shared_ptr<FilesView> paged_;
+    // Those of the folder before, whose press may be what left it.
+    std::shared_ptr<FilesView> left_;
+    // Where the folder that is being read comes from.
+    PageWay way_ = PageWay::AtOnce;
     std::shared_ptr<morphglass::ScrollView> columns_;
     std::vector<std::shared_ptr<morphglass::View>> lines_;
     std::shared_ptr<FilePreview> preview_;

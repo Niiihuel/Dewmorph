@@ -4,6 +4,7 @@
 //
 
 #include "Files/Archives.h"
+#include "Appearance/AppearanceService.h"
 #include "Files/FilesController.h"
 #include "Language/Language.h"
 #include "Morphglass/Application/Window.h"
@@ -276,6 +277,18 @@ void FilesController::paste(bool isMoved) {
 void FilesController::duplicate() {
     if (const auto uris = selectedUris(); !uris.empty() && takesFiles()) {
         put(uris, folder().uri, false, true);
+    }
+}
+
+void FilesController::makeAlias() {
+    if (const auto uris = selectedUris(); !uris.empty() && takesFiles()) {
+        change(
+            tr("Make Alias"),
+            tr("Not every alias was made"),
+            "",
+            [uris, folder = folder().uri](FileTask &) { return linkFiles(uris, folder); },
+            true
+        );
     }
 }
 
@@ -800,6 +813,10 @@ std::shared_ptr<Menu> FilesController::folderMenu() {
         const std::string title = tr("Undo ") + undo_.back().title;
         all.push_back(part({action(title.c_str(), "arrow.uturn.backward", [this] { undo(); })}));
     }
+    const auto order = orderMenu();
+    all.push_back(
+        part({Menu::create(tr("Sort By"), symbol("arrow.up.arrow.down"), "", MenuOptions::None, order->children())})
+    );
     const auto path = action(tr("Show Path Bar"), "chevron.right", [this] { togglePath(); });
     path->setState(look_.showsPath ? MenuElementState::On : MenuElementState::Off);
     if (!pathUris().empty()) {
@@ -868,6 +885,7 @@ std::shared_ptr<Menu> FilesController::menu() {
     }
     if (takesFiles()) {
         changing.push_back(action(tr("Duplicate"), "plus.square.on.square", [this] { duplicate(); }));
+        changing.push_back(action(tr("Make Alias"), "arrowshape.turn.up.right", [this] { makeAlias(); }));
     }
     if (takesFiles() && !isSearching()) {
         const std::string title = tr("Compress ") + (isOne ? "“" + first.name + "”"
@@ -875,6 +893,11 @@ std::shared_ptr<Menu> FilesController::menu() {
         changing.push_back(action(title.c_str(), "archivebox", [this] { compressSelected(); }));
     }
     changing.push_back(tagMenu(selected));
+    if (isOne && first.type.starts_with("image/") && first.uri.starts_with("file:")) {
+        changing.push_back(action(tr("Set Desktop Picture"), "photo", [uri = first.uri] {
+            chooseWallpaper(pathText(uri));
+        }));
+    }
     return Menu::create(
         Elements{
             part(std::move(opening)),

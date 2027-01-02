@@ -62,6 +62,34 @@ std::string countText(uint64_t count) {
     return text;
 }
 
+// A folder: what is in it, and beside it the ring.
+class Content final : public View {
+    public:
+    Content(std::shared_ptr<StorageList> list, std::shared_ptr<StorageRing> ring)
+        : list_(std::move(list)), ring_(std::move(ring)) {}
+
+    void didMoveToWindow() override {
+        View::didMoveToWindow();
+        if (!list_->superview()) {
+            addSubview(list_);
+            addSubview(ring_);
+        }
+    }
+
+    protected:
+    void layoutSubviews() override {
+        View::layoutSubviews();
+        const auto [width, height] = bounds().size;
+        const double ring = std::min(width * ringShare, mostRing);
+        list_->setFrame({0, 4, width - ring, std::max(0.0, height - 4)});
+        ring_->setFrame({width - ring, 4, ring - margin, std::max(0.0, height - margin)});
+    }
+
+    private:
+    const std::shared_ptr<StorageList> list_;
+    const std::shared_ptr<StorageRing> ring_;
+};
+
 } // namespace
 
 std::vector<StoragePlace> storagePlaces(const std::string &home) {
@@ -143,6 +171,30 @@ void StorageController::viewDidLoad() {
     ViewController::viewDidLoad();
     ground_ = ContentSheet::create();
     view()->addSubview(ground_);
+    stack_.emplace(*this, *ground_);
+    stack_->setTakeKeyboard([this] { list_->takeKeyboard(); });
+    makeContent();
+    back_ = std::make_shared<BarButtonItem>(tr("Back"), [this] { goBack(); });
+    back_->setImage(
+        Image::systemNamed(
+            "chevron.backward",
+            ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
+        )
+    );
+    bar_.emplace(
+        *this, window_.lock(), ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{back_})}
+    );
+    button_ = std::make_shared<BarButtonItem>(tr("Move to Trash"), [this] { clean(); });
+    // The disk only when it is asked for, since it takes the longest.
+    for (const StoragePlace &place : all_) {
+        if (place.path != "/") {
+            measure(rootOf(place));
+        }
+    }
+    open(all_.front());
+}
+
+void StorageController::makeContent() {
     const auto point = [this](const View *from, const std::string &name) {
         // The pointer may be in one of them before it leaves the other.
         if (name.empty() && from != pointedIn_) {
@@ -180,36 +232,14 @@ void StorageController::viewDidLoad() {
          .trash = [this] { trashSelected(); },
          .canTrash = [this](const std::string &name) { return canTrash(name); }}
     );
-    ground_->addSubview(list_);
-    ground_->addSubview(ring_);
-    back_ = std::make_shared<BarButtonItem>(tr("Back"), [this] { goBack(); });
-    back_->setImage(
-        Image::systemNamed(
-            "chevron.backward",
-            ImageSymbolConfiguration::withPointSize(barSymbolSize, ImageSymbolWeight::Medium)
-        )
-    );
-    bar_.emplace(
-        *this, window_.lock(), ContentBar::Groups{std::make_shared<BarButtonItemGroup>(std::vector{back_})}
-    );
-    button_ = std::make_shared<BarButtonItem>(tr("Move to Trash"), [this] { clean(); });
-    // The disk only when it is asked for, since it takes the longest.
-    for (const StoragePlace &place : all_) {
-        if (place.path != "/") {
-            measure(rootOf(place));
-        }
-    }
-    open(all_.front());
+    left_ = std::exchange(content_, std::make_shared<Content>(list_, ring_));
 }
 
 void StorageController::viewDidLayoutSubviews() {
     ViewController::viewDidLayoutSubviews();
     bar_->update();
     ground_->place(*view());
-    const auto [width, height] = ground_->bounds().size;
-    const double ring = std::min(width * ringShare, mostRing);
-    list_->setFrame({0, 4, width - ring, std::max(0.0, height - 4)});
-    ring_->setFrame({width - ring, 4, ring - margin, std::max(0.0, height - margin)});
+    stack_->place(ground_->bounds());
 }
 
 const std::string &StorageController::rootOf(const StoragePlace &place) const {
@@ -309,14 +339,14 @@ void StorageController::open(const StoragePlace &place) {
     visit(rootOf(place), place.path);
 }
 
-void StorageController::visit(const std::string &root, const std::string &path) {
+void StorageController::visit(const std::string &root, const std::string &path, PageWay way) {
     if (root == root_ && path == path_) {
         return;
     }
     if (!path_.empty()) {
         past_.emplace_back(root_, path_);
     }
-    show(root, path);
+    show(root, path, path_.empty() ? PageWay::AtOnce : way);
 }
 
 void StorageController::goBack() {
@@ -325,19 +355,23 @@ void StorageController::goBack() {
     }
     const auto [root, path] = past_.back();
     past_.pop_back();
-    show(root, path);
+    show(root, path, PageWay::Back);
 }
 
 void StorageController::leave() {
     if (path_ != root_) {
         const std::string from = nameOf(path_);
-        visit(root_, parentOf(path_));
+        visit(root_, parentOf(path_), PageWay::Back);
         // Where it was, for the arrows to go on from there.
         list_->select(from);
     }
 }
 
-void StorageController::show(const std::string &root, const std::string &path) {
+void StorageController::show(const std::string &root, const std::string &path, PageWay way) {
+    if (way != PageWay::AtOnce) {
+        makeContent();
+        pointedIn_ = nullptr;
+    }
     root_ = root;
     path_ = path;
     pointed_.clear();
@@ -347,6 +381,7 @@ void StorageController::show(const std::string &root, const std::string &path) {
     measure(root_);
     updatePlaces();
     update(true);
+    stack_->show(content_, way);
 }
 
 void StorageController::update(bool isOther) {

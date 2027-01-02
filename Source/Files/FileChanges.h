@@ -107,6 +107,9 @@ FileOutcome putBackFiles(const std::vector<std::string> &uris);
 
 FileOutcome makeFolder(const std::string &parent);
 
+// An alias of each one in the folder, with a number if its name is taken. They are links.
+FileOutcome linkFiles(const std::vector<std::string> &uris, const std::string &folder);
+
 FileOutcome renameFile(const std::string &uri, const std::string &name);
 
 // A quarter of a turn, as the same file. Their pixels stay as they are, or only change places.

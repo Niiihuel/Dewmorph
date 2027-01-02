@@ -57,8 +57,6 @@ constexpr double wordWay = 72;
 // Between two buttons of a bar.
 constexpr double wayLine = 20;
 
-// Of the width of the window.
-constexpr double mostTitle = 0.22;
 // After the buttons before it.
 constexpr double titleStart = 5;
 
@@ -445,19 +443,23 @@ void PathBar::show(std::vector<FolderPlace> path, const std::string &text) {
         arrow->removeFromSuperview();
     }
     steps_.clear();
+    icons_.clear();
+    names_.clear();
     arrows_.clear();
     for (const FolderPlace &place : path_) {
         const auto step = std::make_shared<Button>();
         step->setAccessibilityLabel(place.title);
-        step->addSubview(makeSymbol(
+        icons_.push_back(makeSymbol(
             place.symbol, 11, place.symbol == "folder.fill" ? folderColor() : Color::secondaryLabel()
         ));
+        step->addSubview(icons_.back());
         const auto name = std::make_shared<Label>();
         name->setFont(Font::systemFont(11));
         name->setTextColor(Color::secondaryLabel());
         name->setLineBreakMode(LineBreakMode::TruncatingMiddle);
         name->setText(place.title);
         step->addSubview(name);
+        names_.push_back(name);
         step->addAction(
             [this, uri = place.uri](const auto &) {
                 // It takes away the one that was pressed.
@@ -540,8 +542,8 @@ void PathBar::layoutSubviews() {
     // The first ones are only icons where they do not all fit.
     std::vector<double> names;
     double width = pathMargin;
-    for (const auto &step : steps_) {
-        names.push_back(std::ceil(step->subviews().back()->sizeThatFits({}).width) + stepGap);
+    for (const auto &name : names_) {
+        names.push_back(std::ceil(name->sizeThatFits({}).width) + stepGap);
         width += stepIcon + names.back() + stepArrow;
     }
     for (size_t index = 0; index + 1 < names.size() && width > end; ++index) {
@@ -560,11 +562,11 @@ void PathBar::layoutSubviews() {
         const auto &step = steps_[index];
         step->setHidden(field_ != nullptr);
         step->setFrame({start, 0, stepIcon + names[index], size.height});
-        step->subviews().front()->setFrame({0, 0, stepIcon, size.height});
-        step->subviews().back()->setFrame(
+        icons_[index]->setFrame({0, 0, stepIcon, size.height});
+        names_[index]->setFrame(
             {stepIcon + stepGap, 0, std::max(0.0, names[index] - stepGap), size.height}
         );
-        step->subviews().back()->setHidden(names[index] == 0);
+        names_[index]->setHidden(names[index] == 0);
         start += stepIcon + names[index];
     }
 }
@@ -809,11 +811,13 @@ class ContentBar::Title final : public View {
         setNeedsLayout();
     }
 
+    double most = 0;
+
     // The size is that of the bar, whose buttons need the rest of it.
     Size sizeThatFits(Size size) const override {
         const double width =
             std::ceil(std::max(title_->sizeThatFits({}).width, subtitle_->sizeThatFits({}).width));
-        return {titleStart + (size.width > 0 ? std::min(width, size.width * mostTitle) : width), size.height};
+        return {titleStart + (size.width > 0 ? std::min(width, size.width * most) : width), size.height};
     }
 
     protected:
@@ -857,7 +861,8 @@ ContentBar::ContentBar(
     place();
 }
 
-void ContentBar::setTitle(const std::string &title, const std::string &subtitle) {
+void ContentBar::setTitle(const std::string &title, const std::string &subtitle, double most) {
+    title_->most = most;
     title_->show(title, subtitle);
     // The items are the same ones, but not as wide.
     if (const auto navigation = content_.navigationController()) {
