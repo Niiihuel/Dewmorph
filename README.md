@@ -11,7 +11,7 @@
 [![Wayland](https://img.shields.io/badge/Wayland-niri%20%7C%20Hyprland%20%7C%20Sway-6155f5?logo=wayland&logoColor=white)](#build-and-run)
 [![MIT License](https://img.shields.io/github/license/Niiihuel/Dewmorph?color=34c759)](LICENSE)
 
-[![Play the film of Dewmorph, two minutes long](Documentation/Images/Film.webp)](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dewmorph.mp4)
+[![Play the film of Dewmorph, seven minutes long](Documentation/Images/Film.webp)](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dewmorph.mp4)
 
 **[Watch the whole film](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dewmorph.mp4)** · **[Install it](#arch)** · **[Build it](#build-and-run)**
 
