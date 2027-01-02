@@ -4,15 +4,15 @@
 pkgbase=dewmorph
 pkgname=(dewmorph dewmorph-files dewmorph-player dewmorph-viewer dewmorph-calculator dewmorph-editor dewmorph-storage dewmorph-greeter dewmorph-boot dewmorph-faceid dewmorph-desktop)
 pkgver=0.0.1
-pkgrel=13
+pkgrel=14
 arch=(x86_64)
 url='https://github.com/Niiihuel/Dewmorph'
 license=(custom)
 makedepends=(git cmake ninja python wayland-protocols vulkan-headers
     cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire libpng librsvg libwebp libwireplumber
-    libxkbcommon pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
-_morphglass=4d0374fc4e63529860277527122229c3b89ff710
-_lightmorph=7588f79b34ddb3a8c4daaa55726e172b8188bcd6
+    libxkbcommon mesa pam pango polkit sdl3 vulkan-icd-loader wayland glycin poppler-glib)
+_morphglass=c738e8dfa9984aa6f2660985caa0e7d86eecff49
+_lightmorph=fd4184b688b0ca4ff7f3945a5858a6677da2d05b
 source=("morphglass::git+https://github.com/Niiihuel/Morphglass.git#commit=$_morphglass"
     "lightmorph::git+https://github.com/Niiihuel/Lightmorph.git#commit=$_lightmorph")
 sha256sums=(SKIP SKIP)
@@ -26,11 +26,12 @@ build() {
 package_dewmorph() {
     pkgdesc='A desktop shell for Wayland'
     depends=(cairo curl dbus ffmpeg gdk-pixbuf2 glib2 harfbuzz libarchive libpipewire libpng librsvg libwebp libwireplumber
-        libxkbcommon pacman-contrib pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
+        libxkbcommon mesa pacman-contrib pam pango polkit sdl3 vulkan-icd-loader wayland inter-font)
     optdepends=('networkmanager: Wi-Fi' 'bluez: Bluetooth' 'upower: the battery'
         'power-profiles-daemon: the energy mode' 'udisks2: disks' 'avahi: televisions and speakers'
         'wl-clipboard: copying' 'xdg-desktop-portal-gtk: choosing folders' 'nethogs: the network by application'
-        'archlinux-appstream-data: finding applications to install' 'flatpak: removing its applications')
+        'archlinux-appstream-data: finding applications to install' 'flatpak: removing its applications'
+        'python: CodexBar, the plugin' 'libnotify: notifications of CodexBar')
 
     cmake --install build --prefix "$pkgdir/usr"
     install -d "$pkgdir/usr/bin"
