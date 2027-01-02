@@ -4,6 +4,8 @@ Your applications are at the edge of the screen. They grow under the pointer, go
 
 ![The Dock](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dock.png)
 
+For the windows to go into the Dock, and for the glass to follow what moves behind it, run `sudo pacman -S dewmorph-niri` once, and enter the session again. It takes the place of the niri of Arch, with your same configuration.
+
 ## The wallpaper, on the lock screen too
 
 The lock screen and the login screen follow the wallpaper of the desktop. Turn off "Show on the lock screen" for them to keep the one that they have.
@@ -32,6 +34,8 @@ If you have the login screen of Dewmorph, run `sudo dewmorph-greeter niri` once 
 Tus aplicaciones están en el borde de la pantalla. Crecen bajo el puntero, van a donde las arrastras y muestran cuáles están abiertas. Su tamaño, su lado y si se ocultan están en "Escritorio y Dock".
 
 ![El Dock](https://github.com/Niiihuel/Dewmorph/releases/download/v0.0.1-14/dock.png)
+
+Para que las ventanas vayan al Dock, y para que el vidrio siga lo que se mueve detrás, ejecuta `sudo pacman -S dewmorph-niri` una vez y vuelve a entrar en la sesión. Ocupa el lugar del niri de Arch, con tu misma configuración.
 
 ## El fondo, también en la pantalla de bloqueo
 

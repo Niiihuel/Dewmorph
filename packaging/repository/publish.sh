@@ -1,8 +1,9 @@
 #!/bin/bash
-# publish.sh <folder>: makes in it the repository of pacman with the packages that `makepkg` left in packaging/arch, those of the
-# version that the PKGBUILD has, signed. With --upload, it is published after that, for the computers that have it to find it in
-# "Software Update", which shows what is in packaging/notes/<version>, if there is something: `notes.md`, with its pictures and
-# its videos, as a release of Dewmorph. It needs the secret key DEWMORPH_KEY, by its whole fingerprint, and `gh` to publish.
+# publish.sh <folder>: makes in it the repository of pacman with the packages that build.sh left in packaging/arch, those of the
+# version that the PKGBUILD has, and that of niri in its folder, signed. With --upload, it is published after that, for the
+# computers that have it to find it in "Software Update", which shows what is in packaging/notes/<version>, if there is something:
+# `notes.md`, with its pictures and its videos, as a release of Dewmorph. It needs the secret key DEWMORPH_KEY, by its whole
+# fingerprint, and `gh` to publish.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 # A release that is always the same one, whose files are the repository.
@@ -24,9 +25,10 @@ cd "$1"
 version=$(. "$here/../arch/PKGBUILD" && echo "$pkgver-$pkgrel")
 names=$(. "$here/../arch/PKGBUILD" && echo "${pkgname[*]}")
 files=()
-for name in $names; do
-    found=("$here/../arch/$name-$version"-*.pkg.tar.zst)
-    [ -e "${found[0]}" ] || { echo "$name $version is not made: run makepkg" >&2; exit 1; }
+niri=niri/$(. "$here/../arch/niri/PKGBUILD" && echo "$pkgname-$pkgver-$pkgrel")
+for name in $(printf "%s-$version " $names) "$niri"; do
+    found=("$here/../arch/$name"-*.pkg.tar.zst)
+    [ -e "${found[0]}" ] || { echo "$name is not made: run build.sh" >&2; exit 1; }
     cp "${found[0]}" .
     files+=("$(basename "${found[0]}")")
 done

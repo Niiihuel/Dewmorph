@@ -21,6 +21,8 @@ main() {
         cp /etc/pacman.conf /etc/pacman.conf.before-dewmorph
         printf '\n[dewmorph]\nSigLevel = Required\nServer = %s\n' "$server" >> /etc/pacman.conf
     fi
+    # With the niri of Dewmorph, or pacman takes that of Arch. Where that one is installed, it asks before changing it.
+    [[ " $* " != *' dewmorph-desktop '* ]] || set -- dewmorph-niri "$@"
     if [ $# -gt 0 ]; then
         pacman -Syu --needed "$@"
     else

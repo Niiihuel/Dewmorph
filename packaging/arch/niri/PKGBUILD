@@ -4,12 +4,13 @@
 # without asking for them, so the same configuration goes for both.
 pkgname=dewmorph-niri
 pkgver=26.12
-pkgrel=8
+pkgrel=9
 pkgdesc='niri with the light of glass on the edge of its windows, windows that go into a Dock, title bars, and live glass for its shell'
 arch=(x86_64)
 url=https://github.com/niri-wm/niri
 license=(GPL-3.0-or-later)
-depends=(cairo glib2 glibc hicolor-icon-theme libdisplay-info libgcc libinput libpipewire libxkbcommon mesa pango pixman seatd
+# Those with .so by their version: an update that changes one waits for this package, and does not leave a niri that cannot start.
+depends=(cairo glib2 glibc hicolor-icon-theme libdisplay-info.so libgcc libinput.so libpipewire libxkbcommon mesa pango pixman libseat.so
     systemd-libs xdg-desktop-portal-impl)
 makedepends=(clang git rust)
 optdepends=('xwayland-satellite: for running X11 apps' 'xdg-desktop-portal-gnome: for sharing the screen'
