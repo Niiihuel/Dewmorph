@@ -7,8 +7,11 @@
 #include "Appearance/Accent.h"
 #include "Calculator/Calculation.h"
 #include "Language/Language.h"
+#include "Launcher/LauncherParts.h"
 #include "Morphglass/Gestures/HoverGestureRecognizer/HoverGestureRecognizer.h"
 #include "Morphglass/Gestures/TapGestureRecognizer/TapGestureRecognizer.h"
+#include "Morphglass/Menus/Action/Action.h"
+#include "Morphglass/Menus/Menu/Menu.h"
 #include "Morphglass/Views/Button/Button.h"
 #include "Morphglass/Views/ContentUnavailable/ContentUnavailableView.h"
 #include "Morphglass/Views/ImageView/ImageView.h"
@@ -51,6 +54,7 @@ constexpr double symbolCenter = 34;
 constexpr double markHeight = 32;
 constexpr double markRadius = 7;
 constexpr double matchSide = 26;
+constexpr double moreSize = 17;
 constexpr double lineTop = 57;
 constexpr double kindTop = 67;
 constexpr double kindHeight = 26;
@@ -85,30 +89,6 @@ Color kindColor() {
         return Color::withWhite(1, traits.userInterfaceStyle == UserInterfaceStyle::Dark ? 0.12F : 0.4F);
     });
 }
-
-// Of what is selected.
-Color markColor() {
-    return Color::dynamic([](const TraitCollection &traits) {
-        return Color::withWhite(traits.userInterfaceStyle == UserInterfaceStyle::Dark ? 1 : 0, 0.14F);
-    });
-}
-
-// The one that has the focus is the selected one, which is seen without a ring.
-class TileButton final : public Button {
-    public:
-    std::function<void()> focused;
-
-    void focusDidChange(bool isFocused) override {
-        Button::focusDidChange(isFocused);
-        if (isFocused) {
-            focused();
-        }
-    }
-
-    std::optional<FocusEffect> focusEffect() const override {
-        return {};
-    }
-};
 
 std::shared_ptr<View> makeLine() {
     const auto line = std::make_shared<View>();
@@ -204,18 +184,10 @@ std::string lengthText(double seconds) {
 
 } // namespace
 
-// The arrows go through the applications, and not through what is typed.
-class LauncherView::Field final : public TextField {
+class LauncherView::Field final : public KeyedField<TextField> {
     public:
     using TextField::setContentInsets;
     using TextField::setPlaceholderColor;
-
-    std::function<bool(const KeyEvent &event)> press;
-
-    bool handleKeyEvent(const KeyEvent &event) override {
-        // Those of an input method are its own.
-        return (event.pressed && !hasMarkedText() && press(event)) || TextField::handleKeyEvent(event);
-    }
 };
 
 std::shared_ptr<LauncherView> LauncherView::create(
@@ -285,6 +257,16 @@ std::shared_ptr<LauncherView> LauncherView::create(
     view->body_->addSubview(view->token_);
     view->completion_ = makeMark();
     view->body_->addSubview(view->completion_);
+    view->more_ = makeCapsule({}, matchSide / 2, Color::clear());
+    look = *view->more_->configuration();
+    look.image = Image::systemNamed("ellipsis", ImageSymbolConfiguration::withPointSize(moreSize));
+    look.foregroundColor = Color::secondaryLabel();
+    look.contentInsets = {};
+    view->more_->setConfiguration(look);
+    view->more_->setAccessibilityLabel(tr("More"));
+    view->more_->setShowsMenuAsPrimaryAction(true);
+    view->body_->addSubview(view->more_);
+    view->setListsAll(false);
     view->match_ = std::make_shared<ImageView>();
     view->match_->setContentGravity(lightmorph::ContentGravity::ResizeAspect);
     view->body_->addSubview(view->match_);
@@ -334,7 +316,7 @@ LauncherView::~LauncherView() {
 
 LauncherView::Mode LauncherView::mode() const {
     if (browses_) {
-        return Mode::Grid;
+        return Mode::All;
     }
     return field_->text().empty() && !kind_ && content_ == Content::Applications ? Mode::Bar : Mode::List;
 }
@@ -450,6 +432,23 @@ void LauncherView::browse() {
     update();
 }
 
+void LauncherView::setListsAll(bool isList) {
+    listsAll_ = isList;
+    std::vector<std::shared_ptr<MenuElement>> choices;
+    for (const bool each : {false, true}) {
+        const auto choice = Action::create(each ? tr("List") : tr("Grid"), [this, each](Action &) {
+            if (each != listsAll_) {
+                setListsAll(each);
+                handlers_.keepList(each);
+            }
+        });
+        choice->setState(each == isList ? MenuElementState::On : MenuElementState::Off);
+        choices.push_back(choice);
+    }
+    more_->setMenu(Menu::create(std::move(choices)));
+    update();
+}
+
 void LauncherView::showClipboard() {
     content_ = Content::Clipboard;
     symbol_->setImage(
@@ -498,12 +497,13 @@ void LauncherView::update() {
         return;
     }
     const Mode mode = this->mode();
-    const bool isGrid = mode == Mode::Grid;
+    const bool isWhole = mode == Mode::All;
+    const bool isGrid = isWhole && !listsAll_;
     const std::string text = field_->text();
-    const bool isAll = isGrid && !kind_ && text.empty();
-    const auto largest = isGrid ? largestGrid : largestList;
+    const bool isAll = isWhole && !kind_ && text.empty();
+    const auto largest = isWhole ? largestGrid : largestList;
     const double width =
-        std::min(isOfIsland() && !isGrid ? islandList : largest.width, room.width - 2 * margin);
+        std::min(isOfIsland() && !isWhole ? islandList : largest.width, room.width - 2 * margin);
 
     token_->setHidden(!kind_);
     double start = fieldStart;
@@ -513,18 +513,21 @@ void LauncherView::update() {
         token_->setFrame({start - markRadius, (barHeight - markHeight) / 2, own, markHeight});
         start += own;
     }
-    field_->setContentInsets(start, margin + matchSide + kindGap);
+    more_->setHidden(!isWhole || !handlers_.keepList);
+    const double end = margin + (more_->isHidden() ? 0 : matchSide + kindGap);
+    field_->setContentInsets(start, end + matchSide + kindGap);
     field_->setPlaceholder(
         kind_              ? ""
-        : isGrid           ? tr("Applications")
+        : isWhole          ? tr("Applications")
         : showsClipboard() ? tr("Clipboard")
         : showsKeys()      ? tr("Keybinds")
                            : tr("Search")
     );
     field_->setFrame({0, 0, width, barHeight});
-    match_->setFrame({width - margin - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
+    match_->setFrame({width - end - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
+    more_->setFrame({width - margin - matchSide, (barHeight - matchSide) / 2, matchSide, matchSide});
     line_->setFrame({margin, lineTop, width - 2 * margin, 1});
-    line_->setHidden(isAll);
+    line_->setHidden(false);
 
     select({});
     shown_.clear();
@@ -622,7 +625,7 @@ void LauncherView::update() {
         nothing_->setFrame({0, 0, width, y});
     }
     const double height = std::min(
-        isGrid ? largest.height : std::min(top + y, largest.height),
+        isWhole ? largest.height : std::min(top + y, largest.height),
         room.height * (isOfIsland() ? 1 : 1 - panelTop) - margin
     );
     column_->setHidden(false);
@@ -631,7 +634,7 @@ void LauncherView::update() {
     list_->setContentSize({width, y});
     list_->setContentOffset({});
     fade_.update(*column_, *list_, true);
-    if (!shown_.empty() && (!isGrid || !text.empty())) {
+    if (!shown_.empty() && (!isWhole || !text.empty())) {
         select(0);
     }
     place({width, height});
@@ -740,7 +743,7 @@ bool LauncherView::press(const KeyEvent &event) {
     switch (event.key) {
         case Key::Left:
         case Key::Right:
-            if (mode != Mode::Grid) {
+            if (mode != Mode::All || listsAll_) {
                 return false;
             }
             move(event.key);

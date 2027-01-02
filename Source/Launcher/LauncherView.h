@@ -47,6 +47,8 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
         // Where the pill of the island is, for the field to come out of it and to go back there: it is black
         // and smaller then, at the top of the screen. Without it, it is of glass and in the middle.
         std::function<lightmorph::Rect()> pill{};
+        // All of the applications in a list and not in a grid, as the user chose. Without it there is no choice.
+        std::function<void(bool isList)> keepList{};
     };
 
     // `picture` is what the screen shows, for the glass, or null. It goes behind all that `root` has.
@@ -63,6 +65,9 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
 
     // From the field to all of the applications.
     void browse();
+
+    // In which of the two ways it shows all of them.
+    void setListsAll(bool isList);
 
     // What it has are not applications but what was copied, all of it in the list.
     void showClipboard();
@@ -84,6 +89,11 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
 
     // It forgets what was typed, or closes.
     void cancel() override;
+
+    // How all of them are shown.
+    const std::shared_ptr<morphglass::Button> &more() const {
+        return more_;
+    }
 
     // Those that are shown, in their order.
     std::vector<std::string> shown() const;
@@ -113,7 +123,7 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     class Field;
 
     // The field alone, what it finds in a list, or all of the applications.
-    enum class Mode : uint8_t { Bar, List, Grid };
+    enum class Mode : uint8_t { Bar, List, All };
 
     enum class Content : uint8_t { Applications, Clipboard, Keys };
 
@@ -169,6 +179,7 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     bool browses_ = false;
     Content content_ = Content::Applications;
     bool isHovered_ = false;
+    bool listsAll_ = false;
     // Whether the applications are styled as rows.
     bool hasRows_ = false;
     // Before the text of the field.
@@ -189,6 +200,7 @@ class LauncherView final : public Overlay, public morphglass::ScrollViewDelegate
     std::shared_ptr<Field> field_;
     std::shared_ptr<morphglass::Label> completion_;
     std::shared_ptr<morphglass::ImageView> match_;
+    std::shared_ptr<morphglass::Button> more_;
     // Under the field.
     std::shared_ptr<morphglass::View> line_;
     std::shared_ptr<morphglass::ScrollView> kindList_;
